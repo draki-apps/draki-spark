@@ -485,9 +485,7 @@ async fn cached_get(
 
 fn cache_get(cache: &Mutex<HashMap<String, (Instant, String)>>, url: &str) -> Option<String> {
     let mut guard = util::lock(cache);
-    let Some((stored, body)) = guard.get(url) else {
-        return None;
-    };
+    let (stored, body) = guard.get(url)?;
     if cache_fresh(*stored, Instant::now(), CACHE_TTL) {
         return Some(body.clone());
     }
@@ -904,10 +902,10 @@ fn clean_repository(raw: &str) -> Option<String> {
     if let Some(rest) = url.strip_prefix("git://") {
         url = format!("https://{rest}");
     }
-    if let Some(rest) = url.strip_prefix("git@") {
-        if let Some((host, path)) = rest.split_once(':') {
-            url = format!("https://{host}/{path}");
-        }
+    if let Some(rest) = url.strip_prefix("git@")
+        && let Some((host, path)) = rest.split_once(':')
+    {
+        url = format!("https://{host}/{path}");
     }
     if let Some(stripped) = url.strip_suffix(".git") {
         url = stripped.to_owned();
@@ -1757,19 +1755,16 @@ fn take_table_key(
             }
         }
         "version" if version.is_none() => {
-            if matches!(bytes.get(cursor), Some(b'"' | b'\'')) {
-                if let Some((end, _)) = parse_toml_string(bytes, cursor) {
-                    if let Some((rel_start, rel_end)) = quoted_inner(bytes, cursor, end) {
-                        if let Some(raw) = line.text.get(rel_start..rel_end) {
-                            *version = Some((
-                                (line.abs + rel_start)..(line.abs + rel_end),
-                                raw.to_owned(),
-                            ));
-                        }
-                    }
-                    if end > index {
-                        return Some(end);
-                    }
+            if matches!(bytes.get(cursor), Some(b'"' | b'\''))
+                && let Some((end, _)) = parse_toml_string(bytes, cursor)
+            {
+                if let Some((rel_start, rel_end)) = quoted_inner(bytes, cursor, end)
+                    && let Some(raw) = line.text.get(rel_start..rel_end)
+                {
+                    *version = Some(((line.abs + rel_start)..(line.abs + rel_end), raw.to_owned()));
+                }
+                if end > index {
+                    return Some(end);
                 }
             }
         }
@@ -1992,20 +1987,20 @@ fn scan_package_json(content: &str) -> Vec<ManifestDep> {
                 if in_object && next == Some(b':') {
                     let key = content.get(index + 1..end - 1).unwrap_or("").to_owned();
                     pending = Some(decode_json_string_raw(&key));
-                } else if let Some(key) = pending.take() {
-                    if let Some(section) = dependency_section(&stack) {
-                        let rel_start = index + 1;
-                        let rel_end = end - 1;
-                        if let Some(raw) = content.get(rel_start..rel_end) {
-                            if is_npm_registry_req(raw) {
-                                found.push(ManifestDep {
-                                    name: key,
-                                    section: section.to_owned(),
-                                    version_req: raw.to_owned(),
-                                    inner: rel_start..rel_end,
-                                });
-                            }
-                        }
+                } else if let Some(key) = pending.take()
+                    && let Some(section) = dependency_section(&stack)
+                {
+                    let rel_start = index + 1;
+                    let rel_end = end - 1;
+                    if let Some(raw) = content.get(rel_start..rel_end)
+                        && is_npm_registry_req(raw)
+                    {
+                        found.push(ManifestDep {
+                            name: key,
+                            section: section.to_owned(),
+                            version_req: raw.to_owned(),
+                            inner: rel_start..rel_end,
+                        });
                     }
                 }
                 index = end;
@@ -2243,7 +2238,11 @@ mod tests {
         let selected = nested.join("Cargo.toml");
         std::fs::write(&selected, "[dependencies]\n").unwrap();
         assert_eq!(
-            resolve_manifest_path("Cargo.toml", Some(dir.path()), &[selected.clone()]),
+            resolve_manifest_path(
+                "Cargo.toml",
+                Some(dir.path()),
+                std::slice::from_ref(&selected),
+            ),
             Some(selected)
         );
         assert_eq!(
@@ -2252,7 +2251,11 @@ mod tests {
         );
         let missing = dir.path().join("missing").join("package.json");
         assert_eq!(
-            resolve_manifest_path("package.json", Some(dir.path()), &[missing.clone()]),
+            resolve_manifest_path(
+                "package.json",
+                Some(dir.path()),
+                std::slice::from_ref(&missing),
+            ),
             Some(missing)
         );
         assert_eq!(
@@ -2613,10 +2616,10 @@ pretty = \"=1.5.0\"
 
     fn header_value(request: &str, name: &str) -> String {
         for line in request.lines() {
-            if let Some((key, value)) = line.split_once(':') {
-                if key.eq_ignore_ascii_case(name) {
-                    return value.trim().to_owned();
-                }
+            if let Some((key, value)) = line.split_once(':')
+                && key.eq_ignore_ascii_case(name)
+            {
+                return value.trim().to_owned();
             }
         }
         String::new()

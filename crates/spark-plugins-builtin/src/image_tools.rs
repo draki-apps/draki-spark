@@ -869,8 +869,8 @@ fn gauss_jordan(mut matrix: [[f64; 9]; 8]) -> Option<[f64; 8]> {
     for col in 0..8 {
         let mut pivot = col;
         let mut best = matrix[col][col].abs();
-        for row in (col + 1)..8 {
-            let value = matrix[row][col].abs();
+        for (row, candidate) in matrix.iter().enumerate().skip(col + 1) {
+            let value = candidate[col].abs();
             if value > best {
                 best = value;
                 pivot = row;
@@ -883,8 +883,8 @@ fn gauss_jordan(mut matrix: [[f64; 9]; 8]) -> Option<[f64; 8]> {
             matrix.swap(pivot, col);
         }
         let diag = matrix[col][col];
-        for column in col..9 {
-            matrix[col][column] /= diag;
+        for value in matrix[col].iter_mut().skip(col) {
+            *value /= diag;
         }
         for row in 0..8 {
             if row == col {
@@ -1133,7 +1133,9 @@ fn scaled_max_edge(image: &RgbImage, max_edge: u32, filter: FilterType) -> RgbIm
 fn luma_plane(image: &RgbImage) -> Vec<u8> {
     image
         .as_raw()
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|pixel| luma(pixel[0], pixel[1], pixel[2]))
         .collect()
 }
@@ -1155,8 +1157,8 @@ fn otsu_threshold(hist: &[u32; 256]) -> u8 {
     let mut sum_bg = 0u64;
     let mut best_var = -1.0;
     let mut best = 128u8;
-    for bin in 0..256 {
-        let count = u64::from(hist[bin]);
+    for (bin, count) in hist.iter().enumerate() {
+        let count = u64::from(*count);
         weight_bg += count;
         if weight_bg == 0 {
             continue;
@@ -1942,7 +1944,7 @@ mod tests {
         );
         let outputs = process_images(
             ImageOperation::Resize1920,
-            &[src_path.clone()],
+            std::slice::from_ref(&src_path),
             dir.path(),
             &CancellationToken::new(),
         )

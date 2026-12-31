@@ -19,21 +19,34 @@ use crate::bitwarden::BitwardenPlugin;
 use crate::bookmarks::BookmarksPlugin;
 use crate::browser_config::{BrowserSourceCard, BrowserSourceStore};
 use crate::browser_history::BrowserHistoryPlugin;
+use crate::browser_tabs::{self, ActiveBrowserTab, BrowserTabsPlugin};
 use crate::case_converter::CaseConverterPlugin;
 use crate::color_picker::{self, ColorConverterPlugin};
+use crate::docker_manager::DockerManagerPlugin;
 use crate::editor_projects::EditorProjectsPlugin;
 use crate::hash_tools::HashToolsPlugin;
+use crate::image_tools::ImageToolsPlugin;
+use crate::jwt_cert::JwtCertPlugin;
+use crate::k8s_manager::{self, K8sManagerPlugin};
 use crate::kill_process::KillProcessPlugin;
 use crate::live_grep::LiveGrepPlugin;
 use crate::menu_bar::MenuBarPlugin;
+use crate::ocr_qr::OcrQrPlugin;
 use crate::os_system::OsSystemPlugin;
+use crate::pdf_tools::PdfToolsPlugin;
+use crate::pkg_registry::{CrateRegistryPlugin, NpmRegistryPlugin};
+use crate::port_killer::PortKillerPlugin;
 use crate::process_manager::ProcessManagerPlugin;
+use crate::qr_code::QrCodePlugin;
 use crate::quicklinks::{QuicklinkEntry, QuicklinksPlugin};
 use crate::snippets::{
     self, SnippetEntry, SnippetImportReport, SnippetImportSource, SnippetsPlugin,
 };
+use crate::ssh_connect::SshConnectPlugin;
 use crate::tailscale::TailscalePlugin;
+use crate::totp_vault::TotpVaultPlugin;
 use crate::util::{self, BuiltinPlugin};
+use crate::web_clipper::WebClipperPlugin;
 use crate::window_manager::WindowManagerPlugin;
 use crate::window_switcher::WindowSwitcherPlugin;
 
@@ -69,6 +82,17 @@ pub struct BuiltinPluginRegistry {
     hash_tools: Arc<HashToolsPlugin>,
     archive_compress: Arc<ArchiveCompressPlugin>,
     process_manager: Arc<ProcessManagerPlugin>,
+    bitwarden: Arc<BitwardenPlugin>,
+    browser_tabs: Arc<BrowserTabsPlugin>,
+    qr_code: Arc<QrCodePlugin>,
+    crate_registry: Arc<CrateRegistryPlugin>,
+    npm_registry: Arc<NpmRegistryPlugin>,
+    web_clipper: Arc<WebClipperPlugin>,
+    totp_vault: Arc<TotpVaultPlugin>,
+    jwt_cert: Arc<JwtCertPlugin>,
+    image_tools: Arc<ImageToolsPlugin>,
+    pdf_tools: Arc<PdfToolsPlugin>,
+    ocr_qr: Arc<OcrQrPlugin>,
     plugins: Vec<Arc<dyn BuiltinPlugin>>,
 }
 
@@ -85,6 +109,17 @@ impl BuiltinPluginRegistry {
         let hash_tools = Arc::new(HashToolsPlugin::new());
         let archive_compress = Arc::new(ArchiveCompressPlugin::new());
         let process_manager = Arc::new(ProcessManagerPlugin::new());
+        let bitwarden = Arc::new(BitwardenPlugin::new());
+        let browser_tabs = Arc::new(BrowserTabsPlugin::new(Arc::clone(&sources)));
+        let qr_code = Arc::new(QrCodePlugin::new());
+        let crate_registry = Arc::new(CrateRegistryPlugin::new());
+        let npm_registry = Arc::new(NpmRegistryPlugin::new());
+        let web_clipper = Arc::new(WebClipperPlugin::new());
+        let totp_vault = Arc::new(TotpVaultPlugin::new(config_dir.clone()));
+        let jwt_cert = Arc::new(JwtCertPlugin::new());
+        let image_tools = Arc::new(ImageToolsPlugin::new());
+        let pdf_tools = Arc::new(PdfToolsPlugin::new());
+        let ocr_qr = Arc::new(OcrQrPlugin::new());
         let plugins = installed_plugins(
             &config_dir,
             &bookmarks,
@@ -97,6 +132,17 @@ impl BuiltinPluginRegistry {
             &hash_tools,
             &archive_compress,
             &process_manager,
+            &bitwarden,
+            &browser_tabs,
+            &qr_code,
+            &crate_registry,
+            &npm_registry,
+            &web_clipper,
+            &totp_vault,
+            &jwt_cert,
+            &image_tools,
+            &pdf_tools,
+            &ocr_qr,
         );
         let enabled = load_state(&config_dir.join(STATE_FILE), &plugins);
         Self {
@@ -115,6 +161,17 @@ impl BuiltinPluginRegistry {
             hash_tools,
             archive_compress,
             process_manager,
+            bitwarden,
+            browser_tabs,
+            qr_code,
+            crate_registry,
+            npm_registry,
+            web_clipper,
+            totp_vault,
+            jwt_cert,
+            image_tools,
+            pdf_tools,
+            ocr_qr,
             plugins,
         }
     }
@@ -212,17 +269,46 @@ impl BuiltinPluginRegistry {
         self.live_grep.set_grep_root(root);
     }
 
-    /// Push the frontmost directory and selection into grep, hash, and archive.
+    /// Push the frontmost directory and selection into context-aware plugins.
     ///
-    /// `None` keeps the current Live Grep root. Hash and archive always take the
-    /// new directory and selection, including a cleared selection.
+    /// `None` keeps the current Live Grep root. Every other context-aware plugin
+    /// takes the new directory and selection, including a cleared selection.
     pub fn set_active_context(&self, active_dir: Option<PathBuf>, selected_files: Vec<PathBuf>) {
         if let Some(root) = active_dir.as_ref() {
             self.live_grep.set_grep_root(Some(root.clone()));
         }
         self.hash_tools.set_selected_files(selected_files.clone());
         self.archive_compress
-            .set_active_context(active_dir, selected_files);
+            .set_active_context(active_dir.clone(), selected_files.clone());
+        self.crate_registry
+            .set_active_context(active_dir.clone(), selected_files.clone());
+        self.npm_registry
+            .set_active_context(active_dir.clone(), selected_files.clone());
+        self.jwt_cert
+            .set_active_context(active_dir.clone(), selected_files.clone());
+        self.image_tools
+            .set_active_context(active_dir.clone(), selected_files.clone());
+        self.pdf_tools
+            .set_active_context(active_dir.clone(), selected_files.clone());
+        self.ocr_qr.set_active_context(active_dir, selected_files);
+    }
+
+    /// Fan the frontmost browser and its active tab out to tab, QR, clip, and vault plugins.
+    pub fn set_active_browser_context(
+        &self,
+        bundle_id: Option<String>,
+        active_tab: Option<ActiveBrowserTab>,
+    ) {
+        let title = active_tab.as_ref().map(|tab| tab.title.clone());
+        let url = active_tab.as_ref().map(|tab| tab.url.clone());
+        self.browser_tabs.set_frontmost_browser(bundle_id.clone());
+        self.browser_tabs.set_active_tab(active_tab);
+        self.qr_code
+            .set_active_browser_tab(title.clone(), url.clone());
+        self.web_clipper
+            .set_active_browser_tab(title, url.clone(), bundle_id);
+        self.bitwarden.set_active_browser_url(url.clone());
+        self.totp_vault.set_active_browser_url(url);
     }
 
     /// The Live Grep root, or the working directory / home directory when unset.
@@ -285,6 +371,19 @@ impl BuiltinPluginRegistry {
                 self.process_manager.meta().id == id
                     && ProcessManagerPlugin::matches_global_query(text)
             }
+            "port-killer" => PortKillerPlugin::matches_global_query(text),
+            "browser-tabs" => browser_tabs::matches_global_query(text),
+            "qr-code" => self.qr_code.matches_global_query(text),
+            "docker-manager" => DockerManagerPlugin::matches_global_query(text),
+            "k8s-manager" => k8s_manager::matches_global_query(text),
+            "ssh-connect" => SshConnectPlugin::matches_global_query(text),
+            "web-clipper" => self.web_clipper.matches_global_query(text),
+            "totp-vault" => self.totp_vault.matches_global_query(text),
+            "jwt-cert" => self.jwt_cert.matches_global_query(text),
+            "image-tools" => self.image_tools.matches_global_query(text),
+            "pdf-tools" => self.pdf_tools.matches_global_query(text),
+            "ocr-qr" => self.ocr_qr.matches_global_query(text),
+            "bitwarden" => self.bitwarden.matches_global_query(text),
             _ => false,
         }
     }
@@ -399,6 +498,17 @@ fn installed_plugins(
     hash_tools: &Arc<HashToolsPlugin>,
     archive_compress: &Arc<ArchiveCompressPlugin>,
     process_manager: &Arc<ProcessManagerPlugin>,
+    bitwarden: &Arc<BitwardenPlugin>,
+    browser_tabs: &Arc<BrowserTabsPlugin>,
+    qr_code: &Arc<QrCodePlugin>,
+    crate_registry: &Arc<CrateRegistryPlugin>,
+    npm_registry: &Arc<NpmRegistryPlugin>,
+    web_clipper: &Arc<WebClipperPlugin>,
+    totp_vault: &Arc<TotpVaultPlugin>,
+    jwt_cert: &Arc<JwtCertPlugin>,
+    image_tools: &Arc<ImageToolsPlugin>,
+    pdf_tools: &Arc<PdfToolsPlugin>,
+    ocr_qr: &Arc<OcrQrPlugin>,
 ) -> Vec<Arc<dyn BuiltinPlugin>> {
     vec![
         Arc::new(OsSystemPlugin::new(config_dir.to_path_buf())),
@@ -407,7 +517,7 @@ fn installed_plugins(
         Arc::new(KillProcessPlugin::new()),
         Arc::new(SnippetsPlugin::new(config_dir.to_path_buf(), snippets_io)),
         Arc::new(EditorProjectsPlugin::new()),
-        Arc::new(BitwardenPlugin::new()),
+        bitwarden.clone(),
         Arc::new(TailscalePlugin::new()),
         Arc::new(CaseConverterPlugin::new()),
         Arc::new(ColorConverterPlugin::new()),
@@ -419,6 +529,20 @@ fn installed_plugins(
         hash_tools.clone(),
         archive_compress.clone(),
         process_manager.clone(),
+        Arc::new(PortKillerPlugin::new()),
+        browser_tabs.clone(),
+        qr_code.clone(),
+        Arc::new(DockerManagerPlugin::new()),
+        Arc::new(K8sManagerPlugin::new()),
+        Arc::new(SshConnectPlugin::new()),
+        crate_registry.clone(),
+        npm_registry.clone(),
+        web_clipper.clone(),
+        totp_vault.clone(),
+        jwt_cert.clone(),
+        image_tools.clone(),
+        pdf_tools.clone(),
+        ocr_qr.clone(),
     ]
 }
 
@@ -499,7 +623,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
         let listed = registry.list_plugins();
-        assert_eq!(listed.len(), 18);
+        assert_eq!(listed.len(), 32);
         assert!(listed.iter().all(|plugin| plugin.enabled));
         assert!(registry.is_enabled("os-system"));
         assert!(registry.is_enabled("tailscale"));
@@ -528,15 +652,40 @@ mod tests {
                 "hash-tools",
                 "archive-compress",
                 "process-manager",
+                "port-killer",
+                "browser-tabs",
+                "qr-code",
+                "docker-manager",
+                "k8s-manager",
+                "ssh-connect",
+                "crate-registry",
+                "npm-registry",
+                "web-clipper",
+                "totp-vault",
+                "jwt-cert",
+                "image-tools",
+                "pdf-tools",
+                "ocr-qr",
             ]
         );
+        let triggers = registry.static_triggers();
+        assert_eq!(triggers.len(), listed.len());
+        for plugin in &listed {
+            assert!(
+                triggers.iter().any(|trigger| {
+                    trigger.plugin_id == plugin.id && trigger.trigger == plugin.trigger
+                }),
+                "{}",
+                plugin.id
+            );
+        }
 
         registry.set_enabled("bookmarks", false).unwrap();
         let reloaded = BuiltinPluginRegistry::new(dir.path().to_path_buf());
         assert!(!reloaded.is_enabled("bookmarks"));
         assert!(reloaded.is_enabled("snippets"));
         let triggers = reloaded.static_triggers();
-        assert_eq!(triggers.len(), 17);
+        assert_eq!(triggers.len(), 31);
         assert!(
             triggers
                 .iter()
@@ -1122,5 +1271,81 @@ mod tests {
                 && !item.id.starts_with("archive-compress:")
                 && !item.id.starts_with("process-manager:")
         }));
+    }
+
+    #[test]
+    fn new_plugins_register_context_and_global_routes() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let listed = registry.list_plugins();
+        assert_eq!(listed.len(), 32);
+        assert!(listed.iter().all(|plugin| plugin.enabled));
+        assert_eq!(registry.static_triggers().len(), 32);
+
+        let quiet = plugin_ids(&registry, "hello world");
+        assert_eq!(quiet, ["os-system", "window-manager"]);
+        assert!(plugin_ids(&registry, "#006cec").contains(&"color-converter"));
+        let jwt = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJzcGFyayJ9.";
+        assert!(plugin_ids(&registry, jwt).contains(&"jwt-cert"));
+        assert!(plugin_ids(&registry, "二维码").contains(&"qr-code"));
+        assert!(plugin_ids(&registry, "docker").contains(&"docker-manager"));
+        assert!(plugin_ids(&registry, "k8s").contains(&"k8s-manager"));
+        assert!(plugin_ids(&registry, "ssh").contains(&"ssh-connect"));
+        assert!(plugin_ids(&registry, "port 3000").contains(&"port-killer"));
+        assert!(plugin_ids(&registry, "otp").contains(&"totp-vault"));
+        assert!(plugin_ids(&registry, "扫码").contains(&"ocr-qr"));
+        assert!(plugin_ids(&registry, "去追踪").contains(&"web-clipper"));
+
+        let crate_trigger = registry.matching(&ctx(Some("crate"), "tokio"));
+        assert_eq!(crate_trigger.len(), 1);
+        assert_eq!(crate_trigger[0].meta().id, "crate-registry");
+        let npm_trigger = registry.matching(&ctx(Some("npm"), "react"));
+        assert_eq!(npm_trigger.len(), 1);
+        assert_eq!(npm_trigger[0].meta().id, "npm-registry");
+        assert!(plugin_ids(&registry, "crate tokio").contains(&"quicklinks"));
+        assert!(!plugin_ids(&registry, "crate tokio").contains(&"crate-registry"));
+        assert!(plugin_ids(&registry, "npm react").contains(&"quicklinks"));
+        assert!(!plugin_ids(&registry, "npm react").contains(&"npm-registry"));
+
+        let workspace = tempfile::tempdir().unwrap();
+        let pdf = workspace.path().join("notes.pdf");
+        let image = workspace.path().join("scan.png");
+        let cert = workspace.path().join("ca.cer");
+        std::fs::write(&pdf, b"%PDF").unwrap();
+        std::fs::write(&image, b"png").unwrap();
+        std::fs::write(&cert, b"cert").unwrap();
+        assert!(!plugin_ids(&registry, "合并pdf").contains(&"pdf-tools"));
+        assert!(!plugin_ids(&registry, "转扫描件").contains(&"image-tools"));
+        assert!(!plugin_ids(&registry, "证书").contains(&"jwt-cert"));
+        let preserved = registry.grep_root();
+        registry.set_active_context(None, vec![pdf.clone(), image.clone(), cert.clone()]);
+        assert_eq!(registry.grep_root(), preserved);
+        assert!(plugin_ids(&registry, "合并pdf").contains(&"pdf-tools"));
+        assert!(plugin_ids(&registry, "转扫描件").contains(&"image-tools"));
+        assert!(plugin_ids(&registry, "证书").contains(&"jwt-cert"));
+        registry.set_active_context(Some(workspace.path().to_path_buf()), vec![pdf]);
+        assert_eq!(registry.grep_root(), workspace.path());
+
+        assert!(!plugin_ids(&registry, "password").contains(&"bitwarden"));
+        registry.set_active_browser_context(None, None);
+        assert!(registry.browser_tabs.active_tab().is_none());
+        registry.set_active_browser_context(
+            Some("com.apple.Safari".to_owned()),
+            Some(ActiveBrowserTab {
+                browser_id: "safari".to_owned(),
+                browser_name: "Safari".to_owned(),
+                bundle_id: "com.apple.Safari".to_owned(),
+                title: "Example".to_owned(),
+                url: "https://example.com/a?utm_source=spark".to_owned(),
+            }),
+        );
+        let tab = registry.browser_tabs.active_tab().unwrap();
+        assert_eq!(tab.title, "Example");
+        assert_eq!(tab.url, "https://example.com/a?utm_source=spark");
+        assert!(plugin_ids(&registry, "password").contains(&"bitwarden"));
+        assert!(plugin_ids(&registry, "去追踪").contains(&"web-clipper"));
+        registry.set_active_browser_context(None, None);
+        assert!(registry.browser_tabs.active_tab().is_none());
+        assert!(!plugin_ids(&registry, "password").contains(&"bitwarden"));
     }
 }

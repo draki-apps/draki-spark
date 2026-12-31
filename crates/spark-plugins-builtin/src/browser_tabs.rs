@@ -287,6 +287,7 @@ impl BrowserTabsPlugin {
         *util::lock(&self.active_tab) = usable;
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn active_tab(&self) -> Option<ActiveBrowserTab> {
         util::lock(&self.active_tab).clone()
     }
@@ -481,7 +482,7 @@ fn load_active_tab(
 fn tab_list_output(engine: BrowserEngine, app_name: &str) -> String {
     #[cfg(target_os = "macos")]
     {
-        return macos_bridge::tab_list_output(engine, app_name);
+        macos_bridge::tab_list_output(engine, app_name)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -493,7 +494,7 @@ fn tab_list_output(engine: BrowserEngine, app_name: &str) -> String {
 fn active_tab_output(engine: BrowserEngine, app_name: &str) -> String {
     #[cfg(target_os = "macos")]
     {
-        return macos_bridge::active_tab_output(engine, app_name);
+        macos_bridge::active_tab_output(engine, app_name)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -505,12 +506,12 @@ fn active_tab_output(engine: BrowserEngine, app_name: &str) -> String {
 fn focus_browser(spec: BrowserSpec, window_index: u32, tab_index: u32) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     {
-        return macos_bridge::focus_browser(spec, window_index, tab_index);
+        macos_bridge::focus_browser(spec, window_index, tab_index)
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _unused = (spec, window_index, tab_index);
-        anyhow::bail!("browser tab switching is unavailable on this platform");
+        anyhow::bail!("browser tab switching is unavailable on this platform")
     }
 }
 
@@ -1242,6 +1243,7 @@ mod tests {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn tab(
         browser_id: &str,
         browser_name: &str,

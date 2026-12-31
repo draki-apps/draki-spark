@@ -913,19 +913,19 @@ fn automator_join() -> Option<PathBuf> {
 #[cfg(target_os = "macos")]
 pub(crate) fn join_args(inputs: &[PathBuf], output: &Path) -> Vec<OsString> {
     let mut args = vec![arg("--output"), arg(output)];
-    args.extend(inputs.iter().map(|path| arg(path)));
+    args.extend(inputs.iter().map(arg));
     args
 }
 
 pub(crate) fn pdfunite_args(inputs: &[PathBuf], output: &Path) -> Vec<OsString> {
-    let mut args: Vec<OsString> = inputs.iter().map(|path| arg(path)).collect();
+    let mut args: Vec<OsString> = inputs.iter().map(arg).collect();
     args.push(arg(output));
     args
 }
 
 pub(crate) fn qpdf_args(inputs: &[PathBuf], output: &Path) -> Vec<OsString> {
     let mut args = vec![arg("--empty"), arg("--pages")];
-    args.extend(inputs.iter().map(|path| arg(path)));
+    args.extend(inputs.iter().map(arg));
     args.push(arg("--"));
     args.push(arg(output));
     args
@@ -941,7 +941,7 @@ pub(crate) fn gs_args(inputs: &[PathBuf], output: &Path) -> Vec<OsString> {
         arg("-sDEVICE=pdfwrite"),
         output_arg,
     ];
-    args.extend(inputs.iter().map(|path| arg(path)));
+    args.extend(inputs.iter().map(arg));
     args
 }
 
@@ -981,7 +981,7 @@ pub(crate) fn osascript_args(script: &str, paths: &[PathBuf]) -> Vec<OsString> {
         arg(script),
         arg("--"),
     ];
-    args.extend(paths.iter().map(|path| arg(path)));
+    args.extend(paths.iter().map(arg));
     args
 }
 
@@ -1394,6 +1394,7 @@ pub(crate) fn pages_dir_path(directory: &Path, stem: &str) -> PathBuf {
     non_clobber_path(directory, &format!("{}_pages", sanitize_stem(stem)), None)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn text_output_path(directory: &Path, stem: &str) -> PathBuf {
     non_clobber_path(directory, &sanitize_stem(stem), Some("txt"))
 }

@@ -1042,15 +1042,13 @@ fn base64url_decode(input: &str) -> Option<Vec<u8>> {
             pad_from = index;
             break;
         }
-        if b64_value(byte).is_none() {
-            return None;
-        }
+        b64_value(byte)?;
     }
     if bytes[pad_from..].iter().any(|byte| *byte != b'=') {
         return None;
     }
     let pad_chars = bytes.len() - pad_from;
-    if pad_chars > 2 || (pad_chars > 0 && bytes.len() % 4 != 0) {
+    if pad_chars > 2 || (pad_chars > 0 && !bytes.len().is_multiple_of(4)) {
         return None;
     }
     let data = &bytes[..pad_from];
