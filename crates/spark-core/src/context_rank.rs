@@ -87,10 +87,9 @@ pub async fn detect_summon_context() -> SummonContext {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        match tokio::time::timeout(FOCUS_PROBE_TIMEOUT, async { SummonContext::default() }).await {
-            Ok(ctx) => ctx,
-            Err(_) => SummonContext::default(),
-        }
+        tokio::time::timeout(FOCUS_PROBE_TIMEOUT, async { SummonContext::default() })
+            .await
+            .unwrap_or_default()
     }
 }
 

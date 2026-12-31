@@ -6,18 +6,18 @@ codegen:
     draki build --codegen-only
 
 # Build all bundled wasm32-wasip2 plugins
-[script]
+[script("bash")]
 build-wasm:
-    plugins=(github ai emoji devtools translate)
-    for name in "${plugins[@]}"; do
+    set -euo pipefail
+    for name in github ai emoji devtools translate; do
       cargo build --manifest-path "plugins/spark-plugin-${name}/Cargo.toml" --target wasm32-wasip2 --release
     done
 
 # Native tests, clippy, and wasm32-wasip2 release builds for bundled plugins
-[script]
+[script("bash")]
 test-wasm:
-    plugins=(github ai emoji devtools translate)
-    for name in "${plugins[@]}"; do
+    set -euo pipefail
+    for name in github ai emoji devtools translate; do
       manifest="plugins/spark-plugin-${name}/Cargo.toml"
       cargo test --manifest-path "$manifest"
       cargo clippy --manifest-path "$manifest" --all-targets -- -D warnings
