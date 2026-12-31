@@ -1638,6 +1638,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
+name = "crown"
+version = "0.36.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f801472a17ca0854900428d5ab2524f32621abfe5cac2db11d1915a33d68b21"
+dependencies = [
+ "getrandom 0.3.4",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "crunchy"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7626,6 +7637,7 @@ name = "spark-plugins-builtin"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "crown",
  "dirs",
  "nucleo-matcher",
  "plist",
