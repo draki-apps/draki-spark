@@ -262,10 +262,10 @@ fn hint_item() -> SearchItem {
         icon_key: "code".to_owned(),
         path: None,
         preview_text: None,
-        badge: Some("case".to_owned()),
+        badge: Some(format!("{} ", META.trigger)),
         score: 1,
-        primary: ItemAction::CopyText {
-            text: "helloWorld".to_owned(),
+        primary: ItemAction::CompleteQuery {
+            query: format!("{} ", META.trigger),
         },
         secondary: Vec::new(),
     })
@@ -379,6 +379,10 @@ mod tests {
             assert_eq!(items.len(), 1, "{sample}");
             assert_eq!(items[0].title, "Type text to convert case");
             assert!(items[0].subtitle.contains("helloWorld"));
+            assert!(matches!(
+                &items[0].primary_action,
+                ItemAction::CompleteQuery { query } if query == "case "
+            ));
         }
     }
 

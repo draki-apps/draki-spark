@@ -14,8 +14,8 @@ use crate::clipboard::ClipboardStore;
 use crate::context_rank::{SummonContext, build_lazy_empty_state_items, rank_items_smart};
 use crate::files::{browse_path_with_pin, equivalent_paths, is_path_browse_query, search_files};
 use crate::model::{
-    AsyncClose, AsyncPluginProvider, PluginActionOutcome, PluginTriggerMeta, QueryContext,
-    QueryResponse, SearchItem, TaskScope, TriggerBadge, TriggerKind,
+    AsyncClose, AsyncPluginProvider, ItemAction, ItemKind, PluginActionOutcome, PluginTriggerMeta,
+    QueryContext, QueryResponse, SearchItem, TaskScope, TriggerBadge, TriggerKind,
 };
 use crate::system::search_system_commands;
 use crate::web_search::WebSearchRegistry;
@@ -298,6 +298,27 @@ impl SparkEngine {
         }
 
         let cancelled = cancel.is_cancelled();
+        if !cancelled {
+            match route {
+                QueryRoute::Global => {
+                    let query = context.terms.trim();
+                    if query.chars().count() >= 2 {
+                        items.extend(plugin_discovery_items(
+                            &self.plugins.static_triggers(),
+                            query,
+                        ));
+                    }
+                }
+                QueryRoute::Plugin
+                    if context.terms.is_empty() && !context.raw_query.ends_with(' ') =>
+                {
+                    if let Some(trigger) = context.trigger.as_deref() {
+                        ensure_bare_trigger_completes(&mut items, trigger);
+                    }
+                }
+                _ => {}
+            }
+        }
         if items.is_empty()
             && !cancelled
             && self.is_core_plugin_enabled("web-search")
@@ -715,6 +736,101 @@ fn clipboard_badge() -> TriggerBadge {
         accent_hex: "#FF9F0A".to_string(),
         placeholder: "Search clipboard history".to_string(),
     }
+}
+
+const PLUGIN_TRIGGER_EXACT_SCORE: i64 = 15_000;
+const PLUGIN_TRIGGER_PREFIX_SCORE: i64 = 11_000;
+const PLUGIN_NAME_SCORE: i64 = 2_400;
+
+fn plugin_discovery_items(triggers: &[PluginTriggerMeta], query: &str) -> Vec<SearchItem> {
+    let needle = query.trim();
+    if needle.chars().count() < 2 {
+        return Vec::new();
+    }
+    let needle = needle.to_ascii_lowercase();
+    let mut items = Vec::new();
+    for meta in triggers {
+        let trigger = meta.trigger.trim();
+        if trigger.is_empty() {
+            continue;
+        }
+        let trigger_key = trigger.to_ascii_lowercase();
+        let name_key = meta.name.to_ascii_lowercase();
+        let trigger_exact = trigger_key == needle;
+        let trigger_prefix = trigger_key.starts_with(&needle);
+        let name_hit = name_key.contains(&needle);
+        if !trigger_prefix && !name_hit {
+            continue;
+        }
+        let score = if trigger_exact {
+            PLUGIN_TRIGGER_EXACT_SCORE
+        } else if trigger_prefix {
+            PLUGIN_TRIGGER_PREFIX_SCORE
+        } else {
+            PLUGIN_NAME_SCORE
+        };
+        let completed = format!("{trigger} ");
+        items.push(SearchItem {
+            id: format!("plugin-entry:{}", meta.plugin_id),
+            title: meta.name.clone(),
+            subtitle: format!("Type `{trigger} ` · {}", meta.placeholder),
+            kind: ItemKind::Plugin,
+            icon_key: meta.icon_key.clone(),
+            path: None,
+            preview_text: None,
+            badge: Some(trigger.to_string()),
+            autocomplete: Some(completed.clone()),
+            score,
+            primary_action: ItemAction::CompleteQuery { query: completed },
+            secondary_actions: Vec::new(),
+        });
+    }
+    items
+}
+
+fn ensure_bare_trigger_completes(items: &mut Vec<SearchItem>, trigger: &str) {
+    let trigger = trigger.trim();
+    if trigger.is_empty() {
+        return;
+    }
+    let query = format!("{trigger} ");
+    if items.is_empty() {
+        items.push(SearchItem {
+            id: format!("plugin-entry:{trigger}"),
+            title: trigger.to_string(),
+            subtitle: format!("Type `{query}`"),
+            kind: ItemKind::Plugin,
+            icon_key: "plugin".to_string(),
+            path: None,
+            preview_text: None,
+            badge: Some(trigger.to_string()),
+            autocomplete: Some(query.clone()),
+            score: 1,
+            primary_action: ItemAction::CompleteQuery { query },
+            secondary_actions: Vec::new(),
+        });
+        return;
+    }
+    if !items.iter().all(is_usage_hint) {
+        return;
+    }
+    for item in items {
+        item.primary_action = ItemAction::CompleteQuery {
+            query: query.clone(),
+        };
+        item.autocomplete = Some(query.clone());
+        if item.badge.is_none() {
+            item.badge = Some(trigger.to_string());
+        }
+    }
+}
+
+fn is_usage_hint(item: &SearchItem) -> bool {
+    item.id.to_ascii_lowercase().contains("hint")
+        && matches!(
+            item.primary_action,
+            ItemAction::CopyText { .. } | ItemAction::CompleteQuery { .. }
+        )
 }
 
 fn plugin_badge(meta: &PluginTriggerMeta) -> TriggerBadge {
@@ -1239,5 +1355,75 @@ mod tests {
         assert_eq!(named.trigger_badge.unwrap().kind, TriggerKind::Files);
         let _global = engine.search("notes", 8).await;
         assert_eq!(engine.file_search_fanouts.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn partial_plugin_names_complete_into_the_trigger() {
+        let engine = empty_engine(Arc::new(StaticPlugin {
+            triggers: vec![PluginTriggerMeta {
+                plugin_id: "color-converter".to_string(),
+                name: "Color Converter".to_string(),
+                trigger: "color".to_string(),
+                icon_key: "palette".to_string(),
+                accent_hex: "#EC4899".to_string(),
+                placeholder: "Enter a color".to_string(),
+                debounce_ms: 0,
+            }],
+            items: vec![SearchItem {
+                id: "color-converter:hint:usage".to_string(),
+                title: "Enter a color".to_string(),
+                subtitle: "Use #hex".to_string(),
+                kind: ItemKind::Plugin,
+                icon_key: "palette".to_string(),
+                path: None,
+                preview_text: None,
+                badge: None,
+                autocomplete: None,
+                score: 1,
+                primary_action: ItemAction::CopyText {
+                    text: "Enter a color".to_string(),
+                },
+                secondary_actions: Vec::new(),
+            }],
+        }));
+
+        let partial = engine.search("col", 30).await;
+        assert!(partial.trigger_badge.is_none());
+        let entry = partial
+            .items
+            .iter()
+            .find(|item| item.id == "plugin-entry:color-converter")
+            .expect("Color Converter discovery row");
+        assert_eq!(entry.title, "Color Converter");
+        assert_eq!(entry.badge.as_deref(), Some("color"));
+        assert_eq!(entry.autocomplete.as_deref(), Some("color "));
+        assert!(matches!(
+            &entry.primary_action,
+            ItemAction::CompleteQuery { query } if query == "color "
+        ));
+        let index = partial
+            .items
+            .iter()
+            .position(|item| item.id == "plugin-entry:color-converter")
+            .unwrap();
+        assert!(
+            index < 3,
+            "Color Converter should sit near the top, at {index}"
+        );
+
+        let typed = engine.search("color", 20).await;
+        assert_eq!(typed.trigger_badge.unwrap().kind, TriggerKind::Plugin);
+        assert!(typed.items.iter().any(|item| matches!(
+            &item.primary_action,
+            ItemAction::CompleteQuery { query } if query == "color "
+        )));
+
+        let short = engine.search("c", 20).await;
+        assert!(
+            short
+                .items
+                .iter()
+                .all(|item| !item.id.starts_with("plugin-entry:"))
+        );
     }
 }

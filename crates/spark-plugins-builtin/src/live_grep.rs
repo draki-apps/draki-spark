@@ -80,11 +80,7 @@ impl LiveGrepPlugin {
         }
         let text = util::search_text(ctx);
         if text.is_empty() {
-            return vec![hint_item(
-                "live-grep:hint:usage",
-                "Search file contents",
-                "Try -t rust -i TODO, or -g '*.rs' -F needle",
-            )];
+            return vec![usage_hint()];
         }
         let query = match parse_grep_args(text) {
             Ok(query) => query,
@@ -754,6 +750,23 @@ fn missing_rg_item() -> SearchItem {
     )
 }
 
+fn usage_hint() -> SearchItem {
+    let query = format!("{} ", META.trigger);
+    util::draft_item(ItemDraft {
+        id: "live-grep:hint:usage".to_owned(),
+        title: "Search file contents".to_owned(),
+        subtitle: "Try -t rust -i TODO, or -g '*.rs' -F needle".to_owned(),
+        kind: ItemKind::Plugin,
+        icon_key: "search".to_owned(),
+        path: None,
+        preview_text: None,
+        badge: Some(query.clone()),
+        score: 1,
+        primary: ItemAction::CompleteQuery { query },
+        secondary: Vec::new(),
+    })
+}
+
 fn hint_item(id: &str, title: &str, subtitle: &str) -> SearchItem {
     util::draft_item(ItemDraft {
         id: id.to_owned(),
@@ -889,6 +902,18 @@ mod tests {
         assert!(matches!(
             &item.secondary_actions[0].action,
             ItemAction::CopyText { text } if text == "/tmp/my file.rs:4"
+        ));
+    }
+
+    #[tokio::test]
+    async fn empty_query_completes_the_trigger() {
+        let plugin = LiveGrepPlugin::new();
+        let items = plugin.run_query(&ctx(""), &CancellationToken::new()).await;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "live-grep:hint:usage");
+        assert!(matches!(
+            &items[0].primary_action,
+            ItemAction::CompleteQuery { query } if query == "rg "
         ));
     }
 
