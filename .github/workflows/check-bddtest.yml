@@ -197,13 +197,13 @@ jobs:
         run: python -m pip install --upgrade pip && python -m pip install "behave>=1.2.6" "requests>=2.32" "Pillow>=10.0" "ruff>=0.9"
 
       - name: Download WASM plugins
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: bdd-wasm-plugins
           path: dist/wasm-plugins
 
       - name: Download devtools host
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: bdd-linux-host
           path: dist/bdd-host
