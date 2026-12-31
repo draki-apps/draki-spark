@@ -901,7 +901,7 @@ fn retain_limit_with_pin<T>(items: &mut Vec<T>, limit: usize, mut is_pin: impl F
     if items.len() <= limit {
         return;
     }
-    if let Some(pin_index) = items.iter().position(|item| is_pin(item))
+    if let Some(pin_index) = items.iter().position(&mut is_pin)
         && pin_index >= limit
     {
         items.swap(pin_index, limit);
@@ -1985,6 +1985,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn filename_search_cache_hits_until_ttl_and_ignores_cancelled_results() {
         let _guard = cache_test_lock();
         clear_search_cache();
@@ -2274,6 +2275,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn pinyin_results_are_cached_only_after_a_completed_search() {
         let _guard = cache_test_lock();
         clear_search_cache();

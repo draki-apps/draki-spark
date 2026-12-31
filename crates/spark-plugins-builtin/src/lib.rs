@@ -3,6 +3,7 @@
 //! Every capability is an independent plugin. Disabled plugins are omitted from
 //! trigger metadata and perform no I/O.
 
+mod archive_compress;
 mod bitwarden;
 mod bookmarks;
 mod browser_config;
@@ -10,11 +11,13 @@ mod browser_history;
 mod case_converter;
 mod color_picker;
 mod editor_projects;
+mod hash_tools;
 mod kill_process;
 mod live_grep;
 mod macos_ax;
 mod menu_bar;
 mod os_system;
+mod process_manager;
 mod quicklinks;
 mod registry;
 mod snippets;
@@ -24,6 +27,7 @@ mod window_manager;
 mod window_switcher;
 
 pub use browser_config::BrowserSourceCard;
+pub use hash_tools::HashThresholdConfig;
 pub use quicklinks::QuicklinkEntry;
 pub use registry::{BuiltinPluginRegistry, PluginToggleInfo};
 pub use snippets::SnippetEntry;

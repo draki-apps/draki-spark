@@ -3,6 +3,7 @@
 pub mod apps;
 pub mod calculator;
 pub mod clipboard;
+pub mod context_provider;
 pub mod context_rank;
 pub mod engine;
 pub mod file_buffer;
@@ -12,11 +13,15 @@ pub mod hotkey_setup;
 pub mod model;
 pub mod ocr;
 mod pinyin;
+pub mod preferences;
 pub mod system;
 pub mod web_search;
 pub mod webdav_sync;
 
 pub use clipboard::ClipboardStore;
+pub use context_provider::{
+    ActiveContext, ContextProvider, ContextProviderRegistry, FrontmostAppRef,
+};
 pub use context_rank::{
     PluginHotkeyBinding, PluginHotkeyStore, SummonContext, build_lazy_empty_state_items,
     detect_summon_context, is_text_input_role, rank_items_smart,
@@ -32,6 +37,7 @@ pub use model::{
     PluginActionOutcome, PluginTriggerMeta, QueryContext, QueryResponse, SearchItem, TaskScope,
     TriggerBadge, TriggerKind,
 };
+pub use preferences::{AppPreferences, detect_system_locale, normalize_locale};
 pub use webdav_sync::{
     ConfigSnapshot, ConnectionReport, SYNCABLE_CONFIG_FILES, SyncOutcome, WebDavClient,
     WebDavConfig, apply_snapshot_to_local, collect_local_snapshot, pull_and_record,

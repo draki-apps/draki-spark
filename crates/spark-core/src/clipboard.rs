@@ -37,9 +37,10 @@ pub struct ClipboardStore {
 
 impl Drop for ClipboardStore {
     fn drop(&mut self) {
-        if self.ephemeral_images {
-            let _ = std::fs::remove_dir_all(&self.image_dir);
+        if !(self.ephemeral_images) {
+            return;
         }
+        let _ = std::fs::remove_dir_all(&self.image_dir);
     }
 }
 
@@ -633,16 +634,10 @@ fn sha256_hex(data: &[u8]) -> String {
         msg.push(0);
     }
     msg.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut schedule = [0u32; 64];
-        for index in 0..16 {
-            let offset = index * 4;
-            schedule[index] = u32::from_be_bytes([
-                chunk[offset],
-                chunk[offset + 1],
-                chunk[offset + 2],
-                chunk[offset + 3],
-            ]);
+        for (slot, word) in schedule.iter_mut().zip(chunk.as_chunks::<4>().0) {
+            *slot = u32::from_be_bytes(*word);
         }
         for index in 16..64 {
             let s0 = schedule[index - 15].rotate_right(7)
@@ -815,6 +810,7 @@ fn clipboard_item(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn image_item(
     id: i64,
     source_app: Option<&str>,

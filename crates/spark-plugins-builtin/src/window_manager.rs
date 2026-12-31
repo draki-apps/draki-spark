@@ -900,10 +900,11 @@ mod macos {
 
     impl Drop for CfType {
         fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe { CFRelease(self.0.cast_const()) };
-                self.0 = std::ptr::null_mut();
+            if !(!self.0.is_null()) {
+                return;
             }
+            unsafe { CFRelease(self.0.cast_const()) };
+            self.0 = std::ptr::null_mut();
         }
     }
 
@@ -917,9 +918,10 @@ mod macos {
 
     impl Drop for AutoreleasePool {
         fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe { objc_autoreleasePoolPop(self.0) };
+            if !(!self.0.is_null()) {
+                return;
             }
+            unsafe { objc_autoreleasePoolPop(self.0) };
         }
     }
 
@@ -1018,7 +1020,7 @@ mod macos {
         }
         #[cfg(test)]
         {
-            return place_window_main(pid, action, saved);
+            place_window_main(pid, action, saved)
         }
         #[cfg(not(test))]
         {
@@ -2264,7 +2266,7 @@ mod tests {
             ItemAction::OpenUrl { url } => assert_eq!(url, ACCESSIBILITY_URL),
             other => panic!("{other:?}"),
         }
-        assert_eq!(guided[0].subtitle.contains("Privacy & Security"), true);
+        assert!(guided[0].subtitle.contains("Privacy & Security"));
         assert!(with_accessibility_guide(Vec::new(), true).is_empty());
         assert_ne!(
             with_accessibility_guide(search_layouts("center", false, 5), false)[0].id,

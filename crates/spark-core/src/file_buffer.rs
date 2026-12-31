@@ -1631,7 +1631,7 @@ mod tests {
         let tree = dir.path().join("tree");
         touch(&tree.join("a.txt"), b"a");
         let error = execute_batch_action(
-            &[tree.clone()],
+            std::slice::from_ref(&tree),
             BatchAction::CopyToDir {
                 destination_dir: tree.clone(),
             },
@@ -1669,7 +1669,7 @@ mod tests {
         let folder = src.join("folder");
         touch(&folder.join("nested.txt"), b"n");
         execute_batch_action(
-            &[folder.clone()],
+            std::slice::from_ref(&folder),
             BatchAction::MoveToDir {
                 destination_dir: dest.clone(),
             },
@@ -1874,11 +1874,11 @@ mod tests {
     fn open_commands_are_argv_not_a_shell_string() {
         let path = PathBuf::from("/tmp/My File.txt");
         assert_eq!(
-            open_all_args(&[path.clone()]),
+            open_all_args(std::slice::from_ref(&path)),
             vec![OsString::from("--"), OsString::from("/tmp/My File.txt")]
         );
         assert_eq!(
-            open_in_app_args("Visual Studio Code", &[path.clone()]),
+            open_in_app_args("Visual Studio Code", std::slice::from_ref(&path)),
             vec![
                 OsString::from("-a"),
                 OsString::from("Visual Studio Code"),

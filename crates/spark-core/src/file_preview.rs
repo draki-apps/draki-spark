@@ -127,6 +127,7 @@ fn preview_pdf(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pdf_preview(
     display_path: String,
     name: String,
@@ -230,13 +231,13 @@ fn preview_media(
 ) -> FilePreview {
     let (duration_ms, mut width, mut height) = platform_media(path).unwrap_or((0, 0, 0));
     let cached = cached_render(path, 0, || platform_quicklook(path));
-    if (width == 0 || height == 0) && video {
-        if let Some(image) = cached.as_ref() {
-            if let Some(size) = png_file_dimensions(image) {
-                width = size.0;
-                height = size.1;
-            }
-        }
+    if (width == 0 || height == 0)
+        && video
+        && let Some(image) = cached.as_ref()
+        && let Some(size) = png_file_dimensions(image)
+    {
+        width = size.0;
+        height = size.1;
     }
     let poster_size = cached.as_ref().and_then(|image| png_file_dimensions(image));
     if !video {
@@ -360,10 +361,11 @@ fn format_duration(duration_ms: u64) -> String {
 }
 
 fn image_pixel_size(path: &Path) -> Option<(u32, u32)> {
-    if let Some(size) = platform_image_size(path) {
-        if size.0 > 0 && size.1 > 0 {
-            return Some(size);
-        }
+    if let Some(size) = platform_image_size(path)
+        && size.0 > 0
+        && size.1 > 0
+    {
+        return Some(size);
     }
     let bytes = read_prefix(path, 1024 * 1024)?;
     header_dimensions(&bytes)
@@ -924,7 +926,7 @@ fn cached_render(
 fn platform_image_size(path: &Path) -> Option<(u32, u32)> {
     #[cfg(target_os = "macos")]
     {
-        return macos::image_size(path);
+        macos::image_size(path)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -936,7 +938,7 @@ fn platform_image_size(path: &Path) -> Option<(u32, u32)> {
 fn platform_pdf(path: &Path, page: u32) -> Option<(u32, u32, String, u32, u32)> {
     #[cfg(target_os = "macos")]
     {
-        return macos::pdf_preview(path, page);
+        macos::pdf_preview(path, page)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -948,7 +950,7 @@ fn platform_pdf(path: &Path, page: u32) -> Option<(u32, u32, String, u32, u32)> 
 fn platform_quicklook(path: &Path) -> Option<Vec<u8>> {
     #[cfg(target_os = "macos")]
     {
-        return macos::quicklook_png(path);
+        macos::quicklook_png(path)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -960,7 +962,7 @@ fn platform_quicklook(path: &Path) -> Option<Vec<u8>> {
 fn platform_media(path: &Path) -> Option<(u64, u32, u32)> {
     #[cfg(target_os = "macos")]
     {
-        return macos::media_info(path);
+        macos::media_info(path)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1062,9 +1064,10 @@ mod macos {
         size: std::mem::size_of::<ThumbBlock>(),
         copy: block_copy,
         dispose: block_dispose,
-        signature: b"v@?@@\0".as_ptr(),
+        signature: c"v@?@@".as_ptr().cast(),
     };
 
+    #[allow(clippy::duplicated_attributes)]
     #[link(name = "objc", kind = "dylib")]
     #[link(name = "System", kind = "dylib")]
     #[link(name = "Foundation", kind = "framework")]
@@ -1609,11 +1612,11 @@ mod macos {
             }
             let slot = &*slot_ptr;
             let _pool = AutoreleasePool::new();
-            if !rep.is_null() {
-                if let Some(bytes) = representation_png(rep) {
-                    *slot.png.lock().unwrap_or_else(|err| err.into_inner()) = bytes;
-                    slot.success.store(true, Ordering::Release);
-                }
+            if !rep.is_null()
+                && let Some(bytes) = representation_png(rep)
+            {
+                *slot.png.lock().unwrap_or_else(|err| err.into_inner()) = bytes;
+                slot.success.store(true, Ordering::Release);
             }
             slot.done.store(true, Ordering::Release);
             let run_loop = slot.run_loop.load(Ordering::Acquire) as *mut c_void;
@@ -2358,7 +2361,7 @@ mod tests {
     fn sample_png(width: u32, height: u32) -> Vec<u8> {
         let mut raw = Vec::new();
         for _ in 0..height {
-            raw.push(0);
+            raw.extend_from_slice(&[0]);
             for _ in 0..width {
                 raw.extend_from_slice(&[0x20, 0x80, 0xf0]);
             }

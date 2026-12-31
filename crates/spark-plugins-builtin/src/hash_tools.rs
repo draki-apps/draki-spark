@@ -310,6 +310,18 @@ impl HashToolsPlugin {
         *util::lock(&self.active_files) = files;
     }
 
+    /// Untriggered routing for hash commands, Base64, or a checksum beside a file.
+    pub fn matches_global(&self, query: &str) -> bool {
+        let query = query.trim();
+        if query.is_empty() {
+            return false;
+        }
+        if match_command(query).is_some() || looks_like_base64(query) {
+            return true;
+        }
+        is_checksum_hex(query) && self.active_file().is_some()
+    }
+
     pub(crate) async fn run_query(
         &self,
         query: &QueryContext,

@@ -1231,7 +1231,7 @@ mod tests {
         items.iter().map(|item| item.title.as_str()).collect()
     }
 
-    fn execute_payload<'a>(item: &'a SearchItem) -> (&'a str, &'a str) {
+    fn execute_payload(item: &SearchItem) -> (&str, &str) {
         match &item.primary_action {
             ItemAction::ExecutePlugin {
                 plugin_id,

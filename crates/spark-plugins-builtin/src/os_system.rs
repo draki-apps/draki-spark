@@ -1019,7 +1019,7 @@ fn alias_hits(query: &str, surface: &str) -> bool {
     if surface.is_empty() {
         return false;
     }
-    if surface.chars().any(|ch| !ch.is_ascii()) {
+    if !surface.is_ascii() {
         return query.contains(&surface.to_ascii_lowercase());
     }
     ascii_phrase_hits(query, &surface.to_ascii_lowercase())
@@ -1254,9 +1254,9 @@ fn wallpaper_action(payload: &str, title: &str, subtitle: &str, score: i64) -> C
 
 fn setting_items(os: HostOs) -> Vec<Candidate> {
     settings_catalog()
-        .into_iter()
+        .iter()
         .map(|spec| {
-            let (action, subtitle) = setting_action(os, &spec);
+            let (action, subtitle) = setting_action(os, spec);
             Candidate {
                 facet: Facet::Setting(spec.id),
                 keywords: spec.keywords.join(" "),

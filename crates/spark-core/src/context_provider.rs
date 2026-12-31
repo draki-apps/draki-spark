@@ -1105,7 +1105,7 @@ mod ax {
         let c_text = CString::new(text).ok()?;
         let created =
             unsafe { CFStringCreateWithCString(std::ptr::null(), c_text.as_ptr(), CF_STRING_UTF8) };
-        CfRef::from_owned(created)
+        CfRef::from_owned(created.cast_mut())
     }
 
     fn cf_to_string(value: *const c_void) -> Option<String> {
@@ -1167,7 +1167,7 @@ mod ax {
             alloc: *const c_void,
             cstr: *const c_char,
             encoding: u32,
-        ) -> *mut c_void;
+        ) -> *const c_void;
         fn CFStringGetLength(value: *const c_void) -> isize;
         fn CFStringGetMaximumSizeForEncoding(length: isize, encoding: u32) -> isize;
         fn CFStringGetCString(

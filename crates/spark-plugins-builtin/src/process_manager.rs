@@ -94,6 +94,14 @@ impl ProcessManagerPlugin {
         Self
     }
 
+    pub(crate) fn matches_global_query(query: &str) -> bool {
+        let normalized = normalize_global(query);
+        !normalized.is_empty()
+            && GLOBAL_QUERIES
+                .iter()
+                .any(|candidate| *candidate == normalized)
+    }
+
     pub(crate) async fn run_query(
         &self,
         ctx: &QueryContext,
@@ -167,11 +175,7 @@ impl BuiltinPlugin for ProcessManagerPlugin {
 }
 
 pub fn matches_global_query(query: &str) -> bool {
-    let normalized = normalize_global(query);
-    !normalized.is_empty()
-        && GLOBAL_QUERIES
-            .iter()
-            .any(|candidate| *candidate == normalized)
+    ProcessManagerPlugin::matches_global_query(query)
 }
 
 pub(crate) fn parse_top_query(text: &str) -> TopQuery {
@@ -598,7 +602,7 @@ fn sort_rows(rows: &mut [ProcessRow], mode: SortMode) {
                 .then(right.cpu.total_cmp(&left.cpu))
                 .then(left.pid.cmp(&right.pid))
         }),
-        SortMode::Pid => rows.sort_by(|left, right| left.pid.cmp(&right.pid)),
+        SortMode::Pid => rows.sort_by_key(|row| row.pid),
     }
 }
 
@@ -644,19 +648,14 @@ fn process_badge(row: &ProcessRow, sort: SortMode) -> String {
 
 fn process_preview(row: &ProcessRow) -> String {
     let title = process_display_name(&row.command);
-    let memory = format!(
-        "{} ({:.1}%)",
-        format_memory_bytes(row.rss_kb.saturating_mul(1024)),
-        row.pmem
-    );
     format!(
         "**{title}**\n\n\
          - **PID:** {pid}\n\
          - **PPID:** {ppid}\n\
          - **User:** {user}\n\
          - **State:** {state}\n\
-         - **CPU:** {cpu}%\n\
-         - **Memory:** {memory}\n\
+         - **CPU:** {cpu:.1}%\n\
+         - **Memory:** {memory} ({pmem:.1}%)\n\
          - **Uptime:** {etime}\n\n\
          **Command**\n\
          ```\n\
@@ -666,7 +665,9 @@ fn process_preview(row: &ProcessRow) -> String {
         ppid = row.ppid,
         user = row.user,
         state = decode_state(&row.state),
-        cpu = format!("{:.1}", row.cpu),
+        cpu = row.cpu,
+        memory = format_memory_bytes(row.rss_kb.saturating_mul(1024)),
+        pmem = row.pmem,
         etime = row.etime,
         command = row.command,
     )
@@ -935,6 +936,7 @@ mod tests {
         (value * 1024.0 * 1024.0 * 1024.0).round() as u64
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn row(
         pid: u32,
         ppid: u32,

@@ -14,6 +14,7 @@ use spark_core::{
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+use crate::archive_compress::ArchiveCompressPlugin;
 use crate::bitwarden::BitwardenPlugin;
 use crate::bookmarks::BookmarksPlugin;
 use crate::browser_config::{BrowserSourceCard, BrowserSourceStore};
@@ -21,10 +22,12 @@ use crate::browser_history::BrowserHistoryPlugin;
 use crate::case_converter::CaseConverterPlugin;
 use crate::color_picker::{self, ColorConverterPlugin};
 use crate::editor_projects::EditorProjectsPlugin;
+use crate::hash_tools::HashToolsPlugin;
 use crate::kill_process::KillProcessPlugin;
 use crate::live_grep::LiveGrepPlugin;
 use crate::menu_bar::MenuBarPlugin;
 use crate::os_system::OsSystemPlugin;
+use crate::process_manager::ProcessManagerPlugin;
 use crate::quicklinks::{QuicklinkEntry, QuicklinksPlugin};
 use crate::snippets::{self, SnippetEntry, SnippetsPlugin};
 use crate::tailscale::TailscalePlugin;
@@ -61,6 +64,9 @@ pub struct BuiltinPluginRegistry {
     menu_bar: Arc<MenuBarPlugin>,
     quicklinks: Arc<QuicklinksPlugin>,
     window_manager: Arc<WindowManagerPlugin>,
+    hash_tools: Arc<HashToolsPlugin>,
+    archive_compress: Arc<ArchiveCompressPlugin>,
+    process_manager: Arc<ProcessManagerPlugin>,
     plugins: Vec<Arc<dyn BuiltinPlugin>>,
 }
 
@@ -74,6 +80,9 @@ impl BuiltinPluginRegistry {
         let menu_bar = Arc::new(MenuBarPlugin::new());
         let quicklinks = Arc::new(QuicklinksPlugin::new(config_dir.clone()));
         let window_manager = Arc::new(WindowManagerPlugin::new());
+        let hash_tools = Arc::new(HashToolsPlugin::new());
+        let archive_compress = Arc::new(ArchiveCompressPlugin::new());
+        let process_manager = Arc::new(ProcessManagerPlugin::new());
         let plugins = installed_plugins(
             &config_dir,
             &bookmarks,
@@ -83,6 +92,9 @@ impl BuiltinPluginRegistry {
             &menu_bar,
             &quicklinks,
             &window_manager,
+            &hash_tools,
+            &archive_compress,
+            &process_manager,
         );
         let enabled = load_state(&config_dir.join(STATE_FILE), &plugins);
         Self {
@@ -98,6 +110,9 @@ impl BuiltinPluginRegistry {
             menu_bar,
             quicklinks,
             window_manager,
+            hash_tools,
+            archive_compress,
+            process_manager,
             plugins,
         }
     }
@@ -177,6 +192,19 @@ impl BuiltinPluginRegistry {
         self.live_grep.set_grep_root(root);
     }
 
+    /// Push the frontmost directory and selection into grep, hash, and archive.
+    ///
+    /// `None` keeps the current Live Grep root. Hash and archive always take the
+    /// new directory and selection, including a cleared selection.
+    pub fn set_active_context(&self, active_dir: Option<PathBuf>, selected_files: Vec<PathBuf>) {
+        if let Some(root) = active_dir.as_ref() {
+            self.live_grep.set_grep_root(Some(root.clone()));
+        }
+        self.hash_tools.set_selected_files(selected_files.clone());
+        self.archive_compress
+            .set_active_context(active_dir, selected_files);
+    }
+
     /// The Live Grep root, or the working directory / home directory when unset.
     pub fn grep_root(&self) -> PathBuf {
         self.live_grep.grep_root()
@@ -220,16 +248,25 @@ impl BuiltinPluginRegistry {
             .filter(|plugin| self.is_enabled(plugin.meta().id))
             .filter(|plugin| match trigger {
                 Some(trigger) => plugin.meta().trigger.eq_ignore_ascii_case(trigger),
-                None => {
-                    let id = plugin.meta().id;
-                    id == "os-system"
-                        || id == "window-manager"
-                        || (id == "quicklinks" && self.quicklinks.matches_global(text))
-                        || (id == "color-converter" && color_picker::looks_like_color(text))
-                }
+                None => self.matches_untriggered(plugin.meta().id, text),
             })
             .cloned()
             .collect()
+    }
+
+    fn matches_untriggered(&self, id: &str, text: &str) -> bool {
+        match id {
+            "os-system" | "window-manager" => true,
+            "quicklinks" => self.quicklinks.matches_global(text),
+            "color-converter" => color_picker::looks_like_color(text),
+            "hash-tools" => self.hash_tools.matches_global(text),
+            "archive-compress" => self.archive_compress.matches_global_query(text),
+            "process-manager" => {
+                self.process_manager.meta().id == id
+                    && ProcessManagerPlugin::matches_global_query(text)
+            }
+            _ => false,
+        }
     }
 }
 
@@ -329,6 +366,7 @@ impl AsyncPluginProvider for BuiltinPluginRegistry {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn installed_plugins(
     config_dir: &Path,
     bookmarks: &Arc<BookmarksPlugin>,
@@ -338,6 +376,9 @@ fn installed_plugins(
     menu_bar: &Arc<MenuBarPlugin>,
     quicklinks: &Arc<QuicklinksPlugin>,
     window_manager: &Arc<WindowManagerPlugin>,
+    hash_tools: &Arc<HashToolsPlugin>,
+    archive_compress: &Arc<ArchiveCompressPlugin>,
+    process_manager: &Arc<ProcessManagerPlugin>,
 ) -> Vec<Arc<dyn BuiltinPlugin>> {
     vec![
         Arc::new(OsSystemPlugin::new(config_dir.to_path_buf())),
@@ -355,6 +396,9 @@ fn installed_plugins(
         menu_bar.clone(),
         quicklinks.clone(),
         window_manager.clone(),
+        hash_tools.clone(),
+        archive_compress.clone(),
+        process_manager.clone(),
     ]
 }
 
@@ -435,7 +479,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
         let listed = registry.list_plugins();
-        assert_eq!(listed.len(), 15);
+        assert_eq!(listed.len(), 18);
         assert!(listed.iter().all(|plugin| plugin.enabled));
         assert!(registry.is_enabled("os-system"));
         assert!(registry.is_enabled("tailscale"));
@@ -461,6 +505,9 @@ mod tests {
                 "menu-bar",
                 "quicklinks",
                 "window-manager",
+                "hash-tools",
+                "archive-compress",
+                "process-manager",
             ]
         );
 
@@ -469,7 +516,7 @@ mod tests {
         assert!(!reloaded.is_enabled("bookmarks"));
         assert!(reloaded.is_enabled("snippets"));
         let triggers = reloaded.static_triggers();
-        assert_eq!(triggers.len(), 14);
+        assert_eq!(triggers.len(), 17);
         assert!(
             triggers
                 .iter()
@@ -894,5 +941,130 @@ mod tests {
         registry.set_window_manager_target(None);
         registry.set_window_manager_target(Some(42));
         registry.set_window_manager_target(None);
+    }
+
+    fn plugin_ids(registry: &BuiltinPluginRegistry, query: &str) -> Vec<&'static str> {
+        registry
+            .matching(&ctx(None, query))
+            .iter()
+            .map(|plugin| plugin.meta().id)
+            .collect()
+    }
+
+    #[test]
+    fn hash_zip_and_top_triggers_are_registered() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let triggers = registry.static_triggers();
+        assert!(
+            triggers
+                .iter()
+                .any(|trigger| trigger.plugin_id == "hash-tools" && trigger.trigger == "hash")
+        );
+        assert!(
+            triggers
+                .iter()
+                .any(|trigger| trigger.plugin_id == "archive-compress" && trigger.trigger == "zip")
+        );
+        assert!(
+            triggers
+                .iter()
+                .any(|trigger| trigger.plugin_id == "process-manager" && trigger.trigger == "top")
+        );
+
+        for (trigger, id) in [
+            ("hash", "hash-tools"),
+            ("zip", "archive-compress"),
+            ("TOP", "process-manager"),
+        ] {
+            let matched = registry.matching(&ctx(Some(trigger), ""));
+            assert_eq!(matched.len(), 1, "{trigger}");
+            assert_eq!(matched[0].meta().id, id);
+        }
+    }
+
+    #[test]
+    fn global_routes_cover_hash_archive_and_processes_without_noise() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let workspace = tempfile::tempdir().unwrap();
+        let file = workspace.path().join("report.txt");
+        std::fs::write(&file, b"notes").unwrap();
+        let digest = "ab".repeat(32);
+
+        assert!(plugin_ids(&registry, "b64 hello").contains(&"hash-tools"));
+        assert!(plugin_ids(&registry, "sha256 abc").contains(&"hash-tools"));
+        assert!(plugin_ids(&registry, "md5 abc").contains(&"hash-tools"));
+        assert!(plugin_ids(&registry, "sm3 abc").contains(&"hash-tools"));
+        assert!(plugin_ids(&registry, "进程").contains(&"process-manager"));
+        assert!(plugin_ids(&registry, "活动监视器").contains(&"process-manager"));
+        assert!(plugin_ids(&registry, "内存占用").contains(&"process-manager"));
+        assert!(!plugin_ids(&registry, "压缩").contains(&"archive-compress"));
+        assert!(!plugin_ids(&registry, &digest).contains(&"hash-tools"));
+        for id in plugin_ids(&registry, "hello world") {
+            assert!(
+                id != "hash-tools" && id != "archive-compress" && id != "process-manager",
+                "{id}"
+            );
+        }
+
+        let preserved = registry.grep_root();
+        registry.set_active_context(None, vec![file.clone()]);
+        assert_eq!(registry.grep_root(), preserved);
+        assert!(plugin_ids(&registry, "压缩").contains(&"archive-compress"));
+        assert!(plugin_ids(&registry, &digest).contains(&"hash-tools"));
+        assert!(!plugin_ids(&registry, "hello world").contains(&"hash-tools"));
+
+        registry.set_active_context(Some(workspace.path().to_path_buf()), vec![file]);
+        assert_eq!(registry.grep_root(), workspace.path());
+        assert!(plugin_ids(&registry, "压缩").contains(&"archive-compress"));
+
+        registry.set_active_context(None, Vec::new());
+        assert_eq!(registry.grep_root(), workspace.path());
+        assert!(!plugin_ids(&registry, "压缩").contains(&"archive-compress"));
+        assert!(!plugin_ids(&registry, &digest).contains(&"hash-tools"));
+    }
+
+    #[tokio::test]
+    async fn global_queries_return_hash_archive_and_process_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let file = dir.path().join("notes.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        registry.set_active_context(Some(dir.path().to_path_buf()), vec![file]);
+
+        let b64 = registry
+            .query(ctx(None, "b64 hello"), CancellationToken::new())
+            .await;
+        assert!(b64.iter().any(|item| item.id.starts_with("hash-tools:")));
+        let sha = registry
+            .query(ctx(None, "sha256 abc"), CancellationToken::new())
+            .await;
+        assert!(sha.iter().any(|item| item.id.starts_with("hash-tools:")));
+        let packed = registry
+            .query(ctx(None, "压缩"), CancellationToken::new())
+            .await;
+        assert!(
+            packed
+                .iter()
+                .any(|item| item.id.starts_with("archive-compress:"))
+        );
+        let procs = registry
+            .query(ctx(None, "进程"), CancellationToken::new())
+            .await;
+        assert!(
+            procs
+                .iter()
+                .any(|item| item.id.starts_with("process-manager:"))
+        );
+
+        let quiet = registry
+            .query(ctx(None, "hello world"), CancellationToken::new())
+            .await;
+        assert!(quiet.iter().all(|item| {
+            !item.id.starts_with("hash-tools:")
+                && !item.id.starts_with("archive-compress:")
+                && !item.id.starts_with("process-manager:")
+        }));
     }
 }

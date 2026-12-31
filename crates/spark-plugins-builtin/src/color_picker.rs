@@ -126,6 +126,7 @@ pub(crate) fn looks_like_color(input: &str) -> bool {
     parse_color_with_mode(input, false).is_some()
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn parse_color(input: &str) -> Option<Rgba> {
     parse_color_with_mode(input, false)
 }

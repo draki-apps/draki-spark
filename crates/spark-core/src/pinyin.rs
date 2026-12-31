@@ -69,7 +69,7 @@ pub(crate) fn match_name(name: &str, query: &str, mode: MatchMode) -> Option<Mat
     if lowered.starts_with(&query) {
         return Some(MatchClass::ExactPrefix);
     }
-    if query.chars().any(|ch| !ch.is_ascii()) {
+    if !query.is_ascii() {
         return lowered.contains(&query).then_some(MatchClass::HanSubstring);
     }
     if mode == MatchMode::Search && lowered.contains(&query) {

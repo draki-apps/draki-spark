@@ -89,6 +89,7 @@ mod macos {
     #[cfg(not(target_arch = "aarch64"))]
     type ObjcBool = i8;
 
+    #[allow(clippy::duplicated_attributes)]
     #[link(name = "objc", kind = "dylib")]
     #[link(name = "Foundation", kind = "framework")]
     #[link(name = "AppKit", kind = "framework")]
@@ -103,7 +104,7 @@ mod macos {
     unsafe extern "C" {
         fn pthread_main_np() -> i32;
         #[cfg(not(test))]
-        fn dispatch_get_main_queue() -> *mut c_void;
+        static _dispatch_main_q: c_void;
         #[cfg(not(test))]
         fn dispatch_sync_f(
             queue: *mut c_void,
@@ -129,12 +130,13 @@ mod macos {
 
     impl Drop for AutoreleasePool {
         fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe {
-                    msg0(self.0, sel(c"drain"));
-                }
-                self.0 = std::ptr::null_mut();
+            if !(!self.0.is_null()) {
+                return;
             }
+            unsafe {
+                msg0(self.0, sel(c"drain"));
+            }
+            self.0 = std::ptr::null_mut();
         }
     }
 
@@ -152,12 +154,13 @@ mod macos {
 
     impl Drop for Retained {
         fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe {
-                    msg0(self.0, sel(c"release"));
-                }
-                self.0 = std::ptr::null_mut();
+            if !(!self.0.is_null()) {
+                return;
             }
+            unsafe {
+                msg0(self.0, sel(c"release"));
+            }
+            self.0 = std::ptr::null_mut();
         }
     }
 
@@ -201,11 +204,8 @@ mod macos {
         };
         job.slot = &mut slot;
         unsafe {
-            dispatch_sync_f(
-                dispatch_get_main_queue(),
-                (&mut job as *mut Job).cast(),
-                trampoline,
-            );
+            let queue: *mut c_void = std::ptr::addr_of!(_dispatch_main_q).cast_mut().cast();
+            dispatch_sync_f(queue, (&mut job as *mut Job).cast(), trampoline);
         }
         slot
     }
@@ -763,6 +763,7 @@ mod render {
         equal: *const c_void,
     }
 
+    #[allow(clippy::duplicated_attributes)]
     #[link(name = "CoreFoundation", kind = "framework")]
     #[link(name = "CoreGraphics", kind = "framework")]
     #[link(name = "CoreText", kind = "framework")]
@@ -847,9 +848,10 @@ mod render {
 
     impl Drop for Cf {
         fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe { CFRelease(self.0) }
+            if !(!self.0.is_null()) {
+                return;
             }
+            unsafe { CFRelease(self.0) }
         }
     }
 
