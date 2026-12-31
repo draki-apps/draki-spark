@@ -1,6 +1,6 @@
 [package]
 name = "spark-plugin-ai"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "GPL-2.0-only"
 description = "First-party data-only WebAssembly plugin for AI chat sessions in Draki Spark"

@@ -1,6 +1,6 @@
 id = "ai"
 name = "AI Chat & Models"
-version = "0.1.0"
+version = "0.1.1"
 description = "Start new AI chat sessions in ChatGPT, Grok, Claude, Gemini, or Perplexity with model selection"
 entry = "spark_plugin_ai.wasm"
 trigger = "gpt"

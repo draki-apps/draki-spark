@@ -7839,7 +7839,7 @@ dependencies = [
 
 [[package]]
 name = "spark"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "dirs",
@@ -7872,7 +7872,7 @@ dependencies = [
 
 [[package]]
 name = "spark-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -7896,7 +7896,7 @@ dependencies = [
 
 [[package]]
 name = "spark-plugin-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "dirs",
@@ -7916,7 +7916,7 @@ dependencies = [
 
 [[package]]
 name = "spark-plugins-builtin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "crown 0.36.1",

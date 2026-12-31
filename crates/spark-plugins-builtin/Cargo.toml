@@ -1,6 +1,6 @@
 [package]
 name = "spark-plugins-builtin"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license.workspace = true
 description = "Toggleable first-party plugins for the Draki Spark launcher"
