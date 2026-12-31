@@ -941,7 +941,7 @@ mod guest {
             PluginInfo {
                 id: "devtools".into(),
                 name: "Devtools".into(),
-                version: "0.1.0".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
                 description:
                     "Offline developer utilities for UUID, encoding, hashes, color, time, and JSON"
                         .into(),

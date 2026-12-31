@@ -1991,7 +1991,7 @@ mod guest {
             PluginInfo {
                 id: "emoji".into(),
                 name: "Emoji".into(),
-                version: "0.1.0".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
                 description: "Search and copy Unicode emoji and symbols".into(),
                 default_trigger: "em".into(),
                 icon_key: "sparkle".into(),

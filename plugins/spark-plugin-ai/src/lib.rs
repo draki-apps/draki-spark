@@ -234,7 +234,7 @@ fn plugin_metadata() -> PluginMetadata {
     PluginMetadata {
         id: "ai",
         name: "AI Chat & Models",
-        version: "0.1.0",
+        version: env!("CARGO_PKG_VERSION"),
         description: "Start new AI chat sessions in ChatGPT, Grok, Claude, Gemini, or Perplexity with model selection",
         default_trigger: "gpt",
         icon_key: "sparkle",

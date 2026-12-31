@@ -650,7 +650,7 @@ mod guest {
             PluginInfo {
                 id: "translate".into(),
                 name: "Translate".into(),
-                version: "0.1.0".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
                 description: "Translate between English and Chinese with dictionary lookups".into(),
                 default_trigger: "tr".into(),
                 icon_key: "globe".into(),

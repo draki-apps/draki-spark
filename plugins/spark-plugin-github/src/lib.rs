@@ -22,7 +22,7 @@ impl Guest for GithubPlugin {
         PluginInfo {
             id: "github".to_string(),
             name: "GitHub".to_string(),
-            version: "0.1.0".to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
             description: "Search GitHub repositories, issues, and pull requests".to_string(),
             default_trigger: "gh".to_string(),
             icon_key: "github".to_string(),
