@@ -1,50 +1,128 @@
 //! Clipboard image capture and offline OCR.
 //!
 //! macOS uses AppKit for pasteboard images and the Vision framework for on-device text
-//! recognition. Other platforms return an empty result without touching the system.
+//! recognition. Windows reads the clipboard and uses `Windows.Media.Ocr`, falling back to
+//! the `tesseract` CLI. Linux reads `wl-paste` or `xclip` and recognizes text with
+//! `tesseract`. Region capture invokes the platform tool directly, with no shell.
 
 use std::path::{Path, PathBuf};
 
 use tokio_util::sync::CancellationToken;
 
-/// Reads a PNG image from the macOS general pasteboard.
+/// Reads a PNG image from the system clipboard.
 ///
-/// Returns `None` when the pasteboard has no image, the image cannot be converted, or the
-/// host is not macOS. Text-only clipboards return immediately.
-pub fn read_macos_clipboard_png() -> Option<(Vec<u8>, u32, u32)> {
+/// Returns `None` when the clipboard has no image, the bytes are not a PNG, or this platform
+/// has no supported reader.
+pub fn read_clipboard_png() -> Option<(Vec<u8>, u32, u32)> {
     #[cfg(target_os = "macos")]
     {
         macos::read_clipboard_png()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        windows::read_clipboard_png()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::read_clipboard_png()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         None
     }
 }
 
-/// Recognizes text in an image file with the on-device Vision framework.
+/// Reads a PNG image from the macOS general pasteboard.
 ///
-/// On non-macOS hosts this returns an empty string. A missing file is an error on macOS.
-pub fn recognize_text_from_image(path: &Path) -> anyhow::Result<String> {
-    #[cfg(not(target_os = "macos"))]
+/// Delegates to [`read_clipboard_png`]. The macOS AppKit reader is unchanged, and text-only
+/// clipboards return immediately.
+pub fn read_macos_clipboard_png() -> Option<(Vec<u8>, u32, u32)> {
+    read_clipboard_png()
+}
+
+/// Returns the pixel size stored in a PNG `IHDR` chunk.
+///
+/// The bytes must start with the PNG signature and a 13-byte `IHDR` chunk. Zero dimensions
+/// and truncated or malformed headers return `None`.
+pub fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    const IHDR_LEN: usize = 33;
+    if bytes.len() < IHDR_LEN || !bytes.starts_with(SIGNATURE) {
+        return None;
+    }
+    let length = read_be_u32(bytes, 8)?;
+    if length != 13 || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = read_be_u32(bytes, 16)?;
+    let height = read_be_u32(bytes, 20)?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some((width, height))
+}
+
+fn read_be_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let chunk = bytes.get(offset..offset + 4)?;
+    Some(u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+}
+
+/// Reports whether an offline OCR backend is available on this platform.
+///
+/// macOS always has Vision. Linux looks for `tesseract`. Windows accepts Tesseract or the
+/// built-in WinRT OCR engine.
+pub fn ocr_backend_available() -> bool {
+    #[cfg(target_os = "macos")]
     {
-        let _ = path;
-        return Ok(String::new());
+        true
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::ocr_backend_available()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::ocr_backend_available()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        false
+    }
+}
+
+/// Recognizes text in an image file.
+///
+/// macOS uses the on-device Vision framework. Windows tries `Windows.Media.Ocr` and then
+/// `tesseract`. Linux uses `tesseract`. A missing file is an error on every platform. When no
+/// OCR backend is installed on Linux or Windows, this returns an empty string.
+pub fn recognize_text_from_image(path: &Path) -> anyhow::Result<String> {
+    if !path.is_file() {
+        let display = path.display();
+        anyhow::bail!("image file does not exist: {display}");
     }
     #[cfg(target_os = "macos")]
     {
-        if !path.is_file() {
-            anyhow::bail!("image file does not exist: {}", path.display());
-        }
         macos::recognize(path)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::recognize(path)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::recognize(path)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        Ok(String::new())
     }
 }
 
 /// Runs [`recognize_text_from_image`] on Tokio's blocking pool.
 ///
-/// Cancellation is checked before recognition starts. Dropping the future does not abort an
-/// in-flight Vision request, but a cancelled token yields an empty string instead of waiting.
-/// Must be polled inside a Tokio runtime.
+/// Cancellation is checked before recognition starts and while the blocking task is joined.
+/// Dropping the future does not abort an in-flight OCR request, but a cancelled token yields
+/// an empty string instead of waiting. Must be polled inside a Tokio runtime.
 pub async fn recognize_text_async(
     path: PathBuf,
     cancel: CancellationToken,
@@ -52,27 +130,120 @@ pub async fn recognize_text_async(
     if cancel.is_cancelled() {
         return Ok(String::new());
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = path;
-        return Ok(String::new());
+    let cancel_for_task = cancel.clone();
+    let task = tokio::task::spawn_blocking(move || {
+        if cancel_for_task.is_cancelled() {
+            return Ok(String::new());
+        }
+        recognize_text_from_image(&path)
+    });
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Ok(String::new()),
+        joined = task => match joined {
+            Ok(result) => result,
+            Err(err) => Err(anyhow::anyhow!("ocr task failed: {err}")),
+        },
+    }
+}
+
+/// Interactively captures a screen region and writes it to a new temporary PNG.
+///
+/// Returns `Ok(None)` when the user cancels the selection or `cancel` fires. The caller owns
+/// the returned file.
+pub async fn capture_screen_region_png(
+    cancel: CancellationToken,
+) -> anyhow::Result<Option<PathBuf>> {
+    if cancel.is_cancelled() {
+        return Ok(None);
     }
     #[cfg(target_os = "macos")]
     {
-        let cancel_for_task = cancel.clone();
-        let task = tokio::task::spawn_blocking(move || {
-            if cancel_for_task.is_cancelled() {
-                return Ok(String::new());
+        capture_macos(unique_png("spark-capture"), cancel).await
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::capture(unique_png("spark-capture"), cancel).await
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::capture(unique_png("spark-capture"), cancel).await
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        anyhow::bail!("interactive screen capture is not supported on this platform");
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn unique_png(prefix: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "{prefix}-{}-{nanos}-{sequence}.png",
+        std::process::id()
+    ))
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn captured_png(path: &Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut header = [0_u8; 33];
+    let readable = std::io::Read::read_exact(&mut file, &mut header).is_ok();
+    drop(file);
+    if readable && png_dimensions(&header).is_some() {
+        return true;
+    }
+    let _ = std::fs::remove_file(path);
+    false
+}
+
+#[cfg(target_os = "macos")]
+async fn capture_macos(
+    out_path: PathBuf,
+    cancel: CancellationToken,
+) -> anyhow::Result<Option<PathBuf>> {
+    use anyhow::Context;
+
+    if cancel.is_cancelled() {
+        return Ok(None);
+    }
+    let mut child = tokio::process::Command::new("/usr/sbin/screencapture")
+        .args(["-i", "-x"])
+        .arg(&out_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .context("failed to launch screencapture")?;
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            let _ = std::fs::remove_file(&out_path);
+            Ok(None)
+        }
+        status = child.wait() => {
+            status.context("failed to wait for screencapture")?;
+            if cancel.is_cancelled() {
+                let _ = std::fs::remove_file(&out_path);
+                return Ok(None);
             }
-            recognize_text_from_image(&path)
-        });
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => Ok(String::new()),
-            joined = task => match joined {
-                Ok(result) => result,
-                Err(err) => Err(anyhow::anyhow!("ocr task failed: {err}")),
-            },
+            if captured_png(&out_path) {
+                Ok(Some(out_path))
+            } else {
+                Ok(None)
+            }
         }
     }
 }
@@ -646,6 +817,832 @@ mod macos {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod command_util {
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    enum TesseractRun {
+        Text(String),
+        Missing,
+        Failed(String),
+    }
+
+    pub(crate) fn command_on_path(name: &str) -> bool {
+        let Some(path_var) = std::env::var_os("PATH") else {
+            return false;
+        };
+        for directory in std::env::split_paths(&path_var) {
+            if directory.join(name).is_file() {
+                return true;
+            }
+            #[cfg(target_os = "windows")]
+            if directory.join(format!("{name}.exe")).is_file() {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(crate) fn output_with_timeout(
+        command: &mut Command,
+        timeout: Duration,
+    ) -> std::io::Result<std::process::Output> {
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn()?;
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let stdout_thread = std::thread::spawn(move || drain_pipe(stdout));
+        let stderr_thread = std::thread::spawn(move || drain_pipe(stderr));
+        let started = std::time::Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if started.elapsed() >= timeout => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_thread.join();
+                    let _ = stderr_thread.join();
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "command timed out",
+                    ));
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(err) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_thread.join();
+                    let _ = stderr_thread.join();
+                    return Err(err);
+                }
+            }
+        };
+        let stdout = stdout_thread.join().unwrap_or_default();
+        let stderr = stderr_thread.join().unwrap_or_default();
+        Ok(std::process::Output {
+            status,
+            stdout,
+            stderr,
+        })
+    }
+
+    fn drain_pipe(pipe: Option<impl std::io::Read>) -> Vec<u8> {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = std::io::Read::read_to_end(&mut pipe, &mut buf);
+        }
+        buf
+    }
+
+    pub(crate) fn recognize_tesseract(path: &Path) -> anyhow::Result<Option<String>> {
+        match run_tesseract(path, "chi_sim+eng") {
+            TesseractRun::Text(text) => Ok(Some(text)),
+            TesseractRun::Missing => Ok(None),
+            TesseractRun::Failed(first) => match run_tesseract(path, "eng") {
+                TesseractRun::Text(text) => Ok(Some(text)),
+                TesseractRun::Missing => Ok(None),
+                TesseractRun::Failed(second) => {
+                    anyhow::bail!("tesseract failed: {second} (earlier: {first})")
+                }
+            },
+        }
+    }
+
+    fn run_tesseract(path: &Path, lang: &str) -> TesseractRun {
+        let mut command = Command::new("tesseract");
+        command
+            .arg(path)
+            .arg("stdout")
+            .args(["-l", lang])
+            .stdin(Stdio::null());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        match output_with_timeout(&mut command, Duration::from_secs(20)) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => TesseractRun::Missing,
+            Err(err) => TesseractRun::Failed(err.to_string()),
+            Ok(output) if output.status.success() => {
+                TesseractRun::Text(normalize_ocr_text(&output.stdout))
+            }
+            Ok(output) => {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let stderr = stderr.trim();
+                let status = output.status;
+                let detail = if stderr.is_empty() {
+                    format!("tesseract exited with {status}")
+                } else {
+                    format!("tesseract exited with {status}: {stderr}")
+                };
+                TesseractRun::Failed(detail)
+            }
+        }
+    }
+
+    pub(crate) fn normalize_ocr_text(bytes: &[u8]) -> String {
+        let text = decode_output(bytes);
+        let text = text.trim_start_matches('\u{feff}');
+        let mut lines = Vec::new();
+        for line in text.split('\n') {
+            let trimmed = line.trim_end_matches('\r').trim();
+            if !trimmed.is_empty() {
+                lines.push(trimmed.to_string());
+            }
+        }
+        lines.join("\n")
+    }
+
+    fn decode_output(bytes: &[u8]) -> String {
+        if bytes.starts_with(&[0xFF, 0xFE]) {
+            return decode_utf16_le(&bytes[2..]);
+        }
+        if looks_like_utf16_le(bytes) {
+            return decode_utf16_le(bytes);
+        }
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+
+    fn looks_like_utf16_le(bytes: &[u8]) -> bool {
+        if bytes.len() < 8 || !bytes.len().is_multiple_of(2) {
+            return false;
+        }
+        let pairs = bytes.len() / 2;
+        let zeros = bytes
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .filter(|byte| **byte == 0)
+            .count();
+        zeros * 4 >= pairs * 3
+    }
+
+    fn decode_utf16_le(bytes: &[u8]) -> String {
+        let (chunks, _) = bytes.as_chunks::<2>();
+        let units = chunks
+            .iter()
+            .map(|chunk| u16::from_le_bytes(*chunk))
+            .collect::<Vec<_>>();
+        String::from_utf16_lossy(&units)
+    }
+
+    #[cfg(target_os = "windows")]
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+}
+
+#[cfg(target_os = "windows")]
+mod windows {
+    use std::ffi::OsStr;
+    use std::os::windows::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    use anyhow::Context;
+    use tokio_util::sync::CancellationToken;
+
+    use super::command_util;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    const CLIPBOARD_SCRIPT: &str = r"
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.Windows.Forms
+        Add-Type -AssemblyName System.Drawing
+        $img = [System.Windows.Forms.Clipboard]::GetImage()
+        if ($null -eq $img) { exit 2 }
+        $out = $env:SPARK_CLIP_PNG
+        if ([string]::IsNullOrWhiteSpace($out)) { exit 3 }
+        $img.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
+        $img.Dispose()
+        exit 0
+    ";
+
+    const OCR_SCRIPT: &str = r"
+        $ErrorActionPreference = 'Stop'
+        $path = $env:SPARK_OCR_IMAGE_PATH
+        if ([string]::IsNullOrWhiteSpace($path)) { exit 2 }
+        Add-Type -AssemblyName System.Runtime.WindowsRuntime | Out-Null
+        $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+        $null = [Windows.Storage.FileAccessMode, Windows.Storage, ContentType = WindowsRuntime]
+        $null = [Windows.Storage.Streams.IRandomAccessStream, Windows.Storage.Streams, ContentType = WindowsRuntime]
+        $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType = WindowsRuntime]
+        $null = [Windows.Graphics.Imaging.SoftwareBitmap, Windows.Graphics.Imaging, ContentType = WindowsRuntime]
+        $null = [Windows.Media.Ocr.OcrEngine, Windows.Media.Ocr, ContentType = WindowsRuntime]
+        $null = [Windows.Media.Ocr.OcrResult, Windows.Media.Ocr, ContentType = WindowsRuntime]
+        $asTaskGeneric = $null
+        foreach ($method in [System.WindowsRuntimeSystemExtensions].GetMethods()) {
+            if ($method.Name -ne 'AsTask') { continue }
+            $params = $method.GetParameters()
+            if ($params.Length -ne 1) { continue }
+            if ($params[0].ParameterType.Name -ne 'IAsyncOperation`1') { continue }
+            $asTaskGeneric = $method
+            break
+        }
+        if ($null -eq $asTaskGeneric) { exit 4 }
+        $fileOp = [Windows.Storage.StorageFile]::GetFileFromPathAsync($path)
+        $fileTask = $asTaskGeneric.MakeGenericMethod([Windows.Storage.StorageFile]).Invoke($null, @($fileOp))
+        $fileTask.Wait() | Out-Null
+        if ($fileTask.IsFaulted) { throw $fileTask.Exception }
+        $file = $fileTask.Result
+        $streamOp = $file.OpenAsync([Windows.Storage.FileAccessMode]::Read)
+        $streamTask = $asTaskGeneric.MakeGenericMethod([Windows.Storage.Streams.IRandomAccessStream]).Invoke($null, @($streamOp))
+        $streamTask.Wait() | Out-Null
+        if ($streamTask.IsFaulted) { throw $streamTask.Exception }
+        $stream = $streamTask.Result
+        $decoderOp = [Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)
+        $decoderTask = $asTaskGeneric.MakeGenericMethod([Windows.Graphics.Imaging.BitmapDecoder]).Invoke($null, @($decoderOp))
+        $decoderTask.Wait() | Out-Null
+        if ($decoderTask.IsFaulted) { throw $decoderTask.Exception }
+        $decoder = $decoderTask.Result
+        $bitmapOp = $decoder.GetSoftwareBitmapAsync()
+        $bitmapTask = $asTaskGeneric.MakeGenericMethod([Windows.Graphics.Imaging.SoftwareBitmap]).Invoke($null, @($bitmapOp))
+        $bitmapTask.Wait() | Out-Null
+        if ($bitmapTask.IsFaulted) { throw $bitmapTask.Exception }
+        $bitmap = $bitmapTask.Result
+        $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+        if ($null -eq $engine) { exit 3 }
+        $resultOp = $engine.RecognizeAsync($bitmap)
+        $resultTask = $asTaskGeneric.MakeGenericMethod([Windows.Media.Ocr.OcrResult]).Invoke($null, @($resultOp))
+        $resultTask.Wait() | Out-Null
+        if ($resultTask.IsFaulted) { throw $resultTask.Exception }
+        $result = $resultTask.Result
+        $lines = New-Object System.Collections.Generic.List[string]
+        foreach ($line in $result.Lines) {
+            [void]$lines.Add([string]$line.Text)
+        }
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        $payload = [string]::Join([char]10, $lines.ToArray())
+        $bytes = $utf8.GetBytes($payload)
+        $stdout = [Console]::OpenStandardOutput()
+        $stdout.Write($bytes, 0, $bytes.Length)
+        $stdout.Flush()
+        exit 0
+    ";
+
+    const CAPTURE_SCRIPT: &str = r"
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.Windows.Forms
+        Add-Type -AssemblyName System.Drawing
+        $quote = [char]34
+        $signature = '[DllImport(' + $quote + 'user32.dll' + $quote + ')] public static extern uint GetClipboardSequenceNumber();'
+        Add-Type -TypeDefinition ('using System; using System.Runtime.InteropServices; public static class SparkClipSeq { ' + $signature + ' }')
+        $out = $env:SPARK_CAPTURE_PNG
+        if ([string]::IsNullOrWhiteSpace($out)) { exit 3 }
+        $start = [SparkClipSeq]::GetClipboardSequenceNumber()
+        $deadline = [DateTime]::UtcNow.AddSeconds(20)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Milliseconds 200
+            $now = [SparkClipSeq]::GetClipboardSequenceNumber()
+            if ($now -eq $start) { continue }
+            $img = [System.Windows.Forms.Clipboard]::GetImage()
+            if ($null -eq $img) { continue }
+            $img.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
+            $img.Dispose()
+            exit 0
+        }
+        exit 4
+    ";
+
+    const PROBE_SCRIPT: &str = r"
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.Runtime.WindowsRuntime | Out-Null
+        $null = [Windows.Media.Ocr.OcrEngine, Windows.Media.Ocr, ContentType = WindowsRuntime]
+        $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+        if ($null -eq $engine) { exit 3 }
+        exit 0
+    ";
+
+    struct RemoveFile(PathBuf);
+
+    impl Drop for RemoveFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    pub(crate) fn read_clipboard_png() -> Option<(Vec<u8>, u32, u32)> {
+        let path = super::unique_png("spark-clip");
+        let _remove = RemoveFile(path.clone());
+        let output = powershell(
+            CLIPBOARD_SCRIPT,
+            &[("SPARK_CLIP_PNG", path.as_os_str())],
+            Duration::from_secs(2),
+        )
+        .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let bytes = std::fs::read(&path).ok()?;
+        let (width, height) = super::png_dimensions(&bytes)?;
+        Some((bytes, width, height))
+    }
+
+    pub(crate) fn recognize(path: &Path) -> anyhow::Result<String> {
+        match recognize_winrt(path) {
+            WinRtOcr::Text(text) => Ok(text),
+            WinRtOcr::Unavailable => match command_util::recognize_tesseract(path)? {
+                Some(text) => Ok(text),
+                None => Ok(String::new()),
+            },
+            WinRtOcr::Failed(err) => match command_util::recognize_tesseract(path) {
+                Ok(Some(text)) => Ok(text),
+                Ok(None) => Err(err),
+                Err(tesseract) => Err(anyhow::anyhow!("{err}; {tesseract}")),
+            },
+        }
+    }
+
+    pub(crate) fn ocr_backend_available() -> bool {
+        static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if command_util::command_on_path("tesseract") {
+            return true;
+        }
+        *CACHED.get_or_init(probe_winrt_ocr)
+    }
+
+    pub(super) async fn capture(
+        out_path: PathBuf,
+        cancel: CancellationToken,
+    ) -> anyhow::Result<Option<PathBuf>> {
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        let inline = inline_powershell(CAPTURE_SCRIPT);
+        debug_assert!(
+            !inline.contains('"'),
+            "powershell script must not contain double quotes"
+        );
+        let mut waiter = tokio::process::Command::new("powershell");
+        waiter
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command"])
+            .arg(&inline)
+            .env("SPARK_CAPTURE_PNG", &out_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .creation_flags(CREATE_NO_WINDOW);
+        let mut waiter = waiter
+            .spawn()
+            .context("failed to watch the clipboard for a screen clip")?;
+        let mut explorer = match tokio::process::Command::new("explorer.exe")
+            .arg("ms-screenclip:")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(err) => {
+                let _ = waiter.start_kill();
+                let _ = waiter.wait().await;
+                let _ = std::fs::remove_file(&out_path);
+                return Err(err).context("failed to launch screen clip");
+            }
+        };
+        drop(tokio::spawn(async move {
+            let _ = explorer.wait().await;
+        }));
+        let status = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                let _ = waiter.start_kill();
+                let _ = waiter.wait().await;
+                let _ = std::fs::remove_file(&out_path);
+                return Ok(None);
+            }
+            _ = tokio::time::sleep(Duration::from_secs(21)) => {
+                let _ = waiter.start_kill();
+                let _ = waiter.wait().await;
+                let _ = std::fs::remove_file(&out_path);
+                return Ok(None);
+            }
+            status = waiter.wait() => status.context("failed to wait for screen clip")?,
+        };
+        if status.code() == Some(0) && super::captured_png(&out_path) {
+            return Ok(Some(out_path));
+        }
+        let _ = std::fs::remove_file(&out_path);
+        if status.code() == Some(4) || status.code().is_none() {
+            return Ok(None);
+        }
+        anyhow::bail!("screen clip capture failed with status {status}")
+    }
+
+    enum WinRtOcr {
+        Text(String),
+        Unavailable,
+        Failed(anyhow::Error),
+    }
+
+    fn recognize_winrt(path: &Path) -> WinRtOcr {
+        let output = match powershell(
+            OCR_SCRIPT,
+            &[("SPARK_OCR_IMAGE_PATH", path.as_os_str())],
+            Duration::from_secs(25),
+        ) {
+            Ok(output) => output,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return WinRtOcr::Unavailable,
+            Err(err) => return WinRtOcr::Failed(anyhow::anyhow!("Windows OCR failed: {err}")),
+        };
+        if output.status.success() {
+            return WinRtOcr::Text(command_util::normalize_ocr_text(&output.stdout));
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let combined = format!("{stderr} {stdout}");
+        if winrt_unavailable(output.status.code(), &combined) {
+            return WinRtOcr::Unavailable;
+        }
+        let detail = stderr.trim();
+        let code = output.status.code().unwrap_or(-1);
+        WinRtOcr::Failed(anyhow::anyhow!("Windows OCR failed ({code}): {detail}"))
+    }
+
+    fn winrt_unavailable(code: Option<i32>, text: &str) -> bool {
+        if matches!(code, Some(3 | 4)) {
+            return true;
+        }
+        let lower = text.to_ascii_lowercase();
+        lower.contains("unable to find type")
+            || lower.contains("cannot find type")
+            || lower.contains("class not registered")
+            || lower.contains("0x80040154")
+    }
+
+    fn probe_winrt_ocr() -> bool {
+        powershell(PROBE_SCRIPT, &[], Duration::from_secs(5))
+            .ok()
+            .is_some_and(|output| output.status.success())
+    }
+
+    fn powershell(
+        script: &str,
+        env: &[(&str, &OsStr)],
+        timeout: Duration,
+    ) -> std::io::Result<std::process::Output> {
+        let inline = inline_powershell(script);
+        debug_assert!(
+            !inline.contains('"'),
+            "powershell script must not contain double quotes"
+        );
+        let mut command = std::process::Command::new("powershell");
+        command
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command"])
+            .arg(&inline)
+            .stdin(Stdio::null());
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        command.creation_flags(CREATE_NO_WINDOW);
+        command_util::output_with_timeout(&mut command, timeout)
+    }
+
+    fn inline_powershell(script: &str) -> String {
+        script
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::path::{Path, PathBuf};
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    use anyhow::Context;
+    use tokio_util::sync::CancellationToken;
+
+    use super::command_util;
+
+    pub(crate) fn read_clipboard_png() -> Option<(Vec<u8>, u32, u32)> {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        if (wayland || command_util::command_on_path("wl-paste"))
+            && let Some(image) = read_wl_paste()
+        {
+            return Some(image);
+        }
+        read_xclip()
+    }
+
+    pub(crate) fn recognize(path: &Path) -> anyhow::Result<String> {
+        match command_util::recognize_tesseract(path)? {
+            Some(text) => Ok(text),
+            None => Ok(String::new()),
+        }
+    }
+
+    pub(crate) fn ocr_backend_available() -> bool {
+        command_util::command_on_path("tesseract")
+    }
+
+    pub(super) async fn capture(
+        out_path: PathBuf,
+        cancel: CancellationToken,
+    ) -> anyhow::Result<Option<PathBuf>> {
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let x11 = std::env::var_os("DISPLAY").is_some();
+        let mut shots = Vec::new();
+        if wayland || !x11 {
+            shots.push(Shot::Grim);
+        }
+        shots.extend([Shot::Spectacle, Shot::Gnome, Shot::Xfce, Shot::Import]);
+        let mut attempted = false;
+        let mut last_failure = None;
+        for shot in shots {
+            if cancel.is_cancelled() {
+                let _ = std::fs::remove_file(&out_path);
+                return Ok(None);
+            }
+            match run_shot(shot, &out_path, &cancel).await? {
+                CaptureResult::Saved(path) => return Ok(Some(path)),
+                CaptureResult::Cancelled => return Ok(None),
+                CaptureResult::Unavailable => {}
+                CaptureResult::Failed(message) => {
+                    attempted = true;
+                    last_failure = Some(message);
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&out_path);
+        if !attempted {
+            let session = if wayland {
+                "Wayland"
+            } else if x11 {
+                "X11"
+            } else {
+                "headless"
+            };
+            anyhow::bail!(
+                "no screenshot tool is installed for {session}; install one of: grim and slurp (Wayland), spectacle, gnome-screenshot, xfce4-screenshooter, or ImageMagick import"
+            );
+        }
+        if let Some(message) = last_failure {
+            anyhow::bail!("screen capture failed: {message}");
+        }
+        Ok(None)
+    }
+
+    #[derive(Clone, Copy)]
+    enum Shot {
+        Grim,
+        Spectacle,
+        Gnome,
+        Xfce,
+        Import,
+    }
+
+    enum CaptureResult {
+        Saved(PathBuf),
+        Cancelled,
+        Unavailable,
+        Failed(String),
+    }
+
+    fn read_wl_paste() -> Option<(Vec<u8>, u32, u32)> {
+        let mut command = std::process::Command::new("wl-paste");
+        command
+            .args(["--no-newline", "--type", "image/png"])
+            .stdin(Stdio::null());
+        read_png_command(&mut command)
+    }
+
+    fn read_xclip() -> Option<(Vec<u8>, u32, u32)> {
+        let mut command = std::process::Command::new("xclip");
+        command
+            .args(["-selection", "clipboard", "-t", "image/png", "-o"])
+            .stdin(Stdio::null());
+        read_png_command(&mut command)
+    }
+
+    fn read_png_command(command: &mut std::process::Command) -> Option<(Vec<u8>, u32, u32)> {
+        let output =
+            command_util::output_with_timeout(command, Duration::from_millis(1500)).ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let (width, height) = super::png_dimensions(&output.stdout)?;
+        Some((output.stdout, width, height))
+    }
+
+    async fn run_shot(
+        shot: Shot,
+        out_path: &Path,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<CaptureResult> {
+        if !shot_available(shot) {
+            return Ok(CaptureResult::Unavailable);
+        }
+        match shot {
+            Shot::Grim => capture_grim(out_path, cancel).await,
+            Shot::Spectacle => {
+                let mut command = tokio::process::Command::new("spectacle");
+                command.args(["-r", "-b", "-n", "-o"]).arg(out_path);
+                run_interactive(command, out_path, cancel, "spectacle").await
+            }
+            Shot::Gnome => {
+                let mut command = tokio::process::Command::new("gnome-screenshot");
+                command.args(["-a", "-f"]).arg(out_path);
+                run_interactive(command, out_path, cancel, "gnome-screenshot").await
+            }
+            Shot::Xfce => {
+                let mut command = tokio::process::Command::new("xfce4-screenshooter");
+                command.args(["-r", "-s"]).arg(out_path);
+                run_interactive(command, out_path, cancel, "xfce4-screenshooter").await
+            }
+            Shot::Import => {
+                let mut command = tokio::process::Command::new("import");
+                command.arg(out_path);
+                run_interactive(command, out_path, cancel, "import").await
+            }
+        }
+    }
+
+    fn shot_available(shot: Shot) -> bool {
+        match shot {
+            Shot::Grim => {
+                command_util::command_on_path("grim") && command_util::command_on_path("slurp")
+            }
+            Shot::Spectacle => command_util::command_on_path("spectacle"),
+            Shot::Gnome => command_util::command_on_path("gnome-screenshot"),
+            Shot::Xfce => command_util::command_on_path("xfce4-screenshooter"),
+            Shot::Import => command_util::command_on_path("import"),
+        }
+    }
+
+    async fn capture_grim(
+        out_path: &Path,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<CaptureResult> {
+        let mut command = tokio::process::Command::new("slurp");
+        let ended = run_child(&mut command, cancel).await?;
+        let collected = match ended {
+            ChildEnd::Missing => return Ok(CaptureResult::Unavailable),
+            ChildEnd::Cancelled => {
+                let _ = std::fs::remove_file(out_path);
+                return Ok(CaptureResult::Cancelled);
+            }
+            ChildEnd::Finished(collected) => collected,
+        };
+        let geometry = String::from_utf8_lossy(&collected.stdout);
+        let geometry = geometry.lines().next().unwrap_or_default().trim();
+        if collected.status.success()
+            && !geometry.is_empty()
+            && !geometry.starts_with('-')
+            && !geometry.contains('\0')
+        {
+            let mut grim = tokio::process::Command::new("grim");
+            grim.arg("-g").arg(geometry).arg(out_path);
+            let ended = run_child(&mut grim, cancel).await?;
+            return match ended {
+                ChildEnd::Cancelled => {
+                    let _ = std::fs::remove_file(out_path);
+                    Ok(CaptureResult::Cancelled)
+                }
+                ChildEnd::Finished(_) if super::captured_png(out_path) => {
+                    Ok(CaptureResult::Saved(out_path.to_path_buf()))
+                }
+                ChildEnd::Missing => Ok(CaptureResult::Failed("grim is not installed".to_string())),
+                ChildEnd::Finished(grim_result) => {
+                    let detail = String::from_utf8_lossy(&grim_result.stderr);
+                    let detail = detail.trim();
+                    let status = grim_result.status;
+                    let message = if detail.is_empty() {
+                        format!("grim exited with {status}")
+                    } else {
+                        format!("grim: {detail}")
+                    };
+                    Ok(CaptureResult::Failed(message))
+                }
+            };
+        }
+        let detail = String::from_utf8_lossy(&collected.stderr);
+        let detail = detail.trim();
+        if collected.elapsed < Duration::from_millis(500) && !detail.is_empty() {
+            return Ok(CaptureResult::Failed(format!("slurp: {detail}")));
+        }
+        let _ = std::fs::remove_file(out_path);
+        Ok(CaptureResult::Cancelled)
+    }
+
+    async fn run_interactive(
+        mut command: tokio::process::Command,
+        out_path: &Path,
+        cancel: &CancellationToken,
+        name: &str,
+    ) -> anyhow::Result<CaptureResult> {
+        let ended = run_child(&mut command, cancel).await?;
+        Ok(match ended {
+            ChildEnd::Missing => CaptureResult::Unavailable,
+            ChildEnd::Cancelled => {
+                let _ = std::fs::remove_file(out_path);
+                CaptureResult::Cancelled
+            }
+            ChildEnd::Finished(collected) => {
+                if super::captured_png(out_path) {
+                    CaptureResult::Saved(out_path.to_path_buf())
+                } else if collected.elapsed < Duration::from_millis(500) {
+                    let detail = String::from_utf8_lossy(&collected.stderr);
+                    let detail = detail.trim();
+                    let status = collected.status;
+                    let message = if detail.is_empty() {
+                        format!("{name} exited with {status}")
+                    } else {
+                        format!("{name}: {detail}")
+                    };
+                    CaptureResult::Failed(message)
+                } else {
+                    let _ = std::fs::remove_file(out_path);
+                    CaptureResult::Cancelled
+                }
+            }
+        })
+    }
+
+    struct Collected {
+        status: std::process::ExitStatus,
+        stdout: Vec<u8>,
+        stderr: Vec<u8>,
+        elapsed: Duration,
+    }
+
+    enum ChildEnd {
+        Finished(Collected),
+        Cancelled,
+        Missing,
+    }
+
+    async fn run_child(
+        command: &mut tokio::process::Command,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<ChildEnd> {
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ChildEnd::Missing);
+            }
+            Err(err) => return Err(err.into()),
+        };
+        let started = std::time::Instant::now();
+        let stdout_pipe = child.stdout.take();
+        let stderr_pipe = child.stderr.take();
+        let stdout_task = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = stdout_pipe {
+                let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut buf).await;
+            }
+            buf
+        });
+        let stderr_task = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = stderr_pipe {
+                let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut buf).await;
+            }
+            buf
+        });
+        let status = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                stdout_task.abort();
+                stderr_task.abort();
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                return Ok(ChildEnd::Cancelled);
+            }
+            status = child.wait() => status.context("failed to wait for screenshot tool")?,
+        };
+        let stdout = stdout_task.await.unwrap_or_default();
+        let stderr = stderr_task.await.unwrap_or_default();
+        if cancel.is_cancelled() {
+            return Ok(ChildEnd::Cancelled);
+        }
+        Ok(ChildEnd::Finished(Collected {
+            status,
+            stdout,
+            stderr,
+            elapsed: started.elapsed(),
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -657,8 +1654,48 @@ mod tests {
             Some((bytes, width, height)) => {
                 assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
                 assert!(width > 0 && height > 0);
+                assert_eq!(png_dimensions(&bytes), Some((width, height)));
             }
         }
+    }
+
+    #[test]
+    fn png_dimensions_reads_big_endian_ihdr() {
+        let png = sample_png(0x1234, 0x00AB);
+        assert_eq!(png_dimensions(&png), Some((0x1234, 0x00AB)));
+        assert_eq!(png.len(), 33);
+    }
+
+    #[test]
+    fn png_dimensions_rejects_truncated_bad_magic_and_zero_dimensions() {
+        let png = sample_png(32, 16);
+        assert_eq!(png_dimensions(&png[..png.len() - 1]), None);
+        assert_eq!(png_dimensions(&png[..8]), None);
+        assert_eq!(png_dimensions(b""), None);
+
+        let mut bad_magic = png.clone();
+        bad_magic[0] = 0;
+        assert_eq!(png_dimensions(&bad_magic), None);
+
+        let mut bad_length = png.clone();
+        bad_length[8..12].copy_from_slice(&12u32.to_be_bytes());
+        assert_eq!(png_dimensions(&bad_length), None);
+
+        let mut bad_type = png.clone();
+        bad_type[12..16].copy_from_slice(b"IHDX");
+        assert_eq!(png_dimensions(&bad_type), None);
+
+        assert_eq!(png_dimensions(&sample_png(0, 10)), None);
+        assert_eq!(png_dimensions(&sample_png(10, 0)), None);
+    }
+
+    #[test]
+    fn ocr_backend_available_is_consistent() {
+        let first = ocr_backend_available();
+        let second = ocr_backend_available();
+        assert_eq!(first, second);
+        #[cfg(target_os = "macos")]
+        assert!(first, "macOS Vision OCR is always available");
     }
 
     #[tokio::test]
@@ -671,14 +1708,24 @@ mod tests {
         assert!(text.is_empty());
     }
 
+    #[tokio::test]
+    async fn cancelled_capture_returns_none() {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let captured = capture_screen_region_png(cancel)
+            .await
+            .expect("cancelled capture");
+        assert!(captured.is_none());
+    }
+
     #[test]
     fn recognize_text_from_rendered_png_offline() {
-        #[cfg(not(target_os = "macos"))]
-        {
-            let text = recognize_text_from_image(Path::new("missing.png")).expect("non-macos ocr");
-            assert!(text.is_empty());
-            return;
-        }
+        let missing = recognize_text_from_image(Path::new("missing.png"));
+        assert!(
+            missing.is_err(),
+            "missing image should error on every platform"
+        );
+
         #[cfg(target_os = "macos")]
         {
             let dir = tempfile::tempdir().expect("tempdir");
@@ -705,6 +1752,18 @@ mod tests {
                 .expect("async ocr");
             assert_eq!(async_text, text);
         }
+    }
+
+    fn sample_png(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(33);
+        bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        bytes.extend_from_slice(&13u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes.extend_from_slice(&[8, 2, 0, 0, 0]);
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes
     }
 }
 
