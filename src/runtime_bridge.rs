@@ -2077,7 +2077,7 @@ fn view_from_status(status: SpotlightConflictStatus) -> HotkeyView {
             || (wants_cmd_space && status.macos_spotlight_enabled),
         spotlight_disabled_by_spark: status.spotlight_disabled_by_spark,
         hotkey_guidance: status.guidance,
-        show_onboarding: status.needs_onboarding,
+        show_onboarding: cfg!(target_os = "macos") && status.needs_onboarding,
         active_hotkey: status.active_hotkey,
     }
 }

@@ -124,6 +124,18 @@ class GuiLauncherDriver:
     def wait_until_ready(self) -> None:
         self.wait_for_node("spark-shell")
         self.wait_for_node("spark-query")
+        self.wait_for_node("spark-results")
+        deadline = time.monotonic() + config.UI_TIMEOUT
+        while time.monotonic() < deadline:
+            nodes = self.nodes()
+            if any(node.test_id == "spark-onboarding-dismiss-btn" and node.is_visible for node in nodes):
+                self.click("spark-onboarding-dismiss-btn")
+                self.wait_until_gone("spark-onboarding-dialog")
+                return
+            searching = any(node.text == "Searching…" and node.is_visible for node in nodes)
+            if not searching:
+                return
+            time.sleep(config.POLL_INTERVAL)
 
     def type_query(self, text: str) -> None:
         self.click("spark-query")

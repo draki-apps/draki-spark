@@ -1785,27 +1785,29 @@ export default function SparkPage() {
                     )}
                   </Row>
 
-                  <MouseArea
-                    onClick={batch(actions.enterInsert, focus('spark-query'))}
-                  >
-                    <KitInput
-                      id="spark-query"
-                      data-testid="spark-query"
-                      style={{ fontFamily: geist }}
-                      disabled={model.vim_normal}
-                      placeholder={model.trigger_placeholder
-                        .isEmpty()
-                        .select(
-                          'Search apps, files, math, or gg · ddg · gpt · gh · cb · /',
-                          model.trigger_placeholder,
-                        )}
-                      value={model.query_input}
-                      onChange={actions.setQueryInput}
-                      appearance={false}
-                      bordered={false}
-                      className="w-full px-0 py-0 text-[18px] font-normal bg-transparent border-0 rounded-none dark:bg-transparent"
-                    />
-                  </MouseArea>
+                  <Container class="w-full">
+                    <MouseArea
+                      onClick={batch(actions.enterInsert, focus('spark-query'))}
+                    >
+                      <KitInput
+                        id="spark-query"
+                        data-testid="spark-query"
+                        style={{ fontFamily: geist }}
+                        disabled={model.vim_normal}
+                        placeholder={model.trigger_placeholder
+                          .isEmpty()
+                          .select(
+                            'Search apps, files, math, or gg · ddg · gpt · gh · cb · /',
+                            model.trigger_placeholder,
+                          )}
+                        value={model.query_input}
+                        onChange={actions.setQueryInput}
+                        appearance={false}
+                        bordered={false}
+                        className="w-full px-0 py-0 text-[18px] font-normal bg-transparent border-0 rounded-none dark:bg-transparent"
+                      />
+                    </MouseArea>
+                  </Container>
 
                   {model.buffer_count.gt(0).branch(
                     <Tooltip content="Show file buffer">

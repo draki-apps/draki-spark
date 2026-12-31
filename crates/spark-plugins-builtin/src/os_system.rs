@@ -8,10 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(target_os = "macos")]
-use spark_core::PluginActionOutcome;
 #[cfg(any(target_os = "macos", test))]
-use spark_core::{ControlChoice, ItemControl};
+use spark_core::{ControlChoice, ItemControl, PluginActionOutcome};
 use spark_core::{ItemAction, ItemKind, QueryContext, SearchItem};
 use tokio_util::sync::CancellationToken;
 
@@ -1825,7 +1823,7 @@ fn plugin_action(action_id: &str, payload: &str) -> ItemAction {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn direct_outcome(toast: impl Into<String>) -> PluginActionOutcome {
     PluginActionOutcome {
         close_launcher: false,
