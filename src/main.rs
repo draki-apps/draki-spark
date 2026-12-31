@@ -1,5 +1,4 @@
 mod app_icons;
-mod finder_selection;
 mod generated;
 mod plugin_hub;
 mod results_scroll;

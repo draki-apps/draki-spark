@@ -7,6 +7,8 @@ import {
   type DrakiChild,
   type EventHandler,
   focus,
+  focusNext,
+  focusPrevious,
   Image,
   Modal,
   MouseArea,
@@ -37,8 +39,6 @@ import {
   KitDialog,
   KitDivider,
   KitInput,
-  KitTabs,
-  KitTabTrigger,
 } from '@draki/gpui-kit';
 import { Motion, springs } from '@draki/motion';
 import {
@@ -132,9 +132,6 @@ const KBD_CHIP =
 
 const KBD_TEXT = 'text-[10px] font-medium text-[#3f4248] dark:text-[#c7cad1]';
 
-const SECTION_CARD =
-  'w-full p-3.5 rounded-2xl bg-[#f4f5f7]/78 dark:bg-white/5 border border-[#151618]/7 dark:border-white/9';
-
 const GOOGLE_PILL =
   'px-2.5 py-1 rounded-full bg-[#4285F4]/14 border border-[#4285F4]/30 shadow-xs';
 const DUCK_PILL =
@@ -183,6 +180,12 @@ const WINDOW_PILL =
   'px-2.5 py-1 rounded-full bg-[#0A84FF]/14 border border-[#0A84FF]/30 shadow-xs';
 const BUFFER_PILL =
   'px-2.5 py-1 rounded-full bg-[#ed8100]/14 border border-[#ed8100]/28 shadow-xs';
+const HASH_PILL =
+  'px-2.5 py-1 rounded-full bg-[#8B5CF6]/16 border border-[#8B5CF6]/32 shadow-xs';
+const ARCHIVE_PILL =
+  'px-2.5 py-1 rounded-full bg-[#F59E0B]/16 border border-[#F59E0B]/32 shadow-xs';
+const TOP_PILL =
+  'px-2.5 py-1 rounded-full bg-[#FF453A]/16 border border-[#FF453A]/32 shadow-xs';
 
 const NAV_ITEM =
   'w-full px-2.5 py-1.5 rounded-lg bg-transparent data-[active]:bg-[#d8e2ff] dark:data-[active]:bg-[#1e89fd]/22';
@@ -324,32 +327,6 @@ function springPill(when: BoolExpr, child: unknown) {
     >
       {child}
     </Motion>
-  );
-}
-
-function actionHint(
-  keys: string,
-  label: StrInput,
-  onClick: EventHandler,
-  testId: string,
-) {
-  return (
-    <Button
-      data-testid={testId}
-      class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
-      onClick={onClick}
-    >
-      <Row class="gap-1 items-center">
-        <Container class={KBD_CHIP}>
-          <Text style={{ fontFamily: geistMono }} class={KBD_TEXT}>
-            {keys}
-          </Text>
-        </Container>
-        <Text style={{ fontFamily: geist }} class={HINT}>
-          {label}
-        </Text>
-      </Row>
-    </Button>
   );
 }
 
@@ -861,6 +838,7 @@ export default function SparkPage() {
 
   const mainLauncherActive = model.show_settings
     .or(model.show_onboarding)
+    .or(model.show_snippet_fill)
     .not();
 
   useShortcut('Backspace', actions.exitTrigger, {
@@ -900,18 +878,39 @@ export default function SparkPage() {
     allowInInput: true,
     when: mainLauncherActive.and(model.can_step_left),
   });
+  useShortcut('Enter', actions.submitSnippetFill, {
+    allowInInput: true,
+    when: model.show_snippet_fill,
+  });
+  useShortcut('Enter', actions.activateSelected, {
+    allowInInput: true,
+    when: mainLauncherActive,
+  });
+  useShortcut('CmdOrCtrl+Enter', actions.activateSelected, {
+    allowInInput: true,
+    when: mainLauncherActive,
+  });
+  useShortcut('Tab', focusNext(), {
+    allowInInput: true,
+    when: model.show_snippet_fill,
+  });
+  useShortcut('Shift+Tab', focusPrevious(), {
+    allowInInput: true,
+    when: model.show_snippet_fill,
+  });
+  useShortcut('Tab', actions.autocompleteSelected, {
+    allowInInput: true,
+    when: mainLauncherActive,
+  });
   useShortcuts(
     {
-      Enter: actions.activateSelected,
       'Shift+Enter': actions.revealSelectedInFinder,
-      'CmdOrCtrl+Enter': actions.activateSelected,
       'CmdOrCtrl+ArrowLeft': actions.stepBack,
       'CmdOrCtrl+P': actions.previewSelected,
       'CmdOrCtrl+R': actions.revealSelectedInFinder,
       'CmdOrCtrl+Shift+C': actions.copySelectedPath,
       'Alt+Cmd+V': actions.openClipboard,
       'Ctrl+Shift+V': actions.openClipboard,
-      Tab: actions.autocompleteSelected,
       Escape: actions.handleEscape,
       'CmdOrCtrl+,': actions.toggleSettings,
     },
@@ -1177,6 +1176,9 @@ export default function SparkPage() {
     .or(model.trigger_kind.eq('menu'))
     .or(model.trigger_kind.eq('window'))
     .or(model.trigger_kind.eq('buffer'))
+    .or(model.trigger_kind.eq('hash'))
+    .or(model.trigger_kind.eq('archive'))
+    .or(model.trigger_kind.eq('top'))
     .or(model.trigger_kind.eq('plugin'));
 
   return (
@@ -1431,6 +1433,30 @@ export default function SparkPage() {
                         BUFFER_PILL,
                         <StackIcon className="size-3.5 text-[#c46a00] dark:text-[#f5a756]" />,
                         'Buffer',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('hash'),
+                      logoPill(
+                        HASH_PILL,
+                        <ShieldCheckIcon className="size-3.5 text-[#8B5CF6]" />,
+                        'Hash',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('archive'),
+                      logoPill(
+                        ARCHIVE_PILL,
+                        <FileZipIcon className="size-3.5 text-[#F59E0B]" />,
+                        'Archive',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('top'),
+                      logoPill(
+                        TOP_PILL,
+                        <CpuIcon className="size-3.5 text-[#FF453A]" />,
+                        'Processes',
                       ),
                     )}
                     {springPill(
@@ -2177,6 +2203,146 @@ export default function SparkPage() {
           </GpuiGlass>
         </Motion>
       </Button>
+
+      {model.show_snippet_fill.branch(
+        <Container class="w-full h-full bg-[#0d0e10]/45 items-center content-center">
+          <Container
+            data-testid="spark-snippet-fill"
+            class="w-[460px] p-4 rounded-2xl bg-[#f8f9fb]/96 dark:bg-[#14161c]/96 border border-[#151618]/10 dark:border-white/12 shadow-2xl"
+          >
+            <Column class="w-full gap-3">
+              <Row class="w-full items-center">
+                <Text
+                  style={{ fontFamily: geist }}
+                  class="text-[14px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
+                >
+                  {model.snippet_fill_name}
+                </Text>
+                <Spacer />
+                <Text
+                  style={{ fontFamily: geistMono }}
+                  class="text-[10px] text-[#8b8e95]"
+                >
+                  Tab / ⇧Tab switch · ↵ copy · Esc cancel
+                </Text>
+              </Row>
+              <Container
+                data-testid="spark-snippet-preview"
+                class="w-full px-3 py-2 rounded-xl bg-[#f1f4f7]/90 dark:bg-white/6 border border-[#151618]/10 dark:border-white/12"
+              >
+                <Text
+                  style={{ fontFamily: geistMono }}
+                  class="text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
+                >
+                  {model.snippet_fill_preview}
+                </Text>
+              </Container>
+              {model.snippet_fill_count.gt(0).branch(
+                <Column class="w-full gap-1">
+                  <Text
+                    style={{ fontFamily: geist }}
+                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
+                  >
+                    {model.snip_label_0}
+                  </Text>
+                  <KitInput
+                    id="spark-snip-0"
+                    value={model.snip_value_0}
+                    onChange={actions.setSnip0}
+                    onSubmit={actions.submitSnippetFill}
+                    className={FIELD}
+                  />
+                </Column>,
+              )}
+              {model.snippet_fill_count.gt(1).branch(
+                <Column class="w-full gap-1">
+                  <Text
+                    style={{ fontFamily: geist }}
+                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
+                  >
+                    {model.snip_label_1}
+                  </Text>
+                  <KitInput
+                    id="spark-snip-1"
+                    value={model.snip_value_1}
+                    onChange={actions.setSnip1}
+                    onSubmit={actions.submitSnippetFill}
+                    className={FIELD}
+                  />
+                </Column>,
+              )}
+              {model.snippet_fill_count.gt(2).branch(
+                <Column class="w-full gap-1">
+                  <Text
+                    style={{ fontFamily: geist }}
+                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
+                  >
+                    {model.snip_label_2}
+                  </Text>
+                  <KitInput
+                    id="spark-snip-2"
+                    value={model.snip_value_2}
+                    onChange={actions.setSnip2}
+                    onSubmit={actions.submitSnippetFill}
+                    className={FIELD}
+                  />
+                </Column>,
+              )}
+              {model.snippet_fill_count.gt(3).branch(
+                <Column class="w-full gap-1">
+                  <Text
+                    style={{ fontFamily: geist }}
+                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
+                  >
+                    {model.snip_label_3}
+                  </Text>
+                  <KitInput
+                    id="spark-snip-3"
+                    value={model.snip_value_3}
+                    onChange={actions.setSnip3}
+                    onSubmit={actions.submitSnippetFill}
+                    className={FIELD}
+                  />
+                </Column>,
+              )}
+              {model.snippet_fill_count.gt(4).branch(
+                <Column class="w-full gap-1">
+                  <Text
+                    style={{ fontFamily: geist }}
+                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
+                  >
+                    {model.snip_label_4}
+                  </Text>
+                  <KitInput
+                    id="spark-snip-4"
+                    value={model.snip_value_4}
+                    onChange={actions.setSnip4}
+                    onSubmit={actions.submitSnippetFill}
+                    className={FIELD}
+                  />
+                </Column>,
+              )}
+              {model.snippet_fill_count.gt(5).branch(
+                <Column class="w-full gap-1">
+                  <Text
+                    style={{ fontFamily: geist }}
+                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
+                  >
+                    {model.snip_label_5}
+                  </Text>
+                  <KitInput
+                    id="spark-snip-5"
+                    value={model.snip_value_5}
+                    onChange={actions.setSnip5}
+                    onSubmit={actions.submitSnippetFill}
+                    className={FIELD}
+                  />
+                </Column>,
+              )}
+            </Column>
+          </Container>
+        </Container>,
+      )}
 
       {model.show_cheatsheet.branch(
         <Container class="w-full h-full bg-[#0d0e10]/45 items-center content-center">

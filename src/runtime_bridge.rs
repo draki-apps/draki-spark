@@ -13,10 +13,10 @@ use draki_runtime::{AppHandle, WindowCommand};
 use spark_core::file_buffer::{self, BufferToggle, FileBuffer};
 use spark_core::system::execute_system_command;
 use spark_core::{
-    AsyncPluginProvider, ClipboardStore, FilePreview, HotkeySetupManager, ItemAction, ItemKind,
-    PluginHotkeyBinding, PluginHotkeyStore, QueryResponse, SearchItem, SparkEngine,
-    SpotlightConflictStatus, SummonContext, TaskScope, TriggerBadge, detect_summon_context,
-    preview_path_page_async,
+    ActiveContext, AsyncPluginProvider, ClipboardStore, ContextProviderRegistry, FilePreview,
+    FrontmostAppRef, HotkeySetupManager, ItemAction, ItemKind, PluginHotkeyBinding,
+    PluginHotkeyStore, QueryResponse, SearchItem, SparkEngine, SpotlightConflictStatus,
+    SummonContext, TaskScope, TriggerBadge, detect_summon_context, preview_path_page_async,
 };
 use spark_plugin_host::WasmPluginHost;
 use tokio_util::sync::CancellationToken;
@@ -244,11 +244,23 @@ pub struct BootstrapSnapshot {
     pub search: SearchSnapshot,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnippetFillField {
+    pub index: u32,
+    pub label: String,
+    pub value: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ActionFeedback {
     pub toast: String,
     pub refresh: bool,
     pub search: SearchSnapshot,
+    pub snippet_fill_id: String,
+    pub snippet_fill_name: String,
+    pub snippet_fill_body: String,
+    pub snippet_fill_clipboard: String,
+    pub snippet_fill_fields: Vec<SnippetFillField>,
 }
 
 impl ActionFeedback {
@@ -257,6 +269,20 @@ impl ActionFeedback {
             toast: message.into(),
             refresh: false,
             search: SearchSnapshot::stale(),
+            snippet_fill_id: String::new(),
+            snippet_fill_name: String::new(),
+            snippet_fill_body: String::new(),
+            snippet_fill_clipboard: String::new(),
+            snippet_fill_fields: Vec::new(),
+        }
+    }
+
+    fn refreshed(toast: impl Into<String>, search: SearchSnapshot) -> Self {
+        Self {
+            toast: toast.into(),
+            refresh: true,
+            search,
+            ..Self::toast(String::new())
         }
     }
 }
@@ -375,24 +401,16 @@ pub fn summon_launcher() {
     let runtime = install();
     let front = crate::window_focus::external_frontmost_app();
     remember_external_frontmost(&runtime, front.as_ref());
-    let (bundle, name) = match &front {
-        Some(app) => (app.bundle_id.clone(), app.name.clone()),
-        None => crate::window_focus::frontmost_app_info().unwrap_or((None, None)),
-    };
-    queue_plain_summon_with(
-        &runtime,
-        bundle.as_deref(),
-        name.as_deref(),
-        runtime.hub.is_core_enabled("files"),
-    );
+    let app_ref = frontmost_app_ref(front.as_ref());
+    queue_plain_summon(&runtime, &app_ref, runtime.hub.is_core_enabled("files"));
     show_launcher();
     emit_summon_refresh();
 }
 
 /// Shows Spark and jumps directly into a plugin trigger (e.g. `Alt+Cmd+V` / `Ctrl+Shift+V` -> `cb `).
 ///
-/// An explicit trigger is recorded only. It does not probe Finder and always wins over a
-/// directory browse that was queued earlier.
+/// An explicit trigger is recorded only. It does not probe the frontmost app and always
+/// wins over a directory browse that was queued earlier.
 pub fn summon_with_trigger(trigger: &str) {
     let runtime = install();
     let front = crate::window_focus::external_frontmost_app();
@@ -424,7 +442,7 @@ pub fn pending_summon_is_explicit() -> bool {
     )
 }
 
-/// Drops a queued summon, aborting any Finder or focus probe still in flight.
+/// Drops a queued summon, aborting any context or focus probe still in flight.
 pub fn discard_pending_summon() {
     let runtime = install();
     if let Some(pending) = lock_mutex(&runtime.pending_summon).take() {
@@ -432,8 +450,8 @@ pub fn discard_pending_summon() {
     }
 }
 
-/// Drains any pending global-hotkey summon trigger (such as `cb `), Finder directory, or
-/// focus probe and returns the refreshed search snapshot.
+/// Drains any pending global-hotkey summon trigger (such as `cb `), frontmost-app context,
+/// or focus probe and returns the refreshed search snapshot.
 ///
 /// The search generation is reserved before the probe is awaited. Typing during that wait
 /// moves the generation forward, so this result comes back [`SearchSnapshot::stale`] and
@@ -450,6 +468,16 @@ pub fn take_pending_summon_async() -> SearchFuture {
             if !runtime_handle.is_latest_generation(generation) {
                 return SearchSnapshot::stale();
             }
+            let navigation = match &resolved {
+                ResolvedSummon::Active(active) => Some(active_context_navigation(active)),
+                _ => None,
+            };
+            if let Some(navigation) = &navigation {
+                runtime_handle.hub.set_active_context(
+                    navigation.directory.clone(),
+                    navigation.selected_files.clone(),
+                );
+            }
             let (query, ctx, select_path) = match resolved {
                 ResolvedSummon::Trigger(query) => {
                     (query, runtime_handle.current_summon_ctx(), None)
@@ -458,16 +486,24 @@ pub fn take_pending_summon_async() -> SearchFuture {
                     *lock_mutex(&runtime_handle.summon_ctx) = ctx.clone();
                     (String::new(), ctx, None)
                 }
-                ResolvedSummon::Directory { query, select_path } => {
+                ResolvedSummon::Active(active) => {
+                    let navigation = active_context_navigation(&active);
                     let mut ctx = runtime_handle.current_summon_ctx();
-                    ctx.pin_path = select_path.clone();
-                    (query, ctx, select_path)
+                    ctx.pin_path = navigation.select_path.clone();
+                    (navigation.query, ctx, navigation.select_path)
                 }
                 ResolvedSummon::Empty => (String::new(), runtime_handle.current_summon_ctx(), None),
             };
             let mut snapshot = runtime_handle
                 .search_snapshot_with(generation, &query, ctx)
                 .await;
+            if let Some(navigation) = navigation
+                && !snapshot.stale
+            {
+                runtime_handle
+                    .hub
+                    .set_active_context(navigation.directory, navigation.selected_files);
+            }
             if snapshot.stale {
                 return snapshot;
             }
@@ -1069,7 +1105,7 @@ impl SparkRuntime {
         if parse_buffer_query(query).is_some() {
             return self.finish_buffer_search(generation, query);
         }
-        pin_grep_root(&self.hub, query);
+        sync_active_browse_context(&self.hub, query);
         let response = self
             .engine
             .search_with_context(query, SEARCH_LIMIT, &ctx)
@@ -1133,7 +1169,7 @@ impl SparkRuntime {
         }
 
         let (trigger_kind, trigger_label, trigger_keyword, trigger_placeholder) =
-            trigger_fields(response.trigger_badge);
+            presented_trigger(query, response.trigger_badge);
         SearchSnapshot {
             stale: false,
             query: query.to_string(),
@@ -1221,11 +1257,7 @@ impl SparkRuntime {
         if parse_buffer_query(query).is_some() {
             let generation = self.begin_search();
             let search = self.finish_buffer_search(generation, query);
-            ActionFeedback {
-                toast,
-                refresh: true,
-                search,
-            }
+            ActionFeedback::refreshed(toast, search)
         } else {
             ActionFeedback::toast(toast)
         }
@@ -1279,6 +1311,8 @@ impl SparkRuntime {
                 if plugin_id == file_buffer::FILE_BUFFER_PLUGIN_ID {
                     self.execute_file_buffer(&query, &item_id, &action_id, &payload)
                         .await
+                } else if plugin_id == "snippets" && action_id == "fill" {
+                    self.snippet_fill_feedback(&payload)
                 } else {
                     self.execute_plugin(&query, &item_id, &plugin_id, &action_id, &payload)
                         .await
@@ -1338,10 +1372,32 @@ impl SparkRuntime {
     async fn complete_query(&self, next: String) -> ActionFeedback {
         let generation = self.begin_search();
         let search = self.search_snapshot(generation, &next).await;
+        ActionFeedback::refreshed(String::new(), search)
+    }
+
+    fn snippet_fill_feedback(&self, id: &str) -> ActionFeedback {
+        let Some(snippet) = self.hub.get_snippet(id) else {
+            return ActionFeedback::toast("Snippet was not found");
+        };
+        if !spark_plugins_builtin::has_snippet_placeholders(&snippet.body) {
+            return ActionFeedback::toast(format!("Snippet {} has no fields", snippet.name));
+        }
+        let fields = spark_plugins_builtin::parse_snippet_placeholders(&snippet.body)
+            .into_iter()
+            .take(6)
+            .map(|field| SnippetFillField {
+                index: field.index,
+                label: field.label,
+                value: field.default_value,
+            })
+            .collect();
         ActionFeedback {
-            toast: String::new(),
-            refresh: true,
-            search,
+            snippet_fill_id: snippet.id,
+            snippet_fill_name: snippet.name,
+            snippet_fill_body: snippet.body,
+            snippet_fill_clipboard: self.read_os_clipboard().unwrap_or_default(),
+            snippet_fill_fields: fields,
+            ..ActionFeedback::toast(String::new())
         }
     }
 
@@ -1445,7 +1501,7 @@ impl Drop for SparkRuntime {
 enum PendingSummon {
     Trigger(String),
     Context(tokio::task::JoinHandle<SummonContext>),
-    Finder(tokio::task::JoinHandle<Option<crate::finder_selection::FinderLocation>>),
+    ActiveContext(tokio::task::JoinHandle<Option<ActiveContext>>),
     Empty,
 }
 
@@ -1453,7 +1509,7 @@ impl PendingSummon {
     fn abort(self) {
         match self {
             Self::Context(handle) => handle.abort(),
-            Self::Finder(handle) => handle.abort(),
+            Self::ActiveContext(handle) => handle.abort(),
             Self::Trigger(_) | Self::Empty => {}
         }
     }
@@ -1462,33 +1518,71 @@ impl PendingSummon {
 enum ResolvedSummon {
     Trigger(String),
     Context(SummonContext),
-    Directory {
-        query: String,
-        select_path: Option<String>,
-    },
+    Active(ActiveContext),
     Empty,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PlainSummonPlan {
-    Finder,
+    ActiveContext,
     Context,
     Empty,
 }
 
-fn plan_plain_summon(
-    bundle_id: Option<&str>,
-    name: Option<&str>,
-    files_enabled: bool,
-) -> PlainSummonPlan {
-    if crate::window_focus::is_finder_frontmost(bundle_id, name) {
+struct ActiveNavigation {
+    directory: Option<PathBuf>,
+    selected_files: Vec<PathBuf>,
+    query: String,
+    select_path: Option<String>,
+}
+
+fn active_context_navigation(ctx: &ActiveContext) -> ActiveNavigation {
+    let directory = ctx.effective_dir();
+    let select_path = ctx
+        .primary_selected()
+        .map(|path| path.to_string_lossy().into_owned());
+    let query = directory
+        .as_deref()
+        .map(directory_browse_query)
+        .unwrap_or_default();
+    ActiveNavigation {
+        directory,
+        selected_files: ctx.selected_files.clone(),
+        query,
+        select_path,
+    }
+}
+
+fn plan_plain_summon(app: &FrontmostAppRef, files_enabled: bool) -> PlainSummonPlan {
+    let registry = ContextProviderRegistry::with_defaults();
+    let matched = registry.matching_provider_id(app).is_some()
+        || crate::window_focus::is_finder_frontmost(app.bundle_id.as_deref(), app.name.as_deref());
+    if matched {
         if files_enabled {
-            PlainSummonPlan::Finder
+            PlainSummonPlan::ActiveContext
         } else {
             PlainSummonPlan::Empty
         }
     } else {
         PlainSummonPlan::Context
+    }
+}
+
+/// Spark's own process is already removed by [`crate::window_focus::external_frontmost_app`].
+/// A missing external app keeps `pid` unset instead of adopting Spark's pid.
+fn frontmost_app_ref(app: Option<&crate::window_focus::FrontmostApp>) -> FrontmostAppRef {
+    let Some(app) = app else {
+        let (bundle_id, name) = crate::window_focus::frontmost_app_info().unwrap_or((None, None));
+        return FrontmostAppRef {
+            pid: None,
+            bundle_id,
+            name,
+        };
+    };
+    FrontmostAppRef {
+        pid: Some(app.pid),
+        bundle_id: app.bundle_id.clone(),
+        name: app.name.clone(),
     }
 }
 
@@ -1510,24 +1604,25 @@ fn remember_external_frontmost(
     runtime.hub.set_window_manager_target(Some(app.pid));
 }
 
-fn queue_plain_summon_with(
-    runtime: &SparkRuntime,
-    bundle_id: Option<&str>,
-    name: Option<&str>,
-    files_enabled: bool,
-) {
-    let pending = match plan_plain_summon(bundle_id, name, files_enabled) {
-        PlainSummonPlan::Finder => PendingSummon::Finder(spawn_finder_probe(&runtime.tokio)),
+fn queue_plain_summon(runtime: &SparkRuntime, app: &FrontmostAppRef, files_enabled: bool) {
+    let pending = match plan_plain_summon(app, files_enabled) {
+        PlainSummonPlan::ActiveContext => {
+            PendingSummon::ActiveContext(spawn_active_context_probe(&runtime.tokio, app.clone()))
+        }
         PlainSummonPlan::Context => PendingSummon::Context(spawn_context_probe(&runtime.tokio)),
         PlainSummonPlan::Empty => PendingSummon::Empty,
     };
     replace_pending(runtime, pending);
 }
 
-fn spawn_finder_probe(
+fn spawn_active_context_probe(
     runtime: &tokio::runtime::Runtime,
-) -> tokio::task::JoinHandle<Option<crate::finder_selection::FinderLocation>> {
-    runtime.spawn(crate::finder_selection::query_finder_selection())
+    app: FrontmostAppRef,
+) -> tokio::task::JoinHandle<Option<ActiveContext>> {
+    runtime.spawn(async move {
+        let registry = Arc::new(ContextProviderRegistry::with_defaults());
+        registry.probe_async(app, Duration::from_millis(320)).await
+    })
 }
 
 fn spawn_context_probe(
@@ -1555,13 +1650,8 @@ async fn resolve_pending(pending: Option<PendingSummon>) -> ResolvedSummon {
         Some(PendingSummon::Context(handle)) => {
             ResolvedSummon::Context(handle.await.unwrap_or_default())
         }
-        Some(PendingSummon::Finder(handle)) => match handle.await.unwrap_or(None) {
-            Some(location) => ResolvedSummon::Directory {
-                query: directory_browse_query(&location.directory),
-                select_path: location
-                    .select_path
-                    .map(|path| path.to_string_lossy().into_owned()),
-            },
+        Some(PendingSummon::ActiveContext(handle)) => match handle.await.unwrap_or(None) {
+            Some(active) => ResolvedSummon::Active(active),
             None => ResolvedSummon::Empty,
         },
         Some(PendingSummon::Empty) | None => ResolvedSummon::Empty,
@@ -1599,9 +1689,23 @@ fn resolved_grep_directory(query: &str) -> Option<PathBuf> {
     parent.is_dir().then(|| parent.to_path_buf())
 }
 
-fn pin_grep_root(hub: &PluginHub, query: &str) {
-    if let Some(dir) = resolved_grep_directory(query) {
-        hub.set_grep_root(Some(dir));
+fn sync_active_browse_context(hub: &PluginHub, query: &str) {
+    let Some(dir) = resolved_grep_directory(query) else {
+        return;
+    };
+    hub.set_active_context(Some(dir.clone()), selected_files_for_browse(query, &dir));
+}
+
+fn selected_files_for_browse(query: &str, dir: &Path) -> Vec<PathBuf> {
+    let trimmed = query.trim();
+    if trimmed == "~" || trimmed == "~/" || trimmed == "/" || trimmed.ends_with('/') {
+        return Vec::new();
+    }
+    let expanded = expand_browse_path(trimmed);
+    if expanded.is_file() && expanded.parent().is_some_and(|parent| parent == dir) {
+        vec![expanded]
+    } else {
+        Vec::new()
     }
 }
 
@@ -1669,6 +1773,39 @@ fn view_from_status(status: SpotlightConflictStatus) -> HotkeyView {
     }
 }
 
+fn presented_trigger(query: &str, badge: Option<TriggerBadge>) -> (String, String, String, String) {
+    let fields = trigger_fields(badge);
+    if fields.0 != "none" {
+        return fields;
+    }
+    bare_keyword_trigger(query).unwrap_or(fields)
+}
+
+fn bare_keyword_trigger(query: &str) -> Option<(String, String, String, String)> {
+    let keyword = query.trim_start().split_whitespace().next()?;
+    match keyword.to_ascii_lowercase().as_str() {
+        "b64" | "hash" => Some((
+            "hash".to_string(),
+            "Hash".to_string(),
+            keyword.to_string(),
+            "Text, file path, checksum, or Base64".to_string(),
+        )),
+        "zip" => Some((
+            "archive".to_string(),
+            "Archive".to_string(),
+            keyword.to_string(),
+            "Compress the selection, or extract a .zip".to_string(),
+        )),
+        "top" => Some((
+            "top".to_string(),
+            "Processes".to_string(),
+            keyword.to_string(),
+            "Filter processes, or type cpu / mem".to_string(),
+        )),
+        _ => None,
+    }
+}
+
 fn trigger_fields(badge: Option<TriggerBadge>) -> (String, String, String, String) {
     match badge {
         Some(badge) => {
@@ -1714,6 +1851,9 @@ fn resolve_ui_trigger_kind(badge: &TriggerBadge) -> String {
         "menu" => "menu".to_string(),
         "wm" => "window".to_string(),
         "buf" => "buffer".to_string(),
+        "hash" | "b64" => "hash".to_string(),
+        "zip" => "archive".to_string(),
+        "top" => "top".to_string(),
         _ => badge.kind.as_str().to_string(),
     }
 }
@@ -1725,6 +1865,9 @@ fn ui_trigger_label(kind: &str, fallback: String) -> String {
         "menu" => "Menu Bar".to_string(),
         "window" => "Window".to_string(),
         "buffer" => "Buffer".to_string(),
+        "hash" => "Hash".to_string(),
+        "archive" => "Archive".to_string(),
+        "top" => "Processes".to_string(),
         _ => fallback,
     }
 }
@@ -2358,27 +2501,105 @@ mod tests {
             .block_on(search_async("rg spark-marker".to_string()));
         assert!(!grep.stale);
         assert_eq!(runtime.hub.grep_root(), pinned);
+        let (dir, files) = runtime.hub.active_context_for_test();
+        let dir = dir.expect("browse directory");
+        assert_same_dir(&dir, &root);
+        assert!(files.is_empty(), "a directory browse clears the selection");
+
+        let marker = root.join("marker.txt");
+        let selected = runtime
+            .tokio
+            .block_on(search_async(marker.to_string_lossy().into_owned()));
+        assert!(!selected.stale);
+        let (dir, files) = runtime.hub.active_context_for_test();
+        let dir = dir.expect("file parent");
+        assert_same_dir(&dir, &root);
+        assert_eq!(files, vec![marker]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    fn app_ref(pid: i32, bundle: Option<&str>, name: Option<&str>) -> FrontmostAppRef {
+        FrontmostAppRef {
+            pid: Some(pid),
+            bundle_id: bundle.map(str::to_owned),
+            name: name.map(str::to_owned),
+        }
+    }
+
     #[test]
-    fn plain_summon_plan_prefers_finder_only_when_files_are_enabled() {
+    fn context_provider_summon_plan_covers_finder_terminals_and_editors() {
+        let finder = app_ref(11, Some("com.apple.finder"), Some("Finder"));
+        let ghostty = app_ref(12, Some("com.mitchellh.ghostty"), Some("Ghostty"));
+        let terminal = app_ref(13, Some("com.apple.Terminal"), None);
+        let vscode = app_ref(14, Some("com.microsoft.VSCode"), Some("Code"));
+        let cursor = app_ref(15, None, Some("Cursor"));
+        let zed = app_ref(16, Some("dev.zed.Zed"), Some("Zed"));
+        let safari = app_ref(17, Some("com.apple.Safari"), Some("Safari"));
+        let registry = ContextProviderRegistry::with_defaults();
         assert_eq!(
-            plan_plain_summon(Some("com.apple.finder"), None, true),
-            PlainSummonPlan::Finder
+            registry.matching_provider_id(&finder).as_deref(),
+            Some("finder")
         );
         assert_eq!(
-            plan_plain_summon(None, Some("Finder"), true),
-            PlainSummonPlan::Finder
+            registry.matching_provider_id(&ghostty).as_deref(),
+            Some("terminal")
         );
         assert_eq!(
-            plan_plain_summon(Some("com.apple.finder"), Some("Finder"), false),
-            PlainSummonPlan::Empty
+            registry.matching_provider_id(&vscode).as_deref(),
+            Some("editor")
         );
+        for app in [&finder, &ghostty, &terminal, &vscode, &cursor, &zed] {
+            assert_eq!(plan_plain_summon(app, true), PlainSummonPlan::ActiveContext);
+            assert_eq!(plan_plain_summon(app, false), PlainSummonPlan::Empty);
+        }
+        assert_eq!(plan_plain_summon(&safari, true), PlainSummonPlan::Context);
+        assert_eq!(plan_plain_summon(&safari, false), PlainSummonPlan::Context);
+
+        let spark_pid = std::process::id() as i32;
+        let spark = crate::window_focus::FrontmostApp {
+            pid: spark_pid,
+            bundle_id: Some("dev.draki.spark".to_string()),
+            name: Some("Spark".to_string()),
+        };
+        assert!(crate::window_focus::external_frontmost(Some(spark), spark_pid).is_none());
+        let ignored = frontmost_app_ref(None);
+        assert!(ignored.pid.is_none());
+    }
+
+    #[test]
+    fn multi_select_context_pins_the_primary_file_and_keeps_every_path() {
+        let ctx = ActiveContext {
+            provider_id: "finder".to_string(),
+            source_app: "Finder".to_string(),
+            source_bundle_id: "com.apple.finder".to_string(),
+            source_pid: Some(4),
+            active_dir: Some(PathBuf::from("/Users/me/Docs")),
+            selected_files: vec![
+                PathBuf::from("/Users/me/Docs/a.txt"),
+                PathBuf::from("/Users/me/Docs/b.txt"),
+            ],
+        };
+        let navigation = active_context_navigation(&ctx);
+        assert_eq!(navigation.directory, Some(PathBuf::from("/Users/me/Docs")));
+        assert_eq!(navigation.selected_files.len(), 2);
         assert_eq!(
-            plan_plain_summon(Some("com.apple.Safari"), Some("Safari"), true),
-            PlainSummonPlan::Context
+            navigation.select_path.as_deref(),
+            Some("/Users/me/Docs/a.txt")
         );
+        assert_eq!(navigation.query, "/Users/me/Docs/");
+
+        let terminal = ActiveContext {
+            provider_id: "terminal".to_string(),
+            source_app: "Ghostty".to_string(),
+            source_bundle_id: "com.mitchellh.ghostty".to_string(),
+            source_pid: Some(8),
+            active_dir: Some(PathBuf::from("/Users/me/proj")),
+            selected_files: Vec::new(),
+        };
+        let navigation = active_context_navigation(&terminal);
+        assert_eq!(navigation.query, "/Users/me/proj/");
+        assert!(navigation.select_path.is_none());
+        assert!(navigation.selected_files.is_empty());
     }
 
     #[test]
@@ -2400,17 +2621,21 @@ mod tests {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let handle = runtime.tokio.spawn(async move {
             let _ = rx.await;
-            Some(crate::finder_selection::FinderLocation {
-                directory: PathBuf::from("/tmp"),
-                select_path: Some(PathBuf::from("/tmp/notes.txt")),
+            Some(ActiveContext {
+                provider_id: "finder".to_string(),
+                source_app: "Finder".to_string(),
+                source_bundle_id: "com.apple.finder".to_string(),
+                source_pid: Some(1),
+                active_dir: Some(PathBuf::from("/tmp")),
+                selected_files: vec![PathBuf::from("/tmp/notes.txt")],
             })
         });
-        replace_pending(&runtime, PendingSummon::Finder(handle));
+        replace_pending(&runtime, PendingSummon::ActiveContext(handle));
         summon_with_trigger("cb ");
         let snapshot = runtime.tokio.block_on(async {
             tokio::time::timeout(Duration::from_secs(8), take_pending_summon_async())
                 .await
-                .expect("explicit trigger must not wait on Finder")
+                .expect("explicit trigger must not wait on context probe")
         });
         assert!(!snapshot.stale);
         assert_eq!(snapshot.query, "cb ");
@@ -2422,7 +2647,11 @@ mod tests {
     fn disabled_files_summon_falls_back_to_the_empty_state() {
         let _guard = launcher_test_guard();
         let runtime = install();
-        queue_plain_summon_with(&runtime, Some("com.apple.finder"), Some("Finder"), false);
+        queue_plain_summon(
+            &runtime,
+            &app_ref(21, Some("com.apple.finder"), Some("Finder")),
+            false,
+        );
         let snapshot = runtime.tokio.block_on(take_pending_summon_async());
         assert!(!snapshot.stale);
         assert!(
@@ -2431,6 +2660,19 @@ mod tests {
         );
         assert!(snapshot.select_path.is_none());
         assert_ne!(snapshot.trigger_kind, "files");
+
+        queue_plain_summon(
+            &runtime,
+            &app_ref(22, Some("com.microsoft.VSCode"), Some("Code")),
+            false,
+        );
+        let editor = runtime.tokio.block_on(take_pending_summon_async());
+        assert!(!editor.stale);
+        assert!(
+            editor.query.is_empty(),
+            "files off must not browse an editor"
+        );
+        assert!(editor.select_path.is_none());
     }
 
     #[test]
@@ -2479,16 +2721,29 @@ mod tests {
             std::fs::write(root.join(format!("file-{index:02}.txt")), b"x").unwrap();
         }
         let directory = root.clone();
-        let select = env.clone();
+        let primary = env.clone();
+        let extra = root.join("zeta");
         let handle = runtime.tokio.spawn(async move {
-            Some(crate::finder_selection::FinderLocation {
-                directory,
-                select_path: Some(select),
+            Some(ActiveContext {
+                provider_id: "finder".to_string(),
+                source_app: "Finder".to_string(),
+                source_bundle_id: "com.apple.finder".to_string(),
+                source_pid: Some(9),
+                active_dir: Some(directory),
+                selected_files: vec![primary, extra],
             })
         });
-        replace_pending(&runtime, PendingSummon::Finder(handle));
+        replace_pending(&runtime, PendingSummon::ActiveContext(handle));
         let snapshot = runtime.tokio.block_on(take_pending_summon_async());
         assert_same_dir(&runtime.hub.grep_root(), &root);
+        let (dir, files) = runtime.hub.active_context_for_test();
+        let dir = dir.expect("summon directory");
+        assert_same_dir(&dir, &root);
+        assert_eq!(files.len(), 2);
+        assert!(spark_core::files::equivalent_paths(
+            files[0].to_str().unwrap(),
+            env.to_str().unwrap()
+        ));
         runtime.engine.set_core_plugin_enabled("files", was_files);
         let _ = std::fs::remove_dir_all(&root);
         assert!(!snapshot.stale);
@@ -2682,6 +2937,77 @@ mod tests {
             assert_eq!(resolved_label, label);
             assert_eq!(resolved_keyword, keyword);
         }
+    }
+
+    #[test]
+    fn hash_zip_and_top_triggers_use_distinct_pills() {
+        for (keyword, kind, label) in [
+            ("hash", "hash", "Hash"),
+            ("b64", "hash", "Hash"),
+            ("zip", "archive", "Archive"),
+            ("top", "top", "Processes"),
+        ] {
+            let badge = TriggerBadge {
+                kind: spark_core::TriggerKind::Plugin,
+                keyword: keyword.to_string(),
+                label: "Plugin Name".to_string(),
+                icon_key: "plugin".to_string(),
+                accent_hex: "#000000".to_string(),
+                placeholder: "placeholder".to_string(),
+            };
+            let (resolved, resolved_label, resolved_keyword, _) = trigger_fields(Some(badge));
+            assert_eq!(resolved, kind);
+            assert_eq!(resolved_label, label);
+            assert_eq!(resolved_keyword, keyword);
+        }
+        let (kind, label, keyword, _) = presented_trigger("b64 hello", None);
+        assert_eq!(kind, "hash");
+        assert_eq!(label, "Hash");
+        assert_eq!(keyword, "b64");
+        let (kind, label, _, _) = presented_trigger("zip notes", None);
+        assert_eq!(kind, "archive");
+        assert_eq!(label, "Archive");
+        let (kind, label, _, _) = presented_trigger("top cpu", None);
+        assert_eq!(kind, "top");
+        assert_eq!(label, "Processes");
+    }
+
+    #[test]
+    fn activating_a_placeholder_snippet_returns_fill_fields() {
+        let _guard = launcher_test_guard();
+        let runtime = install();
+        let name = format!("Fill Probe {}", std::process::id());
+        let created = runtime
+            .hub
+            .upsert_snippet(
+                None,
+                name.clone(),
+                vec!["fillprobe".to_string()],
+                "Hello ${1:Name} / ${2:Topic}".to_string(),
+            )
+            .expect("create snippet");
+        let saved = created
+            .iter()
+            .find(|snippet| snippet.name == name)
+            .expect("saved snippet");
+        let feedback = runtime.snippet_fill_feedback(&saved.id);
+        assert!(feedback.toast.is_empty());
+        assert!(!feedback.refresh);
+        assert_eq!(feedback.snippet_fill_name, name);
+        assert_eq!(feedback.snippet_fill_body, "Hello ${1:Name} / ${2:Topic}");
+        assert_eq!(feedback.snippet_fill_fields.len(), 2);
+        assert_eq!(feedback.snippet_fill_fields[0].index, 1);
+        assert_eq!(feedback.snippet_fill_fields[0].label, "Name");
+        assert_eq!(feedback.snippet_fill_fields[0].value, "Name");
+        assert_eq!(feedback.snippet_fill_fields[1].label, "Topic");
+        assert_eq!(feedback.snippet_fill_fields[1].value, "Topic");
+        let missing = runtime.snippet_fill_feedback("missing-snippet");
+        assert_eq!(missing.toast, "Snippet was not found");
+        assert!(missing.snippet_fill_id.is_empty());
+        runtime
+            .hub
+            .delete_snippet(&saved.id)
+            .expect("delete snippet");
     }
 
     #[test]

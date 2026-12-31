@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use draki_contract::{draki_actions, draki_model};
 
 /// Flat result row rendered by the GPUI launcher.
@@ -176,6 +178,30 @@ pub struct State {
     pub pending_jump_id: String,
     pub jump_nav: bool,
     pub summon_jump_armed: bool,
+    pub show_snippet_fill: bool,
+    pub snippet_fill_name: String,
+    pub snippet_fill_body: String,
+    pub snippet_fill_clipboard: String,
+    pub snippet_fill_preview: String,
+    pub snippet_fill_count: usize,
+    pub snip_index_0: u32,
+    pub snip_label_0: String,
+    pub snip_value_0: String,
+    pub snip_index_1: u32,
+    pub snip_label_1: String,
+    pub snip_value_1: String,
+    pub snip_index_2: u32,
+    pub snip_label_2: String,
+    pub snip_value_2: String,
+    pub snip_index_3: u32,
+    pub snip_label_3: String,
+    pub snip_value_3: String,
+    pub snip_index_4: u32,
+    pub snip_label_4: String,
+    pub snip_value_4: String,
+    pub snip_index_5: u32,
+    pub snip_label_5: String,
+    pub snip_value_5: String,
 }
 
 impl Default for State {
@@ -250,6 +276,30 @@ impl Default for State {
             pending_jump_id: String::new(),
             jump_nav: false,
             summon_jump_armed: false,
+            show_snippet_fill: false,
+            snippet_fill_name: String::new(),
+            snippet_fill_body: String::new(),
+            snippet_fill_clipboard: String::new(),
+            snippet_fill_preview: String::new(),
+            snippet_fill_count: 0,
+            snip_index_0: 0,
+            snip_label_0: String::new(),
+            snip_value_0: String::new(),
+            snip_index_1: 0,
+            snip_label_1: String::new(),
+            snip_value_1: String::new(),
+            snip_index_2: 0,
+            snip_label_2: String::new(),
+            snip_value_2: String::new(),
+            snip_index_3: 0,
+            snip_label_3: String::new(),
+            snip_value_3: String::new(),
+            snip_index_4: 0,
+            snip_label_4: String::new(),
+            snip_value_4: String::new(),
+            snip_index_5: 0,
+            snip_label_5: String::new(),
+            snip_value_5: String::new(),
         }
     }
 }
@@ -427,6 +477,24 @@ fn preview_trigger(query: &str) -> (&str, &str, &str, &str) {
             "Grep",
             keyword,
             "Search file contents (supports -t rs, -i, ...)",
+        ),
+        "hash" | "b64" => (
+            "hash",
+            "Hash",
+            keyword,
+            "Text, file path, checksum, or Base64",
+        ),
+        "zip" => (
+            "archive",
+            "Archive",
+            keyword,
+            "Compress the selection, or extract a .zip",
+        ),
+        "top" => (
+            "top",
+            "Processes",
+            keyword,
+            "Filter processes, or type cpu / mem",
         ),
         "f" if trimmed.split_whitespace().nth(1).is_some() => {
             ("files", "Files", keyword, "Search files")
@@ -897,6 +965,7 @@ impl State {
     pub fn refresh_summon(&mut self) -> crate::runtime_bridge::SearchFuture {
         self.vim_normal = false;
         self.show_cheatsheet = false;
+        self.close_snippet_fill();
         let explicit = crate::runtime_bridge::pending_summon_is_explicit();
         if (self.show_settings || self.show_onboarding) && !explicit {
             crate::runtime_bridge::discard_pending_summon();
@@ -1212,6 +1281,9 @@ impl State {
     }
 
     pub fn apply_action_feedback(&mut self, feedback: crate::runtime_bridge::ActionFeedback) {
+        if !feedback.snippet_fill_id.is_empty() {
+            self.open_snippet_fill(&feedback);
+        }
         if feedback.refresh {
             self.apply_search_snapshot(feedback.search);
         }
@@ -1219,6 +1291,168 @@ impl State {
             self.status_toast = feedback.toast;
         }
         self.searching = false;
+    }
+
+    pub fn set_snip_0(&mut self, value: String) {
+        self.set_snippet_value(0, value);
+    }
+
+    pub fn set_snip_1(&mut self, value: String) {
+        self.set_snippet_value(1, value);
+    }
+
+    pub fn set_snip_2(&mut self, value: String) {
+        self.set_snippet_value(2, value);
+    }
+
+    pub fn set_snip_3(&mut self, value: String) {
+        self.set_snippet_value(3, value);
+    }
+
+    pub fn set_snip_4(&mut self, value: String) {
+        self.set_snippet_value(4, value);
+    }
+
+    pub fn set_snip_5(&mut self, value: String) {
+        self.set_snippet_value(5, value);
+    }
+
+    pub fn submit_snippet_fill(&mut self) {
+        if !self.show_snippet_fill {
+            return;
+        }
+        self.refresh_snippet_fill_preview();
+        let text = self.snippet_fill_preview.clone();
+        let name = self.snippet_fill_name.clone();
+        match crate::runtime_bridge::copy_text(&text) {
+            Ok(()) => {
+                self.status_toast = format!("Copied snippet: {name}");
+                self.close_snippet_fill();
+                crate::runtime_bridge::hide_launcher();
+            }
+            Err(err) => self.status_toast = format!("Copy failed: {err}"),
+        }
+    }
+
+    fn open_snippet_fill(&mut self, feedback: &crate::runtime_bridge::ActionFeedback) {
+        self.clear_snippet_slots();
+        self.show_snippet_fill = true;
+        self.snippet_fill_name = feedback.snippet_fill_name.clone();
+        self.snippet_fill_body = feedback.snippet_fill_body.clone();
+        self.snippet_fill_clipboard = feedback.snippet_fill_clipboard.clone();
+        let mut count = 0;
+        for field in feedback.snippet_fill_fields.iter().take(6) {
+            self.assign_snippet_slot(count, field.index, field.label.clone(), field.value.clone());
+            count += 1;
+        }
+        self.snippet_fill_count = count;
+        self.refresh_snippet_fill_preview();
+    }
+
+    fn set_snippet_value(&mut self, slot: usize, value: String) {
+        if slot >= self.snippet_fill_count {
+            return;
+        }
+        match slot {
+            0 => self.snip_value_0 = value,
+            1 => self.snip_value_1 = value,
+            2 => self.snip_value_2 = value,
+            3 => self.snip_value_3 = value,
+            4 => self.snip_value_4 = value,
+            5 => self.snip_value_5 = value,
+            _ => return,
+        }
+        self.refresh_snippet_fill_preview();
+    }
+
+    fn assign_snippet_slot(&mut self, slot: usize, index: u32, label: String, value: String) {
+        match slot {
+            0 => {
+                self.snip_index_0 = index;
+                self.snip_label_0 = label;
+                self.snip_value_0 = value;
+            }
+            1 => {
+                self.snip_index_1 = index;
+                self.snip_label_1 = label;
+                self.snip_value_1 = value;
+            }
+            2 => {
+                self.snip_index_2 = index;
+                self.snip_label_2 = label;
+                self.snip_value_2 = value;
+            }
+            3 => {
+                self.snip_index_3 = index;
+                self.snip_label_3 = label;
+                self.snip_value_3 = value;
+            }
+            4 => {
+                self.snip_index_4 = index;
+                self.snip_label_4 = label;
+                self.snip_value_4 = value;
+            }
+            5 => {
+                self.snip_index_5 = index;
+                self.snip_label_5 = label;
+                self.snip_value_5 = value;
+            }
+            _ => {}
+        }
+    }
+
+    fn clear_snippet_slots(&mut self) {
+        self.assign_snippet_slot(0, 0, String::new(), String::new());
+        self.assign_snippet_slot(1, 0, String::new(), String::new());
+        self.assign_snippet_slot(2, 0, String::new(), String::new());
+        self.assign_snippet_slot(3, 0, String::new(), String::new());
+        self.assign_snippet_slot(4, 0, String::new(), String::new());
+        self.assign_snippet_slot(5, 0, String::new(), String::new());
+    }
+
+    fn close_snippet_fill(&mut self) {
+        self.show_snippet_fill = false;
+        self.snippet_fill_name.clear();
+        self.snippet_fill_body.clear();
+        self.snippet_fill_clipboard.clear();
+        self.snippet_fill_preview.clear();
+        self.snippet_fill_count = 0;
+        self.clear_snippet_slots();
+    }
+
+    fn snippet_slot(&self, slot: usize) -> Option<(u32, String)> {
+        if slot >= self.snippet_fill_count {
+            return None;
+        }
+        match slot {
+            0 => Some((self.snip_index_0, self.snip_value_0.clone())),
+            1 => Some((self.snip_index_1, self.snip_value_1.clone())),
+            2 => Some((self.snip_index_2, self.snip_value_2.clone())),
+            3 => Some((self.snip_index_3, self.snip_value_3.clone())),
+            4 => Some((self.snip_index_4, self.snip_value_4.clone())),
+            5 => Some((self.snip_index_5, self.snip_value_5.clone())),
+            _ => None,
+        }
+    }
+
+    fn refresh_snippet_fill_preview(&mut self) {
+        let mut values = HashMap::new();
+        for slot in 0..self.snippet_fill_count.min(6) {
+            if let Some((index, value)) = self.snippet_slot(slot) {
+                values.insert(index, value);
+            }
+        }
+        let clipboard = self.snippet_fill_clipboard.clone();
+        let clip = if clipboard.is_empty() {
+            None
+        } else {
+            Some(clipboard.as_str())
+        };
+        self.snippet_fill_preview = spark_plugins_builtin::render_snippet_with_values(
+            &self.snippet_fill_body,
+            &values,
+            clip,
+        );
     }
 
     /// Right-arrow drill handler (`→` / `⌘→`):
@@ -1346,6 +1580,10 @@ impl State {
 
     #[draki(then = "apply_search_results")]
     pub fn handle_escape(&mut self) -> crate::runtime_bridge::SearchFuture {
+        if self.show_snippet_fill {
+            self.close_snippet_fill();
+            return crate::runtime_bridge::stale_search();
+        }
         if self.show_cheatsheet {
             self.show_cheatsheet = false;
             return crate::runtime_bridge::stale_search();
@@ -3597,6 +3835,90 @@ mod tests {
         drop(state.set_query("world".to_string()));
         assert_eq!(state.query, "world");
         assert!(!state.vim_normal);
+    }
+
+    #[test]
+    fn hash_zip_and_top_triggers_have_their_own_pills() {
+        let (kind, label, keyword, placeholder) = preview_trigger("hash notes");
+        assert_eq!(kind, "hash");
+        assert_eq!(label, "Hash");
+        assert_eq!(keyword, "hash");
+        assert!(placeholder.to_ascii_lowercase().contains("base64"));
+
+        let (kind, label, keyword, _) = preview_trigger("b64 hello");
+        assert_eq!(kind, "hash");
+        assert_eq!(label, "Hash");
+        assert_eq!(keyword, "b64");
+
+        let (kind, label, keyword, _) = preview_trigger("zip folder");
+        assert_eq!(kind, "archive");
+        assert_eq!(label, "Archive");
+        assert_eq!(keyword, "zip");
+
+        let (kind, label, keyword, placeholder) = preview_trigger("top cpu");
+        assert_eq!(kind, "top");
+        assert_eq!(label, "Processes");
+        assert_eq!(keyword, "top");
+        assert!(placeholder.to_ascii_lowercase().contains("process"));
+    }
+
+    #[test]
+    fn snippet_fill_populates_preview_escape_and_submit() {
+        let _guard = crate::runtime_bridge::launcher_test_guard();
+        crate::runtime_bridge::show_launcher();
+        let mut state = State::default();
+        let body = "Hello ${1:Name} / ${2:Topic}";
+        state.apply_action_feedback(snippet_fill_feedback(body));
+        assert!(state.show_snippet_fill);
+        assert_eq!(state.snippet_fill_name, "Greeting");
+        assert_eq!(state.snippet_fill_count, 2);
+        assert_eq!(state.snip_label_0, "Name");
+        assert_eq!(state.snip_value_0, "Name");
+        assert_eq!(state.snip_label_1, "Topic");
+        assert_eq!(state.snip_value_1, "Topic");
+        assert_eq!(state.snippet_fill_preview, "Hello Name / Topic");
+
+        state.set_snip_0("Ada".to_string());
+        assert_eq!(state.snippet_fill_preview, "Hello Ada / Topic");
+        state.set_snip_1("Rust".to_string());
+        assert_eq!(state.snippet_fill_preview, "Hello Ada / Rust");
+
+        state.show_cheatsheet = true;
+        let _ = state.handle_escape();
+        assert!(!state.show_snippet_fill);
+        assert!(state.show_cheatsheet);
+        assert!(crate::runtime_bridge::launcher_is_visible());
+        assert!(state.snippet_fill_preview.is_empty());
+
+        state.apply_action_feedback(snippet_fill_feedback(body));
+        state.set_snip_0("Ada".to_string());
+        state.set_snip_1("Rust".to_string());
+        assert_eq!(state.snippet_fill_preview, "Hello Ada / Rust");
+        state.submit_snippet_fill();
+        assert!(!state.show_snippet_fill);
+        assert_eq!(state.status_toast, "Copied snippet: Greeting");
+        assert!(!crate::runtime_bridge::launcher_is_visible());
+    }
+
+    fn snippet_fill_feedback(body: &str) -> crate::runtime_bridge::ActionFeedback {
+        let fields = spark_plugins_builtin::parse_snippet_placeholders(body)
+            .into_iter()
+            .map(|field| crate::runtime_bridge::SnippetFillField {
+                index: field.index,
+                label: field.label,
+                value: field.default_value,
+            })
+            .collect();
+        crate::runtime_bridge::ActionFeedback {
+            toast: String::new(),
+            refresh: false,
+            search: crate::runtime_bridge::SearchSnapshot::stale(),
+            snippet_fill_id: "greeting".to_string(),
+            snippet_fill_name: "Greeting".to_string(),
+            snippet_fill_body: body.to_string(),
+            snippet_fill_clipboard: String::new(),
+            snippet_fill_fields: fields,
+        }
     }
 
     fn numbered_state(count: usize) -> State {

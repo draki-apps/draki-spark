@@ -73,6 +73,8 @@ pub struct PluginHub {
     builtins: Arc<BuiltinPluginRegistry>,
     wasm: Option<Arc<WasmPluginHost>>,
     core_and_wasm_state: Mutex<BTreeMap<String, bool>>,
+    #[cfg(test)]
+    active_context: Mutex<(Option<PathBuf>, Vec<PathBuf>)>,
 }
 
 impl PluginHub {
@@ -98,6 +100,8 @@ impl PluginHub {
             builtins,
             wasm,
             core_and_wasm_state: Mutex::new(core_and_wasm),
+            #[cfg(test)]
+            active_context: Mutex::new((None, Vec::new())),
         }
     }
 
@@ -223,6 +227,23 @@ impl PluginHub {
         self.builtins.set_grep_root(root);
     }
 
+    /// Push the frontmost directory and selection into grep, hash, and archive.
+    pub fn set_active_context(&self, active_dir: Option<PathBuf>, selected_files: Vec<PathBuf>) {
+        if let Some(dir) = active_dir.clone() {
+            self.set_grep_root(Some(dir));
+        }
+        #[cfg(test)]
+        {
+            *lock(&self.active_context) = (active_dir.clone(), selected_files.clone());
+        }
+        self.builtins.set_active_context(active_dir, selected_files);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_context_for_test(&self) -> (Option<PathBuf>, Vec<PathBuf>) {
+        lock(&self.active_context).clone()
+    }
+
     /// The Live Grep root, or the working directory / home directory when unset.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn grep_root(&self) -> PathBuf {
@@ -235,6 +256,10 @@ impl PluginHub {
 
     pub fn list_snippets(&self) -> Vec<SnippetEntry> {
         self.builtins.list_snippets()
+    }
+
+    pub fn get_snippet(&self, id: &str) -> Option<SnippetEntry> {
+        self.builtins.get_snippet(id)
     }
 
     pub fn upsert_snippet(
@@ -611,6 +636,34 @@ mod tests {
         hub.set_menu_bar_target(None, None);
         hub.set_window_manager_target(Some(0));
         hub.set_window_manager_target(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn active_context_and_snippet_lookup_are_forwarded() {
+        let dir = std::env::temp_dir().join(format!(
+            "spark-hub-context-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp config dir");
+        let hub = PluginHub::new(dir.join("config"), None);
+        let root = dir.join("project");
+        let file = root.join("notes.txt");
+        std::fs::create_dir_all(&root).expect("project");
+        std::fs::write(&file, b"n").expect("file");
+        hub.set_active_context(Some(root.clone()), vec![file.clone()]);
+        assert_eq!(hub.grep_root(), root);
+        assert_eq!(hub.active_context_for_test(), (Some(root), vec![file]));
+        let date = hub.get_snippet("date").expect("default date snippet");
+        assert_eq!(date.body, "{date}");
+        assert!(hub.get_snippet("missing-snippet").is_none());
+        hub.set_active_context(None, Vec::new());
+        assert_eq!(hub.active_context_for_test(), (None, Vec::new()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
