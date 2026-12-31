@@ -2084,7 +2084,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn quicklink_window_menu_and_buffer_triggers_have_their_own_pills() {
         let (kind, label, keyword, _) = preview_trigger("ql crates");
         assert_eq!(kind, "quicklink");
@@ -2145,10 +2144,19 @@ mod tests {
         let _guard = crate::runtime_bridge::launcher_test_guard();
         crate::runtime_bridge::clear_file_buffer_for_test();
         let mut state = State::default();
-        state.items = vec![footer_item("calc", "calc", "copy_text", "", false, false, "")];
+        state.apply_search_snapshot(footer_snapshot(vec![footer_item(
+            "calc",
+            "calc",
+            "copy_text",
+            "",
+            false,
+            false,
+            "",
+        )]));
+        let toast = state.status_toast.clone();
         state.toggle_buffer_selected();
         assert_eq!(state.buffer_count, 0);
-        assert!(state.status_toast.is_empty());
+        assert_eq!(state.status_toast, toast);
 
         let root = std::env::temp_dir().join(format!(
             "spark-page-buffer-{}-{}",
@@ -2161,7 +2169,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let file = root.join("notes.txt");
         std::fs::write(&file, b"n").unwrap();
-        state.items = vec![footer_item(
+        state.apply_search_snapshot(footer_snapshot(vec![footer_item(
             "file",
             "file",
             "open_path",
@@ -2169,7 +2177,7 @@ mod tests {
             true,
             true,
             "",
-        )];
+        )]));
         state.toggle_buffer_selected();
         assert_eq!(state.buffer_count, 1);
         assert_eq!(state.status_toast, "Added to buffer (1 files)");
@@ -2179,6 +2187,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
     fn case_color_and_grep_triggers_have_their_own_pills() {
         let (kind, label, keyword, placeholder) = preview_trigger("case helloWorld");
         assert_eq!(kind, "case");

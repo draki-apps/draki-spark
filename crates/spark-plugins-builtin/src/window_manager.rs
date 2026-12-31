@@ -454,6 +454,7 @@ pub fn screen_containing(window: AxRect, screens: &[AxRect]) -> Option<AxRect> {
 }
 
 /// True when a global query should route to this plugin.
+#[allow(dead_code)]
 pub fn matches_layout_query(query: &str) -> bool {
     !search_layouts(query, false, 1).is_empty()
 }
@@ -1047,7 +1048,7 @@ mod macos {
             result: None,
         };
         unsafe {
-            let queue = std::ptr::addr_of!(_dispatch_main_q).cast_mut().cast();
+            let queue: *mut c_void = std::ptr::addr_of!(_dispatch_main_q).cast_mut().cast();
             if !queue.is_null() {
                 dispatch_sync_f(queue, (&mut slot as *mut Slot).cast(), trampoline);
             }

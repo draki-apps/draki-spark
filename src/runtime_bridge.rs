@@ -10,8 +10,8 @@ use anyhow::Context;
 use draki_plugin_clipboard::{ClipboardPlugin, DummyClipboardListener, SystemClipboard};
 use draki_plugin_opener::OpenerPlugin;
 use draki_runtime::{AppHandle, WindowCommand};
-use spark_core::system::execute_system_command;
 use spark_core::file_buffer::{self, BufferToggle, FileBuffer};
+use spark_core::system::execute_system_command;
 use spark_core::{
     AsyncPluginProvider, ClipboardStore, FilePreview, HotkeySetupManager, ItemAction, ItemKind,
     PluginHotkeyBinding, PluginHotkeyStore, QueryResponse, SearchItem, SparkEngine,
@@ -313,7 +313,7 @@ pub fn hide_launcher() {
 }
 
 pub fn toggle_launcher() {
-    if LAUNCHER_VISIBLE.load(Ordering::SeqCst) {
+    if launcher_is_visible() {
         hide_launcher();
     } else {
         summon_launcher();
@@ -326,8 +326,10 @@ pub fn summon_launcher() {
     let runtime = install();
     let front = crate::window_focus::external_frontmost_app();
     remember_external_frontmost(&runtime, front.as_ref());
-    let bundle = front.as_ref().and_then(|app| app.bundle_id.clone());
-    let name = front.as_ref().and_then(|app| app.name.clone());
+    let (bundle, name) = match &front {
+        Some(app) => (app.bundle_id.clone(), app.name.clone()),
+        None => crate::window_focus::frontmost_app_info().unwrap_or((None, None)),
+    };
     queue_plain_summon_with(
         &runtime,
         bundle.as_deref(),
@@ -1716,7 +1718,6 @@ pub fn plugin_directories() -> Vec<PathBuf> {
     directories
 }
 
-
 struct BufferQuery<'a> {
     keyword: &'a str,
     filter: &'a str,
@@ -1765,7 +1766,11 @@ fn buffer_result_items(buffer: &FileBuffer, filter: &str, vscode: bool) -> Vec<S
                 || item.subtitle.to_ascii_lowercase().contains(&needle)
         });
         if items.is_empty() {
-            return vec![buffer_notice_item("no_match", "No buffered files match", filter)];
+            return vec![buffer_notice_item(
+                "no_match",
+                "No buffered files match",
+                filter,
+            )];
         }
     }
     items
@@ -1899,12 +1904,8 @@ mod macos_pasteboard {
         #[cfg(not(test))]
         unsafe {
             let mut slot: Option<isize> = None;
-            let queue = std::ptr::addr_of!(_dispatch_main_q).cast_mut().cast();
-            dispatch_sync_f(
-                queue,
-                (&mut slot as *mut Option<isize>).cast(),
-                on_main,
-            );
+            let queue: *mut c_void = std::ptr::addr_of!(_dispatch_main_q).cast_mut().cast();
+            dispatch_sync_f(queue, (&mut slot as *mut Option<isize>).cast(), on_main);
             slot
         }
     }
@@ -2300,8 +2301,8 @@ mod tests {
     #[test]
     fn new_clipboard_images_keep_path_preview_and_actions() {
         let store = ClipboardStore::open_in_memory().expect("memory clipboard");
-        let first = record_new_clipboard_image(&store, b"png-one", 12, 8, Some("Notes"))
-            .expect("record");
+        let first =
+            record_new_clipboard_image(&store, b"png-one", 12, 8, Some("Notes")).expect("record");
         let (id, path) = first.expect("new image");
         assert!(path.extension().is_some_and(|ext| ext == "png"));
         let duplicate = record_new_clipboard_image(&store, b"png-one", 12, 8, Some("Notes"))
@@ -2351,11 +2352,21 @@ mod tests {
         assert_eq!(empty.trigger_kind, "buffer");
         assert_eq!(empty.trigger_label, "Buffer");
         assert_eq!(empty.buffer_count, 0);
-        assert!(empty.items.iter().any(|item| item.id == "file-buffer:empty"));
+        assert!(
+            empty
+                .items
+                .iter()
+                .any(|item| item.id == "file-buffer:empty")
+        );
 
         let spaced = runtime.tokio.block_on(search_async("buf ".to_string()));
         assert_eq!(spaced.trigger_keyword, "buf");
-        assert!(spaced.items.iter().any(|item| item.id == "file-buffer:empty"));
+        assert!(
+            spaced
+                .items
+                .iter()
+                .any(|item| item.id == "file-buffer:empty")
+        );
 
         let root = std::env::temp_dir().join(format!(
             "spark-buffer-{}-{}",
@@ -2392,32 +2403,45 @@ mod tests {
             .block_on(search_async("buf notes".to_string()));
         assert_eq!(listed.buffer_count, 2);
         assert!(listed.items.iter().any(|item| item.title.contains("Copy")));
-        assert!(listed.items.iter().all(|item| item.subtitle.contains("notes.txt")));
-        assert!(listed.items.iter().all(|item| item.id != "file-buffer:empty"));
+        assert!(
+            listed
+                .items
+                .iter()
+                .all(|item| item.subtitle.contains("notes.txt"))
+        );
+        assert!(
+            listed
+                .items
+                .iter()
+                .all(|item| item.id != "file-buffer:empty")
+        );
 
         let copy = listed
             .items
             .iter()
             .find(|item| item.id == "file-buffer:copy_absolute_paths")
             .expect("copy action");
-        let feedback = runtime
-            .tokio
-            .block_on(activate_async(copy.id.clone()));
+        let feedback = runtime.tokio.block_on(activate_async(copy.id.clone()));
         assert!(
             feedback.toast.starts_with("Copied"),
             "copy toast was {}",
             feedback.toast
         );
 
-        let cleared = dispatch_buffer_action(&runtime.file_buffer, "clear_buffer", "")
-            .expect("clear");
+        let cleared =
+            dispatch_buffer_action(&runtime.file_buffer, "clear_buffer", "").expect("clear");
         assert!(cleared.should_clear_buffer);
         assert!(cleared.toast.unwrap().contains("Cleared"));
         assert_eq!(lock_mutex(&runtime.file_buffer).len(), 0);
         let after = runtime.tokio.block_on(search_async("BUF ".to_string()));
         assert_eq!(after.trigger_kind, "buffer");
         assert_eq!(after.buffer_count, 0);
-        assert!(after.items.iter().any(|item| item.id == "file-buffer:empty"));
+        assert!(
+            after
+                .items
+                .iter()
+                .any(|item| item.id == "file-buffer:empty")
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

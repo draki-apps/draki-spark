@@ -224,6 +224,7 @@ impl PluginHub {
     }
 
     /// The Live Grep root, or the working directory / home directory when unset.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn grep_root(&self) -> PathBuf {
         self.builtins.grep_root()
     }
@@ -250,14 +251,17 @@ impl PluginHub {
         self.builtins.delete_snippet(id)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn quicklinks_file_path(&self) -> PathBuf {
         self.builtins.quicklinks_file_path()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn list_quicklinks(&self) -> Vec<QuicklinkEntry> {
         self.builtins.list_quicklinks()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn upsert_quicklink(
         &self,
         id: Option<String>,
@@ -269,6 +273,7 @@ impl PluginHub {
             .upsert_quicklink(id, name, keyword, url_template)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn delete_quicklink(&self, id: &str) -> anyhow::Result<Vec<QuicklinkEntry>> {
         self.builtins.delete_quicklink(id)
     }
@@ -582,20 +587,25 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp config dir");
         let hub = PluginHub::new(dir.join("config"), None);
         assert!(hub.quicklinks_file_path().ends_with("quicklinks.json"));
-        assert!(hub.list_quicklinks().is_empty());
+        let before = hub.list_quicklinks();
+        assert!(before.len() >= 3);
         let created = hub
             .upsert_quicklink(
                 None,
-                "Crates".to_string(),
-                "crates".to_string(),
-                "https://crates.io/search?q={query}".to_string(),
+                "Docs".to_string(),
+                "docs".to_string(),
+                "https://docs.rs/{query}".to_string(),
             )
             .expect("create quicklink");
-        assert_eq!(created.len(), 1);
-        assert_eq!(created[0].keyword, "crates");
-        assert_eq!(hub.list_quicklinks().len(), 1);
-        let deleted = hub.delete_quicklink(&created[0].id).expect("delete");
-        assert!(deleted.is_empty());
+        assert_eq!(created.len(), before.len() + 1);
+        let saved = created
+            .iter()
+            .find(|entry| entry.keyword == "docs")
+            .expect("new quicklink");
+        assert_eq!(hub.list_quicklinks().len(), before.len() + 1);
+        let deleted = hub.delete_quicklink(&saved.id).expect("delete");
+        assert_eq!(deleted.len(), before.len());
+        assert!(deleted.iter().all(|entry| entry.id != saved.id));
         hub.set_menu_bar_target(Some(42), Some("Safari".to_string()));
         hub.set_window_manager_target(Some(42));
         hub.set_menu_bar_target(None, None);

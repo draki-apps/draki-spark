@@ -43,7 +43,7 @@ pub struct FocusHideController {
 }
 
 impl FocusHideController {
-    pub fn new(enabled: bool) -> Self {
+    pub const fn new(enabled: bool) -> Self {
         Self {
             enabled,
             latched: false,
@@ -85,12 +85,8 @@ impl FocusHideController {
 }
 
 fn controller() -> std::sync::MutexGuard<'static, FocusHideController> {
-    static CONTROLLER: Mutex<FocusHideController> = Mutex::new(FocusHideController {
-        enabled: true,
-        latched: false,
-        hidden: false,
-        guard_until: None,
-    });
+    static CONTROLLER: Mutex<FocusHideController> =
+        Mutex::new(FocusHideController::new(true));
     CONTROLLER
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -512,6 +508,11 @@ mod macos {
             context: *mut c_void,
             work: unsafe extern "C" fn(*mut c_void),
         );
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn dispatch_get_main_queue() -> *mut c_void {
+        std::ptr::addr_of!(_dispatch_main_q).cast_mut().cast()
     }
 
     pub(super) fn frontmost_app_identity() -> Option<super::FrontmostApp> {
