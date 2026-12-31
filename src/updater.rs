@@ -73,17 +73,27 @@ impl ReqwestUpdateTransport {
         Self::with_https_only(version, true)
     }
 
-    /// `https_only` rejects `http://` before a socket is opened.
+    /// `https_only` rejects `http://` and limits every hop to GitHub release hosts.
     ///
     /// Tests pass `false` so a loopback mock server can serve manifests.
     pub fn with_https_only(version: &str, https_only: bool) -> Result<Self, UpdaterError> {
+        let restrict_hosts = https_only;
         let client = reqwest::Client::builder()
             .user_agent(format!("draki-spark/{version}"))
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(REQUEST_TIMEOUT)
             .https_only(https_only)
             .http1_only()
-            .redirect(reqwest::redirect::Policy::limited(10))
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if attempt.previous().len() > 10 {
+                    return attempt
+                        .error(RejectedReleaseUrl("too many update redirects".to_owned()));
+                }
+                if restrict_hosts && let Err(message) = release_url_allowed(attempt.url(), false) {
+                    return attempt.error(RejectedReleaseUrl(message));
+                }
+                attempt.follow()
+            }))
             .build()
             .map_err(|err| {
                 UpdaterError::Transport(format!("failed to build HTTP client: {err}"))
@@ -116,16 +126,7 @@ impl ReqwestUpdateTransport {
     }
 
     fn ensure_url(&self, url: &Url) -> Result<(), UpdaterError> {
-        match url.scheme() {
-            "https" => Ok(()),
-            "http" if !self.https_only => Ok(()),
-            "http" => Err(UpdaterError::Transport(format!(
-                "refusing insecure URL {url}; HTTPS is required"
-            ))),
-            other => Err(UpdaterError::Transport(format!(
-                "refusing unsupported URL scheme {other}"
-            ))),
-        }
+        release_url_allowed(url, !self.https_only).map_err(UpdaterError::Transport)
     }
 
     fn enqueue(&self, job: HttpJob) -> Result<(), UpdaterError> {
@@ -948,7 +949,7 @@ impl SparkUpdaterSettings {
             installer: SparkPackageInstaller::system(),
             baseline: None,
             app_handle: None,
-            verifying_key: None,
+            verifying_key: compile_time_verifying_key(),
         }
     }
 
@@ -1089,6 +1090,62 @@ impl SparkUpdater {
     }
 }
 
+#[derive(Debug)]
+struct RejectedReleaseUrl(String);
+
+impl std::fmt::Display for RejectedReleaseUrl {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RejectedReleaseUrl {}
+
+fn compile_time_verifying_key() -> Option<[u8; 32]> {
+    option_env!("SPARK_UPDATER_VERIFYING_KEY").and_then(parse_ed25519_verifying_key_hex)
+}
+
+fn parse_ed25519_verifying_key_hex(hex: &str) -> Option<[u8; 32]> {
+    let hex = hex.trim();
+    if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut key = [0u8; 32];
+    for (index, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(key)
+}
+
+fn trusted_release_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "github.com"
+        || host == "githubusercontent.com"
+        || host.ends_with(".githubusercontent.com")
+}
+
+fn release_url_allowed(url: &Url, allow_insecure_http: bool) -> Result<(), String> {
+    match url.scheme() {
+        "https" => {}
+        "http" if allow_insecure_http => {}
+        "http" => {
+            return Err(format!("refusing insecure URL {url}; HTTPS is required"));
+        }
+        other => return Err(format!("refusing unsupported URL scheme {other}")),
+    }
+    if allow_insecure_http {
+        return Ok(());
+    }
+    let Some(host) = url.host_str() else {
+        return Err(format!("refusing URL without a host: {url}"));
+    };
+    if trusted_release_host(host) {
+        Ok(())
+    } else {
+        Err(format!("refusing untrusted update host {host}"))
+    }
+}
+
 fn lock_mutex<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
@@ -1116,7 +1173,7 @@ mod tests {
     use super::{
         AvailableUpdate, DEFAULT_RELEASE_BASE_URL, LaunchRequest, ReqwestUpdateTransport,
         SparkPackageInstaller, SparkUpdater, SparkUpdaterSettings, current_manifest_platform,
-        default_manifest_url, make_executable, manifest_platform_for, plan_package_launch,
+        default_manifest_url, manifest_platform_for, plan_package_launch,
     };
 
     fn drive<T>(future: impl std::future::Future<Output = T>) -> T {
@@ -1513,6 +1570,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn appimage_file_mode_is_executable() {
+        use super::make_executable;
         let dir = TempTree::new();
         let path = dir.path().join("Spark.AppImage");
         std::fs::write(&path, b"spark").expect("write");
@@ -1520,6 +1578,51 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
         assert_eq!(mode & 0o777, 0o755);
+    }
+
+    #[test]
+    fn verifying_key_accepts_only_64_hex_chars() {
+        let key = super::parse_ed25519_verifying_key_hex(&"ab".repeat(32)).expect("key");
+        assert_eq!(key[0], 0xab);
+        assert_eq!(key[31], 0xab);
+        assert!(super::parse_ed25519_verifying_key_hex("abcd").is_none());
+        assert!(super::parse_ed25519_verifying_key_hex(&"zz".repeat(32)).is_none());
+        assert!(super::parse_ed25519_verifying_key_hex(&format!(" {}", "ab".repeat(32))).is_some());
+        let settings = SparkUpdaterSettings::production(
+            "https://github.com/draki-apps/spark/releases/latest/download/manifest.json",
+        );
+        assert_eq!(settings.verifying_key, super::compile_time_verifying_key());
+        assert!(!settings.allow_insecure_http);
+    }
+
+    #[test]
+    fn release_urls_stay_on_github_hosts_unless_tests_opt_into_http() {
+        let trusted = [
+            "https://github.com/draki-apps/spark/releases/download/v1/app.json",
+            "https://objects.githubusercontent.com/github-production-release-asset/a",
+            "https://release-assets.githubusercontent.com/github-production-release-asset/a",
+            "https://cdn.githubusercontent.com/a",
+        ];
+        for raw in trusted {
+            let url = url::Url::parse(raw).expect("url");
+            assert!(super::release_url_allowed(&url, false).is_ok(), "{raw}");
+        }
+        let rejected = [
+            "https://example.com/Spark.dmg",
+            "https://github.com.evil.example/a",
+            "https://objects.githubusercontent.com.evil.example/a",
+            "http://github.com/draki-apps/spark/releases/a",
+            "https://127.0.0.1/manifest.json",
+        ];
+        for raw in rejected {
+            let url = url::Url::parse(raw).expect("url");
+            assert!(super::release_url_allowed(&url, false).is_err(), "{raw}");
+        }
+        let loopback = url::Url::parse("http://127.0.0.1:9/manifest.json").expect("loopback");
+        assert!(super::release_url_allowed(&loopback, true).is_ok());
+        let plain = url::Url::parse("http://github.com/a").expect("http");
+        let error = super::release_url_allowed(&plain, false).expect_err("http");
+        assert!(error.contains("HTTPS is required"), "{error}");
     }
 
     #[test]

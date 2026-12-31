@@ -322,6 +322,8 @@ pub struct SparkRuntime {
     hub: Arc<PluginHub>,
     opener: Mutex<OpenerPlugin>,
     clipboard_io: Mutex<Option<OsClipboard>>,
+    #[cfg(test)]
+    test_clipboard: Mutex<String>,
     hotkeys: Mutex<HotkeySetupManager>,
     plugin_hotkeys: Mutex<PluginHotkeyStore>,
     summon_ctx: Mutex<SummonContext>,
@@ -1084,6 +1086,8 @@ impl SparkRuntime {
             hub,
             opener: Mutex::new(OpenerPlugin::system()),
             clipboard_io,
+            #[cfg(test)]
+            test_clipboard: Mutex::new(String::new()),
             hotkeys: Mutex::new(HotkeySetupManager::load_or_default(&config_dir)),
             plugin_hotkeys: Mutex::new(PluginHotkeyStore::load_or_default(&config_dir)),
             summon_ctx: Mutex::new(SummonContext::default()),
@@ -1620,12 +1624,24 @@ impl SparkRuntime {
     }
 
     fn copy_text_inner(&self, text: &str) -> anyhow::Result<()> {
-        {
+        let wrote_os = {
             let guard = lock_mutex(&self.clipboard_io);
-            let Some(clipboard) = guard.as_ref() else {
+            if let Some(clipboard) = guard.as_ref() {
+                clipboard.write_text(text)?;
+                true
+            } else {
+                false
+            }
+        };
+        if !wrote_os {
+            #[cfg(test)]
+            {
+                *lock_mutex(&self.test_clipboard) = text.to_owned();
+            }
+            #[cfg(not(test))]
+            {
                 anyhow::bail!("clipboard is unavailable");
-            };
-            clipboard.write_text(text)?;
+            }
         }
         if self.hub.is_core_enabled("clipboard") {
             let _ = self.engine.clipboard().record(text, Some("Spark"));
@@ -1635,10 +1651,16 @@ impl SparkRuntime {
 
     fn read_os_clipboard(&self) -> anyhow::Result<String> {
         let clipboard = lock_mutex(&self.clipboard_io);
-        let Some(clipboard) = clipboard.as_ref() else {
-            anyhow::bail!("clipboard is unavailable");
-        };
-        Ok(clipboard.read_text()?)
+        if let Some(clipboard) = clipboard.as_ref() {
+            return Ok(clipboard.read_text()?);
+        }
+        drop(clipboard);
+        #[cfg(test)]
+        {
+            return Ok(lock_mutex(&self.test_clipboard).clone());
+        }
+        #[cfg(not(test))]
+        anyhow::bail!("clipboard is unavailable");
     }
 
     fn hotkey_view(&self) -> HotkeyView {
@@ -2008,18 +2030,22 @@ fn directory_browse_query(path: &Path) -> String {
 }
 
 #[cfg(test)]
-fn isolate_test_runtime_dirs() {
-    use std::sync::Once;
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        let root = std::env::temp_dir().join(format!("spark-test-runtime-{}", std::process::id()));
+fn test_runtime_root() -> &'static PathBuf {
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("spark-test-runtime-{}-{seq}", std::process::id()));
         let _ = std::fs::create_dir_all(root.join("config"));
         let _ = std::fs::create_dir_all(root.join("data"));
-        unsafe {
-            std::env::set_var("SPARK_CONFIG_DIR", root.join("config"));
-            std::env::set_var("SPARK_DATA_DIR", root.join("data"));
-        }
-    });
+        root
+    })
+}
+
+#[cfg(test)]
+fn isolate_test_runtime_dirs() {
+    let _ = test_runtime_root();
 }
 
 #[cfg(test)]
@@ -2509,25 +2535,39 @@ pub use settings_host::{
 };
 
 fn spark_config_dir() -> PathBuf {
-    if let Ok(override_dir) = std::env::var("SPARK_CONFIG_DIR")
-        && !override_dir.trim().is_empty()
+    #[cfg(test)]
     {
-        return PathBuf::from(override_dir);
+        test_runtime_root().join("config")
     }
-    dirs::config_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("spark")
+    #[cfg(not(test))]
+    {
+        if let Ok(override_dir) = std::env::var("SPARK_CONFIG_DIR")
+            && !override_dir.trim().is_empty()
+        {
+            return PathBuf::from(override_dir);
+        }
+        dirs::config_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("spark")
+    }
 }
 
 fn spark_data_dir() -> PathBuf {
-    if let Ok(override_dir) = std::env::var("SPARK_DATA_DIR")
-        && !override_dir.trim().is_empty()
+    #[cfg(test)]
     {
-        return PathBuf::from(override_dir);
+        test_runtime_root().join("data")
     }
-    dirs::data_dir()
-        .unwrap_or_else(spark_config_dir)
-        .join("spark")
+    #[cfg(not(test))]
+    {
+        if let Ok(override_dir) = std::env::var("SPARK_DATA_DIR")
+            && !override_dir.trim().is_empty()
+        {
+            return PathBuf::from(override_dir);
+        }
+        dirs::data_dir()
+            .unwrap_or_else(spark_config_dir)
+            .join("spark")
+    }
 }
 
 pub fn plugin_directories() -> Vec<PathBuf> {
@@ -2964,57 +3004,68 @@ mod tests {
         }
     }
 
+    struct TestTemp {
+        path: PathBuf,
+    }
+
+    impl TestTemp {
+        fn new(prefix: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("{prefix}-{}-{seq}", std::process::id()));
+            std::fs::create_dir_all(&path).expect("temp dir");
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TestTemp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[cfg(unix)]
     fn assert_same_dir(actual: &Path, expected: &Path) {
         let actual = std::fs::canonicalize(actual).unwrap_or_else(|_| actual.to_path_buf());
         let expected = std::fs::canonicalize(expected).unwrap_or_else(|_| expected.to_path_buf());
         assert_eq!(actual, expected);
     }
 
+    #[cfg(unix)]
     #[test]
     fn resolved_grep_directory_follows_real_browse_targets() {
-        let root = std::env::temp_dir().join(format!(
-            "spark-grep-resolve-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(root.join("nested")).unwrap();
-        let note = root.join("nested").join("note.txt");
+        let root = TestTemp::new("spark-grep-resolve");
+        std::fs::create_dir_all(root.path().join("nested")).unwrap();
+        let note = root.path().join("nested").join("note.txt");
         std::fs::write(&note, b"hi").unwrap();
 
-        let nested = resolved_grep_directory(&directory_browse_query(&root.join("nested")))
+        let nested = resolved_grep_directory(&directory_browse_query(&root.path().join("nested")))
             .expect("directory browse");
-        assert_same_dir(&nested, &root.join("nested"));
+        assert_same_dir(&nested, &root.path().join("nested"));
 
         let file = resolved_grep_directory(&note.to_string_lossy()).expect("file parent");
-        assert_same_dir(&file, &root.join("nested"));
+        assert_same_dir(&file, &root.path().join("nested"));
         assert!(resolved_grep_directory("rg notes").is_none());
         assert!(resolved_grep_directory("notes").is_none());
         assert!(resolved_grep_directory("/this/spark/grep/root/does/not/exist/").is_none());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(unix)]
     #[test]
     fn browsing_a_directory_updates_live_grep_root() {
         let _guard = launcher_test_guard();
         let runtime = install();
-        let root = std::env::temp_dir().join(format!(
-            "spark-grep-pin-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("marker.txt"), b"spark-marker").unwrap();
+        let root = TestTemp::new("spark-grep-pin");
+        std::fs::write(root.path().join("marker.txt"), b"spark-marker").unwrap();
         let snapshot = runtime
             .tokio
-            .block_on(search_async(directory_browse_query(&root)));
+            .block_on(search_async(directory_browse_query(root.path())));
         assert!(!snapshot.stale);
-        assert_same_dir(&runtime.hub.grep_root(), &root);
+        assert_same_dir(&runtime.hub.grep_root(), root.path());
         let pinned = runtime.hub.grep_root();
 
         let notes = runtime.tokio.block_on(search_async("notes".to_string()));
@@ -3028,19 +3079,18 @@ mod tests {
         assert_eq!(runtime.hub.grep_root(), pinned);
         let (dir, files) = runtime.hub.active_context_for_test();
         let dir = dir.expect("browse directory");
-        assert_same_dir(&dir, &root);
+        assert_same_dir(&dir, root.path());
         assert!(files.is_empty(), "a directory browse clears the selection");
 
-        let marker = root.join("marker.txt");
+        let marker = root.path().join("marker.txt");
         let selected = runtime
             .tokio
             .block_on(search_async(marker.to_string_lossy().into_owned()));
         assert!(!selected.stale);
         let (dir, files) = runtime.hub.active_context_for_test();
         let dir = dir.expect("file parent");
-        assert_same_dir(&dir, &root);
+        assert_same_dir(&dir, root.path());
         assert_eq!(files, vec![marker]);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn app_ref(pid: i32, bundle: Option<&str>, name: Option<&str>) -> FrontmostAppRef {
@@ -3238,31 +3288,24 @@ mod tests {
         assert_eq!(typed.query, "notes");
     }
 
+    #[cfg(unix)]
     #[test]
     fn finder_directory_browse_pins_the_selected_file() {
         let _guard = launcher_test_guard();
         let runtime = install();
         let was_files = runtime.engine.is_core_plugin_enabled("files");
         runtime.engine.set_core_plugin_enabled("files", true);
-        let root = std::env::temp_dir().join(format!(
-            "spark-finder-browse-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::create_dir(root.join("zeta")).unwrap();
-        let env = root.join(".env");
+        let root = TestTemp::new("spark-finder-browse");
+        std::fs::create_dir(root.path().join("zeta")).unwrap();
+        let env = root.path().join(".env");
         std::fs::write(&env, b"secret").unwrap();
-        std::fs::write(root.join(".other"), b"no").unwrap();
+        std::fs::write(root.path().join(".other"), b"no").unwrap();
         for index in 0..20 {
-            std::fs::write(root.join(format!("file-{index:02}.txt")), b"x").unwrap();
+            std::fs::write(root.path().join(format!("file-{index:02}.txt")), b"x").unwrap();
         }
-        let directory = root.clone();
+        let directory = root.path().to_path_buf();
         let primary = env.clone();
-        let extra = root.join("zeta");
+        let extra = root.path().join("zeta");
         let handle = runtime.tokio.spawn(async move {
             Some(ActiveContext {
                 provider_id: "finder".to_string(),
@@ -3275,17 +3318,16 @@ mod tests {
         });
         replace_pending(&runtime, PendingSummon::ActiveContext(handle));
         let snapshot = runtime.tokio.block_on(take_pending_summon_async());
-        assert_same_dir(&runtime.hub.grep_root(), &root);
+        assert_same_dir(&runtime.hub.grep_root(), root.path());
         let (dir, files) = runtime.hub.active_context_for_test();
         let dir = dir.expect("summon directory");
-        assert_same_dir(&dir, &root);
+        assert_same_dir(&dir, root.path());
         assert_eq!(files.len(), 2);
         assert!(spark_core::files::equivalent_paths(
             files[0].to_str().unwrap(),
             env.to_str().unwrap()
         ));
         runtime.engine.set_core_plugin_enabled("files", was_files);
-        let _ = std::fs::remove_dir_all(&root);
         assert!(!snapshot.stale);
         assert!(snapshot.query.ends_with('/'));
         assert_eq!(snapshot.trigger_kind, "files");
@@ -3394,17 +3436,9 @@ mod tests {
                 .any(|item| item.id == "file-buffer:empty")
         );
 
-        let root = std::env::temp_dir().join(format!(
-            "spark-buffer-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let notes = root.join("notes.txt");
-        let other = root.join("other.txt");
+        let root = TestTemp::new("spark-buffer");
+        let notes = root.path().join("notes.txt");
+        let other = root.path().join("other.txt");
         std::fs::write(&notes, b"hello").unwrap();
         std::fs::write(&other, b"x").unwrap();
 
@@ -3419,7 +3453,7 @@ mod tests {
         assert_eq!(count, 1);
         toggle_buffered_path(notes.to_str().unwrap());
 
-        let missing = root.join("gone.txt");
+        let missing = root.path().join("gone.txt");
         std::fs::write(&missing, b"z").unwrap();
         toggle_buffered_path(missing.to_str().unwrap());
         std::fs::remove_file(&missing).unwrap();
@@ -3468,7 +3502,6 @@ mod tests {
                 .iter()
                 .any(|item| item.id == "file-buffer:empty")
         );
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -3783,34 +3816,19 @@ mod tests {
         let _ = super::take_quick_look_log();
         assert!(!super::quick_look_file(""));
         assert!(!super::quick_look_file("   "));
-        let missing = std::env::temp_dir().join(format!(
-            "spark-missing-ql-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
+        let missing_root = TestTemp::new("spark-missing-ql");
+        let missing = missing_root.path().join("absent.txt");
         assert!(!super::quick_look_file(&missing.to_string_lossy()));
-        let dir = std::env::temp_dir().join(format!(
-            "spark-ql-dir-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(!super::quick_look_file(&dir.to_string_lossy()));
+        let dir = TestTemp::new("spark-ql-dir");
+        assert!(!super::quick_look_file(&dir.path().to_string_lossy()));
         assert!(super::take_quick_look_log().is_empty());
 
-        let file = dir.join("notes.txt");
+        let file = dir.path().join("notes.txt");
         std::fs::write(&file, b"hi").unwrap();
         assert!(super::quick_look_file(&file.to_string_lossy()));
         let logged = super::take_quick_look_log();
         assert_eq!(logged.len(), 1);
         assert!(logged[0].ends_with("notes.txt"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -4037,7 +4055,7 @@ mod tests {
             .tokio
             .block_on(activate_secondary_async("id".to_string(), 0));
         assert!(
-            first.toast.starts_with("Copied filename:") || first.toast.starts_with("Copy failed"),
+            first.toast.starts_with("Copied filename:"),
             "{}",
             first.toast
         );
@@ -4046,11 +4064,7 @@ mod tests {
         let other = runtime
             .tokio
             .block_on(activate_secondary_async("id".to_string(), 1));
-        assert!(
-            other.toast.starts_with("Copied path:") || other.toast.starts_with("Copy failed"),
-            "{}",
-            other.toast
-        );
+        assert!(other.toast.starts_with("Copied path:"), "{}", other.toast);
         super::reset_secondary_slot_guard();
     }
 

@@ -177,7 +177,7 @@ class SparkCliDriver:
         (root / "AlphaDir" / "SubFolder").mkdir(exist_ok=True)
         (root / "betaDir").mkdir(exist_ok=True)
         (root / "notes.txt").write_text("notes", encoding="utf-8")
-        (root / "sample.rs").write_text("fn main() {\n    println!(\"spark\");\n}\n", encoding="utf-8")
+        (root / "sample.rs").write_text('fn main() {\n    println!("spark");\n}\n', encoding="utf-8")
         (root / ".secret").write_text("hidden", encoding="utf-8")
         self.browse_root = root
         return root
@@ -207,9 +207,7 @@ class SparkCliDriver:
         if self.last_preview.get("kind") != "code":
             raise AssertionError(f"expected code preview, got {self.last_preview!r}")
         if self.last_preview.get("language") != language:
-            raise AssertionError(
-                f"preview language {self.last_preview.get('language')!r} != {language!r}"
-            )
+            raise AssertionError(f"preview language {self.last_preview.get('language')!r} != {language!r}")
         markdown = str(self.last_preview.get("markdown") or "")
         if f"```{language}" not in markdown or snippet not in markdown:
             raise AssertionError(f"highlighted markdown missing fence or snippet: {markdown!r}")
@@ -242,15 +240,43 @@ class SparkCliDriver:
         if not autocomplete.endswith("/"):
             raise AssertionError(f"{name} autocomplete {autocomplete!r} has no trailing slash")
         path = str(item.get("path") or "")
-        if not path.endswith(f"/{name}"):
+        if Path(path).name != name:
             raise AssertionError(f"{name} path {path!r}")
         labels = {action.get("label") for action in item.get("secondary_actions", [])}
         if "Reveal in Finder" not in labels or "Copy Path" not in labels:
             raise AssertionError(f"{name} actions {labels}")
         for action in item.get("secondary_actions", []):
-            inner = action.get("action") or {}
+            self._require_secondary_action(name, path, action)
+
+    def _require_secondary_action(self, name: str, path: str, action: dict[str, Any]) -> None:
+        action_id = str(action.get("id") or "")
+        inner = action.get("action") or {}
+        if not isinstance(inner, dict):
+            raise AssertionError(f"{name} action {action!r} has no object payload")
+        kind = str(inner.get("type") or "")
+        path_action = (
+            action_id in {"reveal-in-finder", "copy-absolute-path"}
+            or action_id.startswith("open-in-")
+            or kind in {"reveal_in_finder", "copy_path", "open_path", "open_with_app"}
+        )
+        text_action = action_id in {"copy-name", "copy-path"} or kind == "copy_text"
+        if action_id == "copy-path" and kind == "copy_path":
+            text_action = False
+        if path_action and not text_action:
             if inner.get("path") != path:
                 raise AssertionError(f"{name} action path {inner!r} != {path}")
+            return
+        if action_id == "copy-name" or (kind == "copy_text" and action_id != "copy-path"):
+            if inner.get("text") != name:
+                raise AssertionError(f"{name} copy-name text {inner!r} != {name!r}")
+            return
+        if action_id == "copy-path" or kind == "copy_text":
+            copied = inner.get("text")
+            if not isinstance(copied, str) or Path(copied).name != name:
+                raise AssertionError(f"{name} copy-path text {inner!r}")
+            return
+        if inner.get("path") not in (None, path):
+            raise AssertionError(f"{name} action path {inner!r} != {path}")
 
     def record_clip(self, text: str, source_app: str | None = None) -> None:
         args = ["record-clip", "--text", text]
@@ -493,9 +519,7 @@ class SparkCliDriver:
             action = item.get("primary_action") or {}
             if action.get("type") == "open_url" and snippet in str(action.get("url", "")):
                 return
-        raise AssertionError(
-            f"no open_url result titled {title!r} containing {snippet!r}: {self._brief()}"
-        )
+        raise AssertionError(f"no open_url result titled {title!r} containing {snippet!r}: {self._brief()}")
 
     def require_spotlight(self, *, enabled: bool, conflict: bool) -> None:
         if self.last_inspect is None:

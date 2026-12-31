@@ -71,7 +71,7 @@ const CORE_CAPABILITIES: &[CoreCapability] = &[
 
 pub struct PluginHub {
     config_dir: PathBuf,
-    builtins: Arc<BuiltinPluginRegistry>,
+    builtins: Mutex<Arc<BuiltinPluginRegistry>>,
     wasm: Option<Arc<WasmPluginHost>>,
     core_and_wasm_state: Mutex<BTreeMap<String, bool>>,
     #[cfg(test)]
@@ -81,24 +81,11 @@ pub struct PluginHub {
 impl PluginHub {
     pub fn new(config_dir: PathBuf, wasm: Option<Arc<WasmPluginHost>>) -> Self {
         let builtins = Arc::new(BuiltinPluginRegistry::new(config_dir.clone()));
-        let persisted = read_state_map(&config_dir.join(STATE_FILE));
-        let mut core_and_wasm = BTreeMap::new();
-
-        for cap in CORE_CAPABILITIES {
-            let enabled = persisted.get(cap.id).copied().unwrap_or(true);
-            core_and_wasm.insert(cap.id.to_string(), enabled);
-        }
-        if let Some(host) = &wasm {
-            for manifest in host.loaded_manifests() {
-                let enabled = persisted.get(&manifest.id).copied().unwrap_or(true);
-                core_and_wasm.insert(manifest.id.clone(), enabled);
-                host.set_enabled(&manifest.id, enabled);
-            }
-        }
+        let core_and_wasm = load_core_and_wasm_state(&config_dir, wasm.as_ref());
 
         Self {
             config_dir,
-            builtins,
+            builtins: Mutex::new(builtins),
             wasm,
             core_and_wasm_state: Mutex::new(core_and_wasm),
             #[cfg(test)]
@@ -112,6 +99,18 @@ impl PluginHub {
             let enabled = state.get(cap.id).copied().unwrap_or(true);
             engine.set_core_plugin_enabled(cap.id, enabled);
         }
+    }
+
+    /// Re-read plugin toggles, browser sources, and built-in enablement after a config pull.
+    pub fn reload_from_disk(&self, engine: &SparkEngine) {
+        let core_and_wasm = load_core_and_wasm_state(&self.config_dir, self.wasm.as_ref());
+        *lock(&self.core_and_wasm_state) = core_and_wasm;
+        self.apply_core_states(engine);
+        *lock(&self.builtins) = Arc::new(BuiltinPluginRegistry::new(self.config_dir.clone()));
+    }
+
+    fn builtin_plugins(&self) -> Arc<BuiltinPluginRegistry> {
+        Arc::clone(&lock(&self.builtins))
     }
 
     pub fn wasm_host(&self) -> Option<&Arc<WasmPluginHost>> {
@@ -144,12 +143,12 @@ impl PluginHub {
         }
 
         if self
-            .builtins
+            .builtin_plugins()
             .list_plugins()
             .iter()
             .any(|plugin| plugin.id == id)
         {
-            return self.builtins.set_enabled(id, enabled);
+            return self.builtin_plugins().set_enabled(id, enabled);
         }
 
         if let Some(host) = &self.wasm
@@ -196,7 +195,7 @@ impl PluginHub {
             }
         }
 
-        for builtin in self.builtins.list_plugins() {
+        for builtin in self.builtin_plugins().list_plugins() {
             cards.push(PluginCard {
                 id: builtin.id,
                 name: builtin.name,
@@ -212,7 +211,7 @@ impl PluginHub {
     }
 
     pub fn list_browser_sources(&self) -> Vec<BrowserSourceCard> {
-        self.builtins.list_browser_sources()
+        self.builtin_plugins().list_browser_sources()
     }
 
     pub fn set_browser_source_enabled(
@@ -220,12 +219,13 @@ impl PluginHub {
         id: &str,
         enabled: bool,
     ) -> anyhow::Result<Vec<BrowserSourceCard>> {
-        self.builtins.set_browser_source_enabled(id, enabled)
+        self.builtin_plugins()
+            .set_browser_source_enabled(id, enabled)
     }
 
     /// Remember the directory Live Grep (`rg`) should search. `None` clears the override.
     pub fn set_grep_root(&self, root: Option<PathBuf>) {
-        self.builtins.set_grep_root(root);
+        self.builtin_plugins().set_grep_root(root);
     }
 
     /// Push the frontmost directory and selection into grep, hash, and archive.
@@ -237,7 +237,8 @@ impl PluginHub {
         {
             *lock(&self.active_context) = (active_dir.clone(), selected_files.clone());
         }
-        self.builtins.set_active_context(active_dir, selected_files);
+        self.builtin_plugins()
+            .set_active_context(active_dir, selected_files);
     }
 
     #[cfg(test)]
@@ -248,19 +249,19 @@ impl PluginHub {
     /// The Live Grep root, or the working directory / home directory when unset.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn grep_root(&self) -> PathBuf {
-        self.builtins.grep_root()
+        self.builtin_plugins().grep_root()
     }
 
     pub fn snippets_file_path(&self) -> PathBuf {
-        self.builtins.snippets_file_path()
+        self.builtin_plugins().snippets_file_path()
     }
 
     pub fn list_snippets(&self) -> Vec<SnippetEntry> {
-        self.builtins.list_snippets()
+        self.builtin_plugins().list_snippets()
     }
 
     pub fn get_snippet(&self, id: &str) -> Option<SnippetEntry> {
-        self.builtins.get_snippet(id)
+        self.builtin_plugins().get_snippet(id)
     }
 
     pub fn upsert_snippet(
@@ -270,11 +271,12 @@ impl PluginHub {
         keywords: Vec<String>,
         body: String,
     ) -> anyhow::Result<Vec<SnippetEntry>> {
-        self.builtins.upsert_snippet(id, name, keywords, body)
+        self.builtin_plugins()
+            .upsert_snippet(id, name, keywords, body)
     }
 
     pub fn delete_snippet(&self, id: &str) -> anyhow::Result<Vec<SnippetEntry>> {
-        self.builtins.delete_snippet(id)
+        self.builtin_plugins().delete_snippet(id)
     }
 
     /// Fan the frontmost browser and its active tab into tab, QR, clip, and vault plugins.
@@ -283,26 +285,26 @@ impl PluginHub {
         bundle_id: Option<String>,
         active_tab: Option<ActiveBrowserTab>,
     ) {
-        self.builtins
+        self.builtin_plugins()
             .set_active_browser_context(bundle_id, active_tab);
     }
 
     /// VS Code, Cursor, Windsurf, and Neovim snippet directories.
     pub fn discover_vscode_snippet_sources(&self) -> Vec<SnippetImportSource> {
-        self.builtins.discover_vscode_snippet_sources()
+        self.builtin_plugins().discover_vscode_snippet_sources()
     }
 
     /// Import a VS Code-compatible snippet file or directory into Spark.
     pub fn import_vscode_snippets(&self, path: &Path) -> anyhow::Result<SnippetImportReport> {
-        self.builtins.import_vscode_snippets(path)
+        self.builtin_plugins().import_vscode_snippets(path)
     }
 
     pub fn quicklinks_file_path(&self) -> PathBuf {
-        self.builtins.quicklinks_file_path()
+        self.builtin_plugins().quicklinks_file_path()
     }
 
     pub fn list_quicklinks(&self) -> Vec<QuicklinkEntry> {
-        self.builtins.list_quicklinks()
+        self.builtin_plugins().list_quicklinks()
     }
 
     pub fn upsert_quicklink(
@@ -312,24 +314,24 @@ impl PluginHub {
         keyword: String,
         url_template: String,
     ) -> anyhow::Result<Vec<QuicklinkEntry>> {
-        self.builtins
+        self.builtin_plugins()
             .upsert_quicklink(id, name, keyword, url_template)
     }
 
     pub fn delete_quicklink(&self, id: &str) -> anyhow::Result<Vec<QuicklinkEntry>> {
-        self.builtins.delete_quicklink(id)
+        self.builtin_plugins().delete_quicklink(id)
     }
 
     pub fn set_menu_bar_target(&self, pid: Option<i32>, app_name: Option<String>) {
-        self.builtins.set_menu_bar_target(pid, app_name);
+        self.builtin_plugins().set_menu_bar_target(pid, app_name);
     }
 
     pub fn set_window_manager_target(&self, pid: Option<i32>) {
-        self.builtins.set_window_manager_target(pid);
+        self.builtin_plugins().set_window_manager_target(pid);
     }
 
     fn owns_builtin(&self, plugin_id: &str) -> bool {
-        self.builtins
+        self.builtin_plugins()
             .list_plugins()
             .iter()
             .any(|plugin| plugin.id.eq_ignore_ascii_case(plugin_id))
@@ -349,7 +351,7 @@ impl AsyncPluginProvider for PluginHub {
             }
         }
 
-        for meta in self.builtins.static_triggers() {
+        for meta in self.builtin_plugins().static_triggers() {
             if seen.insert(meta.trigger.to_ascii_lowercase()) {
                 triggers.push(meta);
             }
@@ -369,7 +371,7 @@ impl AsyncPluginProvider for PluginHub {
             }
 
             let mut tasks = JoinSet::new();
-            let builtins = Arc::clone(&self.builtins);
+            let builtins = self.builtin_plugins();
             let builtin_ctx = ctx.clone();
             let builtin_cancel = cancel.clone();
             tasks.spawn(async move {
@@ -430,7 +432,7 @@ impl AsyncPluginProvider for PluginHub {
             }
             if self.owns_builtin(&plugin_id) {
                 return self
-                    .builtins
+                    .builtin_plugins()
                     .execute(&plugin_id, &action_id, &payload, cancel)
                     .await;
             }
@@ -468,6 +470,26 @@ fn wasm_card(manifest: PluginManifest, enabled: bool) -> PluginCard {
         category: "wasm".to_string(),
         enabled,
     }
+}
+
+fn load_core_and_wasm_state(
+    config_dir: &Path,
+    wasm: Option<&Arc<WasmPluginHost>>,
+) -> BTreeMap<String, bool> {
+    let persisted = read_state_map(&config_dir.join(STATE_FILE));
+    let mut core_and_wasm = BTreeMap::new();
+    for cap in CORE_CAPABILITIES {
+        let enabled = persisted.get(cap.id).copied().unwrap_or(true);
+        core_and_wasm.insert(cap.id.to_string(), enabled);
+    }
+    if let Some(host) = wasm {
+        for manifest in host.loaded_manifests() {
+            let enabled = persisted.get(&manifest.id).copied().unwrap_or(true);
+            core_and_wasm.insert(manifest.id.clone(), enabled);
+            host.set_enabled(&manifest.id, enabled);
+        }
+    }
+    core_and_wasm
 }
 
 fn read_state_map(path: &Path) -> BTreeMap<String, bool> {
@@ -514,21 +536,52 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
+
+    struct TestTemp {
+        path: PathBuf,
+    }
+
+    impl TestTemp {
+        fn new(prefix: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("{prefix}-{}-{seq}", std::process::id()));
+            std::fs::create_dir_all(&path).expect("temp dir");
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl std::ops::Deref for TestTemp {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl AsRef<Path> for TestTemp {
+        fn as_ref(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TestTemp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
 
     #[test]
     fn browser_sources_and_snippets_round_trip() {
-        let dir = std::env::temp_dir().join(format!(
-            "spark-settings-hub-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos())
-                .unwrap_or(0)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp config dir");
-        let hub = PluginHub::new(dir.clone(), None);
+        let dir = TestTemp::new("spark-settings-hub");
+        let hub = PluginHub::new(dir.to_path_buf(), None);
         let sources = hub.list_browser_sources();
         assert_eq!(sources.len(), 7);
         assert!(sources.iter().all(|source| source.enabled));
@@ -595,16 +648,7 @@ mod tests {
 
     #[test]
     fn grep_root_is_forwarded_to_live_grep() {
-        let dir = std::env::temp_dir().join(format!(
-            "spark-hub-grep-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos())
-                .unwrap_or(0)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp config dir");
+        let dir = TestTemp::new("spark-hub-grep");
         let hub = PluginHub::new(dir.join("config"), None);
         let root = dir.join("project");
         std::fs::create_dir_all(&root).expect("grep root");
@@ -617,16 +661,7 @@ mod tests {
 
     #[test]
     fn quicklinks_and_frontmost_targets_are_forwarded() {
-        let dir = std::env::temp_dir().join(format!(
-            "spark-hub-ql-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos())
-                .unwrap_or(0)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp config dir");
+        let dir = TestTemp::new("spark-hub-ql");
         let hub = PluginHub::new(dir.join("config"), None);
         assert!(hub.quicklinks_file_path().ends_with("quicklinks.json"));
         let before = hub.list_quicklinks();
@@ -658,16 +693,7 @@ mod tests {
 
     #[test]
     fn active_context_and_snippet_lookup_are_forwarded() {
-        let dir = std::env::temp_dir().join(format!(
-            "spark-hub-context-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos())
-                .unwrap_or(0)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp config dir");
+        let dir = TestTemp::new("spark-hub-context");
         let hub = PluginHub::new(dir.join("config"), None);
         let root = dir.join("project");
         let file = root.join("notes.txt");
@@ -690,16 +716,8 @@ mod tests {
         use spark_plugins_builtin::ActiveBrowserTab;
         use tokio_util::sync::CancellationToken;
 
-        let dir = std::env::temp_dir().join(format!(
-            "spark-hub-browser-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos())
-                .unwrap_or(0)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("config")).expect("temp config dir");
+        let dir = TestTemp::new("spark-hub-browser");
+        std::fs::create_dir_all(dir.path().join("config")).expect("temp config dir");
         let hub = PluginHub::new(dir.join("config"), None);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -773,5 +791,45 @@ mod tests {
         assert!(snippet.body.contains("${1:name}"));
         let _sources = hub.discover_vscode_snippet_sources();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reload_from_disk_refreshes_core_builtins_and_browser_sources() {
+        let dir = TestTemp::new("spark-hub-reload");
+        let hub = PluginHub::new(dir.to_path_buf(), None);
+        assert!(hub.is_core_enabled("clipboard"));
+        assert!(
+            hub.list_browser_sources()
+                .iter()
+                .any(|source| source.id == "edge" && source.enabled)
+        );
+        std::fs::write(
+            dir.path().join("plugins_state.json"),
+            r#"{"clipboard":false,"snippets":false}"#,
+        )
+        .expect("state");
+        std::fs::write(dir.path().join("browser_sources.json"), r#"{"edge":false}"#)
+            .expect("browsers");
+        let clipboard = std::sync::Arc::new(
+            spark_core::ClipboardStore::open_in_memory().expect("memory clipboard"),
+        );
+        let engine = spark_core::SparkEngine::new(
+            clipboard,
+            std::sync::Arc::new(PluginHub::new(dir.to_path_buf(), None))
+                as std::sync::Arc<dyn spark_core::AsyncPluginProvider>,
+        );
+        hub.reload_from_disk(&engine);
+        assert!(!hub.is_core_enabled("clipboard"));
+        assert!(!engine.is_core_plugin_enabled("clipboard"));
+        assert!(
+            hub.list_cards()
+                .iter()
+                .any(|card| card.id == "snippets" && !card.enabled)
+        );
+        assert!(
+            hub.list_browser_sources()
+                .iter()
+                .any(|source| source.id == "edge" && !source.enabled)
+        );
     }
 }

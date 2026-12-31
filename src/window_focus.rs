@@ -362,9 +362,11 @@ pub fn watch_window(window: &draki_runtime::WindowHandleRef<'_>) {
     if window.window_id() != draki_runtime::PRIMARY_WINDOW_LABEL {
         return;
     }
-    let exclude_from_switcher = exclude_from_switcher_enabled();
     #[cfg(target_os = "macos")]
-    macos::install(window, exclude_from_switcher);
+    {
+        let exclude_from_switcher = exclude_from_switcher_enabled();
+        macos::install(window, exclude_from_switcher);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -916,6 +918,54 @@ mod macos {
 mod tests {
     use super::*;
 
+    struct WindowFocusTestGuard {
+        _launcher: std::sync::MutexGuard<'static, ()>,
+        exclude: bool,
+        enabled: bool,
+        latched: bool,
+        hidden: bool,
+        guard_until: Option<Instant>,
+        quick_look: bool,
+        deadline: Option<Instant>,
+    }
+
+    impl WindowFocusTestGuard {
+        fn acquire() -> Self {
+            let launcher = runtime_bridge::launcher_test_guard();
+            let focus = super::controller();
+            let enabled = focus.enabled;
+            let latched = focus.latched;
+            let hidden = focus.hidden;
+            let guard_until = focus.guard_until;
+            drop(focus);
+            Self {
+                _launcher: launcher,
+                exclude: super::exclude_from_switcher_enabled(),
+                enabled,
+                latched,
+                hidden,
+                guard_until,
+                quick_look: super::QUICK_LOOK_OPEN.load(std::sync::atomic::Ordering::SeqCst),
+                deadline: *super::auto_hide_deadline(),
+            }
+        }
+    }
+
+    impl Drop for WindowFocusTestGuard {
+        fn drop(&mut self) {
+            super::set_exclude_from_switcher(self.exclude);
+            {
+                let mut focus = super::controller();
+                focus.enabled = self.enabled;
+                focus.latched = self.latched;
+                focus.hidden = self.hidden;
+                focus.guard_until = self.guard_until;
+            }
+            super::QUICK_LOOK_OPEN.store(self.quick_look, std::sync::atomic::Ordering::SeqCst);
+            super::set_auto_hide_deadline_for_test(self.deadline);
+        }
+    }
+
     struct Launcher {
         focus: FocusHideController,
         visible: bool,
@@ -1114,7 +1164,7 @@ mod tests {
 
     #[test]
     fn exclude_from_switcher_toggle_is_safe_for_headless_windows() {
-        let previous = super::exclude_from_switcher_enabled();
+        let _guard = WindowFocusTestGuard::acquire();
         let primary = draki_runtime::WindowHandleRef::headless("main");
         let other = draki_runtime::WindowHandleRef::headless("settings");
 
@@ -1127,13 +1177,11 @@ mod tests {
         assert!(super::exclude_from_switcher_enabled());
         super::watch_window(&primary);
         super::watch_window(&other);
-
-        super::set_exclude_from_switcher(previous);
     }
 
     #[test]
     fn suppress_auto_hide_for_ignores_blur_until_the_deadline() {
-        let _guard = runtime_bridge::launcher_test_guard();
+        let _guard = WindowFocusTestGuard::acquire();
         super::set_auto_hide_enabled(true);
         super::set_auto_hide_deadline_for_test(None);
         runtime_bridge::show_launcher();
@@ -1214,6 +1262,7 @@ mod tests {
 
     #[test]
     fn quick_look_key_window_ignores_blur() {
+        let _guard = WindowFocusTestGuard::acquire();
         assert!(super::blur_while_quick_look(Some("QLPreviewPanel")));
         assert!(super::blur_while_quick_look(Some(
             "_QLPreviewPanelControllerWindow"
@@ -1221,7 +1270,6 @@ mod tests {
         assert!(!super::blur_while_quick_look(Some("NSWindow")));
         assert!(!super::blur_while_quick_look(None));
 
-        let _guard = runtime_bridge::launcher_test_guard();
         runtime_bridge::show_launcher();
         assert!(runtime_bridge::launcher_is_visible());
         super::on_window_activation_with_key_class(true, None);

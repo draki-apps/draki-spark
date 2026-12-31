@@ -506,8 +506,8 @@ export default function SettingsPage() {
                         </Text>
                         <Text style={{ fontFamily: geist }} class={HINT}>
                           {tx(
-                            'Download a signed Spark release when a newer build is published',
-                            '有新版本时下载已签名的 Spark 更新',
+                            'Download & verify Spark release',
+                            '有新版本时下载并校验 Spark 更新',
                           )}
                         </Text>
                       </Column>

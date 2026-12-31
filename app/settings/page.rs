@@ -578,9 +578,17 @@ impl State {
     }
 
     pub fn apply_webdav(&mut self, feedback: crate::runtime_bridge::WebDavFeedback) {
+        let message = feedback.message.clone();
+        let ok = feedback.ok;
         self.apply_webdav_view(feedback.config);
-        if !feedback.message.is_empty() {
-            self.status_toast = feedback.message;
+        if !message.is_empty() {
+            self.status_toast = message.clone();
+        }
+        if ok {
+            self.reload_local();
+            if !message.is_empty() {
+                self.status_toast = message;
+            }
         }
     }
 

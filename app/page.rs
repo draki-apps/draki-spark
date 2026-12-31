@@ -2430,7 +2430,33 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
+
+    struct TestTemp {
+        path: std::path::PathBuf,
+    }
+
+    impl TestTemp {
+        fn new(prefix: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("{prefix}-{}-{seq}", std::process::id()));
+            std::fs::create_dir_all(&path).expect("temp dir");
+            Self { path }
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TestTemp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
 
     #[test]
     fn space_collapses_keyword_and_backspace_restores_alias() {
@@ -2922,16 +2948,8 @@ mod tests {
         assert_eq!(state.buffer_count, 0);
         assert_eq!(state.status_toast, toast);
 
-        let root = std::env::temp_dir().join(format!(
-            "spark-page-buffer-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let file = root.join("notes.txt");
+        let root = TestTemp::new("spark-page-buffer");
+        let file = root.path().join("notes.txt");
         std::fs::write(&file, b"n").unwrap();
         state.apply_search_snapshot(footer_snapshot(vec![footer_item(
             "file",
@@ -2948,7 +2966,6 @@ mod tests {
         state.toggle_buffer_selected();
         assert_eq!(state.buffer_count, 0);
         assert_eq!(state.status_toast, "Removed from buffer (0 files)");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -3521,16 +3538,8 @@ mod tests {
 
     #[test]
     fn clipboard_png_preview_keeps_the_image_and_ocr_text() {
-        let root = std::env::temp_dir().join(format!(
-            "spark-clip-preview-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let png = root.join("shot.png");
+        let root = TestTemp::new("spark-clip-preview");
+        let png = root.path().join("shot.png");
         std::fs::write(&png, b"png").unwrap();
         let path = png.to_string_lossy().into_owned();
         let mut state = State {
@@ -3561,7 +3570,6 @@ mod tests {
         assert_eq!(state.preview_kind, "image");
         assert_eq!(state.preview_markdown, "Hello Spark");
         assert!(state.can_quick_look);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -3575,21 +3583,13 @@ mod tests {
         state.quick_look_selected();
         assert!(crate::runtime_bridge::take_quick_look_log().is_empty());
 
-        let root = std::env::temp_dir().join(format!(
-            "spark-ql-page-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = TestTemp::new("spark-ql-page");
         state.selected_kind = "folder".to_string();
-        state.selected_path = root.to_string_lossy().into_owned();
+        state.selected_path = root.path().to_string_lossy().into_owned();
         state.quick_look_selected();
         assert!(crate::runtime_bridge::take_quick_look_log().is_empty());
 
-        let file = root.join("notes.txt");
+        let file = root.path().join("notes.txt");
         std::fs::write(&file, b"hi").unwrap();
         state.selected_kind = "file".to_string();
         state.selected_path = file.to_string_lossy().into_owned();
@@ -3597,7 +3597,6 @@ mod tests {
         let logged = crate::runtime_bridge::take_quick_look_log();
         assert_eq!(logged.len(), 1);
         assert!(logged[0].ends_with("notes.txt"));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

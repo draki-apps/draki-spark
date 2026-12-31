@@ -92,7 +92,7 @@ const en = {
       },
       updates: {
         title: 'Software Updates',
-        hint: 'Download a signed Spark release when a newer build is published',
+        hint: 'Download & verify Spark release',
         current: 'Current Version',
         check: 'Check for Updates',
         download: 'Download & Install',
@@ -290,7 +290,7 @@ const zhCN = {
       },
       updates: {
         title: '软件更新',
-        hint: '有新版本发布时，下载经过签名校验的 Spark',
+        hint: '有新版本发布时，下载并校验 Spark',
         current: '当前版本',
         check: '检查更新',
         download: '下载并安装',

@@ -18,8 +18,17 @@ SHARDS = (
     "gui_launcher",
 )
 
-RECORD_FPS = max(1, min(60, int(os.environ.get("SPARK_BDD_FPS", "15"))))
-UI_TIMEOUT = float(os.environ.get("SPARK_BDD_TIMEOUT", "25"))
+
+def _env_first(*names: str, default: str = "") -> str:
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return default
+
+
+RECORD_FPS = max(1, min(60, int(_env_first("SPARK_BDD_FPS", "DRAKI_BDD_FPS", default="15"))))
+UI_TIMEOUT = float(_env_first("SPARK_BDD_TIMEOUT", "DRAKI_BDD_TIMEOUT", default="25"))
 POLL_INTERVAL = float(os.environ.get("SPARK_BDD_POLL_INTERVAL", "0.08"))
 COMMAND_TIMEOUT = float(os.environ.get("SPARK_BDD_COMMAND_TIMEOUT", "180"))
 
@@ -35,7 +44,10 @@ def current_platform() -> str:
 
 
 def resolve_artifacts_dir(raw: str | None = None) -> Path:
-    value = (os.environ.get("SPARK_BDD_ARTIFACTS_DIR", "") if raw is None else raw).strip()
+    if raw is None:
+        value = _env_first("SPARK_BDD_ARTIFACTS_DIR", "DRAKI_BDD_ARTIFACTS_DIR")
+    else:
+        value = raw.strip()
     if not value:
         return BDD_ROOT / ".tmp"
     path = Path(value)

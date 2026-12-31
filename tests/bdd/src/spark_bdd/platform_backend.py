@@ -186,6 +186,18 @@ class PlatformBackend(ABC):
     ) -> Path | None: ...
 
 
+def _window_title_rank(title: str, hint: str) -> int | None:
+    folded = title.casefold()
+    needle = hint.casefold()
+    if not folded or not needle:
+        return None
+    if folded == needle:
+        return 0
+    if needle in folded:
+        return 1
+    return None
+
+
 class LinuxX11Backend(PlatformBackend):
     """Drives real X11 pointer/keyboard input and inspects Xvfb window geometry."""
 
@@ -225,23 +237,55 @@ class LinuxX11Backend(PlatformBackend):
         client: DevToolsClient | None = None,
     ) -> WindowGeometry | None:
         del client
-        candidates: list[str] = []
+        pid_windows: list[str] = []
         if pid is not None:
             res = self._run(
                 ["xdotool", "search", "--onlyvisible", "--pid", str(pid)],
                 check=False,
             )
             if res.returncode == 0:
-                candidates.extend(line.strip() for line in res.stdout.splitlines() if line.strip())
-        if not candidates and title_hint:
-            res = self._run(
-                ["xdotool", "search", "--onlyvisible", "--name", title_hint],
-                check=False,
-            )
-            if res.returncode == 0:
-                candidates.extend(line.strip() for line in res.stdout.splitlines() if line.strip())
+                pid_windows.extend(line.strip() for line in res.stdout.splitlines() if line.strip())
+        if pid is not None and title_hint and pid_windows:
+            matched = self._windows_matching_title(pid_windows, title_hint)
+            found = self._first_sizable(matched)
+            if found is not None:
+                return found
+            return self._first_sizable(pid_windows)
+        if pid_windows:
+            return self._first_sizable(pid_windows)
+        if not title_hint:
+            return None
+        res = self._run(
+            ["xdotool", "search", "--onlyvisible", "--name", title_hint],
+            check=False,
+        )
+        named: list[str] = []
+        if res.returncode == 0:
+            named.extend(line.strip() for line in res.stdout.splitlines() if line.strip())
+        return self._first_sizable(named)
 
-        for wid in reversed(candidates):
+    def _window_title(self, wid: str) -> str:
+        res = self._run(["xdotool", "getwindowname", wid], check=False)
+        if res.returncode != 0:
+            return ""
+        return res.stdout.strip()
+
+    def _windows_matching_title(self, wids: list[str], title_hint: str) -> list[str]:
+        exact: list[str] = []
+        partial: list[str] = []
+        needle = title_hint.casefold()
+        for wid in wids:
+            title = self._window_title(wid).casefold()
+            if not title:
+                continue
+            if title == needle:
+                exact.append(wid)
+            elif needle in title:
+                partial.append(wid)
+        return exact or partial
+
+    def _first_sizable(self, wids: list[str]) -> WindowGeometry | None:
+        for wid in reversed(wids):
             geom = self.window_geometry(wid)
             if geom is not None and geom.width >= 200 and geom.height >= 150:
                 return geom
@@ -808,24 +852,36 @@ class WindowsBackend(PlatformBackend):
                 return True
             win_pid = ctypes.c_ulong(0)
             self._user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd_val), ctypes.byref(win_pid))
-            pid_ok = pid is not None and int(win_pid.value) == pid
-            title_ok = False
-            if title_hint and not pid_ok:
+            owned = pid is not None and int(win_pid.value) == pid
+            title = ""
+            if title_hint or pid is None:
                 length = self._user32.GetWindowTextLengthW(ctypes.c_void_p(hwnd_val))
                 if length > 0:
                     buf = ctypes.create_unicode_buffer(length + 1)
                     self._user32.GetWindowTextW(ctypes.c_void_p(hwnd_val), buf, length + 1)
-                    title_ok = title_hint.lower() in buf.value.lower()
-            if pid_ok or title_ok:
-                geom = self._window_geometry(hwnd_val)
-                if geom is not None:
-                    matches.append((0 if pid_ok else 1, geom))
+                    title = buf.value
+            title_rank = _window_title_rank(title, title_hint) if title_hint else None
+            geom = self._window_geometry(hwnd_val)
+            if geom is None:
+                return True
+            if pid is not None and title_hint:
+                if owned and title_rank is not None:
+                    matches.append((title_rank, geom))
+                elif owned:
+                    matches.append((2, geom))
+            elif owned or title_rank is not None:
+                matches.append((0 if owned else 1, geom))
             return True
 
         cb_ref = enum_proc(_cb)
         self._user32.EnumWindows(cb_ref, 0)
         if not matches:
             return None
+        if pid is not None and title_hint:
+            titled = [item for item in matches if item[0] < 2]
+            pool = titled or matches
+            pool.sort(key=lambda item: item[0])
+            return pool[0][1]
         matches.sort(key=lambda item: item[0])
         return matches[0][1]
 

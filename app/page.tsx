@@ -1071,7 +1071,6 @@ export default function SparkPage() {
     {
       'Shift+Enter': actions.revealSelectedInFinder,
       'CmdOrCtrl+ArrowLeft': actions.stepBack,
-      'CmdOrCtrl+P': actions.previewSelected,
       'CmdOrCtrl+R': actions.revealSelectedInFinder,
       'CmdOrCtrl+Shift+C': actions.copySelectedPath,
       'Alt+Cmd+V': actions.openClipboard,
@@ -1092,6 +1091,10 @@ export default function SparkPage() {
   const insertVimActive = model.vim_mode
     .and(model.vim_normal.not())
     .and(mainLauncherActive);
+  useShortcut('CmdOrCtrl+P', actions.previewSelected, {
+    allowInInput: true,
+    when: mainLauncherActive.and(insertVimActive.not()),
+  });
   const normalModeActive = model.vim_mode
     .and(model.vim_normal)
     .and(mainLauncherActive)

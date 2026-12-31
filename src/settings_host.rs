@@ -97,19 +97,27 @@ pub fn settings_open_payload() -> String {
 }
 
 pub fn open_settings() {
+    open_settings_for(integration_test_session());
+}
+
+fn open_settings_for(headless: bool) {
     if let Some(handle) = super::current_app_handle() {
         let _ = handle.emit_plugin_event("multi-window", "open", settings_open_payload());
     }
-    if !integration_test_session() {
+    if !headless {
         super::hide_launcher();
     }
 }
 
 pub fn close_settings() {
+    close_settings_for(integration_test_session());
+}
+
+fn close_settings_for(headless: bool) {
     if let Some(handle) = super::current_app_handle() {
         let _ = handle.emit_plugin_event("multi-window", "close", r#"{"label":"settings"}"#);
     }
-    if integration_test_session() {
+    if headless {
         super::show_launcher();
     }
 }
@@ -162,14 +170,17 @@ pub fn load_locale_pref() -> String {
 }
 
 pub fn effective_locale() -> String {
-    let pref = load_locale_pref();
-    if pref == "system" && integration_test_session() {
+    resolve_effective_locale(&load_locale_pref(), integration_test_session())
+}
+
+fn resolve_effective_locale(pref: &str, lock_system_to_english: bool) -> String {
+    if pref == "system" && lock_system_to_english {
         return "en".to_string();
     }
     if pref == "system" {
         return spark_core::detect_system_locale().to_string();
     }
-    pref
+    pref.to_string()
 }
 
 pub fn save_locale_pref(pref: &str) -> anyhow::Result<(String, String)> {
@@ -359,7 +370,7 @@ pub fn webdav_pull_async() -> WebDavFuture {
             .await
             .unwrap_or((false, "WebDAV task stopped".to_string()));
         if ok {
-            super::emit_host_config_changed();
+            reload_after_webdav_pull(&runtime);
         }
         WebDavFeedback {
             ok,
@@ -367,6 +378,18 @@ pub fn webdav_pull_async() -> WebDavFuture {
             config: load_webdav_config(),
         }
     })
+}
+
+fn reload_after_webdav_pull(runtime: &super::SparkRuntime) {
+    runtime.hub.reload_from_disk(&runtime.engine);
+    let dir = super::spark_config_dir();
+    *super::lock_mutex(&runtime.hotkeys) = spark_core::HotkeySetupManager::load_or_default(&dir);
+    *super::lock_mutex(&runtime.plugin_hotkeys) =
+        spark_core::PluginHotkeyStore::load_or_default(&dir);
+    let theme = load_theme_pref();
+    let _ = set_theme_global(&theme);
+    super::emit_host_event("locale-changed", &effective_locale());
+    super::emit_host_config_changed();
 }
 
 pub fn reload_index_async() -> MessageFuture {
@@ -440,8 +463,15 @@ fn redact_secret(message: &str, secret: &str) -> String {
 }
 
 fn integration_test_session() -> bool {
+    devtools_session() || headless_test_session()
+}
+
+fn devtools_session() -> bool {
     std::env::var_os("DRAKI_DEVTOOLS").is_some()
-        || std::env::var_os("SPARK_HEADLESS_TEST").is_some()
+}
+
+fn headless_test_session() -> bool {
+    std::env::var_os("SPARK_HEADLESS_TEST").is_some()
 }
 
 fn normalize_theme(raw: &str) -> &'static str {
@@ -529,16 +559,12 @@ mod tests {
         assert_eq!(stored["extra"], 1);
         assert_eq!(stored["locale"], "zh-CN");
 
-        unsafe {
-            std::env::set_var("DRAKI_DEVTOOLS", "1");
-        }
         let (saved, effective) = save_locale_pref("system").unwrap();
         assert_eq!(saved, "system");
-        assert_eq!(effective, "en");
-        assert_eq!(effective_locale(), "en");
-        unsafe {
-            std::env::remove_var("DRAKI_DEVTOOLS");
-        }
+        assert_eq!(load_locale_pref(), "system");
+        assert_eq!(effective, effective_locale());
+        assert_eq!(resolve_effective_locale("system", true), "en");
+        assert_eq!(resolve_effective_locale(&load_locale_pref(), true), "en");
         let _ = std::fs::remove_file(&path);
     }
 
@@ -566,6 +592,8 @@ mod tests {
         let status = redact_secret("login failed for pw-sample", "pw-sample");
         assert_eq!(status, "login failed for [REDACTED]");
         assert!(!status.contains("pw-sample"));
+        super::super::save_vim_mode(true).unwrap();
+        assert!(super::super::load_vim_mode());
         let _ = std::fs::remove_file(super::super::spark_config_dir().join("webdav.json"));
     }
 
@@ -577,13 +605,16 @@ mod tests {
     #[test]
     fn open_and_close_settings_do_not_panic_without_a_window() {
         let _guard = super::super::launcher_test_guard();
-        unsafe {
-            std::env::set_var("SPARK_HEADLESS_TEST", "1");
-        }
-        open_settings();
-        close_settings();
-        unsafe {
-            std::env::remove_var("SPARK_HEADLESS_TEST");
-        }
+        assert!(super::super::current_app_handle().is_none());
+        super::super::show_launcher();
+        assert!(super::super::launcher_is_visible());
+        open_settings_for(true);
+        assert!(super::super::launcher_is_visible());
+        super::super::hide_launcher();
+        assert!(!super::super::launcher_is_visible());
+        close_settings_for(true);
+        assert!(super::super::launcher_is_visible());
+        open_settings_for(false);
+        assert!(!super::super::launcher_is_visible());
     }
 }
