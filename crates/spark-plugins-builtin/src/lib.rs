@@ -30,7 +30,10 @@ pub use browser_config::BrowserSourceCard;
 pub use hash_tools::HashThresholdConfig;
 pub use quicklinks::QuicklinkEntry;
 pub use registry::{BuiltinPluginRegistry, PluginToggleInfo};
-pub use snippets::SnippetEntry;
+pub use snippets::{
+    SnippetEntry, SnippetPlaceholder, has_snippet_placeholders, parse_snippet_placeholders,
+    render_snippet_with_values,
+};
 
 pub(crate) mod util {
     use std::future::Future;

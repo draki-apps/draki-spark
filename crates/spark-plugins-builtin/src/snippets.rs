@@ -1,9 +1,11 @@
-//! Saved snippets with dynamic `{date}`, `{time}`, `{datetime}`, and `{uuid}` expansion.
+//! Saved snippets with `{date}`, `{time}`, `{datetime}`, `{clipboard}`, and `{uuid}`
+//! expansion, plus interactive `${1:Default}` / `$1` / `$0` placeholders.
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 
@@ -80,7 +82,14 @@ impl SnippetsPlugin {
             LoadResult::Ready(snippets) => {
                 let clock = current_clock();
                 let uuid = uuid_v4();
-                items_from_snippets(&snippets, util::search_text(ctx), &clock, &uuid)
+                let clipboard = read_clipboard_text();
+                items_from_snippets(
+                    &snippets,
+                    util::search_text(ctx),
+                    &clock,
+                    &uuid,
+                    clipboard.as_deref(),
+                )
             }
             LoadResult::Invalid => vec![guide_item(
                 "snippets.json is invalid",
@@ -99,7 +108,7 @@ impl SnippetsPlugin {
         if cancel.is_cancelled() {
             anyhow::bail!("cancelled");
         }
-        if action_id != "expand" {
+        if action_id != "expand" && action_id != "fill" {
             anyhow::bail!("unsupported snippets action `{action_id}`");
         }
         let path = self.file_path();
@@ -116,11 +125,14 @@ impl SnippetsPlugin {
                 .with_context(|| format!("snippet `{payload}` was not found"))?
         };
         let clock = current_clock();
-        let expanded = expand_snippet(
+        let clipboard = read_clipboard_text();
+        // `fill` is the interactive sheet action. Invoking it directly, with no
+        // host UI, expands every placeholder to its default.
+        let expanded = expand_body(
             &snippet.body,
-            &clock.date,
-            &clock.time,
-            &clock.datetime,
+            &HashMap::new(),
+            clipboard.as_deref(),
+            &clock,
             &uuid_v4(),
         );
         Ok(PluginActionOutcome {
@@ -238,6 +250,326 @@ pub(crate) fn expand_snippet(
         .replace("{date}", date)
         .replace("{time}", time)
         .replace("{uuid}", uuid)
+}
+
+/// One interactive tab stop parsed from a snippet body.
+///
+/// Index `0` is the final cursor marker and is never returned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnippetPlaceholder {
+    pub index: u32,
+    pub label: String,
+    pub default_value: String,
+}
+
+/// Numbered placeholders in ascending index order.
+///
+/// Repeated indexes collapse to one field. The first non-empty default becomes
+/// both `default_value` and `label`; an empty stop is labeled `Field N`.
+pub fn parse_snippet_placeholders(body: &str) -> Vec<SnippetPlaceholder> {
+    let mut found = BTreeMap::<u32, SnippetPlaceholder>::new();
+    for piece in template_pieces(body) {
+        let TemplatePiece::Stop {
+            index,
+            default_text,
+        } = piece
+        else {
+            continue;
+        };
+        if index == 0 {
+            continue;
+        }
+        let default_value = unescape_dollars(default_text);
+        let label = if default_value.is_empty() {
+            format!("Field {index}")
+        } else {
+            default_value.clone()
+        };
+        match found.get_mut(&index) {
+            Some(existing) if existing.default_value.is_empty() && !default_value.is_empty() => {
+                existing.default_value = default_value;
+                existing.label = label;
+            }
+            Some(_) => {}
+            None => {
+                found.insert(
+                    index,
+                    SnippetPlaceholder {
+                        index,
+                        label,
+                        default_value,
+                    },
+                );
+            }
+        }
+    }
+    found.into_values().collect()
+}
+
+/// True when the body has at least one interactive placeholder (`$1`, `${2}`, `${1:Name}`).
+///
+/// `$0` / `${0}` and escaped `\$` do not count.
+pub fn has_snippet_placeholders(body: &str) -> bool {
+    !parse_snippet_placeholders(body).is_empty()
+}
+
+/// Renders a snippet body.
+///
+/// Placeholder values override defaults. Missing indexes fall back to the
+/// default written in the template. `$0` / `${0}` are removed, `\$` becomes
+/// `$`, and `{date}` / `{time}` / `{datetime}` / `{clipboard}` / `{uuid}` expand.
+pub fn render_snippet_with_values(
+    body: &str,
+    values: &HashMap<u32, String>,
+    clipboard: Option<&str>,
+) -> String {
+    let clock = current_clock();
+    expand_body(body, values, clipboard, &clock, &uuid_v4())
+}
+
+fn expand_body(
+    body: &str,
+    values: &HashMap<u32, String>,
+    clipboard: Option<&str>,
+    clock: &ClockParts,
+    uuid: &str,
+) -> String {
+    let substituted = substitute_placeholders(body, values);
+    expand_snippet(
+        &substituted,
+        &clock.date,
+        &clock.time,
+        &clock.datetime,
+        uuid,
+    )
+    .replace("{clipboard}", clipboard.unwrap_or(""))
+}
+
+fn substitute_placeholders(body: &str, values: &HashMap<u32, String>) -> String {
+    let mut rendered = String::with_capacity(body.len());
+    for piece in template_pieces(body) {
+        match piece {
+            TemplatePiece::Text(text) => rendered.push_str(text),
+            TemplatePiece::Dollar => rendered.push('$'),
+            TemplatePiece::Stop {
+                index,
+                default_text,
+            } => {
+                if index == 0 {
+                    continue;
+                }
+                if let Some(value) = values.get(&index) {
+                    rendered.push_str(value);
+                } else {
+                    rendered.push_str(&unescape_dollars(default_text));
+                }
+            }
+        }
+    }
+    rendered
+}
+
+enum TemplatePiece<'a> {
+    Text(&'a str),
+    Dollar,
+    Stop { index: u32, default_text: &'a str },
+}
+
+fn template_pieces(body: &str) -> Vec<TemplatePiece<'_>> {
+    let bytes = body.as_bytes();
+    let mut pieces = Vec::new();
+    let mut index = 0;
+    let mut text_start = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' && index + 1 < bytes.len() && bytes[index + 1] == b'$' {
+            if text_start < index {
+                pieces.push(TemplatePiece::Text(&body[text_start..index]));
+            }
+            pieces.push(TemplatePiece::Dollar);
+            index += 2;
+            text_start = index;
+            continue;
+        }
+        if bytes[index] == b'$'
+            && let Some((next, stop, default_range)) = parse_tabstop(body, index)
+        {
+            if text_start < index {
+                pieces.push(TemplatePiece::Text(&body[text_start..index]));
+            }
+            pieces.push(TemplatePiece::Stop {
+                index: stop,
+                default_text: &body[default_range],
+            });
+            index = next;
+            text_start = index;
+            continue;
+        }
+        index += 1;
+    }
+    if text_start < body.len() {
+        pieces.push(TemplatePiece::Text(&body[text_start..]));
+    }
+    pieces
+}
+
+fn parse_tabstop(body: &str, dollar_at: usize) -> Option<(usize, u32, std::ops::Range<usize>)> {
+    let bytes = body.as_bytes();
+    let next = dollar_at + 1;
+    if next >= bytes.len() {
+        return None;
+    }
+    if bytes[next] == b'{' {
+        return parse_braced_tabstop(body, dollar_at);
+    }
+    let (end, index) = parse_tabstop_number(bytes, next)?;
+    Some((end, index, end..end))
+}
+
+fn parse_braced_tabstop(
+    body: &str,
+    dollar_at: usize,
+) -> Option<(usize, u32, std::ops::Range<usize>)> {
+    let bytes = body.as_bytes();
+    let number_at = dollar_at + 2;
+    let (mut cursor, index) = parse_tabstop_number(bytes, number_at)?;
+    if cursor >= bytes.len() {
+        return None;
+    }
+    if bytes[cursor] == b'}' {
+        return Some((cursor + 1, index, cursor..cursor));
+    }
+    if bytes[cursor] != b':' {
+        return None;
+    }
+    cursor += 1;
+    let default_start = cursor;
+    let mut depth = 1usize;
+    while cursor < bytes.len() {
+        if bytes[cursor] == b'\\' && cursor + 1 < bytes.len() && bytes[cursor + 1] == b'$' {
+            cursor += 2;
+            continue;
+        }
+        if bytes[cursor] == b'{' {
+            depth += 1;
+        } else if bytes[cursor] == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some((cursor + 1, index, default_start..cursor));
+            }
+        }
+        cursor += 1;
+    }
+    None
+}
+
+fn parse_tabstop_number(bytes: &[u8], start: usize) -> Option<(usize, u32)> {
+    if start >= bytes.len() || !bytes[start].is_ascii_digit() {
+        return None;
+    }
+    let mut cursor = start;
+    let mut index = 0u32;
+    while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+        let digit = u32::from(bytes[cursor] - b'0');
+        index = index.checked_mul(10)?.checked_add(digit)?;
+        cursor += 1;
+    }
+    Some((cursor, index))
+}
+
+fn unescape_dollars(text: &str) -> String {
+    if !text.contains("\\$") {
+        return text.to_owned();
+    }
+    let mut rendered = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(found) = rest.find("\\$") {
+        rendered.push_str(&rest[..found]);
+        rendered.push('$');
+        rest = &rest[found + 2..];
+    }
+    rendered.push_str(rest);
+    rendered
+}
+
+fn read_clipboard_text() -> Option<String> {
+    for (program, args) in clipboard_commands() {
+        if let Some(text) = command_output_timeout(program, args, Duration::from_millis(250)) {
+            let cleaned = text.trim_matches('\0');
+            if !cleaned.is_empty() {
+                return Some(cleaned.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn clipboard_commands() -> &'static [(&'static str, &'static [&'static str])] {
+    #[cfg(target_os = "macos")]
+    {
+        &[("pbpaste", &[])]
+    }
+    #[cfg(target_os = "windows")]
+    {
+        &[(
+            "powershell",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-Clipboard -Raw",
+            ],
+        )]
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        &[
+            ("wl-paste", &["--no-newline"]),
+            ("xclip", &["-selection", "clipboard", "-o"]),
+            ("xsel", &["--clipboard", "--output"]),
+        ]
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        &[]
+    }
+}
+
+fn command_output_timeout(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::thread;
+
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = thread::spawn(move || {
+        let mut output = Vec::new();
+        let _ = stdout.read_to_end(&mut output);
+        output
+    });
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if started.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(10)),
+            Err(_) => break None,
+        }
+    };
+    let bytes = reader.join().ok()?;
+    if !status.is_some_and(|status| status.success()) {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
 }
 
 pub(crate) fn unix_to_utc_datetime(unix: i64) -> (String, String, String) {
@@ -511,17 +843,13 @@ fn items_from_snippets(
     query: &str,
     clock: &ClockParts,
     uuid: &str,
+    clipboard: Option<&str>,
 ) -> Vec<SearchItem> {
     let mut scorer = util::Scorer::new(query);
     let mut items = Vec::new();
     for snippet in snippets {
-        let expanded = expand_snippet(
-            &snippet.body,
-            &clock.date,
-            &clock.time,
-            &clock.datetime,
-            uuid,
-        );
+        let expanded = expand_body(&snippet.body, &HashMap::new(), clipboard, clock, uuid);
+        let interactive = has_snippet_placeholders(&snippet.body);
         let keyword_blob = snippet.keywords.join(" ");
         let Some(score) = scorer.score(&[
             snippet.name.as_str(),
@@ -531,6 +859,17 @@ fn items_from_snippets(
         ]) else {
             continue;
         };
+        let primary = if interactive {
+            ItemAction::ExecutePlugin {
+                plugin_id: META.id.to_owned(),
+                action_id: "fill".to_owned(),
+                payload: snippet.id.clone(),
+            }
+        } else {
+            ItemAction::PasteText {
+                text: expanded.clone(),
+            }
+        };
         items.push(util::draft_item(ItemDraft {
             id: format!("snippets:{}", snippet.id),
             title: snippet.name.clone(),
@@ -539,11 +878,13 @@ fn items_from_snippets(
             icon_key: "snippet".to_owned(),
             path: None,
             preview_text: Some(util::truncate_chars(&expanded, 240)),
-            badge: Some("Snippet".to_owned()),
+            badge: Some(if interactive {
+                "Fill…".to_owned()
+            } else {
+                "Snippet".to_owned()
+            }),
             score,
-            primary: ItemAction::PasteText {
-                text: expanded.clone(),
-            },
+            primary,
             secondary: vec![util::named(
                 "copy",
                 "Copy Snippet",
@@ -731,5 +1072,149 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"{");
         assert!(list_entries(&path).is_empty());
         assert!(stored_file_path(dir.path()).ends_with(FILE_NAME));
+    }
+
+    #[test]
+    fn parses_sorts_and_dedupes_interactive_placeholders() {
+        let placeholders = parse_snippet_placeholders(
+            r"Hello ${1:Name}, welcome back ${1:Other} $2 ${3} ${0:cursor} $0 \$1",
+        );
+        assert_eq!(
+            placeholders,
+            vec![
+                SnippetPlaceholder {
+                    index: 1,
+                    label: "Name".to_owned(),
+                    default_value: "Name".to_owned(),
+                },
+                SnippetPlaceholder {
+                    index: 2,
+                    label: "Field 2".to_owned(),
+                    default_value: String::new(),
+                },
+                SnippetPlaceholder {
+                    index: 3,
+                    label: "Field 3".to_owned(),
+                    default_value: String::new(),
+                },
+            ]
+        );
+        let upgraded = parse_snippet_placeholders("$1 then ${1:Later} and ${10:Ten}");
+        assert_eq!(upgraded[0].index, 1);
+        assert_eq!(upgraded[0].default_value, "Later");
+        assert_eq!(upgraded[0].label, "Later");
+        assert_eq!(upgraded[1].index, 10);
+        assert_eq!(upgraded[1].default_value, "Ten");
+        assert!(!has_snippet_placeholders("plain {date} $0 ${0}"));
+        assert!(!has_snippet_placeholders(r"cost \$1"));
+        assert!(has_snippet_placeholders("${2}"));
+        assert!(has_snippet_placeholders("$1"));
+    }
+
+    #[test]
+    fn renders_values_defaults_cursor_escapes_and_live_tokens() {
+        let mut values = HashMap::new();
+        values.insert(1, "Ada".to_owned());
+        let rendered = render_snippet_with_values(
+            r"Hello ${1:Name}, welcome back ${1:Name}!$0 {clipboard} {date} \$",
+            &values,
+            Some("pb"),
+        );
+        assert!(
+            rendered.starts_with("Hello Ada, welcome back Ada! pb "),
+            "{rendered}"
+        );
+        assert!(rendered.ends_with(" $"), "{rendered}");
+        assert!(!rendered.contains("$0"), "{rendered}");
+        assert!(!rendered.contains("{clipboard}"), "{rendered}");
+        assert!(!rendered.contains("{date}"), "{rendered}");
+        let date = rendered.trim_end().rsplit(' ').nth(1).unwrap_or("");
+        assert_eq!(date.len(), 10, "{rendered}");
+        assert_eq!(date.as_bytes()[4], b'-');
+        assert_eq!(date.as_bytes()[7], b'-');
+
+        let defaults = render_snippet_with_values("${1:A} ${1:B} $2", &HashMap::new(), None);
+        assert_eq!(defaults, "A B ");
+        let filled = render_snippet_with_values(
+            "${1:A} ${1:B}",
+            &HashMap::from([(1, "A".to_owned())]),
+            None,
+        );
+        assert_eq!(filled, "A A");
+        assert_eq!(
+            render_snippet_with_values("[{clipboard}]", &HashMap::new(), None),
+            "[]"
+        );
+        assert_eq!(
+            render_snippet_with_values(r"\$1", &HashMap::new(), None),
+            "$1"
+        );
+
+        let clock = ClockParts {
+            date: "2020-01-02".to_owned(),
+            time: "03:04:05".to_owned(),
+            datetime: "2020-01-02 03:04:05".to_owned(),
+        };
+        let interactive = items_from_snippets(
+            &[snippet("hi", "Hi", &["yo"], "Yo ${1:Name} {date}")],
+            "",
+            &clock,
+            "uuid-fixed",
+            None,
+        );
+        assert_eq!(interactive[0].badge.as_deref(), Some("Fill…"));
+        assert_eq!(interactive[0].subtitle, "Yo Name 2020-01-02");
+        match &interactive[0].primary_action {
+            ItemAction::ExecutePlugin {
+                plugin_id,
+                action_id,
+                payload,
+            } => {
+                assert_eq!(plugin_id, "snippets");
+                assert_eq!(action_id, "fill");
+                assert_eq!(payload, "hi");
+            }
+            other => panic!("expected fill action, got {other:?}"),
+        }
+
+        let plain = items_from_snippets(
+            &[snippet("d", "Date", &[], "{date} {clipboard}")],
+            "",
+            &clock,
+            "uuid-fixed",
+            Some("clip"),
+        );
+        assert_eq!(plain[0].badge.as_deref(), Some("Snippet"));
+        assert!(matches!(
+            &plain[0].primary_action,
+            ItemAction::PasteText { text } if text == "2020-01-02 clip"
+        ));
+    }
+
+    #[tokio::test]
+    async fn fill_execute_expands_defaults_without_the_sheet() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        upsert_entry(
+            &path,
+            Some("hello".into()),
+            "Hello".into(),
+            vec![],
+            "Hello ${1:Ada}!$0".into(),
+        )
+        .unwrap();
+        let plugin = SnippetsPlugin::new(dir.path().to_path_buf(), Arc::new(Mutex::new(())));
+        let cancel = CancellationToken::new();
+        let outcome = plugin
+            .run_execute("fill", "hello", &cancel)
+            .await
+            .expect("fill defaults");
+        assert!(outcome.close_launcher);
+        assert_eq!(outcome.copy_text.as_deref(), Some("Hello Ada!"));
+        let err = plugin
+            .run_execute("nope", "hello", &cancel)
+            .await
+            .expect_err("unknown action");
+        assert!(err.to_string().contains("unsupported snippets action"));
     }
 }

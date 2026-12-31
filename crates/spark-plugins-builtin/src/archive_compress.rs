@@ -31,6 +31,7 @@ pub(crate) const META: util::PluginMeta = util::PluginMeta {
 
 const PASSWORD_MASK: &str = "••••••";
 const PASSWORD_PROMPT: &str = "zip -p ";
+const WINDOWS_ZIP_PASSWORD_MESSAGE: &str = "Encrypted ZIP on Windows needs 7-Zip. Install 7-Zip so `7z` is on PATH, or compress without a password.";
 
 #[derive(Default)]
 pub(crate) struct ArchiveCompressPlugin {
@@ -597,19 +598,26 @@ fn perform_compress(job: &ArchiveJob, password: Option<&str>) -> anyhow::Result<
     if job.encrypted && password.is_none() {
         anyhow::bail!("password expired, run the search again");
     }
-    let argv = zip_argv(&destination, &relatives, password);
-    let output = run_tool(&tool("zip")?, &argv, Some(&job.directory), password)?;
-    if !output.status.success() {
-        let _ = fs::remove_file(&destination);
-        return Err(tool_failure("zip", &output, password));
+    #[cfg(windows)]
+    {
+        return compress_on_windows(&destination, &job.directory, &relatives, password);
     }
-    if !destination.is_file() {
-        anyhow::bail!("zip did not create an archive");
+    #[cfg(not(windows))]
+    {
+        let argv = zip_argv(&destination, &relatives, password);
+        let output = run_tool(&tool("zip")?, &argv, Some(&job.directory), password)?;
+        if !output.status.success() {
+            let _ = fs::remove_file(&destination);
+            return Err(tool_failure("zip", &output, password));
+        }
+        if !destination.is_file() {
+            anyhow::bail!("zip did not create an archive");
+        }
+        Ok(CreatedArchive {
+            path: destination,
+            encrypted: password.is_some(),
+        })
     }
-    Ok(CreatedArchive {
-        path: destination,
-        encrypted: password.is_some(),
-    })
 }
 
 fn perform_extract(job: &ArchiveJob, password: Option<&str>) -> anyhow::Result<CreatedArchive> {
@@ -624,40 +632,20 @@ fn perform_extract(job: &ArchiveJob, password: Option<&str>) -> anyhow::Result<C
     if job.encrypted && password.is_none() {
         anyhow::bail!("password expired, run the search again");
     }
-    let entries = archive_entries(archive, password)?;
-    if entries.is_empty() {
-        anyhow::bail!("the archive is empty");
-    }
-    if let Some(entry) = entries.iter().find(|entry| !entry_is_safe(entry)) {
-        anyhow::bail!(
-            "refusing to extract an unsafe path ({})",
-            redact(entry, password)
-        );
-    }
     let destination = non_clobber_path(&job.directory, &job.stem, None);
     if path_occupied(&destination) || !destination.starts_with(&job.directory) {
         anyhow::bail!("refusing to overwrite {}", file_name_lossy(&destination));
     }
     fs::create_dir(&destination)
         .map_err(|_| anyhow::anyhow!("refusing to overwrite {}", file_name_lossy(&destination)))?;
-    let argv = unzip_argv(archive, &destination, password);
-    let output = run_tool(&tool("unzip")?, &argv, None, password);
-    let output = match output {
-        Ok(output) if output.status.success() => output,
-        Ok(output) => {
-            cleanup_created(&destination);
-            return Err(tool_failure("unzip", &output, password));
-        }
-        Err(error) => {
-            cleanup_created(&destination);
-            return Err(error);
-        }
-    };
+    if let Err(error) = extract_archive(archive, &destination, password, job.encrypted) {
+        cleanup_created(&destination);
+        return Err(error);
+    }
     if let Err(error) = ensure_confined(&destination) {
         cleanup_created(&destination);
         return Err(error);
     }
-    let _ = output;
     Ok(CreatedArchive {
         path: destination,
         encrypted: false,
@@ -809,6 +797,12 @@ fn tool_failure(name: &str, output: &std::process::Output, secret: Option<&str>)
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
+    if name == "7z" {
+        let combined = format!("{stderr} {stdout}").to_ascii_lowercase();
+        if combined.contains("wrong password") || combined.contains("can not open encrypted") {
+            return anyhow::anyhow!("Incorrect password");
+        }
+    }
     let detail = if stderr.trim().is_empty() {
         stdout.trim()
     } else {
@@ -827,8 +821,333 @@ fn tool(name: &str) -> anyhow::Result<PathBuf> {
     if util::is_executable(&absolute) {
         return Ok(absolute);
     }
-    util::find_executable(&[name], &[], &[])
-        .ok_or_else(|| anyhow::anyhow!("{name} is not installed"))
+    util::find_executable(&[name], &[], &[]).ok_or_else(|| {
+        anyhow::anyhow!(
+            "{name} is not installed. Install it and ensure it is on PATH (Debian/Ubuntu: `sudo apt install {name}`; macOS: `brew install {name}`)."
+        )
+    })
+}
+
+fn extract_archive(
+    archive: &Path,
+    destination: &Path,
+    password: Option<&str>,
+    encrypted: bool,
+) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        extract_on_windows(archive, destination, password, encrypted)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = encrypted;
+        let entries = archive_entries(archive, password)?;
+        ensure_entries_safe(&entries, password)?;
+        let argv = unzip_argv(archive, destination, password);
+        let output = run_tool(&tool("unzip")?, &argv, None, password)?;
+        if !output.status.success() {
+            return Err(tool_failure("unzip", &output, password));
+        }
+        Ok(())
+    }
+}
+
+fn ensure_entries_safe(entries: &[String], password: Option<&str>) -> anyhow::Result<()> {
+    if entries.is_empty() {
+        anyhow::bail!("the archive is empty");
+    }
+    if let Some(entry) = entries.iter().find(|entry| !entry_is_safe(entry)) {
+        anyhow::bail!(
+            "refusing to extract an unsafe path ({})",
+            redact(entry, password)
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn windows_tar_compress_args(
+    destination: &Path,
+    directory: &Path,
+    relatives: &[PathBuf],
+) -> Vec<OsString> {
+    let mut args = vec![
+        OsString::from("--force-local"),
+        OsString::from("-a"),
+        OsString::from("-c"),
+        OsString::from("-f"),
+        destination.as_os_str().to_os_string(),
+        OsString::from("-C"),
+        directory.as_os_str().to_os_string(),
+    ];
+    for relative in relatives {
+        args.push(relative.as_os_str().to_os_string());
+    }
+    args
+}
+
+pub(crate) fn windows_tar_extract_args(archive: &Path, destination: &Path) -> Vec<OsString> {
+    vec![
+        OsString::from("--force-local"),
+        OsString::from("-x"),
+        OsString::from("-f"),
+        archive.as_os_str().to_os_string(),
+        OsString::from("-C"),
+        destination.as_os_str().to_os_string(),
+    ]
+}
+
+pub(crate) fn windows_tar_list_args(archive: &Path) -> Vec<OsString> {
+    vec![
+        OsString::from("--force-local"),
+        OsString::from("-t"),
+        OsString::from("-f"),
+        archive.as_os_str().to_os_string(),
+    ]
+}
+
+pub(crate) fn seven_zip_compress_args(
+    destination: &Path,
+    relatives: &[PathBuf],
+    password: Option<&str>,
+) -> Vec<OsString> {
+    let mut args = vec![
+        OsString::from("a"),
+        OsString::from("-tzip"),
+        OsString::from("-mem=AES256"),
+        OsString::from("-y"),
+    ];
+    if let Some(password) = password.filter(|value| !value.is_empty()) {
+        args.push(OsString::from(format!("-p{password}")));
+    }
+    args.push(destination.as_os_str().to_os_string());
+    for relative in relatives {
+        args.push(relative.as_os_str().to_os_string());
+    }
+    args
+}
+
+pub(crate) fn seven_zip_extract_args(
+    archive: &Path,
+    destination: &Path,
+    password: Option<&str>,
+) -> Vec<OsString> {
+    let mut args = vec![OsString::from("x"), OsString::from("-y")];
+    if let Some(password) = password.filter(|value| !value.is_empty()) {
+        args.push(OsString::from(format!("-p{password}")));
+    }
+    args.push(OsString::from(format!("-o{}", destination.display())));
+    args.push(archive.as_os_str().to_os_string());
+    args
+}
+
+pub(crate) fn seven_zip_list_args(archive: &Path, password: Option<&str>) -> Vec<OsString> {
+    let mut args = vec![OsString::from("l"), OsString::from("-slt")];
+    if let Some(password) = password.filter(|value| !value.is_empty()) {
+        args.push(OsString::from(format!("-p{password}")));
+    }
+    args.push(archive.as_os_str().to_os_string());
+    args
+}
+
+pub(crate) fn parse_7z_slt_paths(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.trim().strip_prefix("Path = "))
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .skip(1)
+        .collect()
+}
+
+pub(crate) fn powershell_compress_script(destination: &Path, sources: &[PathBuf]) -> String {
+    let paths = sources
+        .iter()
+        .map(|path| quote_powershell(&path.display().to_string()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "Compress-Archive -LiteralPath @({paths}) -DestinationPath {}",
+        quote_powershell(&destination.display().to_string())
+    )
+}
+
+pub(crate) fn powershell_extract_script(archive: &Path, destination: &Path) -> String {
+    format!(
+        "Expand-Archive -LiteralPath {} -DestinationPath {}",
+        quote_powershell(&archive.display().to_string()),
+        quote_powershell(&destination.display().to_string())
+    )
+}
+
+pub(crate) fn powershell_command_args(script: &str) -> Vec<OsString> {
+    ["-NoProfile", "-NonInteractive", "-Command", script]
+        .into_iter()
+        .map(OsString::from)
+        .collect()
+}
+
+fn quote_powershell(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+fn output_lines(output: &std::process::Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| line.trim_end_matches('\r').trim().to_owned())
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+#[cfg(windows)]
+fn find_windows_tar() -> Option<PathBuf> {
+    util::find_executable(
+        &["tar"],
+        &[],
+        &[PathBuf::from(r"C:\Windows\System32\tar.exe")],
+    )
+}
+
+#[cfg(windows)]
+fn find_powershell() -> Option<PathBuf> {
+    util::find_executable(
+        &["powershell"],
+        &[],
+        &[PathBuf::from(
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+        )],
+    )
+}
+
+#[cfg(windows)]
+fn find_7z() -> Option<PathBuf> {
+    util::find_executable(
+        &["7z", "7za", "7zz"],
+        &[],
+        &[
+            PathBuf::from(r"C:\Program Files\7-Zip\7z.exe"),
+            PathBuf::from(r"C:\Program Files (x86)\7-Zip\7z.exe"),
+        ],
+    )
+}
+
+#[cfg(windows)]
+fn compress_on_windows(
+    destination: &Path,
+    directory: &Path,
+    relatives: &[PathBuf],
+    password: Option<&str>,
+) -> anyhow::Result<CreatedArchive> {
+    let encrypted = password.is_some();
+    let run_result = (|| -> anyhow::Result<()> {
+        if encrypted {
+            let Some(seven) = find_7z() else {
+                anyhow::bail!(WINDOWS_ZIP_PASSWORD_MESSAGE);
+            };
+            let args = seven_zip_compress_args(destination, relatives, password);
+            let output = run_tool(&seven, &args, Some(directory), password)?;
+            if !output.status.success() {
+                return Err(tool_failure("7z", &output, password));
+            }
+            return Ok(());
+        }
+        if let Some(tar) = find_windows_tar() {
+            let args = windows_tar_compress_args(destination, directory, relatives);
+            let output = run_tool(&tar, &args, None, None)?;
+            if !output.status.success() {
+                return Err(tool_failure("tar", &output, None));
+            }
+            return Ok(());
+        }
+        let Some(powershell) = find_powershell() else {
+            anyhow::bail!(
+                "Could not find tar.exe or PowerShell. Windows ZIP needs tar.exe or Compress-Archive."
+            );
+        };
+        let sources = relatives
+            .iter()
+            .map(|relative| directory.join(relative))
+            .collect::<Vec<_>>();
+        let script = powershell_compress_script(destination, &sources);
+        let output = run_tool(&powershell, &powershell_command_args(&script), None, None)?;
+        if !output.status.success() {
+            return Err(tool_failure("powershell", &output, None));
+        }
+        Ok(())
+    })();
+    if let Err(error) = run_result {
+        let _ = fs::remove_file(destination);
+        return Err(error);
+    }
+    if !destination.is_file() {
+        anyhow::bail!("archive tool did not create an archive");
+    }
+    Ok(CreatedArchive {
+        path: destination.to_path_buf(),
+        encrypted,
+    })
+}
+
+#[cfg(windows)]
+fn extract_on_windows(
+    archive: &Path,
+    destination: &Path,
+    password: Option<&str>,
+    encrypted: bool,
+) -> anyhow::Result<()> {
+    if encrypted || password.is_some() {
+        let Some(seven) = find_7z() else {
+            anyhow::bail!(WINDOWS_ZIP_PASSWORD_MESSAGE);
+        };
+        let listed = run_tool(
+            &seven,
+            &seven_zip_list_args(archive, password),
+            None,
+            password,
+        )?;
+        if !listed.status.success() {
+            return Err(tool_failure("7z", &listed, password));
+        }
+        let text = String::from_utf8_lossy(&listed.stdout);
+        ensure_entries_safe(&parse_7z_slt_paths(&text), password)?;
+        let output = run_tool(
+            &seven,
+            &seven_zip_extract_args(archive, destination, password),
+            None,
+            password,
+        )?;
+        if !output.status.success() {
+            return Err(tool_failure("7z", &output, password));
+        }
+        return Ok(());
+    }
+    if let Some(tar) = find_windows_tar() {
+        let listed = run_tool(&tar, &windows_tar_list_args(archive), None, None)?;
+        if !listed.status.success() {
+            return Err(tool_failure("tar", &listed, None));
+        }
+        ensure_entries_safe(&output_lines(&listed), None)?;
+        let output = run_tool(
+            &tar,
+            &windows_tar_extract_args(archive, destination),
+            None,
+            None,
+        )?;
+        if !output.status.success() {
+            return Err(tool_failure("tar", &output, None));
+        }
+        return Ok(());
+    }
+    let Some(powershell) = find_powershell() else {
+        anyhow::bail!(
+            "Could not find tar.exe or PowerShell. Windows ZIP extraction needs tar.exe or Expand-Archive."
+        );
+    };
+    let script = powershell_extract_script(archive, destination);
+    let output = run_tool(&powershell, &powershell_command_args(&script), None, None)?;
+    if !output.status.success() {
+        return Err(tool_failure("powershell", &output, None));
+    }
+    Ok(())
 }
 
 fn cleanup_created(path: &Path) {
@@ -1742,5 +2061,62 @@ mod tests {
         assert!(!root_path.join("evil.txt").exists());
         assert!(!root_path.join("slip").exists());
         let _ = zip;
+    }
+
+    #[test]
+    fn windows_archive_commands_are_explicit_and_password_needs_7z() {
+        let directory = Path::new(r"C:\work");
+        let destination = Path::new(r"C:\work\report.zip");
+        let relative = PathBuf::from("notes.txt");
+        let compress =
+            windows_tar_compress_args(destination, directory, std::slice::from_ref(&relative));
+        let rendered = compress
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rendered,
+            vec![
+                "--force-local".to_owned(),
+                "-a".to_owned(),
+                "-c".to_owned(),
+                "-f".to_owned(),
+                r"C:\work\report.zip".to_owned(),
+                "-C".to_owned(),
+                r"C:\work".to_owned(),
+                "notes.txt".to_owned(),
+            ]
+        );
+        let extract = windows_tar_extract_args(destination, directory);
+        assert!(extract.iter().any(|arg| arg == "--force-local"));
+        assert!(extract.iter().any(|arg| arg == "-x"));
+        let seven = seven_zip_compress_args(destination, &[relative], Some("secret"));
+        let seven_rendered = seven
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(seven_rendered[0], "a");
+        assert!(seven_rendered.iter().any(|arg| arg == "-psecret"));
+        assert!(seven_rendered.iter().any(|arg| arg == "-mem=AES256"));
+        let listed = seven_zip_list_args(destination, Some("secret"));
+        assert!(listed.iter().any(|arg| arg == "-slt"));
+        let script =
+            powershell_compress_script(destination, &[PathBuf::from(r"C:\work\notes.txt")]);
+        assert!(script.contains("Compress-Archive"));
+        assert!(script.contains("notes.txt"));
+        let expand = powershell_extract_script(destination, directory);
+        assert!(expand.starts_with("Expand-Archive"));
+        assert!(WINDOWS_ZIP_PASSWORD_MESSAGE.contains("7-Zip"));
+        assert!(WINDOWS_ZIP_PASSWORD_MESSAGE.contains("password"));
+        let paths = parse_7z_slt_paths("Path = report.zip\nPath = notes.txt\nPath = ../evil.txt\n");
+        assert_eq!(
+            paths,
+            vec!["notes.txt".to_owned(), "../evil.txt".to_owned()]
+        );
+        assert!(entry_is_safe("notes.txt"));
+        assert!(!entry_is_safe("../evil.txt"));
+        let args = powershell_command_args("Expand-Archive");
+        assert_eq!(args[0], "-NoProfile");
+        assert_eq!(args[3], "Expand-Archive");
     }
 }

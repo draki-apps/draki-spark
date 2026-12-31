@@ -122,7 +122,7 @@ impl ProcessManagerPlugin {
             Ok(output) => return vec![guide_item("Unable to list processes", &output.stderr)],
             Err(_) => return Vec::new(),
         };
-        let rows = parse_ps_output(&output.stdout);
+        let rows = parse_process_listing(&output.stdout);
         items_from_processes(&rows, &parsed, &stats)
     }
 
@@ -200,21 +200,46 @@ pub(crate) fn parse_top_query(text: &str) -> TopQuery {
 }
 
 pub(crate) fn ps_command() -> ShellCommand {
-    ShellCommand::new(
-        "ps",
-        [
-            "-axo",
-            "pid=,ppid=,user=,pcpu=,pmem=,rss=,etime=,state=,args=",
-        ],
-    )
+    #[cfg(windows)]
+    {
+        ShellCommand::new("tasklist", ["/FO", "CSV", "/NH"])
+    }
+    #[cfg(not(windows))]
+    {
+        ShellCommand::new(
+            "ps",
+            [
+                "-axo",
+                "pid=,ppid=,user=,pcpu=,pmem=,rss=,etime=,state=,args=",
+            ],
+        )
+    }
 }
 
 pub(crate) fn signal_command(pid: u32, signal: &str) -> ShellCommand {
-    ShellCommand::new("/bin/kill", [format!("-{signal}"), pid.to_string()])
+    #[cfg(windows)]
+    {
+        windows_signal_command(pid, signal)
+    }
+    #[cfg(not(windows))]
+    {
+        ShellCommand::new("/bin/kill", [format!("-{signal}"), pid.to_string()])
+    }
 }
 
 pub(crate) fn parse_ps_output(text: &str) -> Vec<ProcessRow> {
     text.lines().filter_map(parse_ps_line).collect()
+}
+
+fn parse_process_listing(text: &str) -> Vec<ProcessRow> {
+    #[cfg(windows)]
+    {
+        parse_tasklist_csv(text)
+    }
+    #[cfg(not(windows))]
+    {
+        parse_ps_output(text)
+    }
 }
 
 pub(crate) fn parse_ps_line(line: &str) -> Option<ProcessRow> {
@@ -682,7 +707,7 @@ fn process_actions(
     let stopped = is_stopped(&row.state);
     let primary = if protected {
         ItemAction::CopyText { text: pid.clone() }
-    } else if stopped {
+    } else if stopped && !cfg!(windows) {
         execute_action("cont", &pid)
     } else {
         execute_action("term", &pid)
@@ -695,14 +720,14 @@ fn process_actions(
             "⌘⌫",
             execute_action("kill", &pid),
         ));
-        if stopped {
+        if !cfg!(windows) && stopped {
             secondary.push(util::named(
                 "resume",
                 "Resume (SIGCONT)",
                 "⌘.",
                 execute_action("cont", &pid),
             ));
-        } else {
+        } else if !cfg!(windows) {
             secondary.push(util::named(
                 "suspend",
                 "Suspend (SIGSTOP)",
@@ -810,14 +835,21 @@ fn pid_is_protected(pid: u32) -> bool {
 }
 
 fn plan_signal(action_id: &str, pid: u32) -> anyhow::Result<(&'static str, String)> {
-    let planned = match action_id {
-        "term" => ("TERM", format!("Sent SIGTERM to PID {pid}")),
-        "kill" => ("KILL", format!("Sent SIGKILL to PID {pid}")),
-        "stop" => ("STOP", format!("Suspended PID {pid} (SIGSTOP)")),
-        "cont" => ("CONT", format!("Resumed PID {pid} (SIGCONT)")),
-        other => anyhow::bail!("unsupported process action `{other}`"),
-    };
-    Ok(planned)
+    #[cfg(windows)]
+    {
+        return windows_plan_signal(action_id, pid);
+    }
+    #[cfg(not(windows))]
+    {
+        let planned = match action_id {
+            "term" => ("TERM", format!("Sent SIGTERM to PID {pid}")),
+            "kill" => ("KILL", format!("Sent SIGKILL to PID {pid}")),
+            "stop" => ("STOP", format!("Suspended PID {pid} (SIGSTOP)")),
+            "cont" => ("CONT", format!("Resumed PID {pid} (SIGCONT)")),
+            other => anyhow::bail!("unsupported process action `{other}`"),
+        };
+        Ok(planned)
+    }
 }
 
 fn parse_page_size(line: &str) -> Option<u64> {
@@ -926,6 +958,121 @@ fn guide_item(title: &str, detail: &str) -> SearchItem {
         },
         secondary: Vec::new(),
     })
+}
+
+#[cfg(any(test, windows))]
+pub(crate) fn parse_tasklist_csv(text: &str) -> Vec<ProcessRow> {
+    text.lines().filter_map(parse_tasklist_line).collect()
+}
+
+#[cfg(any(test, windows))]
+fn parse_tasklist_line(line: &str) -> Option<ProcessRow> {
+    let line = line.trim().trim_end_matches('\r');
+    if line.is_empty() {
+        return None;
+    }
+    let fields = parse_csv_record(line)?;
+    if fields.len() < 5 || fields[0].eq_ignore_ascii_case("image name") {
+        return None;
+    }
+    let command = fields[0].trim().to_owned();
+    if command.is_empty() {
+        return None;
+    }
+    let pid = fields[1].trim().parse::<u32>().ok()?;
+    Some(ProcessRow {
+        pid,
+        ppid: 0,
+        user: fields[2].trim().to_owned(),
+        cpu: 0.0,
+        pmem: 0.0,
+        rss_kb: parse_tasklist_memory(&fields[4]),
+        etime: String::new(),
+        state: "R".to_owned(),
+        command,
+    })
+}
+
+#[cfg(any(test, windows))]
+fn parse_csv_record(line: &str) -> Option<Vec<String>> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut chars = line.chars().peekable();
+    let mut in_quotes = false;
+    let mut saw_field = false;
+    while let Some(ch) = chars.next() {
+        saw_field = true;
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    current.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_quotes = true,
+            ',' => fields.push(std::mem::take(&mut current)),
+            _ => current.push(ch),
+        }
+    }
+    if in_quotes {
+        return None;
+    }
+    if saw_field {
+        fields.push(current);
+    }
+    Some(fields)
+}
+
+#[cfg(any(test, windows))]
+fn parse_tasklist_memory(text: &str) -> u64 {
+    let mut number = String::new();
+    let mut unit = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_digit() {
+            number.push(ch);
+        } else if ch.is_ascii_alphabetic() {
+            unit.push(ch.to_ascii_uppercase());
+        }
+    }
+    let value = number.parse::<u64>().unwrap_or(0);
+    match unit.as_str() {
+        "B" => value / 1024,
+        "M" | "MB" => value.saturating_mul(1024),
+        "G" | "GB" => value.saturating_mul(1024 * 1024),
+        _ => value,
+    }
+}
+
+#[cfg(any(test, windows))]
+pub(crate) fn windows_signal_command(pid: u32, signal: &str) -> ShellCommand {
+    let pid = pid.to_string();
+    if signal == "KILL" {
+        ShellCommand::new("taskkill", ["/F", "/PID", pid.as_str()])
+    } else {
+        ShellCommand::new("taskkill", ["/PID", pid.as_str()])
+    }
+}
+
+#[cfg(any(test, windows))]
+pub(crate) fn windows_plan_signal(
+    action_id: &str,
+    pid: u32,
+) -> anyhow::Result<(&'static str, String)> {
+    match action_id {
+        "term" => Ok(("TERM", format!("Stopped PID {pid}"))),
+        "kill" => Ok(("KILL", format!("Force killed PID {pid}"))),
+        "stop" | "cont" => anyhow::bail!(
+            "suspend and resume are not supported on Windows (use end task or force kill)"
+        ),
+        other => anyhow::bail!("unsupported process action `{other}`"),
+    }
 }
 
 #[cfg(test)]
@@ -1286,9 +1433,20 @@ Pages occupied by compressor:              600.
                 if action_id == "term" && payload == "501"
         ));
         assert_eq!(code.secondary_actions[0].label, "Force Kill (SIGKILL)");
-        assert_eq!(code.secondary_actions[1].label, "Suspend (SIGSTOP)");
-        assert_eq!(code.secondary_actions[2].label, "Copy PID");
-        assert_eq!(code.secondary_actions[3].label, "Copy Command");
+        #[cfg(not(windows))]
+        {
+            assert_eq!(code.secondary_actions[1].label, "Suspend (SIGSTOP)");
+            assert_eq!(code.secondary_actions[2].label, "Copy PID");
+            assert_eq!(code.secondary_actions[3].label, "Copy Command");
+        }
+        #[cfg(windows)]
+        {
+            assert!(code.secondary_actions.iter().all(|action| {
+                !action.label.contains("SIGSTOP") && !action.label.contains("SIGCONT")
+            }));
+            assert_eq!(code.secondary_actions[1].label, "Copy PID");
+            assert_eq!(code.secondary_actions[2].label, "Copy Command");
+        }
         let bundle = "/Applications/Visual Studio Code.app";
         let revealed = code.secondary_actions.iter().any(|action| {
             matches!(&action.action, ItemAction::RevealInFinder { path } if path == bundle)
@@ -1311,26 +1469,37 @@ Pages occupied by compressor:              600.
             .iter()
             .find(|item| item.id == "process-manager:80")
             .unwrap();
-        assert!(matches!(
-            &stopped.primary_action,
-            ItemAction::ExecutePlugin { action_id, payload, .. }
-                if action_id == "cont" && payload == "80"
-        ));
-        assert!(
-            stopped
-                .secondary_actions
-                .iter()
-                .any(|action| action.label == "Resume (SIGCONT)")
-        );
+        #[cfg(not(windows))]
+        {
+            assert!(matches!(
+                &stopped.primary_action,
+                ItemAction::ExecutePlugin { action_id, payload, .. }
+                    if action_id == "cont" && payload == "80"
+            ));
+            assert!(
+                stopped
+                    .secondary_actions
+                    .iter()
+                    .any(|action| action.label == "Resume (SIGCONT)")
+            );
+            assert!(stopped.secondary_actions.iter().any(|action| {
+                matches!(&action.action, ItemAction::RevealInFinder { path } if path == "/bin/sleep")
+            }));
+        }
+        #[cfg(windows)]
+        {
+            assert!(matches!(
+                &stopped.primary_action,
+                ItemAction::ExecutePlugin { action_id, payload, .. }
+                    if action_id == "term" && payload == "80"
+            ));
+        }
         assert!(
             stopped
                 .secondary_actions
                 .iter()
                 .all(|action| action.label != "Suspend (SIGSTOP)")
         );
-        assert!(stopped.secondary_actions.iter().any(|action| {
-            matches!(&action.action, ItemAction::RevealInFinder { path } if path == "/bin/sleep")
-        }));
 
         let zombie = items
             .iter()
@@ -1420,34 +1589,60 @@ Pages occupied by compressor:              600.
 
     #[test]
     fn signal_plan_and_ps_command_match_the_contract() {
-        let command = ps_command();
-        assert_eq!(command.program, "ps");
-        assert_eq!(
-            command.args,
-            [
-                "-axo",
-                "pid=,ppid=,user=,pcpu=,pmem=,rss=,etime=,state=,args="
-            ]
-        );
-        let signal = signal_command(1234, "TERM");
-        assert_eq!(signal.program, "/bin/kill");
-        assert_eq!(signal.args, ["-TERM", "1234"]);
-        assert_eq!(
-            plan_signal("term", 1234).unwrap().1,
-            "Sent SIGTERM to PID 1234"
-        );
-        assert_eq!(
-            plan_signal("kill", 1234).unwrap().1,
-            "Sent SIGKILL to PID 1234"
-        );
-        assert_eq!(
-            plan_signal("stop", 1234).unwrap().1,
-            "Suspended PID 1234 (SIGSTOP)"
-        );
-        assert_eq!(
-            plan_signal("cont", 1234).unwrap().1,
-            "Resumed PID 1234 (SIGCONT)"
-        );
+        #[cfg(not(windows))]
+        {
+            let command = ps_command();
+            assert_eq!(command.program, "ps");
+            assert_eq!(
+                command.args,
+                [
+                    "-axo",
+                    "pid=,ppid=,user=,pcpu=,pmem=,rss=,etime=,state=,args="
+                ]
+            );
+            let signal = signal_command(1234, "TERM");
+            assert_eq!(signal.program, "/bin/kill");
+            assert_eq!(signal.args, ["-TERM", "1234"]);
+            assert_eq!(
+                plan_signal("term", 1234).unwrap().1,
+                "Sent SIGTERM to PID 1234"
+            );
+            assert_eq!(
+                plan_signal("kill", 1234).unwrap().1,
+                "Sent SIGKILL to PID 1234"
+            );
+            assert_eq!(
+                plan_signal("stop", 1234).unwrap().1,
+                "Suspended PID 1234 (SIGSTOP)"
+            );
+            assert_eq!(
+                plan_signal("cont", 1234).unwrap().1,
+                "Resumed PID 1234 (SIGCONT)"
+            );
+        }
+        #[cfg(windows)]
+        {
+            let command = ps_command();
+            assert_eq!(command.program, "tasklist");
+            assert_eq!(command.args, ["/FO", "CSV", "/NH"]);
+            let signal = signal_command(1234, "TERM");
+            assert_eq!(signal.program, "taskkill");
+            assert_eq!(signal.args, ["/PID", "1234"]);
+            let forced = signal_command(1234, "KILL");
+            assert_eq!(forced.args, ["/F", "/PID", "1234"]);
+            assert!(
+                plan_signal("stop", 1234)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("not supported")
+            );
+            assert!(
+                plan_signal("cont", 1234)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("not supported")
+            );
+        }
         assert_eq!(META.id, "process-manager");
         assert_eq!(META.trigger, "top");
         assert_eq!(META.debounce_ms, 80);
@@ -1502,6 +1697,7 @@ Pages occupied by compressor:              600.
         assert!(plugin.run_query(&ctx, &canceled).await.is_empty());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn execute_sends_sigterm_without_closing_launcher() {
         let plugin = ProcessManagerPlugin::new();
@@ -1523,5 +1719,66 @@ Pages occupied by compressor:              600.
         );
         let status = child.wait().expect("wait");
         assert!(!status.success());
+    }
+
+    #[test]
+    fn parses_linux_meminfo_and_loadavg() {
+        let meminfo = "\
+MemTotal:       16384000 kB
+MemFree:         1000000 kB
+MemAvailable:    8000000 kB
+Buffers:          100000 kB
+";
+        assert_eq!(
+            parse_meminfo_used(meminfo),
+            Some((16_384_000u64 - 8_000_000) * 1024)
+        );
+        assert_eq!(parse_meminfo_used("MemTotal: 1024 kB\n"), Some(1024 * 1024));
+        assert!(parse_meminfo_used("Buffers: 10 kB\n").is_none());
+        assert_eq!(
+            parse_loadavg("0.15 0.10 0.05 1/234 5678\n"),
+            Some([0.15, 0.10, 0.05])
+        );
+        assert!(parse_loadavg("0.15 0.10\n").is_none());
+    }
+
+    #[test]
+    fn parses_windows_tasklist_csv_and_rejects_stop() {
+        let csv = "\
+\"Image Name\",\"PID\",\"Session Name\",\"Session#\",\"Mem Usage\"
+\"System Idle Process\",\"0\",\"Services\",\"0\",\"8 K\"
+\"chrome.exe\",\"4321\",\"Console\",\"1\",\"123,456 K\"
+\"quote \"\"x\"\".exe\",\"77\",\"Console\",\"1\",\"2 M\"
+not,a,row
+";
+        let rows = parse_tasklist_csv(csv);
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!(rows[0].command, "System Idle Process");
+        assert_eq!(rows[0].pid, 0);
+        assert_eq!(rows[0].user, "Services");
+        assert_eq!(rows[0].rss_kb, 8);
+        assert_eq!(rows[0].ppid, 0);
+        assert_eq!(rows[0].state, "R");
+        assert_eq!(rows[1].pid, 4321);
+        assert_eq!(rows[1].rss_kb, 123_456);
+        assert_eq!(rows[2].command, "quote \"x\".exe");
+        assert_eq!(rows[2].rss_kb, 2 * 1024);
+        let term = windows_signal_command(42, "TERM");
+        assert_eq!(term.program, "taskkill");
+        assert_eq!(term.args, ["/PID", "42"]);
+        let kill = windows_signal_command(42, "KILL");
+        assert_eq!(kill.args, ["/F", "/PID", "42"]);
+        let err = windows_plan_signal("stop", 42).unwrap_err();
+        assert!(
+            err.to_string().contains("not supported on Windows"),
+            "{err}"
+        );
+        let err = windows_plan_signal("cont", 42).unwrap_err();
+        assert!(
+            err.to_string().contains("not supported on Windows"),
+            "{err}"
+        );
+        assert_eq!(windows_plan_signal("kill", 42).unwrap().0, "KILL");
+        assert!(windows_plan_signal("pause", 42).is_err());
     }
 }

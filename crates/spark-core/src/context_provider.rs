@@ -164,7 +164,7 @@ impl ContextProvider for FinderProvider {
     }
 }
 
-/// Reads the active shell cwd for common macOS terminals.
+/// Reads the active shell cwd for common macOS and Linux terminals.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TerminalProvider;
 
@@ -247,9 +247,13 @@ const TERMINAL_RULE: AppRule = AppRule {
         "dev.warp.Warp",
         "com.github.wez.wezterm",
         "org.alacritty",
+        "io.alacritty.Alacritty",
         "net.kovidgoyal.kitty",
         "org.tabby",
         "co.zeit.hyper",
+        "org.gnome.Terminal",
+        "org.kde.konsole",
+        "org.wezfurlong.wezterm",
     ],
     prefixes: &[],
     names: &[
@@ -260,9 +264,16 @@ const TERMINAL_RULE: AppRule = AppRule {
         "Warp",
         "WezTerm",
         "Alacritty",
+        "alacritty",
         "kitty",
         "Tabby",
         "Hyper",
+        "GNOME Terminal",
+        "gnome-terminal",
+        "Konsole",
+        "konsole",
+        "wezterm",
+        "ghostty",
     ],
 };
 
@@ -812,21 +823,94 @@ fn read_process_cwd(pid: i32) -> Option<PathBuf> {
         }
         cwd_from_lsof(pid)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        cwd_from_procfs(pid)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         None
     }
 }
 
+#[cfg(target_os = "linux")]
+fn cwd_from_procfs(pid: i32) -> Option<PathBuf> {
+    let path = std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?;
+    if path.as_os_str().is_empty() {
+        None
+    } else {
+        Some(path)
+    }
+}
+
 fn children_of(parent: i32) -> Vec<(i32, String)> {
+    #[cfg(target_os = "linux")]
+    if let Some(children) = linux_proc_children(parent) {
+        return children;
+    }
     let Some(bytes) = run_command(
-        "/usr/bin/pgrep",
+        pgrep_program(),
         &["-l", "-P", &parent.to_string()],
         AUX_COMMAND_TIMEOUT,
     ) else {
         return Vec::new();
     };
     parse_pgrep_children(&String::from_utf8_lossy(&bytes))
+}
+
+fn pgrep_program() -> &'static str {
+    if Path::new("/usr/bin/pgrep").is_file() {
+        "/usr/bin/pgrep"
+    } else {
+        "pgrep"
+    }
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn parse_proc_children_file(text: &str) -> Vec<i32> {
+    text.split_whitespace()
+        .filter_map(|token| token.parse::<i32>().ok())
+        .filter(|pid| *pid > 0)
+        .collect()
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn proc_comm_name(text: &str) -> Option<String> {
+    let name = text.trim();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_owned())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_proc_children(parent: i32) -> Option<Vec<(i32, String)>> {
+    if parent <= 0 {
+        return None;
+    }
+    let tasks = std::fs::read_dir(format!("/proc/{parent}/task")).ok()?;
+    let mut pids = std::collections::BTreeSet::new();
+    let mut saw_children_file = false;
+    for task in tasks.flatten() {
+        let path = task.path().join("children");
+        if let Ok(text) = std::fs::read_to_string(path) {
+            saw_children_file = true;
+            pids.extend(parse_proc_children_file(&text));
+        }
+    }
+    if !saw_children_file {
+        return None;
+    }
+    let mut children = Vec::new();
+    for pid in pids {
+        let name = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .ok()
+            .and_then(|text| proc_comm_name(&text))
+            .unwrap_or_else(|| format!("pid-{pid}"));
+        children.push((pid, name));
+    }
+    Some(children)
 }
 
 fn foreground_on_tty(tty: &str) -> Option<(i32, String)> {
@@ -854,21 +938,21 @@ fn run_osascript(script: &str, timeout: Duration) -> Option<String> {
 }
 
 fn run_command(program: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     {
-        run_command_macos(program, args, timeout)
+        run_command_timed(program, args, timeout)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     {
         let _ = (program, args, timeout);
         None
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 struct KillOnDrop(Option<std::process::Child>);
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 impl Drop for KillOnDrop {
     fn drop(&mut self) {
         if let Some(mut child) = self.0.take() {
@@ -878,8 +962,8 @@ impl Drop for KillOnDrop {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn run_command_macos(program: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
+#[cfg(unix)]
+fn run_command_timed(program: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     use std::thread;
@@ -1724,6 +1808,45 @@ mod tests {
             fs::canonicalize(&expected).unwrap(),
             "proc_pidinfo returned {actual:?}, current_dir is {expected:?}"
         );
+    }
+
+    #[test]
+    fn linux_terminals_match_and_proc_children_parse() {
+        let registry = ContextProviderRegistry::with_defaults();
+        for bundle in [
+            "org.gnome.Terminal",
+            "org.kde.konsole",
+            "org.wezfurlong.wezterm",
+            "io.alacritty.Alacritty",
+        ] {
+            assert_eq!(
+                registry.matching_provider_id(&app_ref(Some(bundle), None)),
+                Some("terminal"),
+                "{bundle}"
+            );
+        }
+        for name in [
+            "GNOME Terminal",
+            "gnome-terminal",
+            "Konsole",
+            "konsole",
+            "wezterm",
+            "ghostty",
+            "alacritty",
+        ] {
+            assert_eq!(
+                registry.matching_provider_id(&app_ref(None, Some(name))),
+                Some("terminal"),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            parse_proc_children_file("  15 16\n42\n0\n"),
+            vec![15, 16, 42]
+        );
+        assert!(parse_proc_children_file("").is_empty());
+        assert_eq!(proc_comm_name(" zsh\n").as_deref(), Some("zsh"));
+        assert!(proc_comm_name(" \n").is_none());
     }
 
     #[test]

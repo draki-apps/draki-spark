@@ -141,6 +141,15 @@ impl BuiltinPluginRegistry {
         snippets::list_entries(&path)
     }
 
+    /// Loads one snippet by id so the host can open the interactive fill sheet.
+    pub fn get_snippet(&self, id: &str) -> Option<SnippetEntry> {
+        let path = self.snippets_file_path();
+        let _guard = util::lock(&self.snippets_io);
+        snippets::list_entries(&path)
+            .into_iter()
+            .find(|snippet| snippet.id == id)
+    }
+
     pub fn upsert_snippet(
         &self,
         id: Option<String>,
@@ -692,6 +701,8 @@ mod tests {
         );
         let listed = registry.list_snippets();
         assert_eq!(listed.len(), 6);
+        assert_eq!(registry.get_snippet("date").unwrap().body, "{date}");
+        assert!(registry.get_snippet("missing-snippet").is_none());
         assert!(!registry.snippets_file_path().exists());
         assert!(registry.delete_snippet("missing").is_err());
         assert!(!registry.snippets_file_path().exists());
@@ -731,7 +742,9 @@ mod tests {
                 .body,
             "hello"
         );
+        assert_eq!(registry.get_snippet("greeting").unwrap().body, "hello");
         let deleted = registry.delete_snippet("greeting").unwrap();
+        assert!(registry.get_snippet("greeting").is_none());
         assert!(deleted.iter().all(|snippet| snippet.id != "greeting"));
         assert_eq!(registry.list_snippets().len(), deleted.len());
     }
