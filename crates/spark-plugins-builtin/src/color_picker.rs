@@ -37,7 +37,9 @@ impl ColorConverterPlugin {
         match util::normalized_trigger(ctx) {
             Some(trigger) if trigger.eq_ignore_ascii_case(META.trigger) => {
                 if text.is_empty() {
-                    vec![usage_hint()]
+                    vec![usage_hint(), screen_pick_item(SCREEN_PICK_HINT_SCORE)]
+                } else if is_screen_eyedropper_query(text) {
+                    vec![screen_pick_item(EYEDROPPER_SCORE)]
                 } else {
                     match parse_color_with_mode(text, true) {
                         Some(color) => color_items(&color),
@@ -57,17 +59,18 @@ impl ColorConverterPlugin {
                 }
             }
             Some(_) => Vec::new(),
-            None => match parse_color_with_mode(text, false) {
-                Some(color) => {
-                    let score = if is_css_named_color(text) {
-                        GLOBAL_NAMED_SCORE
-                    } else {
-                        LITERAL_SCORE
-                    };
-                    color_items_scored(&color, score)
-                }
-                None => Vec::new(),
-            },
+            None if let Some(color) = parse_color_with_mode(text, false) => {
+                let score = if is_css_named_color(text) {
+                    GLOBAL_NAMED_SCORE
+                } else {
+                    LITERAL_SCORE
+                };
+                color_items_scored(&color, score)
+            }
+            None if is_global_eyedropper_query(text) => {
+                vec![screen_pick_item(EYEDROPPER_SCORE)]
+            }
+            None => Vec::new(),
         }
     }
 
@@ -77,6 +80,9 @@ impl ColorConverterPlugin {
         _payload: &str,
         cancel: &CancellationToken,
     ) -> anyhow::Result<PluginActionOutcome> {
+        if action_id == PICK_SCREEN_ACTION {
+            return pick_screen_color(cancel).await;
+        }
         if cancel.is_cancelled() {
             anyhow::bail!("cancelled");
         }
@@ -123,7 +129,7 @@ const LITERAL_SCORE: i64 = 900;
 const GLOBAL_NAMED_SCORE: i64 = 5_000;
 
 pub(crate) fn looks_like_color(input: &str) -> bool {
-    parse_color_with_mode(input, false).is_some()
+    is_global_eyedropper_query(input) || parse_color_with_mode(input, false).is_some()
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -1238,6 +1244,666 @@ const CSS_NAMED: &[(&str, u32, u8)] = &[
     ("yellowgreen", 0x9ACD32, 255),
 ];
 
+const PICK_SCREEN_ACTION: &str = "pick-screen";
+const EYEDROPPER_SCORE: i64 = 9_600;
+const SCREEN_PICK_HINT_SCORE: i64 = 0;
+const EYEDROPPER_KEYWORDS: &[&str] = &[
+    "拾色",
+    "拾色器",
+    "取色",
+    "取色器",
+    "吸管",
+    "屏幕取色",
+    "eyedropper",
+    "color picker",
+    "pick color",
+];
+
+fn folded_query(input: &str) -> String {
+    input.trim().to_ascii_lowercase()
+}
+
+fn is_global_eyedropper_query(input: &str) -> bool {
+    let folded = folded_query(input);
+    !folded.is_empty()
+        && EYEDROPPER_KEYWORDS
+            .iter()
+            .any(|keyword| folded == *keyword || folded.contains(keyword))
+}
+
+fn is_screen_eyedropper_query(input: &str) -> bool {
+    let folded = folded_query(input);
+    if folded.is_empty() {
+        return false;
+    }
+    if is_global_eyedropper_query(&folded) {
+        return true;
+    }
+    matches!(
+        folded.as_str(),
+        "pick" | "picker" | "color pick" | "eyedrop" | "loupe" | "sampler" | "screen picker"
+    ) || folded.split_whitespace().any(|token| {
+        matches!(
+            token,
+            "pick" | "picker" | "eyedropper" | "loupe" | "sampler" | "eyedrop"
+        ) || token.contains("拾色")
+            || token.contains("取色")
+            || token.contains("吸管")
+    })
+}
+
+fn screen_pick_item(score: i64) -> SearchItem {
+    util::draft_item(ItemDraft {
+        id: "color-converter:action:pick-screen".to_owned(),
+        title: "Pick Color from Screen".to_owned(),
+        subtitle: "Open native eyedropper loupe, copy #HEX, and inspect all formats".to_owned(),
+        kind: ItemKind::Plugin,
+        icon_key: "palette".to_owned(),
+        path: None,
+        preview_text: None,
+        badge: Some("Eyedropper".to_owned()),
+        score,
+        primary: ItemAction::ExecutePlugin {
+            plugin_id: META.id.to_owned(),
+            action_id: PICK_SCREEN_ACTION.to_owned(),
+            payload: String::new(),
+        },
+        secondary: Vec::new(),
+    })
+}
+
+fn cancelled_pick_outcome() -> PluginActionOutcome {
+    PluginActionOutcome {
+        close_launcher: false,
+        toast: Some("Color picking cancelled".to_owned()),
+        ..PluginActionOutcome::default()
+    }
+}
+
+fn outcome_for_sampled_color(picked: Option<String>) -> PluginActionOutcome {
+    match picked {
+        Some(hex) => PluginActionOutcome {
+            close_launcher: false,
+            copy_text: Some(hex.clone()),
+            replace_query: Some(format!("color {hex}")),
+            toast: Some(format!("Picked {hex} · copied to clipboard")),
+            ..PluginActionOutcome::default()
+        },
+        None => cancelled_pick_outcome(),
+    }
+}
+
+async fn pick_screen_color(cancel: &CancellationToken) -> anyhow::Result<PluginActionOutcome> {
+    let picked = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Ok(cancelled_pick_outcome()),
+        picked = sample_screen_color() => picked?,
+    };
+    Ok(outcome_for_sampled_color(picked))
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn srgb_components_to_hex(red: f64, green: f64, blue: f64) -> String {
+    fn channel(value: f64) -> u8 {
+        if value.is_nan() {
+            return 0;
+        }
+        srgb_u8(value)
+    }
+    format!(
+        "#{:02X}{:02X}{:02X}",
+        channel(red),
+        channel(green),
+        channel(blue)
+    )
+}
+
+#[cfg(any(test, target_os = "linux"))]
+mod picker_parse {
+    pub(super) fn parse_picker_output(text: &str) -> Option<String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        parse_picker_token(trimmed).or_else(|| {
+            trimmed
+                .lines()
+                .find_map(|line| parse_picker_token(line.trim()))
+        })
+    }
+
+    fn parse_picker_token(text: &str) -> Option<String> {
+        let text = text.trim().trim_matches('"').trim();
+        if text.is_empty() {
+            return None;
+        }
+        parse_hex_token(text).or_else(|| parse_rgb_token(text))
+    }
+
+    fn parse_hex_token(text: &str) -> Option<String> {
+        let digits = text.strip_prefix('#').unwrap_or(text);
+        let digits = digits
+            .strip_prefix("0x")
+            .or_else(|| digits.strip_prefix("0X"))
+            .unwrap_or(digits);
+        if digits.is_empty() || !digits.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            return None;
+        }
+        let expanded = match digits.len() {
+            3 | 4 => digits
+                .chars()
+                .map(|ch| format!("{ch}{ch}"))
+                .collect::<String>(),
+            6 | 8 => digits.to_owned(),
+            _ => return None,
+        };
+        Some(format!("#{}", expanded[..6].to_ascii_uppercase()))
+    }
+
+    fn parse_rgb_token(text: &str) -> Option<String> {
+        let open = text.find('(')?;
+        if !text.ends_with(')') || text[open + 1..text.len() - 1].contains(['(', ')']) {
+            return None;
+        }
+        let name = text[..open].trim().to_ascii_lowercase();
+        if name != "rgb" && name != "rgba" {
+            return None;
+        }
+        let body = text[open + 1..text.len() - 1].trim();
+        let body = body.split('/').next()?.trim();
+        if body.is_empty() {
+            return None;
+        }
+        let channels: Vec<&str> = if body.contains(',') {
+            body.split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .collect()
+        } else {
+            body.split_whitespace().collect()
+        };
+        if channels.len() < 3 {
+            return None;
+        }
+        let red = parse_channel(channels[0])?;
+        let green = parse_channel(channels[1])?;
+        let blue = parse_channel(channels[2])?;
+        Some(format!("#{red:02X}{green:02X}{blue:02X}"))
+    }
+
+    fn parse_channel(text: &str) -> Option<u8> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        if let Some(percent) = text.strip_suffix('%') {
+            let value: f64 = percent.trim().parse().ok()?;
+            if !value.is_finite() || !(0.0..=100.0).contains(&value) {
+                return None;
+            }
+            return Some((value / 100.0 * 255.0).round().clamp(0.0, 255.0) as u8);
+        }
+        let value: f64 = text.parse().ok()?;
+        if !value.is_finite() {
+            return None;
+        }
+        if text.contains('.') && (0.0..=1.0).contains(&value) {
+            return Some((value * 255.0).round().clamp(0.0, 255.0) as u8);
+        }
+        if (0.0..=255.0).contains(&value) {
+            Some(value.round().clamp(0.0, 255.0) as u8)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn sample_screen_color() -> anyhow::Result<Option<String>> {
+    macos_sampler::pick_color().await
+}
+
+#[cfg(target_os = "linux")]
+async fn sample_screen_color() -> anyhow::Result<Option<String>> {
+    const CANDIDATES: &[(&str, &[&str])] = &[
+        ("hyprpicker", &["-n", "-f", "hex"]),
+        ("xcolor", &[]),
+        ("zenity", &["--color-selection"]),
+    ];
+    for (program, args) in CANDIDATES {
+        match run_external_picker(program, args).await {
+            PickerAttempt::Missing => continue,
+            PickerAttempt::Cancelled => return Ok(None),
+            PickerAttempt::Picked(hex) => return Ok(Some(hex)),
+            PickerAttempt::Failed(error) => {
+                anyhow::bail!("failed to launch `{program}`: {error}");
+            }
+        }
+    }
+    anyhow::bail!(
+        "No screen color picker found. Install `hyprpicker`, `xcolor`, or `zenity`, then try Pick Color from Screen again."
+    )
+}
+
+#[cfg(target_os = "linux")]
+enum PickerAttempt {
+    Missing,
+    Cancelled,
+    Picked(String),
+    Failed(std::io::Error),
+}
+
+#[cfg(target_os = "linux")]
+async fn run_external_picker(program: &str, args: &[&str]) -> PickerAttempt {
+    let result = tokio::process::Command::new(program)
+        .args(args)
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .await;
+    match result {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => PickerAttempt::Missing,
+        Err(error) => PickerAttempt::Failed(error),
+        Ok(output) => {
+            match picker_parse::parse_picker_output(&String::from_utf8_lossy(&output.stdout)) {
+                Some(hex) => PickerAttempt::Picked(hex),
+                None => PickerAttempt::Cancelled,
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn sample_screen_color() -> impl std::future::Future<Output = anyhow::Result<Option<String>>> + Send
+{
+    std::future::ready(Err(anyhow::anyhow!(
+        "Screen color picking is not available on Windows yet. Copy a #RRGGBB value and search `color #RRGGBB`."
+    )))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn sample_screen_color() -> impl std::future::Future<Output = anyhow::Result<Option<String>>> + Send
+{
+    std::future::ready(Err(anyhow::anyhow!(
+        "Screen color picking is not supported on this operating system. Paste a #RRGGBB value after `color `."
+    )))
+}
+
+#[cfg(target_os = "macos")]
+mod macos_sampler {
+    use std::ffi::{c_char, c_void};
+    use std::sync::Mutex;
+
+    use tokio::sync::oneshot;
+
+    const BLOCK_HAS_COPY_DISPOSE: i32 = 1 << 25;
+
+    #[repr(C)]
+    struct BlockDescriptor {
+        reserved: usize,
+        size: usize,
+        copy: unsafe extern "C" fn(*mut c_void, *mut c_void),
+        dispose: unsafe extern "C" fn(*mut c_void),
+    }
+
+    #[repr(C)]
+    struct SamplerBlock {
+        isa: *mut c_void,
+        flags: i32,
+        reserved: i32,
+        invoke: unsafe extern "C" fn(*mut SamplerBlock, *mut c_void),
+        descriptor: *const BlockDescriptor,
+        context: *mut SamplerContext,
+    }
+
+    struct SamplerContext {
+        sender: Mutex<Option<oneshot::Sender<anyhow::Result<Option<String>>>>>,
+        sampler: *mut c_void,
+    }
+
+    #[allow(clippy::duplicated_attributes)]
+    #[link(name = "objc", kind = "dylib")]
+    #[link(name = "Foundation", kind = "framework")]
+    #[link(name = "AppKit", kind = "framework")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *const c_void;
+        fn objc_msgSend();
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+    }
+
+    #[link(name = "System", kind = "dylib")]
+    unsafe extern "C" {
+        static _NSConcreteStackBlock: c_void;
+        static _dispatch_main_q: c_void;
+        fn dispatch_async_f(
+            queue: *mut c_void,
+            context: *mut c_void,
+            work: unsafe extern "C" fn(*mut c_void),
+        );
+        fn _Block_copy(block: *const c_void) -> *mut c_void;
+        fn _Block_release(block: *const c_void);
+    }
+
+    static BLOCK_DESCRIPTOR: BlockDescriptor = BlockDescriptor {
+        reserved: 0,
+        size: std::mem::size_of::<SamplerBlock>(),
+        copy: copy_block,
+        dispose: dispose_block,
+    };
+
+    pub(super) async fn pick_color() -> anyhow::Result<Option<String>> {
+        let (sender, receiver) = oneshot::channel();
+        let context = Box::new(SamplerContext {
+            sender: Mutex::new(Some(sender)),
+            sampler: std::ptr::null_mut(),
+        });
+        unsafe {
+            let queue = std::ptr::addr_of!(_dispatch_main_q).cast_mut().cast();
+            dispatch_async_f(queue, Box::into_raw(context).cast(), present_sampler);
+        }
+        match receiver.await {
+            Ok(result) => result,
+            Err(_closed) => Ok(None),
+        }
+    }
+
+    unsafe extern "C" fn present_sampler(raw: *mut c_void) {
+        if raw.is_null() {
+            return;
+        }
+        unsafe {
+            let pool = objc_autoreleasePoolPush();
+            show_sampler(raw.cast());
+            objc_autoreleasePoolPop(pool);
+        }
+    }
+
+    unsafe fn show_sampler(context: *mut SamplerContext) {
+        unsafe {
+            let class = objc_getClass(c"NSColorSampler".as_ptr());
+            if class.is_null() {
+                fail(
+                    context,
+                    "NSColorSampler is unavailable on this macOS version",
+                );
+                return;
+            }
+            let sampler = msg0(msg0(class, selector(c"alloc")), selector(c"init"));
+            if sampler.is_null() {
+                fail(context, "failed to create NSColorSampler");
+                return;
+            }
+            (*context).sampler = sampler;
+            let mut stack = SamplerBlock {
+                isa: std::ptr::addr_of!(_NSConcreteStackBlock).cast_mut(),
+                flags: BLOCK_HAS_COPY_DISPOSE,
+                reserved: 0,
+                invoke: invoke_pick,
+                descriptor: &BLOCK_DESCRIPTOR,
+                context,
+            };
+            let copied = _Block_copy(std::ptr::addr_of_mut!(stack).cast());
+            if copied.is_null() {
+                fail(context, "failed to copy the eyedropper block");
+                return;
+            }
+            msg_void1(
+                sampler,
+                selector(c"showSamplerWithSelectionHandler:"),
+                copied,
+            );
+            _Block_release(copied);
+        }
+    }
+
+    unsafe extern "C" fn copy_block(dst: *mut c_void, src: *mut c_void) {
+        if dst.is_null() || src.is_null() {
+            return;
+        }
+        unsafe {
+            let dst = &mut *dst.cast::<SamplerBlock>();
+            let src = &mut *src.cast::<SamplerBlock>();
+            dst.context = src.context;
+            src.context = std::ptr::null_mut();
+        }
+    }
+
+    unsafe extern "C" fn dispose_block(block: *mut c_void) {
+        if block.is_null() {
+            return;
+        }
+        unsafe {
+            let block = &mut *block.cast::<SamplerBlock>();
+            if block.context.is_null() {
+                return;
+            }
+            let context = Box::from_raw(block.context);
+            block.context = std::ptr::null_mut();
+            release_object(context.sampler);
+        }
+    }
+
+    unsafe extern "C" fn invoke_pick(block: *mut SamplerBlock, ns_color: *mut c_void) {
+        if block.is_null() {
+            return;
+        }
+        unsafe {
+            let pool = objc_autoreleasePoolPush();
+            let context = (*block).context;
+            if !context.is_null() {
+                let result = if ns_color.is_null() {
+                    Ok(None)
+                } else {
+                    read_srgb_hex(ns_color).map(Some)
+                };
+                send_result(&*context, result);
+            }
+            objc_autoreleasePoolPop(pool);
+        }
+    }
+
+    unsafe fn read_srgb_hex(ns_color: *mut c_void) -> anyhow::Result<String> {
+        unsafe {
+            let spaces = objc_getClass(c"NSColorSpace".as_ptr());
+            if spaces.is_null() {
+                anyhow::bail!("NSColorSpace is unavailable");
+            }
+            let mut converted = msg1(
+                ns_color,
+                selector(c"colorUsingColorSpace:"),
+                msg0(spaces, selector(c"sRGBColorSpace")),
+            );
+            if converted.is_null() {
+                converted = msg1(
+                    ns_color,
+                    selector(c"colorUsingColorSpace:"),
+                    msg0(spaces, selector(c"deviceRGBColorSpace")),
+                );
+            }
+            if converted.is_null() {
+                anyhow::bail!("failed to convert the sampled color to sRGB");
+            }
+            let mut red = 0.0_f64;
+            let mut green = 0.0_f64;
+            let mut blue = 0.0_f64;
+            let mut alpha = 0.0_f64;
+            msg_rgba(
+                converted,
+                selector(c"getRed:green:blue:alpha:"),
+                &mut red,
+                &mut green,
+                &mut blue,
+                &mut alpha,
+            );
+            let _ = alpha;
+            Ok(super::srgb_components_to_hex(red, green, blue))
+        }
+    }
+
+    fn send_result(context: &SamplerContext, result: anyhow::Result<Option<String>>) {
+        let sender = context
+            .sender
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(sender) = sender {
+            let _ = sender.send(result);
+        }
+    }
+
+    unsafe fn fail(context: *mut SamplerContext, message: &str) {
+        if context.is_null() {
+            return;
+        }
+        unsafe {
+            let context = Box::from_raw(context);
+            release_object(context.sampler);
+            send_result(&context, Err(anyhow::anyhow!("{message}")));
+        }
+    }
+
+    unsafe fn release_object(object: *mut c_void) {
+        if object.is_null() {
+            return;
+        }
+        unsafe { msg_void0(object, selector(c"release")) }
+    }
+
+    unsafe fn selector(name: &std::ffi::CStr) -> *const c_void {
+        unsafe { sel_registerName(name.as_ptr()) }
+    }
+
+    unsafe fn msg0(recv: *mut c_void, sel: *const c_void) -> *mut c_void {
+        if recv.is_null() {
+            return std::ptr::null_mut();
+        }
+        unsafe {
+            type Msg = unsafe extern "C" fn(*mut c_void, *const c_void) -> *mut c_void;
+            let msg: Msg = std::mem::transmute(objc_msgSend as *const ());
+            msg(recv, sel)
+        }
+    }
+
+    unsafe fn msg1(recv: *mut c_void, sel: *const c_void, arg: *mut c_void) -> *mut c_void {
+        if recv.is_null() {
+            return std::ptr::null_mut();
+        }
+        unsafe {
+            type Msg = unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> *mut c_void;
+            let msg: Msg = std::mem::transmute(objc_msgSend as *const ());
+            msg(recv, sel, arg)
+        }
+    }
+
+    unsafe fn msg_void0(recv: *mut c_void, sel: *const c_void) {
+        if recv.is_null() {
+            return;
+        }
+        unsafe {
+            type Msg = unsafe extern "C" fn(*mut c_void, *const c_void);
+            let msg: Msg = std::mem::transmute(objc_msgSend as *const ());
+            msg(recv, sel);
+        }
+    }
+
+    unsafe fn msg_void1(recv: *mut c_void, sel: *const c_void, arg: *mut c_void) {
+        if recv.is_null() {
+            return;
+        }
+        unsafe {
+            type Msg = unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void);
+            let msg: Msg = std::mem::transmute(objc_msgSend as *const ());
+            msg(recv, sel, arg);
+        }
+    }
+
+    unsafe fn msg_rgba(
+        recv: *mut c_void,
+        sel: *const c_void,
+        red: *mut f64,
+        green: *mut f64,
+        blue: *mut f64,
+        alpha: *mut f64,
+    ) {
+        if recv.is_null() {
+            return;
+        }
+        unsafe {
+            type Msg = unsafe extern "C" fn(
+                *mut c_void,
+                *const c_void,
+                *mut f64,
+                *mut f64,
+                *mut f64,
+                *mut f64,
+            );
+            let msg: Msg = std::mem::transmute(objc_msgSend as *const ());
+            msg(recv, sel, red, green, blue, alpha);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn block_copy_transfers_context_and_dispose_drops_it_once() {
+            let (sender, mut receiver) = oneshot::channel::<anyhow::Result<Option<String>>>();
+            let context = Box::new(SamplerContext {
+                sender: Mutex::new(Some(sender)),
+                sampler: std::ptr::null_mut(),
+            });
+            let mut stack = SamplerBlock {
+                isa: std::ptr::addr_of!(_NSConcreteStackBlock).cast_mut(),
+                flags: BLOCK_HAS_COPY_DISPOSE,
+                reserved: 0,
+                invoke: invoke_pick,
+                descriptor: &BLOCK_DESCRIPTOR,
+                context: Box::into_raw(context),
+            };
+            let copied = unsafe { _Block_copy(std::ptr::addr_of_mut!(stack).cast()) };
+            assert!(!copied.is_null());
+            assert!(
+                stack.context.is_null(),
+                "copy helper must move the context onto the heap block"
+            );
+            unsafe { _Block_release(copied) };
+            match receiver.try_recv() {
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {}
+                other => panic!("sampler context was not disposed: {other:?}"),
+            }
+        }
+
+        #[test]
+        fn null_color_handler_reports_cancel_without_leaking() {
+            let (sender, mut receiver) = oneshot::channel::<anyhow::Result<Option<String>>>();
+            let context = Box::new(SamplerContext {
+                sender: Mutex::new(Some(sender)),
+                sampler: std::ptr::null_mut(),
+            });
+            let mut block = SamplerBlock {
+                isa: std::ptr::addr_of!(_NSConcreteStackBlock).cast_mut(),
+                flags: BLOCK_HAS_COPY_DISPOSE,
+                reserved: 0,
+                invoke: invoke_pick,
+                descriptor: &BLOCK_DESCRIPTOR,
+                context: Box::into_raw(context),
+            };
+            unsafe { invoke_pick(&mut block, std::ptr::null_mut()) };
+            match receiver.try_recv() {
+                Ok(Ok(None)) => {}
+                other => panic!("unexpected sampler result: {other:?}"),
+            }
+            unsafe { dispose_block(std::ptr::addr_of_mut!(block).cast()) };
+            assert!(block.context.is_null());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1429,8 +2095,10 @@ mod tests {
         let hinted = plugin
             .run_query(&ctx(Some("color"), ""), &CancellationToken::new())
             .await;
-        assert_eq!(hinted.len(), 1);
+        assert_eq!(hinted.len(), 2);
         assert_eq!(hinted[0].title, "Enter a color");
+        assert_eq!(hinted[1].title, "Pick Color from Screen");
+        assert!(hinted[0].score >= hinted[1].score);
         let invalid = plugin
             .run_query(&ctx(Some("color"), "nope"), &CancellationToken::new())
             .await;
@@ -1574,5 +2242,187 @@ mod tests {
             &hinted[0].primary_action,
             ItemAction::CompleteQuery { query } if query == "color "
         ));
+    }
+
+    fn assert_screen_pick(item: &SearchItem) {
+        assert_eq!(item.id, "color-converter:action:pick-screen");
+        assert_eq!(item.title, "Pick Color from Screen");
+        assert_eq!(
+            item.subtitle,
+            "Open native eyedropper loupe, copy #HEX, and inspect all formats"
+        );
+        assert_eq!(item.icon_key, "palette");
+        assert_eq!(item.badge.as_deref(), Some("Eyedropper"));
+        assert_eq!(item.kind, ItemKind::Plugin);
+        assert!(matches!(
+            &item.primary_action,
+            ItemAction::ExecutePlugin {
+                plugin_id,
+                action_id,
+                payload,
+            } if plugin_id == "color-converter"
+                && action_id == "pick-screen"
+                && payload.is_empty()
+        ));
+    }
+
+    #[test]
+    fn eyedropper_keywords_match_globally_without_stealing_plain_text() {
+        for sample in [
+            "拾色",
+            "拾色器",
+            "取色",
+            "取色器",
+            "吸管",
+            "屏幕取色",
+            "eyedropper",
+            "Eyedropper",
+            "  color picker  ",
+            "pick color",
+            "PICK COLOR",
+        ] {
+            assert!(looks_like_color(sample), "{sample}");
+        }
+        for sample in ["hello", "pick", "picker", "fff", "nope", "蓝色"] {
+            assert!(!looks_like_color(sample), "{sample}");
+        }
+    }
+
+    #[tokio::test]
+    async fn screen_eyedropper_is_offered_globally_and_inside_color() {
+        let plugin = ColorConverterPlugin::new();
+        let cancel = CancellationToken::new();
+        for sample in [
+            "拾色",
+            "拾色器",
+            "取色",
+            "取色器",
+            "吸管",
+            "屏幕取色",
+            "eyedropper",
+            "color picker",
+            "pick color",
+        ] {
+            let items = plugin.run_query(&ctx(None, sample), &cancel).await;
+            assert_eq!(items.len(), 1, "{sample}");
+            assert_screen_pick(&items[0]);
+        }
+        for sample in [
+            "pick",
+            "picker",
+            "eyedropper",
+            "拾色",
+            "取色",
+            "取色器",
+            "吸管",
+            "屏幕取色",
+            "color picker",
+            "pick color",
+        ] {
+            let items = plugin.run_query(&ctx(Some("color"), sample), &cancel).await;
+            assert_eq!(items[0].title, "Pick Color from Screen", "{sample}");
+            assert_screen_pick(&items[0]);
+        }
+        let empty = plugin.run_query(&ctx(Some("color"), ""), &cancel).await;
+        assert!(empty.len() >= 2);
+        assert!(matches!(
+            &empty[0].primary_action,
+            ItemAction::CompleteQuery { query } if query == "color "
+        ));
+        assert_eq!(empty[0].id, "color-converter:hint:usage");
+        assert_screen_pick(&empty[1]);
+        assert!(empty[0].score >= empty[1].score);
+    }
+
+    #[test]
+    fn srgb_components_to_hex_clamps_and_rounds() {
+        assert_eq!(srgb_components_to_hex(0.0, 0.0, 0.0), "#000000");
+        assert_eq!(srgb_components_to_hex(1.0, 1.0, 1.0), "#FFFFFF");
+        assert_eq!(srgb_components_to_hex(-0.4, 1.4, 0.5), "#00FF80");
+        assert_eq!(
+            srgb_components_to_hex(f64::NAN, f64::INFINITY, f64::NEG_INFINITY),
+            "#00FF00"
+        );
+        assert_eq!(
+            srgb_components_to_hex(56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0),
+            "#38BDF8"
+        );
+        assert_eq!(
+            srgb_components_to_hex(127.5 / 255.0, 0.0, 1.0 / 255.0),
+            "#800001"
+        );
+        assert_eq!(srgb_components_to_hex(254.4 / 255.0, 0.0, 0.0), "#FE0000");
+    }
+
+    #[test]
+    fn linux_picker_output_parses_hex_and_rgb() {
+        assert_eq!(
+            picker_parse::parse_picker_output("#38bdf8").as_deref(),
+            Some("#38BDF8")
+        );
+        assert_eq!(
+            picker_parse::parse_picker_output("rgb(56, 189, 248)").as_deref(),
+            Some("#38BDF8")
+        );
+        assert_eq!(
+            picker_parse::parse_picker_output("rgb(56,189,248)\n").as_deref(),
+            Some("#38BDF8")
+        );
+        assert_eq!(
+            picker_parse::parse_picker_output("rgba(56, 189, 248, 1)").as_deref(),
+            Some("#38BDF8")
+        );
+        assert_eq!(
+            picker_parse::parse_picker_output("  #38BDF8  ").as_deref(),
+            Some("#38BDF8")
+        );
+        assert!(picker_parse::parse_picker_output("").is_none());
+        assert!(picker_parse::parse_picker_output("nope").is_none());
+        assert!(picker_parse::parse_picker_output("rgb(56, 189, 999)").is_none());
+    }
+
+    #[test]
+    fn sampled_hex_copies_formats_and_cancel_stays_open() {
+        assert_eq!(
+            outcome_for_sampled_color(Some("#38BDF8".to_owned())),
+            PluginActionOutcome {
+                close_launcher: false,
+                toast: Some("Picked #38BDF8 · copied to clipboard".to_owned()),
+                copy_text: Some("#38BDF8".to_owned()),
+                open_url: None,
+                replace_query: Some("color #38BDF8".to_owned()),
+            }
+        );
+        assert_eq!(
+            outcome_for_sampled_color(None),
+            PluginActionOutcome {
+                close_launcher: false,
+                toast: Some("Color picking cancelled".to_owned()),
+                copy_text: None,
+                open_url: None,
+                replace_query: None,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelling_screen_pick_returns_without_sampling() {
+        let plugin = ColorConverterPlugin::new();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let outcome = plugin
+            .run_execute("pick-screen", "", &cancel)
+            .await
+            .expect("cancelled pick");
+        assert_eq!(
+            outcome,
+            PluginActionOutcome {
+                close_launcher: false,
+                toast: Some("Color picking cancelled".to_owned()),
+                copy_text: None,
+                open_url: None,
+                replace_query: None,
+            }
+        );
     }
 }
