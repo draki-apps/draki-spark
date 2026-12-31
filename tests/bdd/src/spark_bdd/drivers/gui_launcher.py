@@ -138,6 +138,9 @@ class GuiLauncherDriver:
             time.sleep(config.POLL_INTERVAL)
 
     def type_query(self, text: str) -> None:
+        if any(node.test_id == "spark-clear-trigger-btn" and node.is_visible for node in self.nodes()):
+            self.click("spark-clear-trigger-btn")
+            time.sleep(0.1)
         self.click("spark-query")
         self.platform.press_key(self.platform.select_all_combo, client=self.client)
         time.sleep(0.05)
@@ -177,6 +180,13 @@ class GuiLauncherDriver:
     def open_settings(self) -> None:
         self.click("spark-settings-btn")
         self.wait_for_node("spark-settings-overlay")
+        assert self._proc is not None
+        self.platform.wait_for_window(
+            pid=self._proc.pid,
+            title_hint="Spark Settings",
+            timeout=config.UI_TIMEOUT,
+            client=self.client,
+        )
 
     def choose_themes(self) -> None:
         self.click("spark-theme-light")

@@ -73,7 +73,8 @@ class DevToolsClient:
                 y=float(item["y"]),
                 width=float(item["width"]),
                 height=float(item["height"]),
-                window_label=item.get("window_label"),
+                window_label=item.get("window_label")
+                or ("settings" if str(item["node_id"]).startswith("page:Settings#") else "main"),
             )
             for item in data.get("nodes", [])
         ]
