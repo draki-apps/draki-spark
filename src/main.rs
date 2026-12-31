@@ -16,10 +16,14 @@ use draki_plugin_opener::OpenerPlugin;
 use draki_plugin_single_instance::{
     SecondInstanceListener, SecondInstancePayload, SingleInstancePlugin,
 };
-use draki_plugin_tray::{TrayConfig, TrayEvent, TrayEventListener, TrayMenuItem, TrayPlugin};
+use draki_plugin_tray::{
+    TrayConfig, TrayEvent, TrayEventListener, TrayIconData, TrayMenuItem, TrayPlugin,
+};
 use generated::App;
 
 const TOGGLE_HOTKEY_ID: &str = "toggle-launcher";
+const TRAY_ICON_SIZE: u32 = 44;
+const TRAY_ICON_RGBA: &[u8] = include_bytes!("../assets/icons/tray-template.rgba");
 
 struct LauncherHotkey;
 
@@ -103,29 +107,32 @@ fn main() {
             .plugin(hotkey_plugin)
             .expect("register global hotkey plugin");
 
-        if let Ok(tray) = TrayPlugin::new(
-            TrayConfig::new("spark")
-                .with_tooltip("Spark")
-                .with_show_menu_on_left_click(false)
-                .with_menu(vec![
-                    TrayMenuItem::Action {
-                        id: "show".to_string(),
-                        label: "Show Spark".to_string(),
-                        enabled: true,
-                    },
-                    TrayMenuItem::Action {
-                        id: "clipboard".to_string(),
-                        label: "Clipboard History".to_string(),
-                        enabled: true,
-                    },
-                    TrayMenuItem::Separator,
-                    TrayMenuItem::Action {
-                        id: "quit".to_string(),
-                        label: "Quit".to_string(),
-                        enabled: true,
-                    },
-                ]),
-        ) {
+        let mut tray_config = TrayConfig::new("spark")
+            .with_tooltip("Spark")
+            .with_show_menu_on_left_click(false)
+            .with_menu(vec![
+                TrayMenuItem::Action {
+                    id: "show".to_string(),
+                    label: "Show Spark".to_string(),
+                    enabled: true,
+                },
+                TrayMenuItem::Action {
+                    id: "clipboard".to_string(),
+                    label: "Clipboard History".to_string(),
+                    enabled: true,
+                },
+                TrayMenuItem::Separator,
+                TrayMenuItem::Action {
+                    id: "quit".to_string(),
+                    label: "Quit".to_string(),
+                    enabled: true,
+                },
+            ]);
+        if let Ok(icon) = TrayIconData::new(TRAY_ICON_RGBA.to_vec(), TRAY_ICON_SIZE, TRAY_ICON_SIZE)
+        {
+            tray_config = tray_config.with_icon(icon);
+        }
+        if let Ok(tray) = TrayPlugin::new(tray_config) {
             builder = builder
                 .plugin(tray.with_listener(Arc::new(LauncherTray)))
                 .expect("register tray");

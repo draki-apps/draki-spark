@@ -19,6 +19,7 @@
     "productName": "Spark",
     "identifier": "dev.draki.spark",
     "description": "Fast, minimalist Spotlight-class desktop launcher built with Draki & GPUI",
+    "icon": "assets/icons/icon.png",
     "category": "Productivity",
     "macos": {
       "infoPlist": {
