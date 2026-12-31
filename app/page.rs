@@ -66,36 +66,6 @@ pub struct PreviewDirEntryDisplay {
     pub icon_category: String,
 }
 
-/// Toggleable core, built-in, or WASM plugin shown in settings.
-#[derive(Debug, Clone, Default)]
-pub struct PluginDisplay {
-    pub id: String,
-    pub name: String,
-    pub trigger: String,
-    pub description: String,
-    pub domains: String,
-    pub category: String,
-    pub enabled: bool,
-}
-
-/// Dedicated plugin global hotkey (such as `Alt+Cmd+V` / `Ctrl+Shift+V` for Clipboard History).
-#[derive(Debug, Clone, Default)]
-pub struct PluginHotkeyDisplay {
-    pub plugin_id: String,
-    pub label: String,
-    pub trigger: String,
-    pub shortcut: String,
-    pub enabled: bool,
-}
-
-/// Browser whose bookmarks and history may be scanned.
-#[derive(Debug, Clone, Default)]
-pub struct BrowserSourceDisplay {
-    pub id: String,
-    pub name: String,
-    pub enabled: bool,
-}
-
 /// One Normal-mode footer slot. Letters stay aligned with `activate_leap_action`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LeapActionDisplay {
@@ -111,17 +81,6 @@ pub struct LeapActionDisplay {
 pub struct JumpEntry {
     pub query: String,
     pub selected_id: String,
-}
-
-/// Saved snippet shown in Settings, including the editor refill text and a one-line preview.
-#[derive(Debug, Clone, Default)]
-pub struct SnippetDisplay {
-    pub id: String,
-    pub name: String,
-    pub keywords: Vec<String>,
-    pub keywords_text: String,
-    pub body: String,
-    pub body_preview: String,
 }
 
 #[draki_model]
@@ -174,21 +133,13 @@ pub struct State {
     pub path_breadcrumbs: Vec<PathBreadcrumbDisplay>,
     pub searching: bool,
     pub status_toast: String,
-    pub show_settings: bool,
     pub show_onboarding: bool,
     pub active_hotkey: String,
     pub spotlight_conflict: bool,
     pub spotlight_disabled_by_spark: bool,
     pub hotkey_guidance: String,
-    pub github_token_saved: bool,
-    pub plugins: Vec<PluginDisplay>,
-    pub plugin_hotkeys: Vec<PluginHotkeyDisplay>,
-    pub browser_sources: Vec<BrowserSourceDisplay>,
-    pub snippets: Vec<SnippetDisplay>,
-    pub snippet_id: String,
-    pub snippet_name: String,
-    pub snippet_keywords: String,
-    pub snippet_body: String,
+    /// Resolved UI locale (`en` or `zh-CN`). `system` is resolved before it reaches the view.
+    pub effective_locale: String,
     pub buffer_count: usize,
     /// Vim / Leap mode. Persisted in `<config_dir>/preferences.json`; defaults on.
     pub vim_mode: bool,
@@ -278,21 +229,12 @@ impl Default for State {
             path_breadcrumbs: Vec::new(),
             searching: true,
             status_toast: String::new(),
-            show_settings: false,
             show_onboarding: false,
             active_hotkey: "Alt+Space".to_string(),
             spotlight_conflict: false,
             spotlight_disabled_by_spark: false,
             hotkey_guidance: String::new(),
-            github_token_saved: false,
-            plugins: Vec::new(),
-            plugin_hotkeys: Vec::new(),
-            browser_sources: Vec::new(),
-            snippets: Vec::new(),
-            snippet_id: String::new(),
-            snippet_name: String::new(),
-            snippet_keywords: String::new(),
-            snippet_body: String::new(),
+            effective_locale: "en".to_string(),
             buffer_count: 0,
             vim_mode: true,
             vim_normal: false,
@@ -962,102 +904,6 @@ fn map_secondary_displays(
         .collect()
 }
 
-fn map_plugins(plugins: Vec<crate::runtime_bridge::PluginCard>) -> Vec<PluginDisplay> {
-    plugins
-        .into_iter()
-        .map(|plugin| PluginDisplay {
-            id: plugin.id,
-            name: plugin.name,
-            trigger: plugin.trigger,
-            description: plugin.description,
-            domains: plugin.domains,
-            category: plugin.category,
-            enabled: plugin.enabled,
-        })
-        .collect()
-}
-
-fn map_browser_sources(
-    sources: Vec<crate::runtime_bridge::BrowserSourceCard>,
-) -> Vec<BrowserSourceDisplay> {
-    sources
-        .into_iter()
-        .map(|source| BrowserSourceDisplay {
-            id: source.id,
-            name: source.name,
-            enabled: source.enabled,
-        })
-        .collect()
-}
-
-fn map_snippets(snippets: Vec<crate::runtime_bridge::SnippetCard>) -> Vec<SnippetDisplay> {
-    snippets
-        .into_iter()
-        .map(|snippet| {
-            let keywords_text = snippet.keywords.join(", ");
-            let body_preview = snippet_body_preview(&snippet.body);
-            SnippetDisplay {
-                id: snippet.id,
-                name: snippet.name,
-                keywords: snippet.keywords,
-                keywords_text,
-                body: snippet.body,
-                body_preview,
-            }
-        })
-        .collect()
-}
-
-fn snippet_body_preview(body: &str) -> String {
-    let mut preview = String::new();
-    let mut pending_space = false;
-    for ch in body.chars() {
-        if ch.is_whitespace() {
-            pending_space = !preview.is_empty();
-            continue;
-        }
-        if pending_space {
-            preview.push(' ');
-            pending_space = false;
-        }
-        preview.push(ch);
-        if preview.chars().count() >= 160 {
-            preview.push('…');
-            break;
-        }
-    }
-    preview
-}
-
-fn parse_snippet_keywords(text: &str) -> Vec<String> {
-    let mut keywords = Vec::new();
-    for part in text.split(',') {
-        let keyword = part.trim();
-        if keyword.is_empty()
-            || keywords
-                .iter()
-                .any(|existing: &String| existing.eq_ignore_ascii_case(keyword))
-        {
-            continue;
-        }
-        keywords.push(keyword.to_string());
-    }
-    keywords
-}
-
-fn map_hotkeys(hotkeys: Vec<crate::runtime_bridge::PluginHotkeyCard>) -> Vec<PluginHotkeyDisplay> {
-    hotkeys
-        .into_iter()
-        .map(|binding| PluginHotkeyDisplay {
-            plugin_id: binding.plugin_id,
-            label: binding.label,
-            trigger: binding.trigger,
-            shortcut: binding.shortcut,
-            enabled: binding.enabled,
-        })
-        .collect()
-}
-
 fn map_preview_entries(
     entries: Vec<crate::runtime_bridge::PreviewDirEntrySnapshot>,
 ) -> Vec<PreviewDirEntryDisplay> {
@@ -1099,18 +945,14 @@ impl State {
         self.spotlight_disabled_by_spark = snapshot.spotlight_disabled_by_spark;
         self.hotkey_guidance = snapshot.hotkey_guidance;
         self.show_onboarding = snapshot.show_onboarding;
-        self.github_token_saved = snapshot.github_token_saved;
         self.vim_mode = crate::runtime_bridge::load_vim_mode();
-        self.plugins = map_plugins(snapshot.plugins);
-        self.plugin_hotkeys = map_hotkeys(snapshot.plugin_hotkeys);
-        self.browser_sources = map_browser_sources(snapshot.browser_sources);
-        self.snippets = map_snippets(snapshot.snippets);
+        self.effective_locale = crate::runtime_bridge::effective_locale();
+        crate::runtime_bridge::apply_saved_theme();
         self.apply_search_snapshot(snapshot.search);
     }
 
     #[draki(then = "apply_search_results")]
     pub fn open_clipboard(&mut self) -> crate::runtime_bridge::SearchFuture {
-        self.show_settings = false;
         self.show_onboarding = false;
         self.clear_preview();
         self.set_query("cb ".to_string())
@@ -1134,12 +976,11 @@ impl State {
         self.vim_normal = false;
         self.show_cheatsheet = false;
         self.close_snippet_fill();
-        if (self.show_settings || self.show_onboarding) && !explicit {
+        if self.show_onboarding && !explicit {
             self.summon_jump_armed = false;
             return false;
         }
         if explicit {
-            self.show_settings = false;
             self.show_onboarding = false;
         }
         self.summon_jump_armed = true;
@@ -1755,8 +1596,7 @@ impl State {
             self.show_cheatsheet = false;
             return crate::runtime_bridge::stale_search();
         }
-        if self.show_settings || self.show_onboarding {
-            self.show_settings = false;
+        if self.show_onboarding {
             self.show_onboarding = false;
             return crate::runtime_bridge::stale_search();
         }
@@ -2008,55 +1848,37 @@ impl State {
         self.set_query(strip_keyword(&self.query, &self.trigger_keyword))
     }
 
-    pub fn toggle_settings(&mut self) {
-        self.show_settings = !self.show_settings;
-        if self.show_settings {
-            self.show_onboarding = false;
+    pub fn open_settings(&mut self) {
+        self.show_onboarding = false;
+        crate::runtime_bridge::open_settings();
+    }
+
+    #[draki(
+        on_plugin_event = "spark-host:config-changed",
+        then = "apply_search_results"
+    )]
+    pub fn reload_host_config(&mut self) -> crate::runtime_bridge::SearchFuture {
+        self.vim_mode = crate::runtime_bridge::load_vim_mode();
+        if !self.vim_mode {
+            self.vim_normal = false;
+            self.show_cheatsheet = false;
+        }
+        self.effective_locale = crate::runtime_bridge::effective_locale();
+        if crate::runtime_bridge::launcher_is_visible() {
+            self.searching = true;
+            crate::runtime_bridge::search_async(self.query.clone())
+        } else {
+            crate::runtime_bridge::stale_search()
         }
     }
 
-    #[draki(then = "apply_search_results")]
-    pub fn toggle_plugin(&mut self, plugin_id: String) -> crate::runtime_bridge::SearchFuture {
-        let next_enabled = self
-            .plugins
-            .iter()
-            .find(|plugin| plugin.id == plugin_id)
-            .map(|plugin| !plugin.enabled)
-            .unwrap_or(true);
-        match crate::runtime_bridge::toggle_plugin(&plugin_id, next_enabled) {
-            Ok(cards) => {
-                self.plugins = map_plugins(cards);
-                self.status_toast = if next_enabled {
-                    format!("Enabled {plugin_id}")
-                } else {
-                    format!("Disabled {plugin_id}")
-                };
-                crate::runtime_bridge::search_async(self.query.clone())
-            }
-            Err(err) => {
-                self.status_toast = format!("Could not update plugin: {err}");
-                crate::runtime_bridge::stale_search()
-            }
-        }
-    }
-
-    pub fn toggle_plugin_hotkey(&mut self, plugin_id: String) {
-        let next_enabled = self
-            .plugin_hotkeys
-            .iter()
-            .find(|binding| binding.plugin_id == plugin_id)
-            .map(|binding| !binding.enabled)
-            .unwrap_or(true);
-        match crate::runtime_bridge::toggle_plugin_hotkey(&plugin_id, next_enabled) {
-            Ok(cards) => {
-                self.plugin_hotkeys = map_hotkeys(cards);
-                self.status_toast = if next_enabled {
-                    format!("Enabled {plugin_id} hotkey (restart to bind)")
-                } else {
-                    format!("Disabled {plugin_id} hotkey")
-                };
-            }
-            Err(err) => self.status_toast = format!("Could not update hotkey: {err}"),
+    #[draki(on_plugin_event = "spark-host:locale-changed")]
+    pub fn apply_locale(&mut self, payload: String) {
+        let trimmed = payload.trim();
+        if trimmed == "en" || trimmed == "zh-CN" {
+            self.effective_locale = trimmed.to_string();
+        } else {
+            self.effective_locale = crate::runtime_bridge::effective_locale();
         }
     }
 
@@ -2113,148 +1935,6 @@ impl State {
         }
     }
 
-    pub fn toggle_browser_source(&mut self, source_id: String) {
-        let next_enabled = self
-            .browser_sources
-            .iter()
-            .find(|source| source.id == source_id)
-            .map(|source| !source.enabled)
-            .unwrap_or(true);
-        match crate::runtime_bridge::toggle_browser_source(&source_id, next_enabled) {
-            Ok(cards) => {
-                self.browser_sources = map_browser_sources(cards);
-                self.status_toast = if next_enabled {
-                    format!("Enabled {source_id}")
-                } else {
-                    format!("Disabled {source_id}")
-                };
-            }
-            Err(err) => self.status_toast = format!("Could not update browser source: {err}"),
-        }
-    }
-
-    pub fn set_snippet_name(&mut self, value: String) {
-        self.snippet_name = value;
-    }
-
-    pub fn set_snippet_keywords(&mut self, value: String) {
-        self.snippet_keywords = value;
-    }
-
-    pub fn set_snippet_body(&mut self, value: String) {
-        self.snippet_body = value;
-    }
-
-    pub fn edit_snippet(&mut self, id: String) {
-        let Some(snippet) = self.snippets.iter().find(|snippet| snippet.id == id) else {
-            self.status_toast = format!("Snippet {id} was not found");
-            return;
-        };
-        self.snippet_id = snippet.id.clone();
-        self.snippet_name = snippet.name.clone();
-        self.snippet_keywords = snippet.keywords_text.clone();
-        self.snippet_body = snippet.body.clone();
-    }
-
-    pub fn clear_snippet_draft(&mut self) {
-        self.snippet_id.clear();
-        self.snippet_name.clear();
-        self.snippet_keywords.clear();
-        self.snippet_body.clear();
-    }
-
-    pub fn append_snippet_token(&mut self, token: String) {
-        if token.is_empty() {
-            return;
-        }
-        let needs_space = self
-            .snippet_body
-            .chars()
-            .next_back()
-            .is_some_and(|ch| !ch.is_whitespace());
-        if needs_space {
-            self.snippet_body.push(' ');
-        }
-        self.snippet_body.push_str(&token);
-    }
-
-    pub fn save_snippet(&mut self) {
-        let name = self.snippet_name.trim().to_string();
-        let body = self.snippet_body.trim().to_string();
-        if name.is_empty() || body.is_empty() {
-            self.status_toast = "Snippet name and body are required".to_string();
-            return;
-        }
-        let id = {
-            let trimmed = self.snippet_id.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        };
-        let keywords = parse_snippet_keywords(&self.snippet_keywords);
-        match crate::runtime_bridge::save_snippet(id, name, keywords, body) {
-            Ok(entries) => self.finish_snippet_save(entries),
-            Err(err) => self.status_toast = format!("Could not save snippet: {err}"),
-        }
-    }
-
-    pub fn delete_snippet(&mut self, id: String) {
-        match crate::runtime_bridge::delete_snippet(&id) {
-            Ok(entries) => self.finish_snippet_delete(&id, entries),
-            Err(err) => self.status_toast = format!("Could not delete snippet: {err}"),
-        }
-    }
-
-    pub fn open_snippets_file(&mut self) {
-        match crate::runtime_bridge::open_snippets_file() {
-            Ok(()) => self.status_toast = "Opened snippets.json".to_string(),
-            Err(err) => self.status_toast = format!("Could not open snippets.json: {err}"),
-        }
-    }
-
-    fn finish_snippet_save(&mut self, entries: Vec<crate::runtime_bridge::SnippetCard>) {
-        self.snippets = map_snippets(entries);
-        self.clear_snippet_draft();
-        self.status_toast = "Snippet saved".to_string();
-    }
-
-    fn finish_snippet_delete(
-        &mut self,
-        id: &str,
-        entries: Vec<crate::runtime_bridge::SnippetCard>,
-    ) {
-        self.snippets = map_snippets(entries);
-        if self.snippet_id == id {
-            self.clear_snippet_draft();
-        }
-        self.status_toast = "Snippet deleted".to_string();
-    }
-
-    pub fn save_github_token(&mut self, token: String) {
-        let trimmed = token.trim();
-        if trimmed.is_empty() {
-            self.status_toast = "GitHub token is empty".to_string();
-            return;
-        }
-        match crate::runtime_bridge::save_github_token(trimmed) {
-            Ok(()) => {
-                self.github_token_saved = true;
-                self.status_toast = "GitHub token saved".to_string();
-            }
-            Err(err) => self.status_toast = format!("Could not save token: {err}"),
-        }
-    }
-
-    #[draki(then = "apply_search_results")]
-    pub fn reload_index(&mut self) -> crate::runtime_bridge::SearchFuture {
-        self.searching = true;
-        self.status_toast = "Reloading apps…".to_string();
-        let query = self.query.clone();
-        crate::runtime_bridge::reload_and_search(query)
-    }
-
     fn apply_search_snapshot(&mut self, snapshot: crate::runtime_bridge::SearchSnapshot) {
         if snapshot.stale {
             self.summon_jump_armed = false;
@@ -2280,7 +1960,6 @@ impl State {
             &snapshot.trigger_placeholder,
         );
         self.items = map_items(snapshot.items);
-        self.plugins = map_plugins(snapshot.plugins);
         self.searching = false;
         let preserved_index =
             previous_id.and_then(|id| self.items.iter().position(|item| item.id == id));
@@ -3003,39 +2682,34 @@ mod tests {
     }
 
     #[test]
-    fn refresh_summon_keeps_settings_open_for_a_plain_summon() {
+    fn refresh_summon_keeps_onboarding_open_for_a_plain_summon() {
         let _guard = crate::runtime_bridge::launcher_test_guard();
         crate::runtime_bridge::stage_plain_summon_for_test();
         let mut state = State {
-            show_settings: true,
             show_onboarding: true,
             query: "keep-me".to_string(),
             query_input: "keep-me".to_string(),
             ..State::default()
         };
         let future = state.refresh_summon();
-        assert!(state.show_settings);
         assert!(state.show_onboarding);
         assert_eq!(state.query, "keep-me");
         let snapshot = poll_search(future);
         assert!(snapshot.stale);
-        assert!(state.show_settings);
         assert!(state.show_onboarding);
         assert_eq!(state.query, "keep-me");
     }
 
     #[test]
-    fn explicit_trigger_refresh_leaves_settings_and_beats_finder() {
+    fn explicit_trigger_refresh_closes_onboarding_and_beats_finder() {
         let _guard = crate::runtime_bridge::launcher_test_guard();
         crate::runtime_bridge::stage_explicit_summon_for_test("cb ");
         let mut state = State {
-            show_settings: true,
             show_onboarding: true,
             query: "keep-me".to_string(),
             ..State::default()
         };
         let future = state.refresh_summon();
-        assert!(!state.show_settings);
         assert!(!state.show_onboarding);
         let snapshot = poll_search(future);
         assert!(!snapshot.stale);
@@ -3081,7 +2755,6 @@ mod tests {
             trigger_keyword: String::new(),
             trigger_placeholder: ROOT_PLACEHOLDER.to_string(),
             items,
-            plugins: Vec::new(),
             status_hint: "results".to_string(),
             select_path: None,
             buffer_count: 0,
@@ -3432,113 +3105,22 @@ mod tests {
     }
 
     #[test]
-    fn snippet_editor_refills_appends_and_clears() {
-        let mut state = State {
-            snippets: vec![SnippetDisplay {
-                id: "daily".to_string(),
-                name: "Daily Standup".to_string(),
-                keywords: vec!["standup".to_string(), "daily".to_string()],
-                keywords_text: "standup, daily".to_string(),
-                body: "Date: {date}\n- Today:".to_string(),
-                body_preview: "Date: {date} - Today:".to_string(),
-            }],
-            ..State::default()
-        };
-        state.edit_snippet("missing".to_string());
-        assert!(state.status_toast.contains("not found"));
-        state.edit_snippet("daily".to_string());
-        assert_eq!(state.snippet_id, "daily");
-        assert_eq!(state.snippet_name, "Daily Standup");
-        assert_eq!(state.snippet_keywords, "standup, daily");
-        assert_eq!(state.snippet_body, "Date: {date}\n- Today:");
-        state.append_snippet_token("{uuid}".to_string());
-        assert!(state.snippet_body.ends_with(" {uuid}"));
-        state.clear_snippet_draft();
-        assert!(state.snippet_id.is_empty());
-        assert!(state.snippet_name.is_empty());
-        assert!(state.snippet_keywords.is_empty());
-        assert!(state.snippet_body.is_empty());
-    }
-
-    #[test]
-    fn snippet_save_refreshes_the_list_and_clears_the_draft() {
-        let mut state = State {
-            snippet_name: "  ".to_string(),
-            snippet_body: "body".to_string(),
-            ..State::default()
-        };
-        state.save_snippet();
-        assert_eq!(state.status_toast, "Snippet name and body are required");
-
-        state.snippet_id = "daily".to_string();
-        state.snippet_name = "Daily Standup".to_string();
-        state.snippet_keywords = "standup, daily, standup".to_string();
-        state.snippet_body = "Date: {date}\n- Today:".to_string();
-        state.finish_snippet_save(vec![crate::runtime_bridge::SnippetCard {
-            id: "daily".to_string(),
-            name: "Daily Standup".to_string(),
-            keywords: parse_snippet_keywords("standup, daily, standup"),
-            body: "Date: {date}\n- Today:".to_string(),
-        }]);
-        assert!(state.snippet_id.is_empty());
-        assert!(state.snippet_body.is_empty());
-        assert_eq!(state.snippets.len(), 1);
-        assert_eq!(state.snippets[0].keywords_text, "standup, daily");
-        assert_eq!(state.snippets[0].body_preview, "Date: {date} - Today:");
-        assert_eq!(state.status_toast, "Snippet saved");
-
-        state.edit_snippet("daily".to_string());
-        state.finish_snippet_delete("daily", Vec::new());
-        assert!(state.snippets.is_empty());
-        assert!(state.snippet_id.is_empty());
-        assert_eq!(state.status_toast, "Snippet deleted");
-    }
-
-    #[test]
-    fn browser_source_cards_keep_their_enabled_flag() {
-        let mapped = map_browser_sources(vec![
-            crate::runtime_bridge::BrowserSourceCard {
-                id: "chrome".to_string(),
-                name: "Chrome".to_string(),
-                enabled: true,
-            },
-            crate::runtime_bridge::BrowserSourceCard {
-                id: "edge".to_string(),
-                name: "Edge".to_string(),
-                enabled: false,
-            },
-        ]);
-        assert!(mapped[0].enabled);
-        assert!(!mapped[1].enabled);
-        let state = State {
-            browser_sources: mapped,
-            ..State::default()
-        };
-        let next = state
-            .browser_sources
-            .iter()
-            .find(|source| source.id == "edge")
-            .map(|source| !source.enabled);
-        assert_eq!(next, Some(true));
-    }
-
-    #[test]
-    fn escape_priority_is_cheatsheet_then_settings_then_normal_then_hide() {
+    fn escape_priority_is_cheatsheet_then_onboarding_then_normal_then_hide() {
         let _guard = crate::runtime_bridge::launcher_test_guard();
         let mut state = State {
             show_cheatsheet: true,
-            show_settings: true,
+            show_onboarding: true,
             vim_normal: true,
             vim_mode: true,
             ..State::default()
         };
         drop(state.handle_escape());
         assert!(!state.show_cheatsheet);
-        assert!(state.show_settings);
+        assert!(state.show_onboarding);
         assert!(state.vim_normal);
 
         drop(state.handle_escape());
-        assert!(!state.show_settings);
+        assert!(!state.show_onboarding);
         assert!(state.vim_normal);
 
         state.vim_normal = false;
@@ -3567,7 +3149,6 @@ mod tests {
         let _guard = crate::runtime_bridge::launcher_test_guard();
         crate::runtime_bridge::stage_plain_summon_for_test();
         let mut state = State {
-            show_settings: true,
             vim_normal: true,
             show_cheatsheet: true,
             ..State::default()
@@ -3575,8 +3156,19 @@ mod tests {
         let future = state.refresh_summon();
         assert!(!state.vim_normal);
         assert!(!state.show_cheatsheet);
-        assert!(state.show_settings);
         drop(future);
+    }
+
+    #[test]
+    fn locale_event_updates_the_launcher_language() {
+        let _guard = crate::runtime_bridge::launcher_test_guard();
+        let mut state = State::default();
+        state.apply_locale("zh-CN".to_string());
+        assert_eq!(state.effective_locale, "zh-CN");
+        state.apply_locale("en".to_string());
+        assert_eq!(state.effective_locale, "en");
+        state.open_settings();
+        assert!(!state.show_onboarding);
     }
 
     #[test]

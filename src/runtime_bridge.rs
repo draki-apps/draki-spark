@@ -209,7 +209,6 @@ pub struct SearchSnapshot {
     pub trigger_keyword: String,
     pub trigger_placeholder: String,
     pub items: Vec<SnapshotItem>,
-    pub plugins: Vec<PluginCard>,
     pub status_hint: String,
     /// Finder child to highlight after a directory browse. Empty summons leave this unset.
     pub select_path: Option<String>,
@@ -226,7 +225,6 @@ impl SearchSnapshot {
             trigger_keyword: String::new(),
             trigger_placeholder: String::new(),
             items: Vec::new(),
-            plugins: Vec::new(),
             status_hint: String::new(),
             select_path: None,
             buffer_count: 0,
@@ -256,11 +254,6 @@ pub struct BootstrapSnapshot {
     pub spotlight_disabled_by_spark: bool,
     pub hotkey_guidance: String,
     pub show_onboarding: bool,
-    pub github_token_saved: bool,
-    pub plugins: Vec<PluginCard>,
-    pub plugin_hotkeys: Vec<PluginHotkeyCard>,
-    pub browser_sources: Vec<BrowserSourceCard>,
-    pub snippets: Vec<SnippetCard>,
     pub search: SearchSnapshot,
 }
 
@@ -324,6 +317,7 @@ struct LatestSearch {
 
 pub struct SparkRuntime {
     tokio: tokio::runtime::Runtime,
+    updater: Arc<crate::updater::SparkUpdater>,
     engine: SparkEngine,
     hub: Arc<PluginHub>,
     opener: Mutex<OpenerPlugin>,
@@ -358,7 +352,10 @@ pub fn install() -> Arc<SparkRuntime> {
 }
 
 pub fn install_app_handle(handle: AppHandle) {
-    let _ = APP_HANDLE.set(handle);
+    let _ = APP_HANDLE.set(handle.clone());
+    if let Some(runtime) = RUNTIME.get() {
+        runtime.updater.attach_app_handle(handle);
+    }
 }
 
 pub fn current_app_handle() -> Option<AppHandle> {
@@ -628,21 +625,6 @@ pub fn bootstrap_async() -> BootstrapFuture {
                 spotlight_disabled_by_spark: hotkey.spotlight_disabled_by_spark,
                 hotkey_guidance: hotkey.hotkey_guidance,
                 show_onboarding: hotkey.show_onboarding,
-                github_token_saved: task_runtime.token_marker.is_file(),
-                plugins: search.plugins.clone(),
-                plugin_hotkeys: task_runtime.plugin_hotkey_cards(),
-                browser_sources: task_runtime
-                    .hub
-                    .list_browser_sources()
-                    .into_iter()
-                    .map(map_browser_source)
-                    .collect(),
-                snippets: task_runtime
-                    .hub
-                    .list_snippets()
-                    .into_iter()
-                    .map(map_snippet)
-                    .collect(),
                 search,
             }
         });
@@ -652,26 +634,8 @@ pub fn bootstrap_async() -> BootstrapFuture {
             spotlight_disabled_by_spark: false,
             hotkey_guidance: String::new(),
             show_onboarding: false,
-            github_token_saved: false,
-            plugins: Vec::new(),
-            plugin_hotkeys: Vec::new(),
-            browser_sources: Vec::new(),
-            snippets: Vec::new(),
             search: SearchSnapshot::stale(),
         })
-    })
-}
-
-pub fn reload_and_search(query: String) -> SearchFuture {
-    let runtime = install();
-    let generation = runtime.begin_search();
-    Box::pin(async move {
-        let task_runtime = Arc::clone(&runtime);
-        let joined = runtime.tokio.spawn(async move {
-            task_runtime.engine.reload_apps();
-            task_runtime.search_snapshot(generation, &query).await
-        });
-        joined.await.unwrap_or_else(|_| SearchSnapshot::stale())
     })
 }
 
@@ -934,17 +898,20 @@ pub fn toggle_plugin(id: &str, enabled: bool) -> anyhow::Result<Vec<PluginCard>>
     runtime
         .hub
         .set_enabled(id, enabled, Some(&runtime.engine))?;
+    emit_host_config_changed();
     Ok(runtime.hub.list_cards())
 }
 
 pub fn toggle_browser_source(id: &str, enabled: bool) -> anyhow::Result<Vec<BrowserSourceCard>> {
     let runtime = install();
-    Ok(runtime
+    let cards = runtime
         .hub
         .set_browser_source_enabled(id, enabled)?
         .into_iter()
         .map(map_browser_source)
-        .collect())
+        .collect();
+    emit_host_config_changed();
+    Ok(cards)
 }
 
 pub fn save_snippet(
@@ -954,36 +921,26 @@ pub fn save_snippet(
     body: String,
 ) -> anyhow::Result<Vec<SnippetCard>> {
     let runtime = install();
-    Ok(runtime
+    let cards = runtime
         .hub
         .upsert_snippet(id, name, keywords, body)?
         .into_iter()
         .map(map_snippet)
-        .collect())
+        .collect();
+    emit_host_config_changed();
+    Ok(cards)
 }
 
 pub fn delete_snippet(id: &str) -> anyhow::Result<Vec<SnippetCard>> {
     let runtime = install();
-    Ok(runtime
+    let cards = runtime
         .hub
         .delete_snippet(id)?
         .into_iter()
         .map(map_snippet)
-        .collect())
-}
-
-/// VS Code, Cursor, Windsurf, and Neovim snippet directories for the next Settings wave.
-#[allow(dead_code)]
-pub fn discover_vscode_snippet_sources() -> Vec<spark_plugins_builtin::SnippetImportSource> {
-    install().hub.discover_vscode_snippet_sources()
-}
-
-/// Import a VS Code-compatible snippet file or directory into Spark.
-#[allow(dead_code)]
-pub fn import_vscode_snippets(
-    path: &Path,
-) -> anyhow::Result<spark_plugins_builtin::SnippetImportReport> {
-    install().hub.import_vscode_snippets(path)
+        .collect();
+    emit_host_config_changed();
+    Ok(cards)
 }
 
 pub fn open_snippets_file() -> anyhow::Result<()> {
@@ -1107,6 +1064,10 @@ impl SparkRuntime {
         let hub = Arc::new(PluginHub::new(config_dir.clone(), wasm_host));
         let engine = SparkEngine::new(clipboard, Arc::clone(&hub) as Arc<dyn AsyncPluginProvider>);
         hub.apply_core_states(&engine);
+        let updater = Arc::new(
+            crate::updater::SparkUpdater::with_default_manifest()
+                .expect("spark updater configuration"),
+        );
 
         let clipboard_io = Mutex::new(match ClipboardPlugin::system() {
             Ok(plugin) => Some(plugin),
@@ -1118,6 +1079,7 @@ impl SparkRuntime {
 
         Self {
             tokio,
+            updater,
             engine,
             hub,
             opener: Mutex::new(OpenerPlugin::system()),
@@ -1268,7 +1230,6 @@ impl SparkRuntime {
             trigger_keyword: parsed.keyword.to_string(),
             trigger_placeholder: "Filter buffered files".to_string(),
             items: items.into_iter().map(map_item).collect(),
-            plugins: self.hub.list_cards(),
             status_hint: if count == 0 {
                 "File buffer is empty".to_string()
             } else {
@@ -1305,7 +1266,6 @@ impl SparkRuntime {
             trigger_keyword,
             trigger_placeholder,
             items: response.items.into_iter().map(map_item).collect(),
-            plugins: self.hub.list_cards(),
             status_hint: response.status_hint,
             select_path: None,
             buffer_count,
@@ -2520,8 +2480,33 @@ pub fn save_vim_mode(enabled: bool) -> anyhow::Result<()> {
     value["vim_mode"] = serde_json::Value::Bool(enabled);
     let bytes = serde_json::to_vec_pretty(&value).context("encode preferences.json")?;
     std::fs::write(&path, bytes).context("write preferences.json")?;
+    emit_host_config_changed();
     Ok(())
 }
+
+fn emit_host_event(kind: &str, payload: &str) {
+    if let Some(handle) = APP_HANDLE.get() {
+        let _ = handle.emit_plugin_event("spark-host", kind, payload);
+    }
+}
+
+fn emit_host_config_changed() {
+    emit_host_event("config-changed", "");
+}
+
+#[path = "settings_host.rs"]
+mod settings_host;
+
+pub use settings_host::{
+    MessageFuture, QuicklinkCard, UpdateFuture, WebDavDraft, WebDavFeedback, WebDavFuture,
+    WebDavView, apply_saved_theme, check_updates_async, close_settings, current_hotkey_view,
+    delete_quicklink, discover_vscode_snippet_sources, effective_locale, github_token_saved,
+    import_vscode_snippets, install_update_async, list_browser_sources, list_plugin_hotkeys,
+    list_plugins, list_quicklinks, list_snippets, load_locale_pref, load_theme_pref,
+    load_webdav_config, open_config_path, open_quicklinks_file, open_settings, reload_index_async,
+    save_locale_pref, save_quicklink, save_webdav_config, set_theme_global, updater_plugin,
+    updater_snapshot, webdav_pull_async, webdav_push_async, webdav_test_async,
+};
 
 fn spark_config_dir() -> PathBuf {
     if let Ok(override_dir) = std::env::var("SPARK_CONFIG_DIR")

@@ -3,7 +3,6 @@ mod generated;
 mod plugin_hub;
 mod results_scroll;
 mod runtime_bridge;
-#[allow(dead_code)]
 mod updater;
 mod window_focus;
 
@@ -50,6 +49,9 @@ impl TrayEventListener for LauncherTray {
             TrayEvent::MenuItemClicked { id } if id == "show" => runtime_bridge::summon_launcher(),
             TrayEvent::MenuItemClicked { id } if id == "clipboard" => {
                 runtime_bridge::summon_with_trigger("cb ")
+            }
+            TrayEvent::MenuItemClicked { id } if id == "settings" || id == "updates" => {
+                runtime_bridge::open_settings();
             }
             TrayEvent::MenuItemClicked { id } if id == "quit" => {
                 if let Some(handle) = runtime_bridge::current_app_handle() {
@@ -123,6 +125,16 @@ fn main() {
                     label: "Clipboard History".to_string(),
                     enabled: true,
                 },
+                TrayMenuItem::Action {
+                    id: "settings".to_string(),
+                    label: "Settings…".to_string(),
+                    enabled: true,
+                },
+                TrayMenuItem::Action {
+                    id: "updates".to_string(),
+                    label: "Check for Updates…".to_string(),
+                    enabled: true,
+                },
                 TrayMenuItem::Separator,
                 TrayMenuItem::Action {
                     id: "quit".to_string(),
@@ -150,8 +162,24 @@ fn main() {
             .expect("register single instance");
     }
 
+    let multi_window = draki_plugin_multi_window::MultiWindowPlugin::with_config(
+        draki_plugin_multi_window::MultiWindowConfig::new()
+            .with_close_policy(draki_plugin_multi_window::ClosePolicy::KeepAlive),
+    )
+    .expect("multi-window config");
+    let i18n = draki_plugin_i18n::I18nPlugin::new("en").expect("i18n plugin");
+
     builder
+        .plugin(multi_window)
+        .expect("register multi-window")
+        .plugin(runtime_bridge::updater_plugin())
+        .expect("register updater")
+        .plugin(i18n)
+        .expect("register i18n")
         .on_window_ready(|_ctx, window| {
+            if window.window_id() != draki_runtime::PRIMARY_WINDOW_LABEL {
+                return Ok(());
+            }
             draki_gpui_core::set_scroll_handle_observer(results_scroll::observe_id);
             window_focus::watch_window(window);
             runtime_bridge::show_launcher();

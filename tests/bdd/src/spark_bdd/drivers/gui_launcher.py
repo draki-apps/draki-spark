@@ -76,9 +76,7 @@ class GuiLauncherDriver:
 
     def launch(self, *, timeout: float = config.UI_TIMEOUT) -> None:
         if not self.binary.is_file():
-            raise FileNotFoundError(
-                f"spark binary not found at {self.binary}. Compile it before GUI scenarios."
-            )
+            raise FileNotFoundError(f"spark binary not found at {self.binary}. Compile it before GUI scenarios.")
         self.port = _free_port()
         export_dir = config.ensure_private_artifacts_dir(config.ARTIFACTS_DIR)
         env = dict(os.environ)
@@ -139,17 +137,29 @@ class GuiLauncherDriver:
 
     def click(self, test_id: str) -> LiveNode:
         node = self.wait_for_node(test_id)
-        window = self._refresh_window()
+        window_label = node.window_label
+        window = self._refresh_window(window_label)
         self.platform.focus_window(window.wid)
         x_pos, y_pos = node.center
-        self.platform.click(x_pos, y_pos, win=window, client=self.client)
+        self.platform.click(
+            x_pos,
+            y_pos,
+            win=window,
+            client=self.client,
+            window_label=window_label,
+        )
         time.sleep(0.15)
         return node
 
     def press_escape(self) -> None:
-        window = self._refresh_window()
+        overlay = next(
+            (node for node in self.nodes() if node.test_id == "spark-settings-overlay" and node.is_visible),
+            None,
+        )
+        window_label = "settings" if overlay is not None else None
+        window = self._refresh_window(window_label)
         self.platform.focus_window(window.wid)
-        self.platform.press_key("Escape", client=self.client)
+        self.platform.press_key("Escape", client=self.client, window_label=window_label)
         time.sleep(0.2)
 
     def open_settings(self) -> None:
@@ -179,10 +189,13 @@ class GuiLauncherDriver:
 
     def require_path_actions(self) -> None:
         self.wait_for_node("spark-path-bar")
-        self.wait_for_node("spark-reveal-btn")
-        self.wait_for_node("spark-copy-path-btn")
-        self.wait_for_text("Reveal")
-        self.wait_for_text("Copy Path")
+        if any(node.test_id == "spark-reveal-btn" and node.is_visible for node in self.nodes()):
+            self.wait_for_node("spark-reveal-btn")
+            self.wait_for_text("Reveal")
+            self.wait_for_text("Copy Path")
+            return
+        self.wait_for_node("spark-secondary-1")
+        self.wait_for_node("spark-secondary-2")
 
     def require_settings_closed(self) -> None:
         self.wait_until_gone("spark-settings-overlay")
@@ -210,11 +223,7 @@ class GuiLauncherDriver:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             match = next(
-                (
-                    node
-                    for node in self.nodes()
-                    if node.text and text in node.text and node.is_visible
-                ),
+                (node for node in self.nodes() if node.text and text in node.text and node.is_visible),
                 None,
             )
             if match is not None:
@@ -312,10 +321,17 @@ class GuiLauncherDriver:
     def _flip_plugin(self, name: str, *, current: str, expected: str) -> None:
         anchor = self.wait_for_text(name)
         button = self._nearest_plugin_toggle(current, y_pos=anchor.y, min_x=anchor.x)
-        window = self._refresh_window()
+        window_label = button.window_label or anchor.window_label
+        window = self._refresh_window(window_label)
         self.platform.focus_window(window.wid)
         x_pos, y_pos = button.center
-        self.platform.click(x_pos, y_pos, win=window, client=self.client)
+        self.platform.click(
+            x_pos,
+            y_pos,
+            win=window,
+            client=self.client,
+            window_label=window_label,
+        )
         deadline = time.monotonic() + config.UI_TIMEOUT
         while time.monotonic() < deadline:
             refreshed_anchor = self.wait_for_text(name)
@@ -348,9 +364,7 @@ class GuiLauncherDriver:
             and ((test_id is not None and node.test_id == test_id) or node.text == state)
         ]
         if not matches:
-            raise AssertionError(
-                f"no visible {state!r} plugin toggle within ±{max_dy:.0f}px of y={y_pos:.0f}"
-            )
+            raise AssertionError(f"no visible {state!r} plugin toggle within ±{max_dy:.0f}px of y={y_pos:.0f}")
         matches.sort(key=lambda node: abs(node.y - y_pos))
         return matches[0]
 
@@ -365,22 +379,22 @@ class GuiLauncherDriver:
         matches = [
             node
             for node in self.nodes()
-            if node.text == text
-            and node.is_visible
-            and node.x >= min_x - 4
-            and abs(node.y - y_pos) <= max_dy
+            if node.text == text and node.is_visible and node.x >= min_x - 4 and abs(node.y - y_pos) <= max_dy
         ]
         if not matches:
-            raise AssertionError(
-                f"no visible {text!r} control within ±{max_dy:.0f}px of y={y_pos:.0f}"
-            )
+            raise AssertionError(f"no visible {text!r} control within ±{max_dy:.0f}px of y={y_pos:.0f}")
         matches.sort(key=lambda node: abs(node.y - y_pos))
         return matches[0]
 
-    def _refresh_window(self) -> WindowGeometry:
+    def _refresh_window(self, window_label: str | None = None) -> WindowGeometry:
         if self._proc is None:
             raise AssertionError("launcher is not running")
-        geometry = self.platform.find_window(pid=self._proc.pid, title_hint="Spark", client=self.client)
+        title_hint = "Spark Settings" if window_label == "settings" else "Spark"
+        geometry = self.platform.find_window(
+            pid=self._proc.pid,
+            title_hint=title_hint,
+            client=self.client,
+        )
         if geometry is not None:
             self.window = geometry
         if self.window is None:

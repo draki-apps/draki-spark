@@ -83,8 +83,7 @@ class PlatformBackend(ABC):
                 return geom
             time.sleep(0.1)
         raise AssertionError(
-            f"No visible {self.platform_name} window found within {timeout:.1f}s "
-            f"(pid={pid}, title={title_hint!r})"
+            f"No visible {self.platform_name} window found within {timeout:.1f}s (pid={pid}, title={title_hint!r})"
         )
 
     @abstractmethod
@@ -111,6 +110,7 @@ class PlatformBackend(ABC):
         button: int = 1,
         win: WindowGeometry,
         client: DevToolsClient | None = None,
+        window_label: str | None = None,
     ) -> None: ...
 
     @abstractmethod
@@ -152,6 +152,7 @@ class PlatformBackend(ABC):
         key_combo: str,
         *,
         client: DevToolsClient | None = None,
+        window_label: str | None = None,
     ) -> None: ...
 
     @abstractmethod
@@ -315,8 +316,9 @@ class LinuxX11Backend(PlatformBackend):
         button: int = 1,
         win: WindowGeometry,
         client: DevToolsClient | None = None,
+        window_label: str | None = None,
     ) -> None:
-        del client
+        del client, window_label
         self._smooth_move_screen(win.x + x, win.y + y)
         time.sleep(0.03)
         self._run(["xdotool", "click", str(button)], check=True)
@@ -378,8 +380,9 @@ class LinuxX11Backend(PlatformBackend):
         key_combo: str,
         *,
         client: DevToolsClient | None = None,
+        window_label: str | None = None,
     ) -> None:
-        del client
+        del client, window_label
         self._run(["xdotool", "key", "--clearmodifiers", key_combo], check=True)
 
     def clipboard_read(self) -> str:
@@ -430,10 +433,19 @@ class MacOSBackend(PlatformBackend):
     def __init__(self) -> None:
         self._cursor: tuple[float, float] = (640.0, 410.0)
 
-    def _inject(self, client: DevToolsClient | None, event: dict[str, object]) -> None:
+    def _inject(
+        self,
+        client: DevToolsClient | None,
+        event: dict[str, object],
+        *,
+        window_label: str | None = None,
+    ) -> None:
         if client is None:
             raise RuntimeError("MacOSBackend requires an active DevToolsClient for input dispatch")
-        client.command({"type": "inject_input", "event": event})
+        payload: dict[str, object] = {"type": "inject_input", "event": event}
+        if window_label:
+            payload["window_label"] = window_label
+        client.command(payload)
 
     def find_window(
         self,
@@ -472,11 +484,16 @@ class MacOSBackend(PlatformBackend):
         client: DevToolsClient | None = None,
         steps: int = 8,
         duration: float = 0.08,
+        window_label: str | None = None,
     ) -> None:
         del win
         sx, sy = self._cursor
         if abs(x - sx) <= 2.0 and abs(y - sy) <= 2.0:
-            self._inject(client, {"action": "mouse_move", "x": float(x), "y": float(y)})
+            self._inject(
+                client,
+                {"action": "mouse_move", "x": float(x), "y": float(y)},
+                window_label=window_label,
+            )
             self._cursor = (float(x), float(y))
             time.sleep(0.03)
             return
@@ -485,7 +502,11 @@ class MacOSBackend(PlatformBackend):
             t = i / steps
             ix = sx + (x - sx) * t
             iy = sy + (y - sy) * t
-            self._inject(client, {"action": "mouse_move", "x": float(ix), "y": float(iy)})
+            self._inject(
+                client,
+                {"action": "mouse_move", "x": float(ix), "y": float(iy)},
+                window_label=window_label,
+            )
             time.sleep(step_sleep)
         self._cursor = (float(x), float(y))
         time.sleep(0.03)
@@ -498,12 +519,29 @@ class MacOSBackend(PlatformBackend):
         button: int = 1,
         win: WindowGeometry,
         client: DevToolsClient | None = None,
+        window_label: str | None = None,
     ) -> None:
-        self.smooth_move(x, y, win=win, client=client, steps=6, duration=0.06)
+        self.smooth_move(
+            x,
+            y,
+            win=win,
+            client=client,
+            steps=6,
+            duration=0.06,
+            window_label=window_label,
+        )
         btn = button_int_to_name(button)
-        self._inject(client, {"action": "mouse_down", "x": float(x), "y": float(y), "button": btn})
+        self._inject(
+            client,
+            {"action": "mouse_down", "x": float(x), "y": float(y), "button": btn},
+            window_label=window_label,
+        )
         time.sleep(0.04)
-        self._inject(client, {"action": "mouse_up", "x": float(x), "y": float(y), "button": btn})
+        self._inject(
+            client,
+            {"action": "mouse_up", "x": float(x), "y": float(y), "button": btn},
+            window_label=window_label,
+        )
         time.sleep(0.05)
 
     def drag(
@@ -574,16 +612,19 @@ class MacOSBackend(PlatformBackend):
         key_combo: str,
         *,
         client: DevToolsClient | None = None,
+        window_label: str | None = None,
     ) -> None:
         modifiers, key = parse_key_combo(key_combo)
         self._inject(
             client,
             {"action": "key_down", "key": key, "modifiers": modifiers},
+            window_label=window_label,
         )
         time.sleep(0.03)
         self._inject(
             client,
             {"action": "key_up", "key": key, "modifiers": modifiers},
+            window_label=window_label,
         )
         time.sleep(0.04)
 
@@ -860,7 +901,9 @@ class WindowsBackend(PlatformBackend):
         button: int = 1,
         win: WindowGeometry,
         client: DevToolsClient | None = None,
+        window_label: str | None = None,
     ) -> None:
+        del window_label
         self.smooth_move(x, y, win=win, client=client)
         time.sleep(0.03)
         down_flag, up_flag = _win32_mouse_button_flags(button)
@@ -936,8 +979,9 @@ class WindowsBackend(PlatformBackend):
         key_combo: str,
         *,
         client: DevToolsClient | None = None,
+        window_label: str | None = None,
     ) -> None:
-        del client
+        del client, window_label
         modifiers, key = parse_key_combo(key_combo)
         mod_vks: list[int] = []
         for mod in modifiers:

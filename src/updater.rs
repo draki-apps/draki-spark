@@ -68,6 +68,7 @@ pub struct ReqwestUpdateTransport {
 
 impl ReqwestUpdateTransport {
     /// Builds an HTTPS-only transport whose `User-Agent` is `draki-spark/{version}`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn new(version: &str) -> Result<Self, UpdaterError> {
         Self::with_https_only(version, true)
     }
@@ -659,6 +660,7 @@ impl SparkPackageInstaller {
     }
 
     /// Writes into `install_dir/<version>/` and does not spawn the installer.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn dry_run(install_dir: impl Into<PathBuf>) -> Self {
         Self {
             root: Some(install_dir.into()),
@@ -668,6 +670,7 @@ impl SparkPackageInstaller {
     }
 
     /// Launch plans captured while `dry_run` is set.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn launches(&self) -> Vec<LaunchRequest> {
         lock_mutex(&self.launches).clone()
     }
@@ -950,6 +953,7 @@ impl SparkUpdaterSettings {
     }
 
     /// Loopback-friendly updater that writes into `install_dir` and does not launch.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn insecure_dry_run(
         manifest_url: impl Into<String>,
         install_dir: impl Into<PathBuf>,
@@ -970,6 +974,7 @@ impl SparkUpdaterSettings {
 pub struct SparkUpdater {
     engine: Arc<UpdaterEngine>,
     hub: Arc<UpdateHub>,
+    #[cfg_attr(not(test), allow(dead_code))]
     installer: Arc<SparkPackageInstaller>,
 }
 
@@ -1031,6 +1036,7 @@ impl SparkUpdater {
         *lock_mutex(&self.hub.app_handle) = Some(handle);
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn recorded_launches(&self) -> Vec<LaunchRequest> {
         self.installer.launches()
     }

@@ -19,6 +19,7 @@ class LiveNode:
     y: float
     width: float
     height: float
+    window_label: str | None = None
 
     @property
     def center(self) -> tuple[float, float]:
@@ -72,6 +73,7 @@ class DevToolsClient:
                 y=float(item["y"]),
                 width=float(item["width"]),
                 height=float(item["height"]),
+                window_label=item.get("window_label"),
             )
             for item in data.get("nodes", [])
         ]

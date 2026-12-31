@@ -11,12 +11,10 @@ import {
   focusNext,
   focusPrevious,
   Image,
-  Modal,
   MouseArea,
   type NumExpr,
   Row,
   ScrollArea,
-  Show,
   Spacer,
   Stack,
   type StrExpr,
@@ -24,12 +22,9 @@ import {
   Switch,
   snapToEnd,
   Text,
-  TextEditor,
   Tooltip,
   useShortcut,
   useShortcuts,
-  useTheme,
-  useUiState,
   useWindowTitle,
 } from '@draki/core';
 import { GpuiGlass, GpuiMarkdown } from '@draki/gpui-core';
@@ -42,19 +37,18 @@ import {
   KitDivider,
   KitInput,
 } from '@draki/gpui-kit';
+import { useI18n } from '@draki/i18n';
 import { Motion, springs } from '@draki/motion';
 import {
   AppStoreLogoIcon,
   AppWindowIcon,
   ArrowClockwiseIcon,
   ArrowRightIcon,
-  ArrowSquareOutIcon,
   BookmarkSimpleIcon,
   BrowserIcon,
   CalculatorIcon,
   CaretRightIcon,
   CertificateIcon,
-  CheckCircleIcon,
   ClipboardTextIcon,
   ClockCounterClockwiseIcon,
   CodeIcon,
@@ -80,9 +74,7 @@ import {
   GlobeIcon,
   HexagonIcon,
   ImageIcon,
-  KeyboardIcon,
   KeyIcon,
-  LightningIcon,
   LinkSimpleIcon,
   LockIcon,
   MagnifyingGlassIcon,
@@ -90,18 +82,15 @@ import {
   MoonIcon,
   PackageIcon,
   PaletteIcon,
-  PencilSimpleIcon,
   PlugIcon,
   PlugsConnectedIcon,
   PowerIcon,
   QrCodeIcon,
   ScanIcon,
   ShieldCheckIcon,
-  SlidersHorizontalIcon,
   SmileyIcon,
   SparkleIcon,
   StackIcon,
-  SunIcon,
   TerminalWindowIcon,
   TextAaIcon,
   TranslateIcon,
@@ -116,6 +105,7 @@ import Youtube from '@thesvg/react/youtube';
 import { SiGoogle } from 'react-icons/si';
 import { actions, type DisplayItemExpr, model } from './.draki/page.gen';
 import { geist, geistMono } from './fonts.ts';
+import { SPARK_CATALOG } from './i18n.ts';
 
 const GLASS_SHELL =
   'w-full h-full rounded-[22px] bg-[#f7f8fa]/74 dark:bg-[#0d0f13]/78 border border-white/70 dark:border-white/14 shadow-2xl';
@@ -227,120 +217,11 @@ const PDF_PILL =
 const OCR_PILL =
   'px-2.5 py-1 rounded-full bg-[#06B6D4]/16 border border-[#06B6D4]/32 shadow-xs';
 
-const NAV_ITEM =
-  'w-full px-2.5 py-1.5 rounded-lg bg-transparent data-[active]:bg-[#d8e2ff] dark:data-[active]:bg-[#1e89fd]/22';
-
-const SETTINGS_CARD =
-  'w-full p-3.5 rounded-xl bg-white/82 dark:bg-white/5 border border-[#151618]/8 dark:border-white/10';
-
-const SETTINGS_SEG =
-  'px-2.5 py-1 rounded-md bg-transparent data-[active]:bg-white data-[active]:shadow-sm dark:data-[active]:bg-[#22262e]';
-
 const FIELD =
   'w-full text-[12px] bg-[#f1f4f7]/90 dark:bg-white/6 border border-[#151618]/10 dark:border-white/12 rounded-[10px]';
 
 const CHOICE_BTN =
   'px-3 py-1.5 rounded-full bg-white/75 border border-[#151618]/10 dark:bg-white/8 dark:border-white/12 data-[active]:bg-[#006cec]/14 data-[active]:border-[#006cec]/35 dark:data-[active]:bg-[#1e89fd]/22 dark:data-[active]:border-[#5ca9ff]/40';
-
-const TOGGLE_TRACK =
-  'w-[38px] h-[22px] p-0.5 rounded-full border border-[#151618]/12 bg-[#101213]/8 shadow-xs dark:border-white/14 dark:bg-white/10 data-[active]:bg-[#27a453] data-[active]:border-[#1f8a44]/80 dark:data-[active]:bg-[#3dbe6a] dark:data-[active]:border-[#67cc82]/50';
-
-const TOGGLE_KNOB =
-  'w-4 h-4 rounded-full bg-white border border-black/10 shadow-sm dark:bg-[#f7f8fa] dark:border-white/80';
-
-function toggleKnob(fromX: number, toX: number) {
-  return (
-    <Motion
-      initial={{ x: fromX, opacity: 1 }}
-      animate={{ x: toX, opacity: 1 }}
-      transition={springs.snappy}
-    >
-      <Container class={TOGGLE_KNOB} />
-    </Motion>
-  );
-}
-
-function settingToggle(
-  checked: BoolExpr,
-  onToggle: EventHandler,
-  enabledTestId: string,
-  disabledTestId: string,
-) {
-  const face = (testId: string, fromX: number, toX: number) => (
-    <Button
-      data-testid={testId}
-      data-active={checked}
-      class={TOGGLE_TRACK}
-      onClick={onToggle}
-    >
-      <Row class="w-full h-full items-center">{toggleKnob(fromX, toX)}</Row>
-    </Button>
-  );
-  return checked.branch(
-    face(enabledTestId, 0, 16),
-    face(disabledTestId, 16, 0),
-  );
-}
-
-function navLabel(active: BoolExpr, label: string) {
-  return active.branch(
-    <Text
-      style={{ fontFamily: geist }}
-      class="text-[13px] font-medium text-[#0059c5] dark:text-[#8ec4ff]"
-    >
-      {label}
-    </Text>,
-    <Text
-      style={{ fontFamily: geist }}
-      class="text-[13px] font-medium text-[#586065] dark:text-[#b4b7be]"
-    >
-      {label}
-    </Text>,
-  );
-}
-
-function settingsNav(
-  testId: string,
-  active: BoolExpr,
-  onClick: EventHandler,
-  icon: DrakiChild,
-  label: string,
-  count?: NumExpr,
-) {
-  return (
-    <Button
-      data-testid={testId}
-      data-active={active}
-      class={NAV_ITEM}
-      onClick={onClick}
-    >
-      <Row class="w-full items-center gap-2">
-        {icon}
-        {navLabel(active, label)}
-        <Spacer />
-        {count ? (
-          <Container class="px-1.5 py-0.5 rounded-full bg-[#e2e9ee] dark:bg-white/10">
-            <Text
-              style={{ fontFamily: geistMono }}
-              class="text-[10px] text-[#586065] dark:text-[#c7cad1]"
-            >
-              {count}
-            </Text>
-          </Container>
-        ) : null}
-      </Row>
-    </Button>
-  );
-}
-
-function toneIcon(
-  active: BoolExpr,
-  idle: string,
-  on: string,
-  icon: (className: string) => DrakiChild,
-) {
-  return active.branch(icon(on), icon(idle));
-}
 
 function logoPill(tone: string, icon: unknown, label: StrInput) {
   return (
@@ -933,7 +814,7 @@ function secondaryChip(
   );
 }
 
-function footerHint(label: string, hint: string) {
+function footerHint(label: StrInput, hint: string) {
   return (
     <Row class="gap-1 items-center">
       <Container class={KBD_CHIP}>
@@ -1089,13 +970,14 @@ function resultsScroll(enabled: BoolExpr, render: () => DrakiChild) {
 
 export default function SparkPage() {
   useWindowTitle('Spark');
-  const theme = useTheme();
-  const [tokenDraft, setTokenDraft] = useUiState('', 'githubToken');
-  const [settingsTab, setSettingsTab] = useUiState('general', 'settingsTab');
-  const [pluginFilter, setPluginFilter] = useUiState('all', 'pluginFilter');
+  const i18n = useI18n(SPARK_CATALOG, {
+    defaultLocale: 'en',
+    stateName: 'locale',
+  });
+  const zh = model.effective_locale.eq('zh-CN');
+  const tx = (english: string, chinese: string) => zh.select(chinese, english);
 
-  const mainLauncherActive = model.show_settings
-    .or(model.show_onboarding)
+  const mainLauncherActive = model.show_onboarding
     .or(model.show_snippet_fill)
     .not();
 
@@ -1194,7 +1076,7 @@ export default function SparkPage() {
       'CmdOrCtrl+Shift+C': actions.copySelectedPath,
       'Alt+Cmd+V': actions.openClipboard,
       'Ctrl+Shift+V': actions.openClipboard,
-      'CmdOrCtrl+,': actions.toggleSettings,
+      'CmdOrCtrl+,': actions.openSettings,
     },
     { allowInInput: true },
   );
@@ -1429,9 +1311,7 @@ export default function SparkPage() {
   const pluginLabel = model.trigger_label
     .isEmpty()
     .select('Plugin', model.trigger_label);
-  const backgroundScrollEnabled = model.show_settings
-    .or(model.show_onboarding)
-    .not();
+  const backgroundScrollEnabled = model.show_onboarding.not();
   const showSplitPreview = model.preview_open.and(
     model.selected_path.isEmpty().not().or(model.preview_path.isEmpty().not()),
   );
@@ -1522,7 +1402,7 @@ export default function SparkPage() {
                       logoPill(
                         GOOGLE_PILL,
                         <SiGoogle className="size-3.5 text-[#4285F4]" />,
-                        'Google',
+                        tx('Google', '谷歌'),
                       ),
                     )}
                     {springPill(
@@ -1533,7 +1413,7 @@ export default function SparkPage() {
                           variant="mono"
                           className="size-3.5 text-[#DE5833]"
                         />,
-                        'DuckDuckGo',
+                        tx('DuckDuckGo', 'DuckDuckGo'),
                       ),
                     )}
                     {springPill(
@@ -1574,7 +1454,7 @@ export default function SparkPage() {
                       logoPill(
                         FILES_PILL,
                         <FolderOpenIcon className="size-3.5 text-[#c46a00] dark:text-[#f5a756]" />,
-                        'Files',
+                        tx('Files', '文件'),
                       ),
                     )}
                     {springPill(
@@ -1590,7 +1470,7 @@ export default function SparkPage() {
                       logoPill(
                         AI_PILL,
                         <SparkleIcon className="size-3.5 text-[#10A37F]" />,
-                        'AI Chat',
+                        tx('AI Chat', 'AI 对话'),
                       ),
                     )}
                     {springPill(
@@ -2029,14 +1909,13 @@ export default function SparkPage() {
                     whileTap={{ scale: 0.92 }}
                     transition={springs.snappy}
                   >
-                    <Tooltip content="Settings (⌘,)">
+                    <Tooltip content={tx('Settings (⌘,)', '设置 (⌘,)')}>
                       <KitButton
                         data-testid="spark-settings-btn"
                         variant="ghost"
                         size="icon"
-                        data-active={model.show_settings}
                         className={ICON_BTN}
-                        onClick={actions.toggleSettings}
+                        onClick={actions.openSettings}
                       >
                         <GearSixIcon className={`size-4 ${INK_ICON}`} />
                       </KitButton>
@@ -2057,10 +1936,10 @@ export default function SparkPage() {
                       .isEmpty()
                       .and(model.searching.not())
                       .select(
-                        'Spark',
+                        i18n.t('settings.product'),
                         model.searching.select(
-                          'Searching…',
-                          'No matching results',
+                          tx('Searching…', '正在搜索…'),
+                          tx('No matching results', '没有匹配结果'),
                         ),
                       )}
                   </Text>
@@ -2068,8 +1947,14 @@ export default function SparkPage() {
                     {model.query
                       .isEmpty()
                       .select(
-                        'Search apps, files, math, or type gg · ddg · gpt · gh · cb · /',
-                        'Try gg, ddg, gpt, gh, em, dev, tr, cb, or /',
+                        tx(
+                          'Search apps, files, math, or type gg · ddg · gpt · gh · cb · /',
+                          '搜索应用、文件、数学，或输入 gg · ddg · gpt · gh · cb · /',
+                        ),
+                        tx(
+                          'Try gg, ddg, gpt, gh, em, dev, tr, cb, or /',
+                          '试试 gg、ddg、gpt、gh、em、dev、tr、cb 或 /',
+                        ),
                       )}
                   </Text>
                 </Column>,
@@ -2585,7 +2470,7 @@ export default function SparkPage() {
                         class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
                         onClick={actions.previewSelected}
                       >
-                        {footerHint('Preview', '→')}
+                        {footerHint(tx('Preview', '预览'), '→')}
                       </Button>,
                     )}
                   {model.can_drill_right
@@ -2601,7 +2486,7 @@ export default function SparkPage() {
                         class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
                         onClick={actions.drillIntoSelected}
                       >
-                        {footerHint('Browse', '→')}
+                        {footerHint(tx('Browse', '浏览'), '→')}
                       </Button>,
                     )}
                   {model.can_drill_right
@@ -2612,7 +2497,7 @@ export default function SparkPage() {
                         class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
                         onClick={actions.drillIntoSelected}
                       >
-                        {footerHint('Drill', '→')}
+                        {footerHint(tx('Drill', '进入'), '→')}
                       </Button>,
                     )}
                   {model.selected_can_preview
@@ -2626,16 +2511,16 @@ export default function SparkPage() {
                         class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
                         onClick={actions.stepBack}
                       >
-                        {footerHint('Close', '←')}
+                        {footerHint(tx('Close', '关闭'), '←')}
                       </Button>,
                     )}
                   {model.selected_primary_label.isEmpty().branch(
                     <Button
                       data-testid="spark-status-settings"
                       class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
-                      onClick={actions.toggleSettings}
+                      onClick={actions.openSettings}
                     >
-                      {footerHint('Settings', '⌘,')}
+                      {footerHint(tx('Settings', '设置'), '⌘,')}
                     </Button>,
                   )}
                 </Row>
@@ -2813,7 +2698,7 @@ export default function SparkPage() {
                     style={{ fontFamily: geist }}
                     class="text-[11px] font-semibold text-[#b45309] dark:text-[#fbbf24]"
                   >
-                    Normal
+                    {tx('Normal', '普通模式')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
                     i / Insert
@@ -2851,7 +2736,7 @@ export default function SparkPage() {
                     style={{ fontFamily: geist }}
                     class="text-[11px] font-semibold text-[#005cd4] dark:text-[#8ec4ff]"
                   >
-                    Insert
+                    {tx('Insert', '插入模式')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
                     Ctrl+[ Normal
@@ -2874,1133 +2759,6 @@ export default function SparkPage() {
           </Container>
         </Container>,
       )}
-
-      {/* macOS 26 Liquid Glass settings window */}
-      <Modal
-        open={model.show_settings}
-        onClose={batch(actions.handleEscape, focus('spark-query'))}
-        backdropClass="w-full h-full bg-[#0d0e10]/38 dark:bg-black/58 items-center content-center"
-        cardClass="w-[710px] h-[476px]"
-      >
-        <Motion
-          initial={{ y: 10, scale: 0.975, opacity: 0 }}
-          animate={{ y: 0, scale: 1, opacity: 1 }}
-          transition={springs.modal}
-        >
-          <GpuiGlass
-            variant="sheet"
-            data-testid="spark-settings-overlay"
-            class="w-[710px] h-[476px] rounded-xl overflow-hidden bg-[#f8f9fb]/94 dark:bg-[#121418]/96 border border-[#aab3b9]/50 dark:border-white/12 shadow-2xl"
-          >
-            <Row class="w-full h-[476px]">
-              <Container class="w-[176px] h-[476px] bg-[#f1f4f7] dark:bg-[#0c0f10]">
-                <Column class="w-[176px] h-[476px] px-3 py-3">
-                  <Column class="w-full gap-4">
-                    <Row class="w-full gap-2.5 px-1.5 items-center">
-                      <Container class="w-7 h-7 rounded-lg bg-[#0059c5] items-center content-center shadow-sm">
-                        <LightningIcon
-                          weight="fill"
-                          className="size-4 text-[#f7f7ff]"
-                        />
-                      </Container>
-                      <Column class="gap-0">
-                        <Text
-                          style={{ fontFamily: geist }}
-                          class="text-[13px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
-                        >
-                          Spark
-                        </Text>
-                        <Text
-                          style={{ fontFamily: geist }}
-                          class="text-[11px] text-[#586065] dark:text-[#9b9d9f]"
-                        >
-                          Settings
-                        </Text>
-                      </Column>
-                    </Row>
-                    <Column class="w-full gap-0.5">
-                      {settingsNav(
-                        'spark-tab-general',
-                        settingsTab.eq('general'),
-                        setSettingsTab('general'),
-                        toneIcon(
-                          settingsTab.eq('general'),
-                          'size-4 text-[#586065] dark:text-[#b4b7be]',
-                          'size-4 text-[#0059c5] dark:text-[#8ec4ff]',
-                          className => (
-                            <SlidersHorizontalIcon className={className} />
-                          ),
-                        ),
-                        'General',
-                      )}
-                      {settingsNav(
-                        'spark-tab-hotkeys',
-                        settingsTab.eq('hotkeys'),
-                        setSettingsTab('hotkeys'),
-                        toneIcon(
-                          settingsTab.eq('hotkeys'),
-                          'size-4 text-[#586065] dark:text-[#b4b7be]',
-                          'size-4 text-[#0059c5] dark:text-[#8ec4ff]',
-                          className => <KeyboardIcon className={className} />,
-                        ),
-                        'Hotkeys',
-                      )}
-                      {settingsNav(
-                        'spark-tab-plugins',
-                        settingsTab.eq('plugins'),
-                        setSettingsTab('plugins'),
-                        toneIcon(
-                          settingsTab.eq('plugins'),
-                          'size-4 text-[#586065] dark:text-[#b4b7be]',
-                          'size-4 text-[#0059c5] dark:text-[#8ec4ff]',
-                          className => <PlugIcon className={className} />,
-                        ),
-                        'Plugins',
-                        model.plugins.len(),
-                      )}
-                      {settingsNav(
-                        'spark-tab-snippets',
-                        settingsTab.eq('snippets'),
-                        setSettingsTab('snippets'),
-                        toneIcon(
-                          settingsTab.eq('snippets'),
-                          'size-4 text-[#586065] dark:text-[#b4b7be]',
-                          'size-4 text-[#0059c5] dark:text-[#8ec4ff]',
-                          className => <CodeIcon className={className} />,
-                        ),
-                        'Snippets',
-                        model.snippets.len(),
-                      )}
-                    </Column>
-                  </Column>
-                  <Spacer />
-                  <Row class="w-full gap-1.5 px-1.5 py-1 items-center">
-                    <CheckCircleIcon
-                      weight="fill"
-                      className="size-3.5 text-[#0059c5] dark:text-[#8ec4ff]"
-                    />
-                    <Text
-                      style={{ fontFamily: geist }}
-                      class="text-[10px] text-[#586065] dark:text-[#9b9d9f]"
-                    >
-                      Auto-saved · Esc
-                    </Text>
-                  </Row>
-                </Column>
-              </Container>
-              <Container class="w-px h-[476px] bg-[#aab3b9]/70 dark:bg-white/12" />
-              <Container class="w-[533px] h-[476px] bg-[#f8f9fb]/80 dark:bg-[#14161a]/80">
-                <Column class="w-[533px] h-[476px]">
-                  <Container class="w-full h-[68px] px-5 border-b border-[#151618]/8 dark:border-white/8">
-                    <Row class="w-full h-full items-center gap-3">
-                      <Column class="gap-0.5">
-                        <Show when={settingsTab.eq('general')}>
-                          <Text
-                            style={{ fontFamily: geist }}
-                            class="text-[15px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
-                          >
-                            General
-                          </Text>
-                          <Text style={{ fontFamily: geist }} class={HINT}>
-                            Appearance, integrations, and local app indexing
-                          </Text>
-                        </Show>
-                        <Show when={settingsTab.eq('hotkeys')}>
-                          <Text
-                            style={{ fontFamily: geist }}
-                            class="text-[15px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
-                          >
-                            Hotkeys
-                          </Text>
-                          <Text style={{ fontFamily: geist }} class={HINT}>
-                            Global summon shortcut and direct plugin triggers
-                          </Text>
-                        </Show>
-                        <Show when={settingsTab.eq('plugins')}>
-                          <Text
-                            style={{ fontFamily: geist }}
-                            class="text-[15px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
-                          >
-                            Plugins
-                          </Text>
-                          <Text style={{ fontFamily: geist }} class={HINT}>
-                            Enable capabilities and choose which browsers Spark
-                            indexes
-                          </Text>
-                        </Show>
-                        <Show when={settingsTab.eq('snippets')}>
-                          <Text
-                            style={{ fontFamily: geist }}
-                            class="text-[15px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
-                          >
-                            Snippets
-                          </Text>
-                          <Text style={{ fontFamily: geist }} class={HINT}>
-                            Create reusable text templates triggered via snip
-                          </Text>
-                        </Show>
-                      </Column>
-                      <Spacer />
-                      <Row class="gap-2 items-center">
-                        {settingsTab.eq('snippets').branch(
-                          <KitButton
-                            variant="glass"
-                            size="sm"
-                            onClick={actions.openSnippetsFile}
-                          >
-                            <Row class="gap-1.5 items-center">
-                              <Text
-                                style={{ fontFamily: geist }}
-                                class="text-[12px] font-medium"
-                              >
-                                Open JSON
-                              </Text>
-                              <ArrowSquareOutIcon
-                                className={`size-3.5 ${MUTED_ICON}`}
-                              />
-                            </Row>
-                          </KitButton>,
-                        )}
-                        <KitButton
-                          data-testid="spark-settings-close-btn"
-                          variant="ghost"
-                          size="icon"
-                          className="w-7 h-7 rounded-full bg-[#e2e9ee] dark:bg-white/8 items-center content-center"
-                          onClick={batch(
-                            actions.handleEscape,
-                            focus('spark-query'),
-                          )}
-                        >
-                          <XIcon className={`size-3.5 ${INK_ICON}`} />
-                        </KitButton>
-                      </Row>
-                    </Row>
-                  </Container>
-
-                  <Container class="w-full h-[360px]">
-                    <ScrollArea class="w-full h-full">
-                      <Column class="w-full px-5 py-3.5 gap-3">
-                        <Show when={settingsTab.eq('general')}>
-                          <Container class={SETTINGS_CARD}>
-                            <Row class="w-full gap-3 items-center">
-                              <Column class="gap-0.5">
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                >
-                                  Theme
-                                </Text>
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class={HINT}
-                                >
-                                  Match macOS or lock a theme
-                                </Text>
-                              </Column>
-                              <Spacer />
-                              <Container class="p-0.5 rounded-lg bg-[#e2e9ee]/80 dark:bg-white/8 border border-[#151618]/8 dark:border-white/10">
-                                <Row class="items-center">
-                                  <Button
-                                    data-testid="spark-theme-light"
-                                    data-active={theme.isLight}
-                                    class={SETTINGS_SEG}
-                                    onClick={theme.set('light')}
-                                  >
-                                    <Row class="gap-1.5 items-center">
-                                      <SunIcon className="size-3.5 text-[#D97706] dark:text-[#FBBF24]" />
-                                      <Text
-                                        style={{ fontFamily: geist }}
-                                        class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                      >
-                                        Light
-                                      </Text>
-                                    </Row>
-                                  </Button>
-                                  <Button
-                                    data-testid="spark-theme-dark"
-                                    data-active={theme.isDark}
-                                    class={SETTINGS_SEG}
-                                    onClick={theme.set('dark')}
-                                  >
-                                    <Row class="gap-1.5 items-center">
-                                      <MoonIcon className="size-3.5 text-[#6d5efc] dark:text-[#a78bfa]" />
-                                      <Text
-                                        style={{ fontFamily: geist }}
-                                        class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                      >
-                                        Dark
-                                      </Text>
-                                    </Row>
-                                  </Button>
-                                  <Button
-                                    data-testid="spark-theme-system"
-                                    data-active={theme.isSystem}
-                                    class={SETTINGS_SEG}
-                                    onClick={theme.set('system')}
-                                  >
-                                    <Row class="gap-1.5 items-center">
-                                      <MonitorIcon className="size-3.5 text-[#1d2025] dark:text-[#e6e8ee]" />
-                                      <Text
-                                        style={{ fontFamily: geist }}
-                                        class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                      >
-                                        System
-                                      </Text>
-                                    </Row>
-                                  </Button>
-                                </Row>
-                              </Container>
-                            </Row>
-                          </Container>
-
-                          <Container class={SETTINGS_CARD}>
-                            <Row class="w-full gap-3 items-center">
-                              <Column class="gap-0.5">
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                >
-                                  Vim / Leap Mode
-                                </Text>
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class={HINT}
-                                >
-                                  Home-row jumps, Vim motion, and Emacs insert
-                                  keys
-                                </Text>
-                              </Column>
-                              <Spacer />
-                              {settingToggle(
-                                model.vim_mode,
-                                actions.toggleVimMode,
-                                'spark-vim-mode-on',
-                                'spark-vim-mode-off',
-                              )}
-                            </Row>
-                          </Container>
-
-                          <Container class={SETTINGS_CARD}>
-                            <Column class="w-full gap-2.5">
-                              <Row class="w-full items-center">
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                >
-                                  GitHub Personal Access Token
-                                </Text>
-                                <Spacer />
-                                {model.github_token_saved.branch(
-                                  <Row class="gap-1 items-center">
-                                    <CheckCircleIcon
-                                      weight="fill"
-                                      className="size-3.5 text-[#1e8241] dark:text-[#67cc82]"
-                                    />
-                                    <Text
-                                      style={{ fontFamily: geist }}
-                                      class="text-[11px] font-medium text-[#1e8241] dark:text-[#67cc82]"
-                                    >
-                                      Saved
-                                    </Text>
-                                  </Row>,
-                                )}
-                              </Row>
-                              <Row class="w-full gap-2 items-center">
-                                <KitInput
-                                  id="github-token"
-                                  placeholder="ghp_…"
-                                  value={tokenDraft}
-                                  onChange={setTokenDraft}
-                                  secure
-                                  className="w-[360px] text-[12px]"
-                                />
-                                <KitButton
-                                  variant="primary"
-                                  size="sm"
-                                  onClick={actions.saveGithubToken(tokenDraft)}
-                                >
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[12px] font-medium text-white"
-                                  >
-                                    Save
-                                  </Text>
-                                </KitButton>
-                              </Row>
-                              <Text style={{ fontFamily: geist }} class={HINT}>
-                                Increases API rate limits for the gh trigger.
-                              </Text>
-                            </Column>
-                          </Container>
-
-                          <Container class={SETTINGS_CARD}>
-                            <Row class="w-full gap-3 items-center">
-                              <Column class="gap-0.5">
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                >
-                                  Application Index
-                                </Text>
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class={HINT}
-                                >
-                                  Rescan installed apps and macOS system
-                                  preferences
-                                </Text>
-                              </Column>
-                              <Spacer />
-                              <KitButton
-                                variant="glass"
-                                size="sm"
-                                onClick={actions.reloadIndex}
-                              >
-                                <Row class="gap-1.5 items-center">
-                                  <ArrowClockwiseIcon
-                                    className={`size-3.5 ${INK_ICON}`}
-                                  />
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[12px] font-medium"
-                                  >
-                                    Reload Index
-                                  </Text>
-                                </Row>
-                              </KitButton>
-                            </Row>
-                          </Container>
-                        </Show>
-
-                        <Show when={settingsTab.eq('hotkeys')}>
-                          {model.spotlight_conflict.branch(
-                            <Container class="w-full px-3 py-2 rounded-xl bg-[#ed8100]/12 border border-[#ed8100]/28">
-                              <Row class="w-full gap-2 items-center">
-                                <WarningCircleIcon className="size-4 text-[#c46a00] dark:text-[#f5a756]" />
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class="text-[12px] text-[#8a4b00] dark:text-[#f5a756]"
-                                >
-                                  Cmd+Space still belongs to macOS Spotlight or
-                                  Input Sources.
-                                </Text>
-                              </Row>
-                            </Container>,
-                          )}
-                          <Container class={SETTINGS_CARD}>
-                            <Column class="w-full gap-2.5">
-                              <Row class="w-full gap-2 items-center">
-                                <Column class="gap-0.5">
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                  >
-                                    Replace macOS Spotlight
-                                  </Text>
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class={HINT}
-                                  >
-                                    Bind Spark directly to Cmd+Space for instant
-                                    system-wide launch
-                                  </Text>
-                                </Column>
-                                <Spacer />
-                                {model.spotlight_disabled_by_spark.branch(
-                                  <Container class="px-2.5 py-0.5 rounded-full bg-[#27a453]/12 border border-[#27a453]/28">
-                                    <Text
-                                      style={{ fontFamily: geist }}
-                                      class="text-[11px] font-medium text-[#1e8241] dark:text-[#67cc82]"
-                                    >
-                                      Spotlight disabled
-                                    </Text>
-                                  </Container>,
-                                  <Container class="px-2.5 py-0.5 rounded-full bg-[#e2e9ee] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10">
-                                    <Text
-                                      style={{ fontFamily: geist }}
-                                      class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
-                                    >
-                                      Spotlight active
-                                    </Text>
-                                  </Container>,
-                                )}
-                              </Row>
-                              <Row class="w-full gap-2 items-center">
-                                <KitButton
-                                  variant="glass"
-                                  size="sm"
-                                  onClick={actions.openKeyboardSettings}
-                                >
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[12px] font-medium"
-                                  >
-                                    Keyboard Settings
-                                  </Text>
-                                </KitButton>
-                                <KitButton
-                                  variant="primary"
-                                  size="sm"
-                                  onClick={
-                                    actions.disableSpotlightAndBindCmdSpace
-                                  }
-                                >
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[12px] font-medium text-white"
-                                  >
-                                    Use Cmd+Space
-                                  </Text>
-                                </KitButton>
-                                <Spacer />
-                                <KitButton
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={actions.restoreSpotlightHotkey}
-                                >
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[12px] font-medium"
-                                  >
-                                    Restore Spotlight
-                                  </Text>
-                                </KitButton>
-                              </Row>
-                            </Column>
-                          </Container>
-
-                          <Container class={SETTINGS_CARD}>
-                            <Column class="w-full gap-2.5">
-                              <Text
-                                style={{ fontFamily: geist }}
-                                class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                              >
-                                Keep Spotlight &amp; Bind Custom Hotkey
-                              </Text>
-                              <Text style={{ fontFamily: geist }} class={HINT}>
-                                Choose an alternative global shortcut if you
-                                prefer keeping Spotlight active
-                              </Text>
-                              <Container class="w-full p-1 rounded-lg bg-[#e2e9ee]/80 dark:bg-white/8 border border-[#151618]/8 dark:border-white/10">
-                                <Row class="w-full gap-1 items-center">
-                                  <Button
-                                    data-active={model.active_hotkey.eq(
-                                      'Alt+Space',
-                                    )}
-                                    class={`w-[148px] py-1 rounded-md ${SETTINGS_SEG}`}
-                                    onClick={actions.chooseCustomHotkey(
-                                      'Alt+Space',
-                                    )}
-                                  >
-                                    <Text
-                                      style={{ fontFamily: geistMono }}
-                                      class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                    >
-                                      Alt+Space
-                                    </Text>
-                                  </Button>
-                                  <Button
-                                    data-active={model.active_hotkey.eq(
-                                      'Ctrl+Space',
-                                    )}
-                                    class={`w-[148px] py-1 rounded-md ${SETTINGS_SEG}`}
-                                    onClick={actions.chooseCustomHotkey(
-                                      'Ctrl+Space',
-                                    )}
-                                  >
-                                    <Text
-                                      style={{ fontFamily: geistMono }}
-                                      class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                    >
-                                      Ctrl+Space
-                                    </Text>
-                                  </Button>
-                                  <Button
-                                    data-active={model.active_hotkey.eq(
-                                      'Cmd+Shift+Space',
-                                    )}
-                                    class={`w-[148px] py-1 rounded-md ${SETTINGS_SEG}`}
-                                    onClick={actions.chooseCustomHotkey(
-                                      'Cmd+Shift+Space',
-                                    )}
-                                  >
-                                    <Text
-                                      style={{ fontFamily: geistMono }}
-                                      class="text-[11px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                    >
-                                      Cmd+Shift+Space
-                                    </Text>
-                                  </Button>
-                                </Row>
-                              </Container>
-                            </Column>
-                          </Container>
-
-                          <Container class={SETTINGS_CARD}>
-                            <Column class="w-full gap-2">
-                              <Text
-                                style={{ fontFamily: geist }}
-                                class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                              >
-                                Plugin Direct Hotkeys
-                              </Text>
-                              <Text style={{ fontFamily: geist }} class={HINT}>
-                                Jump directly into a trigger from anywhere
-                              </Text>
-                              <Column class="w-full">
-                                {model.plugin_hotkeys.each(
-                                  binding => (
-                                    <Container class="w-full py-2 border-b border-[#151618]/8 dark:border-white/8">
-                                      <Row class="w-full gap-2 items-center">
-                                        <Text
-                                          style={{ fontFamily: geist }}
-                                          class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                        >
-                                          {binding.label}
-                                        </Text>
-                                        <Container class="px-2 py-0.5 rounded-md bg-[#e2e9ee] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10">
-                                          <Text
-                                            style={{ fontFamily: geistMono }}
-                                            class="text-[11px] text-[#586065] dark:text-[#c7cad1]"
-                                          >
-                                            {binding.shortcut} ·{' '}
-                                            {binding.trigger}
-                                          </Text>
-                                        </Container>
-                                        <Spacer />
-                                        {settingToggle(
-                                          binding.enabled,
-                                          actions.togglePluginHotkey(
-                                            binding.plugin_id,
-                                          ),
-                                          'spark-hotkey-enabled',
-                                          'spark-hotkey-disabled',
-                                        )}
-                                      </Row>
-                                    </Container>
-                                  ),
-                                  { key: binding => binding.plugin_id },
-                                )}
-                              </Column>
-                            </Column>
-                          </Container>
-                        </Show>
-
-                        <Show when={settingsTab.eq('plugins')}>
-                          <Container class="p-0.5 rounded-lg bg-[#e2e9ee]/80 dark:bg-white/8 border border-[#151618]/8 dark:border-white/10">
-                            <Row class="items-center">
-                              <Button
-                                data-active={pluginFilter.eq('all')}
-                                class={SETTINGS_SEG}
-                                onClick={setPluginFilter('all')}
-                              >
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class="text-[11px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                >
-                                  All
-                                </Text>
-                              </Button>
-                              <Button
-                                data-active={pluginFilter.eq('core')}
-                                class={SETTINGS_SEG}
-                                onClick={setPluginFilter('core')}
-                              >
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class="text-[11px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                >
-                                  Core
-                                </Text>
-                              </Button>
-                              <Button
-                                data-active={pluginFilter.eq('builtin')}
-                                class={SETTINGS_SEG}
-                                onClick={setPluginFilter('builtin')}
-                              >
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class="text-[11px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                >
-                                  Built-in
-                                </Text>
-                              </Button>
-                              <Button
-                                data-active={pluginFilter.eq('wasm')}
-                                class={SETTINGS_SEG}
-                                onClick={setPluginFilter('wasm')}
-                              >
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class="text-[11px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                >
-                                  WASM
-                                </Text>
-                              </Button>
-                            </Row>
-                          </Container>
-
-                          <Container class={SETTINGS_CARD}>
-                            <Column class="w-full gap-2.5">
-                              <Column class="gap-0.5">
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                >
-                                  Browser Sources
-                                </Text>
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class={HINT}
-                                >
-                                  Choose which browsers appear in Bookmarks (bm)
-                                  and Browser History (bh)
-                                </Text>
-                              </Column>
-                              <Row class="w-full gap-2 flex-wrap">
-                                {model.browser_sources.each(
-                                  source => (
-                                    <Container class="w-[226px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-white/6 border border-[#151618]/8 dark:border-white/10">
-                                      <Row class="w-full items-center">
-                                        <Text
-                                          style={{ fontFamily: geist }}
-                                          class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                        >
-                                          {source.name}
-                                        </Text>
-                                        <Spacer />
-                                        {settingToggle(
-                                          source.enabled,
-                                          actions.toggleBrowserSource(
-                                            source.id,
-                                          ),
-                                          'spark-browser-enabled',
-                                          'spark-browser-disabled',
-                                        )}
-                                      </Row>
-                                    </Container>
-                                  ),
-                                  { key: source => source.id },
-                                )}
-                              </Row>
-                            </Column>
-                          </Container>
-
-                          <Container class="w-full rounded-xl overflow-hidden bg-white/82 dark:bg-white/5 border border-[#151618]/8 dark:border-white/10">
-                            <Column class="w-full px-3.5 pt-3 gap-0.5">
-                              <Text
-                                style={{ fontFamily: geist }}
-                                class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                              >
-                                Installed Plugins
-                              </Text>
-                            </Column>
-                            {model.plugins
-                              .filter(plugin =>
-                                pluginFilter
-                                  .eq('all')
-                                  .or(
-                                    pluginFilter
-                                      .eq('core')
-                                      .and(
-                                        plugin.category.toLower().eq('core'),
-                                      ),
-                                  )
-                                  .or(
-                                    pluginFilter
-                                      .eq('wasm')
-                                      .and(
-                                        plugin.category.toLower().eq('wasm'),
-                                      ),
-                                  )
-                                  .or(
-                                    pluginFilter
-                                      .eq('builtin')
-                                      .and(
-                                        plugin.category
-                                          .toLower()
-                                          .eq('core')
-                                          .not(),
-                                      )
-                                      .and(
-                                        plugin.category
-                                          .toLower()
-                                          .eq('wasm')
-                                          .not(),
-                                      ),
-                                  ),
-                              )
-                              .isEmpty()
-                              .branch(
-                                <Container class="w-full px-3.5 py-3">
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[12px] text-[#586065] dark:text-[#b4b7be]"
-                                  >
-                                    No plugins in this group
-                                  </Text>
-                                </Container>,
-                                <Column class="w-full">
-                                  {model.plugins
-                                    .filter(plugin =>
-                                      pluginFilter
-                                        .eq('all')
-                                        .or(
-                                          pluginFilter
-                                            .eq('core')
-                                            .and(
-                                              plugin.category
-                                                .toLower()
-                                                .eq('core'),
-                                            ),
-                                        )
-                                        .or(
-                                          pluginFilter
-                                            .eq('wasm')
-                                            .and(
-                                              plugin.category
-                                                .toLower()
-                                                .eq('wasm'),
-                                            ),
-                                        )
-                                        .or(
-                                          pluginFilter
-                                            .eq('builtin')
-                                            .and(
-                                              plugin.category
-                                                .toLower()
-                                                .eq('core')
-                                                .not(),
-                                            )
-                                            .and(
-                                              plugin.category
-                                                .toLower()
-                                                .eq('wasm')
-                                                .not(),
-                                            ),
-                                        ),
-                                    )
-                                    .each(
-                                      plugin => (
-                                        <Container class="w-full px-3.5 py-2 border-t border-[#151618]/8 dark:border-white/8">
-                                          <Row class="w-full gap-2 items-center">
-                                            <Column class="gap-0.5">
-                                              <Row class="gap-2 items-center">
-                                                <Text
-                                                  style={{ fontFamily: geist }}
-                                                  class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                                >
-                                                  {plugin.name}
-                                                </Text>
-                                                <Container class={KBD_CHIP}>
-                                                  <Text
-                                                    style={{
-                                                      fontFamily: geistMono,
-                                                    }}
-                                                    class={KBD_TEXT}
-                                                  >
-                                                    {plugin.trigger}
-                                                  </Text>
-                                                </Container>
-                                              </Row>
-                                              <Text
-                                                style={{ fontFamily: geist }}
-                                                class={HINT}
-                                              >
-                                                {plugin.description}
-                                              </Text>
-                                              <Text
-                                                style={{
-                                                  fontFamily: geistMono,
-                                                }}
-                                                class="text-[10px] text-[#586065] dark:text-[#84878f]"
-                                              >
-                                                {plugin.category} ·{' '}
-                                                {plugin.domains}
-                                              </Text>
-                                            </Column>
-                                            <Spacer />
-                                            {settingToggle(
-                                              plugin.enabled,
-                                              actions.togglePlugin(plugin.id),
-                                              'spark-plugin-enabled',
-                                              'spark-plugin-disabled',
-                                            )}
-                                          </Row>
-                                        </Container>
-                                      ),
-                                      { key: plugin => plugin.id },
-                                    )}
-                                </Column>,
-                              )}
-                          </Container>
-                        </Show>
-
-                        <Show when={settingsTab.eq('snippets')}>
-                          <Container class={SETTINGS_CARD}>
-                            <Column class="w-full gap-2.5">
-                              <Row class="w-full items-center">
-                                {model.snippet_id.isEmpty().branch(
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                  >
-                                    New Snippet
-                                  </Text>,
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                  >
-                                    Edit Snippet
-                                  </Text>,
-                                )}
-                                <Spacer />
-                                <Button
-                                  class="px-1.5 py-0.5 rounded-md bg-transparent"
-                                  onClick={batch(
-                                    actions.clearSnippetDraft,
-                                    focus('snippet-name'),
-                                  )}
-                                >
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
-                                  >
-                                    Clear
-                                  </Text>
-                                </Button>
-                              </Row>
-                              <Row class="w-full gap-2.5">
-                                <Column class="w-[222px] gap-1">
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
-                                  >
-                                    Name
-                                  </Text>
-                                  <KitInput
-                                    id="snippet-name"
-                                    placeholder="Daily Standup"
-                                    value={model.snippet_name}
-                                    onChange={actions.setSnippetName}
-                                    className={FIELD}
-                                  />
-                                </Column>
-                                <Column class="w-[222px] gap-1">
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
-                                  >
-                                    Keywords
-                                  </Text>
-                                  <KitInput
-                                    id="snippet-keywords"
-                                    placeholder="standup, daily"
-                                    value={model.snippet_keywords}
-                                    onChange={actions.setSnippetKeywords}
-                                    className={FIELD}
-                                  />
-                                </Column>
-                              </Row>
-                              <Column class="w-full gap-1">
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
-                                >
-                                  Snippet Body
-                                </Text>
-                                <Container class="w-full h-[78px] px-2 py-1.5 rounded-[10px] bg-[#f1f4f7]/90 dark:bg-white/6 border border-[#151618]/10 dark:border-white/12 overflow-hidden">
-                                  <TextEditor
-                                    content={model.snippet_body}
-                                    placeholder="Date: {date}"
-                                    onAction={actions.setSnippetBody}
-                                    class="text-[12px]"
-                                  />
-                                </Container>
-                              </Column>
-                              <Row class="w-full items-center">
-                                <Row class="gap-1.5 items-center">
-                                  <Button
-                                    class="px-2 py-0.5 rounded-full bg-[#e2e9ee] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10"
-                                    onClick={actions.appendSnippetToken(
-                                      '{date}',
-                                    )}
-                                  >
-                                    <Text
-                                      style={{ fontFamily: geistMono }}
-                                      class="text-[10px] text-[#586065] dark:text-[#c7cad1]"
-                                    >
-                                      {'{date}'}
-                                    </Text>
-                                  </Button>
-                                  <Button
-                                    class="px-2 py-0.5 rounded-full bg-[#e2e9ee] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10"
-                                    onClick={actions.appendSnippetToken(
-                                      '{time}',
-                                    )}
-                                  >
-                                    <Text
-                                      style={{ fontFamily: geistMono }}
-                                      class="text-[10px] text-[#586065] dark:text-[#c7cad1]"
-                                    >
-                                      {'{time}'}
-                                    </Text>
-                                  </Button>
-                                  <Button
-                                    class="px-2 py-0.5 rounded-full bg-[#e2e9ee] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10"
-                                    onClick={actions.appendSnippetToken(
-                                      '{datetime}',
-                                    )}
-                                  >
-                                    <Text
-                                      style={{ fontFamily: geistMono }}
-                                      class="text-[10px] text-[#586065] dark:text-[#c7cad1]"
-                                    >
-                                      {'{datetime}'}
-                                    </Text>
-                                  </Button>
-                                  <Button
-                                    class="px-2 py-0.5 rounded-full bg-[#e2e9ee] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10"
-                                    onClick={actions.appendSnippetToken(
-                                      '{uuid}',
-                                    )}
-                                  >
-                                    <Text
-                                      style={{ fontFamily: geistMono }}
-                                      class="text-[10px] text-[#586065] dark:text-[#c7cad1]"
-                                    >
-                                      {'{uuid}'}
-                                    </Text>
-                                  </Button>
-                                </Row>
-                                <Spacer />
-                                <KitButton
-                                  variant="primary"
-                                  size="sm"
-                                  onClick={actions.saveSnippet}
-                                >
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[12px] font-medium text-white"
-                                  >
-                                    Save Snippet
-                                  </Text>
-                                </KitButton>
-                              </Row>
-                            </Column>
-                          </Container>
-
-                          <Container class="w-full rounded-xl overflow-hidden bg-white/82 dark:bg-white/5 border border-[#151618]/8 dark:border-white/10">
-                            {model.snippets.isEmpty().branch(
-                              <Container class="w-full px-3.5 py-3">
-                                <Text
-                                  style={{ fontFamily: geist }}
-                                  class="text-[12px] text-[#586065] dark:text-[#b4b7be]"
-                                >
-                                  No snippets yet
-                                </Text>
-                              </Container>,
-                              <Column class="w-full">
-                                {model.snippets.each(
-                                  snippet => (
-                                    <Container class="w-full px-3.5 py-2 border-b border-[#151618]/8 dark:border-white/8">
-                                      <Column class="w-full gap-0.5">
-                                        <Row class="w-full gap-2 items-center">
-                                          <Text
-                                            style={{ fontFamily: geist }}
-                                            class="text-[13px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
-                                          >
-                                            {snippet.name}
-                                          </Text>
-                                          <Row class="gap-1 items-center">
-                                            {snippet.keywords.each(
-                                              keyword => (
-                                                <Container class="px-1.5 py-0.5 rounded bg-[#e2e9ee] dark:bg-white/8">
-                                                  <Text
-                                                    style={{
-                                                      fontFamily: geistMono,
-                                                    }}
-                                                    class="text-[10px] text-[#586065] dark:text-[#c7cad1]"
-                                                  >
-                                                    {keyword}
-                                                  </Text>
-                                                </Container>
-                                              ),
-                                              { key: keyword => keyword },
-                                            )}
-                                          </Row>
-                                          <Spacer />
-                                          <Button
-                                            class="w-6 h-6 rounded-md bg-transparent"
-                                            onClick={batch(
-                                              actions.editSnippet(snippet.id),
-                                              focus('snippet-name'),
-                                            )}
-                                          >
-                                            <PencilSimpleIcon className="size-3.5 text-[#586065] dark:text-[#b4b7be]" />
-                                          </Button>
-                                          <Button
-                                            class="w-6 h-6 rounded-md bg-transparent"
-                                            onClick={actions.deleteSnippet(
-                                              snippet.id,
-                                            )}
-                                          >
-                                            <TrashIcon className="size-3.5 text-[#9f403d] dark:text-[#fe8983]" />
-                                          </Button>
-                                        </Row>
-                                        <Text
-                                          style={{ fontFamily: geistMono }}
-                                          class="text-[11px] text-[#586065] dark:text-[#b4b7be]"
-                                        >
-                                          {snippet.body_preview}
-                                        </Text>
-                                      </Column>
-                                    </Container>
-                                  ),
-                                  { key: snippet => snippet.id },
-                                )}
-                              </Column>,
-                            )}
-                          </Container>
-                        </Show>
-                      </Column>
-                    </ScrollArea>
-                  </Container>
-
-                  <Container class="w-full h-[48px] px-5 border-t border-[#151618]/8 dark:border-white/8 bg-[#f1f4f7]/55 dark:bg-white/3">
-                    <Row class="w-full h-full items-center">
-                      {settingsTab.eq('snippets').branch(
-                        <Text style={{ fontFamily: geist }} class={HINT}>
-                          Saved to snippets.json · Esc to close
-                        </Text>,
-                        <Text style={{ fontFamily: geist }} class={HINT}>
-                          Changes save automatically · Esc to close
-                        </Text>,
-                      )}
-                      <Spacer />
-                      <KitButton
-                        variant="glass"
-                        size="sm"
-                        onClick={batch(
-                          actions.handleEscape,
-                          focus('spark-query'),
-                        )}
-                      >
-                        <Text
-                          style={{ fontFamily: geist }}
-                          class="text-[12px] font-medium"
-                        >
-                          Done
-                        </Text>
-                      </KitButton>
-                    </Row>
-                  </Container>
-                </Column>
-              </Container>
-            </Row>
-          </GpuiGlass>
-        </Motion>
-      </Modal>
 
       {/* Dedicated First-Run Hotkey Onboarding Dialog (separate from Settings) */}
       <KitDialog

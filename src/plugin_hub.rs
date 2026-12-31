@@ -288,28 +288,23 @@ impl PluginHub {
     }
 
     /// VS Code, Cursor, Windsurf, and Neovim snippet directories.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn discover_vscode_snippet_sources(&self) -> Vec<SnippetImportSource> {
         self.builtins.discover_vscode_snippet_sources()
     }
 
     /// Import a VS Code-compatible snippet file or directory into Spark.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn import_vscode_snippets(&self, path: &Path) -> anyhow::Result<SnippetImportReport> {
         self.builtins.import_vscode_snippets(path)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn quicklinks_file_path(&self) -> PathBuf {
         self.builtins.quicklinks_file_path()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn list_quicklinks(&self) -> Vec<QuicklinkEntry> {
         self.builtins.list_quicklinks()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn upsert_quicklink(
         &self,
         id: Option<String>,
@@ -321,7 +316,6 @@ impl PluginHub {
             .upsert_quicklink(id, name, keyword, url_template)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn delete_quicklink(&self, id: &str) -> anyhow::Result<Vec<QuicklinkEntry>> {
         self.builtins.delete_quicklink(id)
     }
