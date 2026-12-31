@@ -16,7 +16,7 @@ use spark_core::{
     AsyncPluginProvider, ClipboardStore, FilePreview, HotkeySetupManager, ItemAction, ItemKind,
     PluginHotkeyBinding, PluginHotkeyStore, QueryResponse, SearchItem, SparkEngine,
     SpotlightConflictStatus, SummonContext, TaskScope, TriggerBadge, detect_summon_context,
-    preview_path_async,
+    preview_path_page_async,
 };
 use spark_plugin_host::WasmPluginHost;
 use tokio_util::sync::CancellationToken;
@@ -39,7 +39,7 @@ type BoxedFuture<T> = Pin<Box<dyn std::future::Future<Output = T> + Send>>;
 pub type SearchFuture = BoxedFuture<SearchSnapshot>;
 pub type BootstrapFuture = BoxedFuture<BootstrapSnapshot>;
 pub type ActionFuture = BoxedFuture<ActionFeedback>;
-pub type PreviewFuture = BoxedFuture<PreviewSnapshot>;
+pub type PreviewFuture = BoxedFuture<FilePreviewSnapshot>;
 pub type LeapFuture = BoxedFuture<LeapOutcome>;
 
 /// Result of a Normal-mode Leap action. One future type so preview, search, and
@@ -92,7 +92,16 @@ pub struct PreviewSnapshot {
     pub markdown: String,
     pub entries: Vec<PreviewDirEntrySnapshot>,
     pub truncated: bool,
+    pub image_path: String,
+    pub width: u32,
+    pub height: u32,
+    pub page: u32,
+    pub page_count: u32,
+    pub duration_ms: u64,
 }
+
+/// Alias used by the launcher when propagating rich file previews.
+pub type FilePreviewSnapshot = PreviewSnapshot;
 
 impl PreviewSnapshot {
     pub fn stale() -> Self {
@@ -106,6 +115,12 @@ impl PreviewSnapshot {
             markdown: String::new(),
             entries: Vec::new(),
             truncated: false,
+            image_path: String::new(),
+            width: 0,
+            height: 0,
+            page: 0,
+            page_count: 0,
+            duration_ms: 0,
         }
     }
 
@@ -129,6 +144,12 @@ impl PreviewSnapshot {
                 })
                 .collect(),
             truncated: preview.truncated,
+            image_path: preview.image_path,
+            width: preview.width,
+            height: preview.height,
+            page: preview.page,
+            page_count: preview.page_count,
+            duration_ms: preview.duration_ms,
         }
     }
 }
@@ -333,6 +354,7 @@ pub fn launcher_is_visible() -> bool {
 }
 
 pub fn hide_launcher() {
+    crate::window_focus::dismiss_quick_look_panel();
     LAUNCHER_VISIBLE.store(false, Ordering::SeqCst);
     if let Some(handle) = APP_HANDLE.get() {
         let _ = handle.window(WindowCommand::SetVisible(false));
@@ -595,6 +617,16 @@ pub fn stale_preview() -> PreviewFuture {
 /// Asynchronously loads a bounded directory listing or syntax-highlighted file preview,
 /// cancelling any superseded preview request immediately so arrow-key scrolling stays smooth.
 pub fn load_preview_async(path: String) -> PreviewFuture {
+    load_preview_page_async(path, 1)
+}
+
+/// Loads one page of a rich preview, sharing the preview generation token with
+/// [`load_preview_async`] so a newer selection cancels the in-flight page.
+pub fn preview_file_page_async(path: String, page: u32) -> PreviewFuture {
+    load_preview_page_async(path, page.max(1))
+}
+
+fn load_preview_page_async(path: String, page: u32) -> PreviewFuture {
     let trimmed = path.trim().to_string();
     if trimmed.is_empty() {
         return stale_preview();
@@ -613,7 +645,7 @@ pub fn load_preview_async(path: String) -> PreviewFuture {
             let preview = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => None,
-                preview = preview_path_async(PathBuf::from(trimmed), cancel.clone()) => preview,
+                preview = preview_path_page_async(PathBuf::from(trimmed), page, cancel.clone()) => preview,
             };
             if cancel.is_cancelled() || PREVIEW_GEN.load(Ordering::Acquire) != generation {
                 return PreviewSnapshot::stale();
@@ -622,6 +654,38 @@ pub fn load_preview_async(path: String) -> PreviewFuture {
         });
         joined.await.unwrap_or_else(|_| PreviewSnapshot::stale())
     })
+}
+
+/// Asks the primary window to open macOS Quick Look for an existing file.
+///
+/// Non-files and empty paths are ignored. The host no-ops the panel off macOS.
+pub fn quick_look_file(path: &str) -> bool {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let path_buf = Path::new(trimmed);
+    if !path_buf.is_file() {
+        return false;
+    }
+    let absolute = path_buf
+        .canonicalize()
+        .unwrap_or_else(|_| path_buf.to_path_buf());
+    let text = absolute.to_string_lossy().into_owned();
+    #[cfg(test)]
+    lock_mutex(&QUICK_LOOK_LOG).push(text.clone());
+    if let Some(handle) = APP_HANDLE.get() {
+        let _ = handle.emit_plugin_event("spark-host", "quick-look", text);
+    }
+    true
+}
+
+#[cfg(test)]
+static QUICK_LOOK_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn take_quick_look_log() -> Vec<String> {
+    std::mem::take(&mut *lock_mutex(&QUICK_LOOK_LOG))
 }
 
 pub fn reveal_path(path: &str) -> anyhow::Result<()> {
@@ -2007,7 +2071,7 @@ fn pasteboard_image_changed(previous: Option<isize>, current: Option<isize>) -> 
 fn pasteboard_change_count() -> Option<isize> {
     #[cfg(target_os = "macos")]
     {
-        return macos_pasteboard::change_count();
+        macos_pasteboard::change_count()
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -2701,5 +2765,77 @@ mod tests {
         .unwrap();
         assert_eq!(snippet.text, "full snippet body");
         assert_eq!(snippet.toast, "Copied text");
+    }
+
+    #[test]
+    fn preview_snapshot_propagates_rich_file_fields() {
+        let preview = spark_core::FilePreview {
+            path: "/tmp/clip.png".to_string(),
+            name: "clip.png".to_string(),
+            kind: "image".to_string(),
+            language: String::new(),
+            summary: "1920 × 1080".to_string(),
+            markdown: String::new(),
+            entries: Vec::new(),
+            truncated: false,
+            image_path: "/tmp/cache/clip.png".to_string(),
+            width: 1920,
+            height: 1080,
+            page: 2,
+            page_count: 12,
+            duration_ms: 16_000,
+        };
+        let snapshot = PreviewSnapshot::from_core(preview);
+        assert!(!snapshot.stale);
+        assert_eq!(snapshot.image_path, "/tmp/cache/clip.png");
+        assert_eq!(snapshot.width, 1920);
+        assert_eq!(snapshot.height, 1080);
+        assert_eq!(snapshot.page, 2);
+        assert_eq!(snapshot.page_count, 12);
+        assert_eq!(snapshot.duration_ms, 16_000);
+        let stale = PreviewSnapshot::stale();
+        assert!(stale.stale);
+        assert!(stale.image_path.is_empty());
+        assert_eq!(stale.width, 0);
+        assert_eq!(stale.height, 0);
+        assert_eq!(stale.page, 0);
+        assert_eq!(stale.page_count, 0);
+        assert_eq!(stale.duration_ms, 0);
+    }
+
+    #[test]
+    fn quick_look_file_ignores_non_files_and_records_real_paths() {
+        let _guard = super::launcher_test_guard();
+        let _ = super::take_quick_look_log();
+        assert!(!super::quick_look_file(""));
+        assert!(!super::quick_look_file("   "));
+        let missing = std::env::temp_dir().join(format!(
+            "spark-missing-ql-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        assert!(!super::quick_look_file(&missing.to_string_lossy()));
+        let dir = std::env::temp_dir().join(format!(
+            "spark-ql-dir-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!super::quick_look_file(&dir.to_string_lossy()));
+        assert!(super::take_quick_look_log().is_empty());
+
+        let file = dir.join("notes.txt");
+        std::fs::write(&file, b"hi").unwrap();
+        assert!(super::quick_look_file(&file.to_string_lossy()));
+        let logged = super::take_quick_look_log();
+        assert_eq!(logged.len(), 1);
+        assert!(logged[0].ends_with("notes.txt"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

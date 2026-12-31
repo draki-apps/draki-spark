@@ -19,9 +19,13 @@
 //! on `NSApplicationActivationPolicyRegular`.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::runtime_bridge;
+
+#[cfg(target_os = "macos")]
+gpui::actions!(spark_quick_look, [QuickLook]);
 
 /// Ignore blur briefly after a summon. macOS can deliver a transitional
 /// resign while the panel is being ordered front and made key.
@@ -148,9 +152,138 @@ pub fn note_launcher_shown() {
 }
 
 pub fn on_window_activation(focused: bool) {
+    on_window_activation_with_key_class(focused, current_key_window_class());
+}
+
+fn on_window_activation_with_key_class(focused: bool, key_class: Option<String>) {
+    if !focused && blur_while_quick_look(key_class.as_deref()) {
+        note_quick_look_opened();
+        return;
+    }
     let decision = controller().on_activation(focused, Instant::now());
     if decision == FocusDecision::Hide {
         runtime_bridge::hide_launcher();
+    }
+}
+
+fn current_key_window_class() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::key_window_class()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+fn blur_while_quick_look(key_class: Option<&str>) -> bool {
+    key_class.is_some_and(is_quick_look_panel_class)
+}
+
+fn is_quick_look_panel_class(name: &str) -> bool {
+    name.contains("QLPreviewPanel")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+enum QuickLookCloseAction {
+    Refocus,
+    Hide,
+    Ignore,
+}
+
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+fn quick_look_close_action(
+    suppress_refocus: bool,
+    app_active: bool,
+    key_class: Option<&str>,
+    spark_is_key: bool,
+) -> QuickLookCloseAction {
+    if suppress_refocus || spark_is_key {
+        return QuickLookCloseAction::Ignore;
+    }
+    if !app_active {
+        return QuickLookCloseAction::Hide;
+    }
+    if key_class.is_none() || key_class.is_some_and(is_quick_look_panel_class) {
+        return QuickLookCloseAction::Refocus;
+    }
+    QuickLookCloseAction::Hide
+}
+
+static QUICK_LOOK_OPEN: AtomicBool = AtomicBool::new(false);
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+static SUPPRESS_QUICK_LOOK_REFOCUS: AtomicBool = AtomicBool::new(false);
+
+/// Records that Quick Look took the key window so a resign is not treated as a blur.
+pub fn note_quick_look_opened() {
+    QUICK_LOOK_OPEN.store(true, Ordering::SeqCst);
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn note_quick_look_closed() {
+    QUICK_LOOK_OPEN.store(false, Ordering::SeqCst);
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn suppress_quick_look_refocus() {
+    SUPPRESS_QUICK_LOOK_REFOCUS.store(true, Ordering::SeqCst);
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn take_quick_look_suppress() -> bool {
+    SUPPRESS_QUICK_LOOK_REFOCUS.swap(false, Ordering::SeqCst)
+}
+
+/// Closes a visible shared Quick Look panel before Spark hides, so it cannot float alone.
+pub fn dismiss_quick_look_panel() {
+    #[cfg(target_os = "macos")]
+    macos::close_visible_quick_look();
+}
+
+#[cfg(target_os = "macos")]
+pub fn push_quick_look_dismiss_keys(cx: &mut gpui::App) -> Vec<gpui::KeyBinding> {
+    let saved = cx.key_bindings().borrow().bindings().cloned().collect();
+    cx.bind_keys([
+        gpui::KeyBinding::new("cmd-y", QuickLook, None),
+        gpui::KeyBinding::new("space", QuickLook, None),
+        gpui::KeyBinding::new("escape", QuickLook, None),
+    ]);
+    saved
+}
+
+#[cfg(target_os = "macos")]
+pub fn pop_quick_look_dismiss_keys(cx: &mut gpui::App, saved: Vec<gpui::KeyBinding>) {
+    cx.clear_key_bindings();
+    if !saved.is_empty() {
+        cx.bind_keys(saved);
+    }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn handle_quick_look_panel_closed() {
+    #[cfg(target_os = "macos")]
+    {
+        static CLOSING: AtomicBool = AtomicBool::new(false);
+        if CLOSING.swap(true, Ordering::SeqCst) {
+            let _ = take_quick_look_suppress();
+            return;
+        }
+        let (app_active, key_class, spark_is_key) = macos::quick_look_close_context();
+        let action = quick_look_close_action(
+            take_quick_look_suppress(),
+            app_active,
+            key_class.as_deref(),
+            spark_is_key,
+        );
+        note_quick_look_closed();
+        match action {
+            QuickLookCloseAction::Ignore => {}
+            QuickLookCloseAction::Refocus => macos::refocus_spark_window(),
+            QuickLookCloseAction::Hide => on_window_activation_with_key_class(false, None),
+        }
+        CLOSING.store(false, Ordering::SeqCst);
     }
 }
 
@@ -178,7 +311,7 @@ pub fn frontmost_app_info() -> Option<(Option<String>, Option<String>)> {
 pub fn frontmost_app_identity() -> Option<FrontmostApp> {
     #[cfg(target_os = "macos")]
     {
-        return macos::frontmost_app_identity();
+        macos::frontmost_app_identity()
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -221,6 +354,8 @@ mod macos {
     use std::ffi::{c_char, c_void};
     use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
+    static SPARK_WINDOW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
     use raw_window_handle::RawWindowHandle;
 
     use super::on_window_activation;
@@ -247,6 +382,7 @@ mod macos {
             types: *const c_char,
         ) -> ObjcBool;
         fn objc_msgSend();
+        fn object_getClassName(obj: *mut c_void) -> *const c_char;
     }
 
     unsafe extern "C" fn on_resign(_: *mut c_void, _: *const c_void, _: *mut c_void) {
@@ -255,6 +391,26 @@ mod macos {
 
     unsafe extern "C" fn on_become(_: *mut c_void, _: *const c_void, _: *mut c_void) {
         on_window_activation(true);
+    }
+
+    unsafe extern "C" fn on_quick_look_close(
+        _: *mut c_void,
+        _: *const c_void,
+        notification: *mut c_void,
+    ) {
+        unsafe {
+            if notification.is_null() {
+                return;
+            }
+            let window = send0(notification, selector(c"object"));
+            let Some(name) = class_name(window) else {
+                return;
+            };
+            if !super::is_quick_look_panel_class(&name) {
+                return;
+            }
+        }
+        super::handle_quick_look_panel_closed();
     }
 
     unsafe fn send0(recv: *mut c_void, sel: *const c_void) -> *mut c_void {
@@ -335,6 +491,12 @@ mod macos {
                 cls,
                 selector(c"windowDidBecomeKey:"),
                 on_become as *const c_void,
+                encoding,
+            );
+            class_addMethod(
+                cls,
+                selector(c"windowWillClose:"),
+                on_quick_look_close as *const c_void,
                 encoding,
             );
             objc_registerClassPair(cls);
@@ -458,6 +620,7 @@ mod macos {
             if ns_window.is_null() {
                 return std::ptr::null_mut();
             }
+            SPARK_WINDOW.store(ns_window, Ordering::SeqCst);
             if exclude_from_switcher {
                 exclude_from_switchers(ns_window);
             }
@@ -492,7 +655,142 @@ mod macos {
                 ns_string(c"NSWindowDidBecomeKeyNotification"),
                 ns_window,
             );
+            send4(
+                center,
+                selector(c"addObserver:selector:name:object:"),
+                observer,
+                selector(c"windowWillClose:"),
+                ns_string(c"NSWindowWillCloseNotification"),
+                std::ptr::null_mut(),
+            );
             observer
+        }
+    }
+
+    pub(super) fn key_window_class() -> Option<String> {
+        unsafe {
+            if pthread_main_np() == 0 {
+                return None;
+            }
+            let app = shared_application();
+            if app.is_null() {
+                return None;
+            }
+            class_name(send0(app, selector(c"keyWindow")))
+        }
+    }
+
+    pub(super) fn quick_look_close_context() -> (bool, Option<String>, bool) {
+        unsafe {
+            if pthread_main_np() == 0 {
+                return (true, None, false);
+            }
+            let app = shared_application();
+            if app.is_null() {
+                return (false, None, false);
+            }
+            let active = send0_bool(app, selector(c"isActive"));
+            let key = send0(app, selector(c"keyWindow"));
+            let spark = SPARK_WINDOW.load(Ordering::SeqCst);
+            let spark_is_key = !key.is_null() && key == spark;
+            (active, class_name(key), spark_is_key)
+        }
+    }
+
+    pub(super) fn refocus_spark_window() {
+        unsafe {
+            if pthread_main_np() == 0 {
+                return;
+            }
+            let window = SPARK_WINDOW.load(Ordering::SeqCst);
+            if window.is_null() {
+                return;
+            }
+            let _: *mut c_void =
+                send1(window, selector(c"makeKeyAndOrderFront:"), std::ptr::null());
+        }
+        on_window_activation(true);
+    }
+
+    pub(super) fn close_visible_quick_look() {
+        unsafe {
+            if pthread_main_np() == 0 {
+                return;
+            }
+            let class = quick_look_panel_class();
+            if class.is_null() || !send0_bool(class, selector(c"sharedPreviewPanelExists")) {
+                return;
+            }
+            let panel = send0(class, selector(c"sharedPreviewPanel"));
+            if panel.is_null() || !send0_bool(panel, selector(c"isVisible")) {
+                return;
+            }
+            super::suppress_quick_look_refocus();
+            let _: *mut c_void = send1(panel, selector(c"orderOut:"), std::ptr::null());
+        }
+    }
+
+    fn shared_application() -> *mut c_void {
+        unsafe {
+            send0(
+                objc_getClass(c"NSApplication".as_ptr()),
+                selector(c"sharedApplication"),
+            )
+        }
+    }
+
+    fn class_name(obj: *mut c_void) -> Option<String> {
+        unsafe {
+            if obj.is_null() {
+                return None;
+            }
+            let ptr = object_getClassName(obj);
+            if ptr.is_null() {
+                return None;
+            }
+            Some(std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned())
+        }
+    }
+
+    unsafe fn send0_bool(recv: *mut c_void, sel: *const c_void) -> bool {
+        unsafe {
+            type Msg = unsafe extern "C" fn(*mut c_void, *const c_void) -> ObjcBool;
+            let msg: Msg = std::mem::transmute(objc_msgSend as *const ());
+            let value = msg(recv, sel);
+            #[cfg(target_arch = "aarch64")]
+            {
+                value
+            }
+            #[cfg(not(target_arch = "aarch64"))]
+            {
+                value != 0
+            }
+        }
+    }
+
+    fn quick_look_panel_class() -> *mut c_void {
+        static CLASS: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+        let cached = CLASS.load(Ordering::SeqCst);
+        if !cached.is_null() {
+            return cached;
+        }
+        unsafe {
+            if pthread_main_np() == 0 {
+                return std::ptr::null_mut();
+            }
+            let bundle_cls = objc_getClass(c"NSBundle".as_ptr());
+            let path = ns_string(c"/System/Library/Frameworks/QuickLookUI.framework");
+            let bundle = send1(bundle_cls, selector(c"bundleWithPath:"), path);
+            if bundle.is_null() {
+                return std::ptr::null_mut();
+            }
+            let _loaded = send0_bool(bundle, selector(c"load"));
+            let name = ns_string(c"QLPreviewPanel");
+            let class = send1(bundle, selector(c"classNamed:"), name);
+            if !class.is_null() {
+                CLASS.store(class, Ordering::SeqCst);
+            }
+            class
         }
     }
 
@@ -523,7 +821,7 @@ mod macos {
         // Cargo test workers do not own the main queue. Hopping there deadlocks the harness.
         #[cfg(test)]
         {
-            return None;
+            None
         }
         #[cfg(not(test))]
         unsafe {
@@ -880,5 +1178,52 @@ mod tests {
         ));
         assert!(!super::is_finder_frontmost(None, Some("finder")));
         assert!(!super::is_finder_frontmost(None, None));
+    }
+
+    #[test]
+    fn quick_look_key_window_ignores_blur() {
+        assert!(super::blur_while_quick_look(Some("QLPreviewPanel")));
+        assert!(super::blur_while_quick_look(Some(
+            "_QLPreviewPanelControllerWindow"
+        )));
+        assert!(!super::blur_while_quick_look(Some("NSWindow")));
+        assert!(!super::blur_while_quick_look(None));
+
+        let _guard = runtime_bridge::launcher_test_guard();
+        runtime_bridge::show_launcher();
+        assert!(runtime_bridge::launcher_is_visible());
+        super::on_window_activation_with_key_class(true, None);
+        super::on_window_activation_with_key_class(false, Some("QLPreviewPanel".to_string()));
+        assert!(runtime_bridge::launcher_is_visible());
+        assert!(super::QUICK_LOOK_OPEN.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn quick_look_close_refocuses_hides_or_ignores() {
+        use super::QuickLookCloseAction;
+        assert_eq!(
+            super::quick_look_close_action(false, true, None, false),
+            QuickLookCloseAction::Refocus
+        );
+        assert_eq!(
+            super::quick_look_close_action(false, true, Some("QLPreviewPanel"), false),
+            QuickLookCloseAction::Refocus
+        );
+        assert_eq!(
+            super::quick_look_close_action(false, false, None, false),
+            QuickLookCloseAction::Hide
+        );
+        assert_eq!(
+            super::quick_look_close_action(false, true, Some("NSWindow"), false),
+            QuickLookCloseAction::Hide
+        );
+        assert_eq!(
+            super::quick_look_close_action(true, true, None, false),
+            QuickLookCloseAction::Ignore
+        );
+        assert_eq!(
+            super::quick_look_close_action(false, true, Some("NSWindow"), true),
+            QuickLookCloseAction::Ignore
+        );
     }
 }

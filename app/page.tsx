@@ -9,6 +9,7 @@ import {
   focus,
   Image,
   Modal,
+  MouseArea,
   type NumExpr,
   Row,
   ScrollArea,
@@ -17,6 +18,7 @@ import {
   Stack,
   type StrExpr,
   type StrInput,
+  snapToEnd,
   Text,
   TextEditor,
   Tooltip,
@@ -910,7 +912,7 @@ export default function SparkPage() {
       'Alt+Cmd+V': actions.openClipboard,
       'Ctrl+Shift+V': actions.openClipboard,
       Tab: actions.autocompleteSelected,
-      Escape: batch(actions.handleEscape, focus('spark-query')),
+      Escape: actions.handleEscape,
       'CmdOrCtrl+,': actions.toggleSettings,
     },
     { allowInInput: true },
@@ -935,7 +937,7 @@ export default function SparkPage() {
     .and(model.vim_mode)
     .and(model.vim_normal.or(model.show_cheatsheet));
 
-  useShortcut('Ctrl+[', batch(actions.handleEscape, focus('spark-query')), {
+  useShortcut('Ctrl+[', actions.handleEscape, {
     allowInInput: true,
   });
   useShortcut('Ctrl+N', actions.moveDown, {
@@ -967,14 +969,22 @@ export default function SparkPage() {
     when: insertVimActive,
   });
 
-  useShortcut('I', batch(actions.enterInsert, focus('spark-query')), {
-    allowInInput: true,
-    when: normalModeActive,
-  });
-  useShortcut('/', batch(actions.enterInsert, focus('spark-query')), {
-    allowInInput: true,
-    when: normalModeActive,
-  });
+  useShortcut(
+    'I',
+    batch(actions.enterInsert, focus('spark-query'), snapToEnd('spark-query')),
+    {
+      allowInInput: true,
+      when: normalModeActive,
+    },
+  );
+  useShortcut(
+    '/',
+    batch(actions.enterInsert, focus('spark-query'), snapToEnd('spark-query')),
+    {
+      allowInInput: true,
+      when: normalModeActive,
+    },
+  );
   useShortcut('1', actions.jumpVisibleDigit(1), {
     allowInInput: true,
     when: normalModeActive,
@@ -1109,6 +1119,10 @@ export default function SparkPage() {
     repeat: true,
     when: normalModeActive,
   });
+  useShortcut('Cmd+Y', actions.quickLookSelected, {
+    allowInInput: true,
+    when: mainLauncherActive,
+  });
   useShortcut('Shift+/', actions.toggleCheatsheet, {
     allowInInput: true,
     when: cheatToggle,
@@ -1123,6 +1137,17 @@ export default function SparkPage() {
   const showSplitPreview = model.preview_open.and(
     model.selected_path.isEmpty().not().or(model.preview_path.isEmpty().not()),
   );
+  const showRichPreview = model.preview_image_path
+    .isEmpty()
+    .not()
+    .and(
+      model.preview_kind
+        .eq('image')
+        .or(model.preview_kind.eq('pdf'))
+        .or(model.preview_kind.eq('quicklook'))
+        .or(model.preview_kind.eq('video'))
+        .or(model.preview_kind.eq('audio')),
+    );
   const knownTrigger = model.trigger_kind
     .eq('none')
     .or(model.trigger_kind.eq('google'))
@@ -1426,22 +1451,27 @@ export default function SparkPage() {
                     )}
                   </Row>
 
-                  <KitInput
-                    id="spark-query"
-                    data-testid="spark-query"
-                    style={{ fontFamily: geist }}
-                    placeholder={model.trigger_placeholder
-                      .isEmpty()
-                      .select(
-                        'Search apps, files, math, or gg · ddg · gpt · gh · cb · /',
-                        model.trigger_placeholder,
-                      )}
-                    value={model.query_input}
-                    onChange={actions.setQueryInput}
-                    appearance={false}
-                    bordered={false}
-                    className="w-full px-0 py-0 text-[18px] font-normal bg-transparent border-0 rounded-none dark:bg-transparent"
-                  />
+                  <MouseArea
+                    onClick={batch(actions.enterInsert, focus('spark-query'))}
+                  >
+                    <KitInput
+                      id="spark-query"
+                      data-testid="spark-query"
+                      style={{ fontFamily: geist }}
+                      disabled={model.vim_normal}
+                      placeholder={model.trigger_placeholder
+                        .isEmpty()
+                        .select(
+                          'Search apps, files, math, or gg · ddg · gpt · gh · cb · /',
+                          model.trigger_placeholder,
+                        )}
+                      value={model.query_input}
+                      onChange={actions.setQueryInput}
+                      appearance={false}
+                      bordered={false}
+                      className="w-full px-0 py-0 text-[18px] font-normal bg-transparent border-0 rounded-none dark:bg-transparent"
+                    />
+                  </MouseArea>
 
                   {model.buffer_count.gt(0).branch(
                     <Tooltip content="Show file buffer">
@@ -1726,6 +1756,61 @@ export default function SparkPage() {
                                 </Text>
                               </Column>
                               <Spacer />
+                              {model.can_quick_look.branch(
+                                <KitButton
+                                  variant="ghost"
+                                  data-testid="spark-quicklook-btn"
+                                  className="px-2 py-0.5 rounded-full"
+                                  onClick={actions.quickLookSelected}
+                                >
+                                  <Text
+                                    style={{ fontFamily: geist }}
+                                    class="text-[10px] font-semibold text-[#005cd4] dark:text-[#8ec4ff]"
+                                  >
+                                    Quick Look · ⌘Y
+                                  </Text>
+                                </KitButton>,
+                              )}
+                              {model.preview_kind
+                                .eq('pdf')
+                                .and(model.preview_page_count.gt(0))
+                                .branch(
+                                  <Row class="gap-0.5 items-center">
+                                    <KitButton
+                                      variant="ghost"
+                                      data-testid="spark-preview-prev"
+                                      className="px-1.5 py-0.5"
+                                      onClick={actions.prevPreviewPage}
+                                    >
+                                      <Text
+                                        style={{ fontFamily: geist }}
+                                        class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
+                                      >
+                                        ‹
+                                      </Text>
+                                    </KitButton>
+                                    <Text
+                                      style={{ fontFamily: geist }}
+                                      class="text-[10px] font-medium text-[#5a5c60] dark:text-[#97989b]"
+                                    >
+                                      Page {model.preview_page} /{' '}
+                                      {model.preview_page_count}
+                                    </Text>
+                                    <KitButton
+                                      variant="ghost"
+                                      data-testid="spark-preview-next"
+                                      className="px-1.5 py-0.5"
+                                      onClick={actions.nextPreviewPage}
+                                    >
+                                      <Text
+                                        style={{ fontFamily: geist }}
+                                        class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
+                                      >
+                                        ›
+                                      </Text>
+                                    </KitButton>
+                                  </Row>,
+                                )}
                               {model.preview_language
                                 .isEmpty()
                                 .not()
@@ -1824,40 +1909,139 @@ export default function SparkPage() {
                                     )}
                                   </Column>,
                                 ),
-                                model.preview_markdown
-                                  .isEmpty()
-                                  .not()
-                                  .branch(
-                                    <Container class="w-full px-4 py-3">
-                                      <GpuiMarkdown
-                                        id="spark-code-preview"
-                                        data-testid="spark-code-preview"
-                                        source={model.preview_markdown}
-                                        selectable
-                                        class="w-full text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
-                                      />
-                                    </Container>,
-                                    <Column class="w-full px-4 py-6 gap-1.5">
+                                model.preview_kind.eq('archive').branch(
+                                  <Column class="w-full px-2.5 py-2 gap-0.5">
+                                    {model.preview_entries.isEmpty().branch(
                                       <Text
                                         style={{ fontFamily: geist }}
-                                        class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                                      >
-                                        {model.preview_summary
-                                          .isEmpty()
-                                          .select(
-                                            'No text preview',
-                                            model.preview_summary,
-                                          )}
-                                      </Text>
-                                      <Text
-                                        style={{ fontFamily: geistMono }}
                                         class={HINT}
                                       >
-                                        {model.preview_path}
-                                      </Text>
+                                        Empty archive
+                                      </Text>,
+                                      model.preview_entries.each(
+                                        entry => (
+                                          <Container class="w-full px-2 py-1.5 rounded-lg">
+                                            <Row class="w-full gap-2 items-center overflow-hidden">
+                                              {fileTypeIcon(
+                                                entry.icon_category,
+                                                'size-3.5',
+                                              )}
+                                              <Text
+                                                style={{ fontFamily: geist }}
+                                                class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
+                                              >
+                                                {entry.name}
+                                              </Text>
+                                              <Spacer />
+                                              <Text
+                                                style={{
+                                                  fontFamily: geistMono,
+                                                }}
+                                                class="text-[11px] text-[#5a5c60] dark:text-[#97989b]"
+                                              >
+                                                {entry.meta}
+                                              </Text>
+                                            </Row>
+                                          </Container>
+                                        ),
+                                        { key: entry => entry.path },
+                                      ),
+                                    )}
+                                  </Column>,
+                                  showRichPreview.branch(
+                                    <Column class="w-full px-4 py-3 gap-2">
+                                      <Container class="w-full overflow-hidden rounded-xl">
+                                        <Image
+                                          handle={model.preview_image_path}
+                                          contentFit="contain"
+                                          className="w-full h-[260px]"
+                                        />
+                                      </Container>
+                                      <Row class="gap-1.5 items-center">
+                                        {model.preview_width
+                                          .gt(0)
+                                          .and(model.preview_height.gt(0))
+                                          .branch(
+                                            <KitBadge
+                                              variant="outline"
+                                              className="px-2 py-0.5 text-[10px]"
+                                            >
+                                              {model.preview_width} ×{' '}
+                                              {model.preview_height}
+                                            </KitBadge>,
+                                          )}
+                                        {model.preview_duration_label
+                                          .isEmpty()
+                                          .not()
+                                          .branch(
+                                            <KitBadge
+                                              variant="outline"
+                                              className="px-2 py-0.5 text-[10px]"
+                                            >
+                                              {model.preview_duration_label}
+                                            </KitBadge>,
+                                          )}
+                                      </Row>
+                                      {model.preview_markdown
+                                        .isEmpty()
+                                        .not()
+                                        .branch(
+                                          <GpuiMarkdown
+                                            id="spark-preview-ocr"
+                                            data-testid="spark-preview-ocr"
+                                            source={model.preview_markdown}
+                                            selectable
+                                            class="w-full text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
+                                          />,
+                                        )}
                                     </Column>,
+                                    model.preview_markdown
+                                      .isEmpty()
+                                      .not()
+                                      .branch(
+                                        <Container class="w-full px-4 py-3">
+                                          <GpuiMarkdown
+                                            id="spark-code-preview"
+                                            data-testid="spark-code-preview"
+                                            source={model.preview_markdown}
+                                            selectable
+                                            class="w-full text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
+                                          />
+                                        </Container>,
+                                        <Column class="w-full px-4 py-6 gap-1.5">
+                                          <Text
+                                            style={{ fontFamily: geist }}
+                                            class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
+                                          >
+                                            {model.preview_summary
+                                              .isEmpty()
+                                              .select(
+                                                'No text preview',
+                                                model.preview_summary,
+                                              )}
+                                          </Text>
+                                          <Text
+                                            style={{ fontFamily: geistMono }}
+                                            class={HINT}
+                                          >
+                                            {model.preview_path}
+                                          </Text>
+                                        </Column>,
+                                      ),
                                   ),
+                                ),
                               ),
+                          )}
+
+                          {model.preview_kind.eq('archive').branch(
+                            <Container class="w-full px-4 py-1.5 border-t border-[#151618]/8 dark:border-white/10">
+                              <Text
+                                style={{ fontFamily: geist }}
+                                class="text-[11px] font-medium text-[#5a5c60] dark:text-[#97989b]"
+                              >
+                                {model.preview_summary}
+                              </Text>
+                            </Container>,
                           )}
 
                           {model.preview_truncated.branch(

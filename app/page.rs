@@ -135,6 +135,14 @@ pub struct State {
     pub preview_markdown: String,
     pub preview_truncated: bool,
     pub preview_entries: Vec<PreviewDirEntryDisplay>,
+    pub preview_image_path: String,
+    pub preview_width: u32,
+    pub preview_height: u32,
+    pub preview_page: u32,
+    pub preview_page_count: u32,
+    pub preview_duration_ms: u64,
+    pub preview_duration_label: String,
+    pub can_quick_look: bool,
     pub path_breadcrumbs: Vec<PathBreadcrumbDisplay>,
     pub searching: bool,
     pub status_toast: String,
@@ -205,6 +213,14 @@ impl Default for State {
             preview_markdown: String::new(),
             preview_truncated: false,
             preview_entries: Vec::new(),
+            preview_image_path: String::new(),
+            preview_width: 0,
+            preview_height: 0,
+            preview_page: 0,
+            preview_page_count: 0,
+            preview_duration_ms: 0,
+            preview_duration_label: String::new(),
+            can_quick_look: false,
             path_breadcrumbs: Vec::new(),
             searching: true,
             status_toast: String::new(),
@@ -283,6 +299,31 @@ fn parent_browse_query(query: &str) -> Option<String> {
     Some(format!("{}/", &without_trailing[..slash]))
 }
 
+fn is_png_path(path: &str) -> bool {
+    std::path::Path::new(path.trim())
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+}
+
+fn clipboard_image_on_disk(kind: &str, path: &str) -> bool {
+    kind == "clipboard" && is_png_path(path) && std::path::Path::new(path.trim()).is_file()
+}
+
+fn format_preview_duration(duration_ms: u64) -> String {
+    if duration_ms == 0 {
+        return String::new();
+    }
+    let total_seconds = duration_ms / 1000;
+    let hours = total_seconds / 3600;
+    let minutes = (total_seconds % 3600) / 60;
+    let seconds = total_seconds % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
 fn preview_trigger(query: &str) -> (&str, &str, &str, &str) {
     let trimmed = query.trim_start();
     if trimmed.starts_with('/') || trimmed.starts_with('~') {
@@ -675,7 +716,9 @@ fn selection_footer(item: &DisplayItem) -> SelectionFooter {
         primary_action: item.primary_action.clone(),
         primary_label: primary_action_label(kind, action).to_string(),
         can_reveal: !setting && (item.can_reveal || (path_kind && has_path)),
-        can_preview: has_path && matches!(kind, "file" | "folder" | "directory"),
+        can_preview: has_path
+            && (matches!(kind, "file" | "folder" | "directory")
+                || clipboard_image_on_disk(kind, &item.path)),
         can_copy_path: !setting && (item.can_copy_path || (path_kind && has_path)),
     }
 }
@@ -871,6 +914,9 @@ impl State {
 
     #[draki(then = "apply_search_results")]
     pub fn set_query(&mut self, next: String) -> crate::runtime_bridge::SearchFuture {
+        if self.vim_normal {
+            return crate::runtime_bridge::stale_search();
+        }
         self.keyword_expanded = false;
         self.commit_query(next)
     }
@@ -878,6 +924,9 @@ impl State {
     /// Search-field edits. A collapsed alias only receives the text after the pill.
     #[draki(then = "apply_search_results")]
     pub fn set_query_input(&mut self, visible: String) -> crate::runtime_bridge::SearchFuture {
+        if self.vim_normal {
+            return crate::runtime_bridge::stale_search();
+        }
         let canonical = if !self.keyword_expanded
             && collapsed_argument(&self.query, &self.trigger_kind, &self.trigger_keyword).is_some()
         {
@@ -986,8 +1035,57 @@ impl State {
         self.preview_markdown = snapshot.markdown;
         self.preview_truncated = snapshot.truncated;
         self.preview_entries = map_preview_entries(snapshot.entries);
+        self.preview_image_path = snapshot.image_path;
+        self.preview_width = snapshot.width;
+        self.preview_height = snapshot.height;
+        self.preview_page = snapshot.page;
+        self.preview_page_count = snapshot.page_count;
+        self.preview_duration_ms = snapshot.duration_ms;
+        self.preview_duration_label = format_preview_duration(snapshot.duration_ms);
+        self.overlay_clipboard_image();
         self.sync_nav_flags();
         self.refresh_path_breadcrumbs();
+    }
+
+    #[draki(then = "apply_preview")]
+    pub fn prev_preview_page(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        self.shift_preview_page(-1)
+    }
+
+    #[draki(then = "apply_preview")]
+    pub fn next_preview_page(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        self.shift_preview_page(1)
+    }
+
+    fn shift_preview_page(&mut self, delta: i32) -> crate::runtime_bridge::PreviewFuture {
+        let count = self.preview_page_count;
+        if count == 0 || self.preview_path.is_empty() {
+            return crate::runtime_bridge::stale_preview();
+        }
+        let current = self.preview_page.clamp(1, count);
+        let next = if delta < 0 {
+            current.saturating_sub(delta.unsigned_abs())
+        } else {
+            current.saturating_add(delta as u32)
+        };
+        let clamped = next.clamp(1, count);
+        if clamped == self.preview_page {
+            return crate::runtime_bridge::stale_preview();
+        }
+        self.preview_page = clamped;
+        self.preview_loading = true;
+        crate::runtime_bridge::preview_file_page_async(self.preview_path.clone(), clamped)
+    }
+
+    pub fn quick_look_selected(&mut self) {
+        let preview = self.preview_path.trim();
+        let selected = self.selected_path.trim();
+        let chosen = if self.preview_open && !preview.is_empty() {
+            preview
+        } else {
+            selected
+        };
+        let _ = crate::runtime_bridge::quick_look_file(chosen);
     }
 
     #[draki(then = "apply_preview")]
@@ -1838,9 +1936,17 @@ impl State {
             self.preview_name = item.title.clone();
             self.preview_kind = if matches!(item.kind.as_str(), "folder" | "directory") {
                 "directory".to_string()
+            } else if clipboard_image_on_disk(&item.kind, &item.path) {
+                "image".to_string()
             } else {
                 "code".to_string()
             };
+            if clipboard_image_on_disk(&item.kind, &item.path) {
+                self.preview_image_path = item.path.clone();
+                if self.preview_markdown.trim().is_empty() && !item.preview_text.trim().is_empty() {
+                    self.preview_markdown = item.preview_text.clone();
+                }
+            }
             self.preview_icon_category = if item.icon_category.is_empty() {
                 file_icon_category(
                     &item.title,
@@ -1856,6 +1962,26 @@ impl State {
         crate::runtime_bridge::load_preview_async(self.selected_path.clone())
     }
 
+    fn overlay_clipboard_image(&mut self) {
+        if !clipboard_image_on_disk(&self.selected_kind, &self.selected_path)
+            && !clipboard_image_on_disk(&self.selected_kind, &self.preview_path)
+        {
+            return;
+        }
+        let disk = if std::path::Path::new(self.preview_path.trim()).is_file() {
+            self.preview_path.clone()
+        } else {
+            self.selected_path.clone()
+        };
+        if self.preview_image_path.is_empty() {
+            self.preview_image_path = disk;
+            self.preview_kind = "image".to_string();
+        }
+        if self.preview_markdown.trim().is_empty() && !self.selected_preview.trim().is_empty() {
+            self.preview_markdown = self.selected_preview.clone();
+        }
+    }
+
     fn clear_preview(&mut self) {
         self.preview_open = false;
         self.preview_loading = false;
@@ -1868,6 +1994,14 @@ impl State {
         self.preview_markdown.clear();
         self.preview_truncated = false;
         self.preview_entries.clear();
+        self.preview_image_path.clear();
+        self.preview_width = 0;
+        self.preview_height = 0;
+        self.preview_page = 0;
+        self.preview_page_count = 0;
+        self.preview_duration_ms = 0;
+        self.preview_duration_label.clear();
+        self.can_quick_look = false;
         self.sync_nav_flags();
         self.refresh_path_breadcrumbs();
     }
@@ -1970,6 +2104,8 @@ impl State {
         self.can_step_left = self.preview_open
             || (self.trigger_kind == "files" && parent_browse_query(&self.query).is_some())
             || (self.query_input.is_empty() && self.trigger_kind != "none");
+        self.can_quick_look =
+            self.preview_open && std::path::Path::new(self.preview_path.trim()).is_file();
         self.rebuild_leap_actions();
     }
 
@@ -2871,6 +3007,7 @@ mod tests {
             markdown: String::new(),
             entries: Vec::new(),
             truncated: false,
+            ..crate::runtime_bridge::PreviewSnapshot::stale()
         });
         let labels: Vec<_> = state
             .path_breadcrumbs
@@ -3315,6 +3452,151 @@ mod tests {
         assert!(!state.vim_normal);
         assert!(!crate::runtime_bridge::launcher_is_visible());
         state.toggle_vim_mode();
+    }
+
+    #[test]
+    fn rich_preview_fields_follow_the_snapshot_and_pages_clamp() {
+        let _guard = crate::runtime_bridge::launcher_test_guard();
+        let mut state = State {
+            preview_open: true,
+            ..State::default()
+        };
+        state.apply_preview(crate::runtime_bridge::PreviewSnapshot {
+            stale: false,
+            path: "/tmp/deck.pdf".to_string(),
+            name: "deck.pdf".to_string(),
+            kind: "pdf".to_string(),
+            language: String::new(),
+            summary: "12 pages".to_string(),
+            markdown: String::new(),
+            entries: Vec::new(),
+            truncated: false,
+            image_path: "/tmp/spark/previews/deck-1.png".to_string(),
+            width: 1920,
+            height: 1080,
+            page: 1,
+            page_count: 3,
+            duration_ms: 16_000,
+        });
+        assert_eq!(state.preview_image_path, "/tmp/spark/previews/deck-1.png");
+        assert_eq!(state.preview_width, 1920);
+        assert_eq!(state.preview_height, 1080);
+        assert_eq!(state.preview_page, 1);
+        assert_eq!(state.preview_page_count, 3);
+        assert_eq!(state.preview_duration_ms, 16_000);
+        assert_eq!(state.preview_duration_label, "0:16");
+
+        drop(state.prev_preview_page());
+        assert_eq!(state.preview_page, 1);
+        drop(state.next_preview_page());
+        assert_eq!(state.preview_page, 2);
+        drop(state.next_preview_page());
+        assert_eq!(state.preview_page, 3);
+        drop(state.next_preview_page());
+        assert_eq!(state.preview_page, 3);
+        drop(state.prev_preview_page());
+        assert_eq!(state.preview_page, 2);
+    }
+
+    #[test]
+    fn clipboard_png_preview_keeps_the_image_and_ocr_text() {
+        let root = std::env::temp_dir().join(format!(
+            "spark-clip-preview-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let png = root.join("shot.png");
+        std::fs::write(&png, b"png").unwrap();
+        let path = png.to_string_lossy().into_owned();
+        let mut state = State {
+            selected_kind: "clipboard".to_string(),
+            selected_path: path.clone(),
+            selected_preview: "Hello Spark".to_string(),
+            preview_open: true,
+            ..State::default()
+        };
+        state.apply_preview(crate::runtime_bridge::PreviewSnapshot {
+            stale: false,
+            path: path.clone(),
+            name: "shot.png".to_string(),
+            kind: "image".to_string(),
+            language: String::new(),
+            summary: String::new(),
+            markdown: String::new(),
+            entries: Vec::new(),
+            truncated: false,
+            image_path: path.clone(),
+            width: 12,
+            height: 8,
+            page: 0,
+            page_count: 0,
+            duration_ms: 0,
+        });
+        assert_eq!(state.preview_image_path, path);
+        assert_eq!(state.preview_kind, "image");
+        assert_eq!(state.preview_markdown, "Hello Spark");
+        assert!(state.can_quick_look);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn quick_look_selected_ignores_non_files_and_emits_real_files() {
+        let _guard = crate::runtime_bridge::launcher_test_guard();
+        let _ = crate::runtime_bridge::take_quick_look_log();
+        let mut state = State {
+            selected_kind: "calc".to_string(),
+            ..State::default()
+        };
+        state.quick_look_selected();
+        assert!(crate::runtime_bridge::take_quick_look_log().is_empty());
+
+        let root = std::env::temp_dir().join(format!(
+            "spark-ql-page-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        state.selected_kind = "folder".to_string();
+        state.selected_path = root.to_string_lossy().into_owned();
+        state.quick_look_selected();
+        assert!(crate::runtime_bridge::take_quick_look_log().is_empty());
+
+        let file = root.join("notes.txt");
+        std::fs::write(&file, b"hi").unwrap();
+        state.selected_kind = "file".to_string();
+        state.selected_path = file.to_string_lossy().into_owned();
+        state.quick_look_selected();
+        let logged = crate::runtime_bridge::take_quick_look_log();
+        assert_eq!(logged.len(), 1);
+        assert!(logged[0].ends_with("notes.txt"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn normal_mode_ignores_query_edits_until_insert() {
+        let _guard = crate::runtime_bridge::launcher_test_guard();
+        let mut state = State {
+            query: "hello".to_string(),
+            query_input: "hello".to_string(),
+            vim_normal: true,
+            ..State::default()
+        };
+        drop(state.set_query("mutated".to_string()));
+        drop(state.set_query_input("typed".to_string()));
+        assert_eq!(state.query, "hello");
+        assert_eq!(state.query_input, "hello");
+        state.enter_insert();
+        assert!(!state.vim_normal);
+        drop(state.set_query("world".to_string()));
+        assert_eq!(state.query, "world");
+        assert!(!state.vim_normal);
     }
 
     fn numbered_state(count: usize) -> State {
