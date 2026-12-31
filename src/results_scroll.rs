@@ -4,9 +4,7 @@
 //! therefore renders each row as a direct child of that `ScrollArea`, and codegen
 //! stashes the live [`gpui::ScrollHandle`] here during render.
 
-#[cfg(test)]
-use std::cell::Cell;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use gpui::{ScrollHandle, point, px};
 
@@ -16,6 +14,7 @@ const VISIBLE_EPSILON_PX: f32 = 1.0;
 
 thread_local! {
     static RESULTS_SCROLL: RefCell<Option<ScrollHandle>> = const { RefCell::new(None) };
+    static PENDING_FOLLOW: Cell<Option<ResultsFollow>> = const { Cell::new(None) };
 }
 
 #[cfg(test)]
@@ -23,9 +22,13 @@ thread_local! {
     static LAST_FOLLOW: Cell<Option<ResultsFollow>> = const { Cell::new(None) };
 }
 
-/// Remembers the scroll handle attached to `id="spark-results"`.
+/// Remembers the scroll handle attached to `id="spark-results"` and replays any
+/// follow request that arrived before the newly updated list rendered.
 pub fn observe(id: &str, handle: ScrollHandle) {
     if id == RESULTS_SCROLL_ID {
+        if let Some(pending) = PENDING_FOLLOW.with(|slot| slot.take()) {
+            apply_follow(&handle, pending);
+        }
         RESULTS_SCROLL.with(|slot| *slot.borrow_mut() = Some(handle));
     }
 }
@@ -142,18 +145,19 @@ pub fn current_geom() -> Option<ViewportGeom> {
     })
 }
 
-/// Minimal scroll so `index` is fully visible. No-op until that row has been laid out.
+/// Minimal scroll so `index` is fully visible, including rows that have not been
+/// laid out yet when a new directory/search snapshot replaces the list.
 pub fn reveal_index(index: usize) {
+    PENDING_FOLLOW.with(|slot| slot.set(Some(ResultsFollow::Reveal(index))));
     with_handle(|handle| {
-        if index < handle.children_count() {
-            handle.scroll_to_item(index);
-        }
+        handle.scroll_to_item(index);
     });
 }
 
 #[cfg(test)]
 pub fn clear_results_follow() {
     LAST_FOLLOW.with(|slot| slot.set(None));
+    PENDING_FOLLOW.with(|slot| slot.set(None));
 }
 
 #[cfg(test)]
@@ -165,9 +169,26 @@ pub fn follow_results(follow: ResultsFollow) {
     #[cfg(test)]
     LAST_FOLLOW.with(|slot| slot.set(Some(follow)));
     match follow {
+        ResultsFollow::Keep => {
+            PENDING_FOLLOW.with(|slot| slot.set(None));
+        }
+        ResultsFollow::PinTop | ResultsFollow::Reveal(_) => {
+            PENDING_FOLLOW.with(|slot| slot.set(Some(follow)));
+            with_handle(|handle| apply_follow(handle, follow));
+        }
+    }
+}
+
+fn apply_follow(handle: &ScrollHandle, follow: ResultsFollow) {
+    match follow {
         ResultsFollow::Keep => {}
-        ResultsFollow::PinTop => with_handle(pin_top),
-        ResultsFollow::Reveal(index) => reveal_index(index),
+        ResultsFollow::PinTop => pin_top(handle),
+        ResultsFollow::Reveal(index) => {
+            // GPUI's `ScrollHandle::scroll_to_item` defers to the next prepaint and
+            // safely checks `child_bounds.get(index)`, so do not gate on the stale
+            // previous frame's `children_count()`.
+            handle.scroll_to_item(index);
+        }
     }
 }
 
@@ -175,9 +196,7 @@ fn pin_top(handle: &ScrollHandle) {
     handle.set_offset(point(px(0.0), px(0.0)));
     // Replace any pending `scroll_to_item` from the previous list. At offset 0 the
     // first row is already in view, so this does not jump the viewport downward.
-    if handle.children_count() > 0 {
-        handle.scroll_to_item(0);
-    }
+    handle.scroll_to_item(0);
 }
 
 fn with_handle(apply: impl FnOnce(&ScrollHandle)) {
@@ -321,5 +340,26 @@ mod tests {
             plan_results_follow(false, false, 2, 0),
             ResultsFollow::PinTop
         );
+    }
+
+    #[test]
+    fn reveal_for_an_unrendered_index_is_replayed_when_scroll_handle_is_observed() {
+        clear_results_follow();
+        RESULTS_SCROLL.with(|slot| *slot.borrow_mut() = None);
+
+        follow_results(ResultsFollow::Reveal(14));
+        assert_eq!(
+            PENDING_FOLLOW.with(|slot| slot.get()),
+            Some(ResultsFollow::Reveal(14))
+        );
+
+        let handle = ScrollHandle::new();
+        observe(RESULTS_SCROLL_ID, handle.clone());
+        assert_eq!(PENDING_FOLLOW.with(|slot| slot.get()), None);
+
+        // Subsequent Keep clears any queued follow without panicking.
+        follow_results(ResultsFollow::Keep);
+        assert_eq!(PENDING_FOLLOW.with(|slot| slot.get()), None);
+        RESULTS_SCROLL.with(|slot| *slot.borrow_mut() = None);
     }
 }
