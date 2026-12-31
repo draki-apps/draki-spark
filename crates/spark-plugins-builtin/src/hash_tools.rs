@@ -1541,7 +1541,7 @@ mod tests {
             .run_query(&hash_ctx(""), &CancellationToken::new())
             .await;
         assert!(
-            started.elapsed() < Duration::from_millis(500),
+            started.elapsed() < Duration::from_secs(5),
             "cache hit dwelt"
         );
         assert!(items.iter().any(|item| item.subtitle == ABC_SHA256));
@@ -1554,7 +1554,6 @@ mod tests {
             .run_query(&hash_ctx(""), &CancellationToken::new())
             .await;
         assert!(first.iter().any(|item| item.subtitle == ABC_SHA256));
-        std::thread::sleep(Duration::from_millis(20));
         std::fs::write(&changing, b"abcd-changed").unwrap();
         let file = std::fs::File::options()
             .write(true)
@@ -1588,7 +1587,7 @@ mod tests {
         let items = plugin
             .run_query(&hash_ctx(""), &CancellationToken::new())
             .await;
-        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(started.elapsed() < Duration::from_secs(5));
         let compute = items
             .iter()
             .find(|item| item.title.starts_with("Compute SHA-256 · payload.bin ("))

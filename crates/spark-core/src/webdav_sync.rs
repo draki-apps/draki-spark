@@ -733,7 +733,7 @@ async fn send_dav(
     if let Some(body) = call.body {
         builder = builder.body(body);
     }
-    let response = builder
+    let mut response = builder
         .send()
         .await
         .map_err(|err| map_transport_error(err, call.action, call.url))?;
@@ -754,21 +754,24 @@ async fn send_dav(
             call.action
         );
     }
-    let body = response
-        .bytes()
-        .await
-        .map_err(|err| map_transport_error(err, call.action, call.url))?;
-    if body.len() > MAX_SNAPSHOT_BYTES {
-        bail!(
-            "WebDAV response is larger than {MAX_SNAPSHOT_BYTES} bytes while {}",
-            call.action
-        );
+    let mut body = Vec::new();
+    loop {
+        let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|err| map_transport_error(err, call.action, call.url))?
+        else {
+            break;
+        };
+        if body.len().saturating_add(chunk.len()) > MAX_SNAPSHOT_BYTES {
+            bail!(
+                "WebDAV response is larger than {MAX_SNAPSHOT_BYTES} bytes while {}",
+                call.action
+            );
+        }
+        body.extend_from_slice(&chunk);
     }
-    Ok(DavResponse {
-        status,
-        etag,
-        body: body.to_vec(),
-    })
+    Ok(DavResponse { status, etag, body })
 }
 
 async fn probe_connection(
@@ -1106,13 +1109,21 @@ fn restrict_owner_permissions(path: &Path) -> anyhow::Result<()> {
 }
 
 fn fsync_dir(dir: &Path) -> anyhow::Result<()> {
-    let file = File::open(dir).with_context(|| format!("open directory {}", dir.display()))?;
-    if let Err(err) = file.sync_all() {
-        match err.kind() {
-            ErrorKind::InvalidInput | ErrorKind::Unsupported => Ok(()),
-            _ => Err(err).context(format!("sync directory {}", dir.display())),
+    #[cfg(unix)]
+    {
+        let file = File::open(dir).with_context(|| format!("open directory {}", dir.display()))?;
+        if let Err(err) = file.sync_all() {
+            match err.kind() {
+                ErrorKind::InvalidInput | ErrorKind::Unsupported => Ok(()),
+                _ => Err(err).context(format!("sync directory {}", dir.display())),
+            }
+        } else {
+            Ok(())
         }
-    } else {
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
         Ok(())
     }
 }
@@ -1431,6 +1442,54 @@ mod tests {
             std::fs::read_to_string(dir.path().join(WEBDAV_CONFIG_FILE)).unwrap(),
             "keep-me"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn apply_snapshot_restores_totp_vault_as_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let files = BTreeMap::from([(
+            "totp_vault.enc.json".to_string(),
+            serde_json::json!({"vault": "secret"}),
+        )]);
+        let names = apply_snapshot_to_local(dir.path(), &snapshot_with(files)).unwrap();
+        assert_eq!(names, vec!["totp_vault.enc.json".to_string()]);
+        let path = dir.path().join("totp_vault.enc.json");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "mode was {mode:o}");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("secret"), "{text}");
+        assert!(!dir.path().join("totp_vault.enc.json.tmp").exists());
+    }
+
+    #[test]
+    fn oversized_responses_are_rejected_before_they_are_buffered() {
+        let length_server = MockServer::spawn(|_| {
+            MockReply::status(200, "OK").with_content_length(MAX_SNAPSHOT_BYTES + 1)
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let client =
+            WebDavClient::new(config_for(&length_server, "spark/spark-config.json")).unwrap();
+        let err = client.pull_config(dir.path()).unwrap_err().to_string();
+        assert!(
+            err.contains("larger than") && err.contains(&MAX_SNAPSHOT_BYTES.to_string()),
+            "{err}"
+        );
+        assert!(!dir.path().join(".webdav-backup").exists());
+
+        let chunked_server =
+            MockServer::spawn(|_| MockReply::status(200, "OK").chunked(MAX_SNAPSHOT_BYTES + 1));
+        let client =
+            WebDavClient::new(config_for(&chunked_server, "spark/spark-config.json")).unwrap();
+        let err = client.pull_config(dir.path()).unwrap_err().to_string();
+        assert!(
+            err.contains("larger than") && err.contains(&MAX_SNAPSHOT_BYTES.to_string()),
+            "{err}"
+        );
+        assert!(err.contains("downloading the config snapshot"), "{err}");
+        assert!(!dir.path().join(".webdav-backup").exists());
+        assert!(!dir.path().join("hotkey.json").exists());
     }
 
     #[test]
@@ -1970,6 +2029,8 @@ mod tests {
         reason: &'static str,
         headers: Vec<(String, String)>,
         body: Vec<u8>,
+        content_length: Option<usize>,
+        chunked_len: Option<usize>,
     }
 
     impl MockReply {
@@ -1979,6 +2040,8 @@ mod tests {
                 reason,
                 headers: Vec::new(),
                 body: Vec::new(),
+                content_length: None,
+                chunked_len: None,
             }
         }
 
@@ -1989,6 +2052,16 @@ mod tests {
 
         fn with_body(mut self, body: impl Into<Vec<u8>>) -> Self {
             self.body = body.into();
+            self
+        }
+
+        fn with_content_length(mut self, len: usize) -> Self {
+            self.content_length = Some(len);
+            self
+        }
+
+        fn chunked(mut self, len: usize) -> Self {
+            self.chunked_len = Some(len);
             self
         }
     }
@@ -2144,11 +2217,43 @@ mod tests {
 
     async fn write_reply(socket: &mut tokio::net::TcpStream, reply: &MockReply) {
         use tokio::io::AsyncWriteExt;
+        if let Some(total) = reply.chunked_len {
+            let mut head = format!(
+                "HTTP/1.1 {} {}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n",
+                reply.status, reply.reason
+            );
+            for (name, value) in &reply.headers {
+                head.push_str(name);
+                head.push_str(": ");
+                head.push_str(value);
+                head.push_str("\r\n");
+            }
+            head.push_str("\r\n");
+            if socket.write_all(head.as_bytes()).await.is_err() {
+                return;
+            }
+            let chunk = vec![b'x'; 64 * 1024];
+            let mut sent = 0usize;
+            while sent < total {
+                let size = (total - sent).min(chunk.len());
+                let header = format!("{size:x}\r\n");
+                if socket.write_all(header.as_bytes()).await.is_err()
+                    || socket.write_all(&chunk[..size]).await.is_err()
+                    || socket.write_all(b"\r\n").await.is_err()
+                {
+                    return;
+                }
+                sent += size;
+            }
+            let _ = socket.write_all(b"0\r\n\r\n").await;
+            let _ = socket.flush().await;
+            let _ = socket.shutdown().await;
+            return;
+        }
+        let content_length = reply.content_length.unwrap_or(reply.body.len());
         let mut head = format!(
             "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n",
-            reply.status,
-            reply.reason,
-            reply.body.len()
+            reply.status, reply.reason, content_length
         );
         for (name, value) in &reply.headers {
             head.push_str(name);

@@ -1165,7 +1165,7 @@ Active Connections
         let plugin = PortKillerPlugin::new();
         let cancel = CancellationToken::new();
         for (action, force) in [("term", false), ("kill", true)] {
-            let mut child = std::process::Command::new("/bin/sleep")
+            let mut child = std::process::Command::new("sleep")
                 .arg("30")
                 .spawn()
                 .expect("spawn sleep");

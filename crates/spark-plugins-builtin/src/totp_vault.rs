@@ -825,20 +825,14 @@ impl TotpVaultPlugin {
     fn resolve_staged(&self, kind: StagedKind, payload: &str) -> anyhow::Result<SecretString> {
         let mut state = util::lock(&self.inner.state);
         purge_staged(&mut state, Instant::now());
-        if let Some(index) = state
+        let Some(index) = state
             .staged
             .iter()
             .position(|staged| staged.id == payload && staged.kind == kind)
-        {
-            return Ok(state.staged.swap_remove(index).secret);
-        }
-        if payload.is_empty() {
+        else {
             bail!("That action expired. Enter it again.");
-        }
-        if kind == StagedKind::AddUri && !payload.starts_with("otpauth://") {
-            bail!("That action expired. Enter it again.");
-        }
-        Ok(SecretString::new(payload))
+        };
+        Ok(state.staged.swap_remove(index).secret)
     }
 
     fn copy_code(&self, id: &str) -> anyhow::Result<PluginActionOutcome> {
@@ -2027,6 +2021,8 @@ fn next_ssh_paths(dir: &Path) -> (PathBuf, PathBuf) {
 }
 
 fn write_with_mode(path: &Path, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
+    #[cfg(not(unix))]
+    let _ = mode;
     let mut options = OpenOptions::new();
     options.create(true).write(true).truncate(true);
     #[cfg(unix)]
@@ -2213,16 +2209,24 @@ fn draft(
 #[cfg(target_os = "macos")]
 mod device_auth {
     use std::ffi::{CStr, c_char, c_void};
-    use std::sync::{Condvar, Mutex};
+    use std::sync::{Arc, Condvar, Mutex};
     use std::time::Duration;
 
     use anyhow::{Context, bail};
     use crown::core::Zeroizing;
 
-    use super::{KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE, base64_decode, base64_encode};
+    use super::{KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE};
 
     const LA_POLICY_DEVICE_OWNER_AUTHENTICATION: isize = 2;
     const RTLD_LAZY: i32 = 1;
+    const BLOCK_HAS_COPY_DISPOSE: i32 = 1 << 25;
+    const CF_STRING_UTF8: u32 = 0x0800_0100;
+    const ERR_SEC_SUCCESS: i32 = 0;
+    const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+    const SEC_ACCESS_USER_PRESENCE: usize = 1 << 0;
+    const SEC_ACCESS_BIOMETRY_CURRENT_SET: usize = 1 << 3;
+    const SEC_ACCESS_DEVICE_PASSCODE: usize = 1 << 4;
+    const SEC_ACCESS_OR: usize = 1 << 14;
 
     #[cfg(target_arch = "aarch64")]
     type ObjcBool = bool;
@@ -2240,15 +2244,68 @@ mod device_auth {
     unsafe extern "C" {
         static _NSConcreteStackBlock: c_void;
         fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
+        fn _Block_copy(block: *const c_void) -> *mut c_void;
+        fn _Block_release(block: *const c_void);
     }
 
     #[link(name = "LocalAuthentication", kind = "framework")]
     unsafe extern "C" {}
 
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFBooleanTrue: *const c_void;
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
+        fn CFStringCreateWithCString(
+            allocator: *const c_void,
+            cstr: *const c_char,
+            encoding: u32,
+        ) -> *mut c_void;
+        fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize)
+        -> *const c_void;
+        fn CFDataGetBytePtr(data: *const c_void) -> *const u8;
+        fn CFDataGetLength(data: *const c_void) -> isize;
+        fn CFDictionaryCreate(
+            allocator: *const c_void,
+            keys: *const *const c_void,
+            values: *const *const c_void,
+            num_values: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> *const c_void;
+        fn CFRelease(cf: *const c_void);
+    }
+
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        static kSecClass: *const c_void;
+        static kSecClassGenericPassword: *const c_void;
+        static kSecAttrService: *const c_void;
+        static kSecAttrAccount: *const c_void;
+        static kSecValueData: *const c_void;
+        static kSecAttrAccessControl: *const c_void;
+        static kSecAttrAccessibleWhenUnlockedThisDeviceOnly: *const c_void;
+        static kSecReturnData: *const c_void;
+        static kSecMatchLimit: *const c_void;
+        static kSecMatchLimitOne: *const c_void;
+        static kSecUseDataProtectionKeychain: *const c_void;
+        fn SecItemAdd(attributes: *const c_void, result: *mut *const c_void) -> i32;
+        fn SecItemCopyMatching(query: *const c_void, result: *mut *const c_void) -> i32;
+        fn SecItemDelete(query: *const c_void) -> i32;
+        fn SecAccessControlCreateWithFlags(
+            allocator: *const c_void,
+            protection: *const c_void,
+            flags: usize,
+            error: *mut *const c_void,
+        ) -> *const c_void;
+    }
+
     #[repr(C)]
     struct BlockDescriptor {
         reserved: usize,
         size: usize,
+        copy: unsafe extern "C" fn(*mut c_void, *mut c_void),
+        dispose: unsafe extern "C" fn(*mut c_void),
     }
 
     #[repr(C)]
@@ -2266,71 +2323,178 @@ mod device_auth {
         cv: Condvar,
     }
 
+    struct CfRef(*const c_void);
+
+    impl CfRef {
+        fn new(ptr: *const c_void) -> Option<Self> {
+            if ptr.is_null() { None } else { Some(Self(ptr)) }
+        }
+
+        fn as_ptr(&self) -> *const c_void {
+            self.0
+        }
+    }
+
+    impl Drop for CfRef {
+        fn drop(&mut self) {
+            unsafe { CFRelease(self.0) }
+        }
+    }
+
+    struct OwnedWait(*const WaitState);
+
+    impl Drop for OwnedWait {
+        fn drop(&mut self) {
+            if self.0.is_null() {
+                return;
+            }
+            unsafe { drop(Arc::from_raw(self.0)) }
+            self.0 = std::ptr::null();
+        }
+    }
+
+    static BLOCK_DESCRIPTOR: BlockDescriptor = BlockDescriptor {
+        reserved: 0,
+        size: std::mem::size_of::<AuthBlock>(),
+        copy: copy_wait_state,
+        dispose: dispose_wait_state,
+    };
+
     pub fn authorize() -> anyhow::Result<()> {
         unsafe { evaluate_device_owner() }
     }
 
     pub fn store_key(key: &[u8; 32]) -> anyhow::Result<()> {
         authorize()?;
-        let encoded = Zeroizing::new(base64_encode(key));
-        let output = security(&[
-            "add-generic-password",
-            "-U",
-            "-s",
-            KEYCHAIN_SERVICE,
-            "-a",
-            KEYCHAIN_ACCOUNT,
-            "-w",
-            encoded.as_str(),
-        ])?;
-        if !output.status.success() {
-            bail!("Could not store the vault key in Keychain");
+        unsafe { delete_item()? };
+        unsafe {
+            let service = cf_string(KEYCHAIN_SERVICE)?;
+            let account = cf_string(KEYCHAIN_ACCOUNT)?;
+            let secret = cf_data(key)?;
+            let access = create_access_control()?;
+            let attributes = cf_dict(&[
+                (kSecClass, kSecClassGenericPassword),
+                (kSecAttrService, service.as_ptr()),
+                (kSecAttrAccount, account.as_ptr()),
+                (kSecValueData, secret.as_ptr()),
+                (kSecAttrAccessControl, access.as_ptr()),
+                (kSecUseDataProtectionKeychain, kCFBooleanTrue),
+            ])?;
+            let status = SecItemAdd(attributes.as_ptr(), std::ptr::null_mut());
+            if status != ERR_SEC_SUCCESS {
+                bail!("Could not store the vault key in Keychain ({status})");
+            }
         }
         Ok(())
     }
 
     pub fn load_key() -> anyhow::Result<Zeroizing<[u8; 32]>> {
         authorize()?;
-        let output = security(&[
-            "find-generic-password",
-            "-s",
-            KEYCHAIN_SERVICE,
-            "-a",
-            KEYCHAIN_ACCOUNT,
-            "-w",
-        ])?;
-        if !output.status.success() {
-            bail!("Touch ID unlock is not configured. Run `otp unlock <password>`.");
+        unsafe {
+            let service = cf_string(KEYCHAIN_SERVICE)?;
+            let account = cf_string(KEYCHAIN_ACCOUNT)?;
+            let query = cf_dict(&[
+                (kSecClass, kSecClassGenericPassword),
+                (kSecAttrService, service.as_ptr()),
+                (kSecAttrAccount, account.as_ptr()),
+                (kSecReturnData, kCFBooleanTrue),
+                (kSecMatchLimit, kSecMatchLimitOne),
+                (kSecUseDataProtectionKeychain, kCFBooleanTrue),
+            ])?;
+            let mut result: *const c_void = std::ptr::null();
+            let status = SecItemCopyMatching(query.as_ptr(), &mut result);
+            if status == ERR_SEC_ITEM_NOT_FOUND || result.is_null() {
+                bail!("Touch ID unlock is not configured. Run `otp unlock <password>`.");
+            }
+            if status != ERR_SEC_SUCCESS {
+                if !result.is_null() {
+                    CFRelease(result);
+                }
+                bail!("Touch ID unlock is not configured. Run `otp unlock <password>`.");
+            }
+            let data = CfRef::new(result).context("Keychain key is unreadable")?;
+            let len = CFDataGetLength(data.as_ptr());
+            if len != 32 {
+                bail!("Keychain key has an unexpected length");
+            }
+            let bytes = CFDataGetBytePtr(data.as_ptr());
+            if bytes.is_null() {
+                bail!("Keychain key is unreadable");
+            }
+            let mut key = Zeroizing::new([0u8; 32]);
+            std::ptr::copy_nonoverlapping(bytes, key.as_mut_ptr(), 32);
+            Ok(key)
         }
-        let mut stdout = output.stdout;
-        let text = String::from_utf8_lossy(&stdout).trim().to_owned();
-        drop(Zeroizing::new(std::mem::take(&mut stdout)));
-        let text = Zeroizing::new(text);
-        let mut decoded = base64_decode(text.trim()).context("Keychain key is unreadable")?;
-        if decoded.len() != 32 {
-            drop(Zeroizing::new(decoded));
-            bail!("Keychain key has an unexpected length");
-        }
-        let mut key = Zeroizing::new([0u8; 32]);
-        key.copy_from_slice(&decoded);
-        drop(Zeroizing::new(std::mem::take(&mut decoded)));
-        Ok(key)
     }
 
-    fn security(args: &[&str]) -> anyhow::Result<std::process::Output> {
-        let program = if path_exists("/usr/bin/security") {
-            "/usr/bin/security"
-        } else {
-            "security"
+    unsafe fn delete_item() -> anyhow::Result<()> {
+        unsafe {
+            let service = cf_string(KEYCHAIN_SERVICE)?;
+            let account = cf_string(KEYCHAIN_ACCOUNT)?;
+            let query = cf_dict(&[
+                (kSecClass, kSecClassGenericPassword),
+                (kSecAttrService, service.as_ptr()),
+                (kSecAttrAccount, account.as_ptr()),
+                (kSecUseDataProtectionKeychain, kCFBooleanTrue),
+            ])?;
+            let status = SecItemDelete(query.as_ptr());
+            if status != ERR_SEC_SUCCESS && status != ERR_SEC_ITEM_NOT_FOUND {
+                bail!("Could not replace the existing Keychain item ({status})");
+            }
+            Ok(())
+        }
+    }
+
+    unsafe fn create_access_control() -> anyhow::Result<CfRef> {
+        unsafe {
+            let protection = kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
+            let preferred =
+                SEC_ACCESS_BIOMETRY_CURRENT_SET | SEC_ACCESS_OR | SEC_ACCESS_DEVICE_PASSCODE;
+            let mut access = SecAccessControlCreateWithFlags(
+                std::ptr::null(),
+                protection,
+                preferred,
+                std::ptr::null_mut(),
+            );
+            if access.is_null() {
+                access = SecAccessControlCreateWithFlags(
+                    std::ptr::null(),
+                    protection,
+                    SEC_ACCESS_USER_PRESENCE,
+                    std::ptr::null_mut(),
+                );
+            }
+            CfRef::new(access).context("Touch ID keychain access control is unavailable")
+        }
+    }
+
+    unsafe fn cf_string(text: &str) -> anyhow::Result<CfRef> {
+        let cstring = std::ffi::CString::new(text).context("invalid keychain label")?;
+        let ptr = unsafe {
+            CFStringCreateWithCString(std::ptr::null(), cstring.as_ptr(), CF_STRING_UTF8)
         };
-        std::process::Command::new(program)
-            .args(args)
-            .output()
-            .context("failed to run security")
+        CfRef::new(ptr).context("failed to create a keychain string")
     }
 
-    fn path_exists(path: &str) -> bool {
-        std::path::Path::new(path).is_file()
+    unsafe fn cf_data(bytes: &[u8]) -> anyhow::Result<CfRef> {
+        let ptr = unsafe { CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize) };
+        CfRef::new(ptr).context("failed to create keychain data")
+    }
+
+    unsafe fn cf_dict(pairs: &[(*const c_void, *const c_void)]) -> anyhow::Result<CfRef> {
+        let keys: Vec<*const c_void> = pairs.iter().map(|pair| pair.0).collect();
+        let values: Vec<*const c_void> = pairs.iter().map(|pair| pair.1).collect();
+        let ptr = unsafe {
+            CFDictionaryCreate(
+                std::ptr::null(),
+                keys.as_ptr(),
+                values.as_ptr(),
+                pairs.len() as isize,
+                std::ptr::addr_of!(kCFTypeDictionaryKeyCallBacks),
+                std::ptr::addr_of!(kCFTypeDictionaryValueCallBacks),
+            )
+        };
+        CfRef::new(ptr).context("failed to create a keychain query")
     }
 
     unsafe fn evaluate_device_owner() -> anyhow::Result<()> {
@@ -2358,21 +2522,18 @@ mod device_auth {
                 bail!("Touch ID or device authentication is unavailable");
             }
             let reason = ns_string(c"Unlock Spark Authenticator");
-            let state = WaitState {
+            let state = Arc::new(WaitState {
                 lock: Mutex::new(None),
                 cv: Condvar::new(),
-            };
-            static DESCRIPTOR: BlockDescriptor = BlockDescriptor {
-                reserved: 0,
-                size: std::mem::size_of::<AuthBlock>(),
-            };
+            });
+            let owned = OwnedWait(Arc::into_raw(Arc::clone(&state)));
             let mut block = AuthBlock {
                 isa: std::ptr::addr_of!(_NSConcreteStackBlock),
-                flags: 0,
+                flags: BLOCK_HAS_COPY_DISPOSE,
                 reserved: 0,
                 invoke: auth_reply,
-                descriptor: &DESCRIPTOR,
-                state: &state,
+                descriptor: &BLOCK_DESCRIPTOR,
+                state: owned.0,
             };
             msg_send_eval(
                 context,
@@ -2388,6 +2549,7 @@ mod device_auth {
             let accepted = accepted.or_else(|| wait_for_auth(&state, Duration::from_secs(5)));
             let _ = msg_send0(reason, selector(c"release"));
             let _ = msg_send0(context, selector(c"release"));
+            drop(owned);
             if accepted == Some(true) {
                 Ok(())
             } else {
@@ -2407,6 +2569,34 @@ mod device_auth {
             .unwrap_or_else(|err| err.into_inner());
         let _ = wait;
         *guard
+    }
+
+    unsafe extern "C" fn copy_wait_state(dst: *mut c_void, src: *mut c_void) {
+        if dst.is_null() || src.is_null() {
+            return;
+        }
+        unsafe {
+            let src = &*src.cast::<AuthBlock>();
+            let dst = &mut *dst.cast::<AuthBlock>();
+            if !src.state.is_null() {
+                Arc::increment_strong_count(src.state);
+            }
+            dst.state = src.state;
+        }
+    }
+
+    unsafe extern "C" fn dispose_wait_state(block: *mut c_void) {
+        if block.is_null() {
+            return;
+        }
+        unsafe {
+            let block = &mut *block.cast::<AuthBlock>();
+            if block.state.is_null() {
+                return;
+            }
+            Arc::decrement_strong_count(block.state);
+            block.state = std::ptr::null();
+        }
     }
 
     unsafe extern "C" fn auth_reply(block: *mut AuthBlock, success: ObjcBool, _error: *mut c_void) {
@@ -2490,6 +2680,36 @@ mod device_auth {
                 unsafe extern "C" fn(*mut c_void, *const c_void, *const c_char) -> *mut c_void;
             let msg: Msg = std::mem::transmute(objc_msgSend as *const ());
             msg(allocated, selector(c"initWithUTF8String:"), text.as_ptr())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn auth_block_copy_retains_wait_state_until_dispose() {
+            let state = Arc::new(WaitState {
+                lock: Mutex::new(None),
+                cv: Condvar::new(),
+            });
+            let owned = OwnedWait(Arc::into_raw(Arc::clone(&state)));
+            assert_eq!(Arc::strong_count(&state), 2);
+            let mut stack = AuthBlock {
+                isa: std::ptr::addr_of!(_NSConcreteStackBlock),
+                flags: BLOCK_HAS_COPY_DISPOSE,
+                reserved: 0,
+                invoke: auth_reply,
+                descriptor: &BLOCK_DESCRIPTOR,
+                state: owned.0,
+            };
+            let copied = unsafe { _Block_copy(std::ptr::addr_of_mut!(stack).cast()) };
+            assert!(!copied.is_null());
+            assert_eq!(Arc::strong_count(&state), 3);
+            unsafe { _Block_release(copied) };
+            assert_eq!(Arc::strong_count(&state), 2);
+            drop(owned);
+            assert_eq!(Arc::strong_count(&state), 1);
         }
     }
 }
@@ -3034,7 +3254,8 @@ mod tests {
         let (second_private, _) = save_ssh_keypair(dir.path(), &again).unwrap();
         assert_ne!(second_private, private_path);
         assert_eq!(std::fs::read(&private_path).unwrap(), original);
-        assert!(!second_private.exists() || second_private != private_path);
+        assert!(second_private.is_file());
+        assert_ne!(std::fs::read(&second_private).unwrap(), original);
     }
 
     #[test]
@@ -3120,26 +3341,114 @@ mod tests {
         assert_eq!(BuiltinPlugin::meta(&vault).id, "totp-vault");
         vault.setup(SENTINEL_PASSWORD).unwrap();
         let summary = vault.add_otpauth_uri(GITHUB_URI).unwrap();
+        let before = now_secs();
         let outcome =
             BuiltinPlugin::execute(&vault, "copy-code", &summary.id, &CancellationToken::new())
                 .await
                 .unwrap();
+        let after = now_secs();
         assert!(outcome.close_launcher);
         let copied = outcome.copy_text.unwrap();
         assert_eq!(copied.len(), 6);
         assert!(copied.chars().all(|character| character.is_ascii_digit()));
         assert!(!copied.contains(' '));
         assert!(!outcome.toast.unwrap_or_default().contains(&copied));
-        let now = now_secs();
         let secret = decode_base32(SENTINEL_B32).unwrap();
-        let expected_now = raw_digits(
-            compute_totp(&secret, TotpAlgo::Sha1, now, 30, 6).unwrap(),
-            6,
+        let mut expected = Vec::new();
+        let mut stamp = before;
+        loop {
+            expected.push(raw_digits(
+                compute_totp(&secret, TotpAlgo::Sha1, stamp, 30, 6).unwrap(),
+                6,
+            ));
+            if stamp >= after {
+                break;
+            }
+            stamp = stamp.saturating_add(1);
+        }
+        assert!(
+            expected.iter().any(|code| code == &copied),
+            "copied {copied} not in {expected:?} for {before}..={after}"
         );
-        let expected_prev = raw_digits(
-            compute_totp(&secret, TotpAlgo::Sha1, now.saturating_sub(1), 30, 6).unwrap(),
-            6,
-        );
-        assert!(copied == expected_now || copied == expected_prev);
+    }
+
+    #[test]
+    fn resolve_staged_rejects_payloads_that_were_not_staged() {
+        let (_dir, vault) = plugin();
+        let err = vault
+            .resolve_staged(StagedKind::Unlock, SENTINEL_PASSWORD)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "That action expired. Enter it again.");
+        let err = vault
+            .resolve_staged(StagedKind::AddUri, GITHUB_URI)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "That action expired. Enter it again.");
+        assert!(!err.contains(SENTINEL_B32));
+    }
+
+    fn flip_envelope_field(path: &std::path::Path, field: &str) {
+        let bytes = std::fs::read(path).unwrap();
+        let mut envelope: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let text = envelope[field].as_str().unwrap().to_owned();
+        let mut raw = base64_decode(&text).unwrap();
+        assert!(!raw.is_empty(), "{field}");
+        raw[0] ^= 0x01;
+        envelope[field] = serde_json::Value::String(base64_encode(&raw));
+        std::fs::write(path, serde_json::to_vec_pretty(&envelope).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn tampered_aead_fields_and_truncated_json_do_not_unlock() {
+        for field in ["ciphertext_b64", "tag_b64", "nonce_b64"] {
+            let (_dir, vault) = plugin();
+            vault.setup(SENTINEL_PASSWORD).unwrap();
+            vault.lock();
+            flip_envelope_field(&vault.vault_file_path(), field);
+            let err = vault.unlock(SENTINEL_PASSWORD).unwrap_err().to_string();
+            assert!(
+                err.contains("Wrong master password") || err.contains("damaged"),
+                "{field}: {err}"
+            );
+            assert!(!err.contains(SENTINEL_PASSWORD));
+            assert!(!vault.is_unlocked());
+        }
+        let (_dir, vault) = plugin();
+        vault.setup(SENTINEL_PASSWORD).unwrap();
+        vault.lock();
+        std::fs::write(vault.vault_file_path(), b"{\"schema_version\":1").unwrap();
+        let err = vault.unlock(SENTINEL_PASSWORD).unwrap_err().to_string();
+        assert!(err.contains("damaged"), "{err}");
+        assert!(!vault.is_unlocked());
+    }
+
+    #[tokio::test]
+    async fn wrong_password_execute_does_not_unlock() {
+        let (_dir, vault) = plugin();
+        vault.setup(SENTINEL_PASSWORD).unwrap();
+        vault.lock();
+        let wrong = "not-the-master-password";
+        let items = vault
+            .run_query(
+                &ctx(Some("otp"), &format!("unlock {wrong}")),
+                &CancellationToken::new(),
+            )
+            .await;
+        let ItemAction::ExecutePlugin {
+            action_id, payload, ..
+        } = &items[0].primary_action
+        else {
+            panic!("expected staged unlock");
+        };
+        assert_eq!(action_id, "unlock");
+        assert!(!payload.contains(wrong));
+        let err = BuiltinPlugin::execute(&vault, action_id, payload, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("Wrong master password"), "{message}");
+        assert!(!message.contains(wrong));
+        assert!(!vault.is_unlocked());
     }
 }

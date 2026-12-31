@@ -1274,12 +1274,11 @@ mod tests {
             .unwrap_or_default()
     }
 
-    fn test_plugin() -> BrowserTabsPlugin {
+    fn test_plugin() -> (tempfile::TempDir, BrowserTabsPlugin) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_path_buf();
         let plugin = BrowserTabsPlugin::new(Arc::new(BrowserSourceStore::new(&path)));
-        std::mem::forget(dir);
-        plugin
+        (dir, plugin)
     }
 
     #[test]
@@ -1654,13 +1653,13 @@ mod tests {
         assert_eq!(META.category, "Browser");
         assert_eq!(META.placeholder, "Search open browser tabs by title or URL");
         assert_eq!(META.debounce_ms, 60);
-        let plugin = test_plugin();
+        let (_dir, plugin) = test_plugin();
         assert_eq!(BuiltinPlugin::meta(&plugin).id, META.id);
     }
 
     #[tokio::test]
     async fn execute_validates_focus_payload_without_touching_browsers() {
-        let plugin = test_plugin();
+        let (_dir, plugin) = test_plugin();
         let cancel = CancellationToken::new();
         let invalid = plugin
             .run_execute("focus", "{}", &cancel)

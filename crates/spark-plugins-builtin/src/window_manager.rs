@@ -27,6 +27,7 @@ pub(crate) const META: util::PluginMeta = util::PluginMeta {
 
 const ACCESSIBILITY_URL: &str =
     "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility";
+#[cfg(target_os = "macos")]
 const ACCESSIBILITY_TOAST: &str = "Allow Spark in Privacy & Security → Accessibility";
 const ALMOST_RATIO: f64 = 0.85;
 
@@ -293,6 +294,11 @@ impl WindowManagerPlugin {
         *util::lock(&self.target_pid) = pid.filter(|pid| *pid > 0);
     }
 
+    #[cfg(any(target_os = "macos", test))]
+    pub fn target_app(&self) -> Option<i32> {
+        *util::lock(&self.target_pid)
+    }
+
     pub(crate) async fn run_query(
         &self,
         ctx: &QueryContext,
@@ -323,14 +329,14 @@ impl WindowManagerPlugin {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = action;
-            return Ok(util::outcome(
+            Ok(util::outcome(
                 "Window management is only supported on macOS",
                 false,
-            ));
+            ))
         }
         #[cfg(target_os = "macos")]
         {
-            let Some(pid) = *util::lock(&self.target_pid) else {
+            let Some(pid) = self.target_app() else {
                 return Ok(util::outcome(
                     "No target application. Focus a window, then open Spark.",
                     false,
@@ -466,6 +472,7 @@ struct MemoryUpdate {
     succeeded: bool,
 }
 
+#[cfg(target_os = "macos")]
 struct MoveOutcome {
     toast: String,
     close: bool,
@@ -484,6 +491,7 @@ fn commit_layout_memory(frames: &mut HashMap<i32, AxRect>, update: &MemoryUpdate
     frames.entry(update.pid).or_insert(update.before);
 }
 
+#[cfg(target_os = "macos")]
 fn guide_move_outcome() -> MoveOutcome {
     MoveOutcome {
         toast: ACCESSIBILITY_TOAST.to_owned(),
@@ -493,6 +501,7 @@ fn guide_move_outcome() -> MoveOutcome {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn soft_move(toast: &str) -> MoveOutcome {
     MoveOutcome {
         toast: toast.to_owned(),
@@ -502,6 +511,7 @@ fn soft_move(toast: &str) -> MoveOutcome {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn to_plugin_outcome(moved: MoveOutcome) -> PluginActionOutcome {
     PluginActionOutcome {
         close_launcher: moved.close,
@@ -511,6 +521,7 @@ fn to_plugin_outcome(moved: MoveOutcome) -> PluginActionOutcome {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn moved_toast(action: WindowLayoutAction) -> String {
     if action == WindowLayoutAction::Restore {
         "Restored window".to_owned()
@@ -827,6 +838,7 @@ fn rects_near(left: AxRect, right: AxRect, epsilon: f64) -> bool {
         && (left.height - right.height).abs() <= epsilon
 }
 
+#[cfg(target_os = "macos")]
 fn snap_for_apply(action: WindowLayoutAction, rect: AxRect, bounds: AxRect) -> AxRect {
     if action == WindowLayoutAction::Restore {
         return rect;

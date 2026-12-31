@@ -1643,16 +1643,8 @@ mod tests {
 
     #[test]
     fn seeds_six_defaults_and_does_not_overwrite() {
-        let dir = std::env::temp_dir().join(format!(
-            "spark-snip-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(FILE_NAME);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
         let LoadResult::Ready(snippets) = load_snippets(&path) else {
             panic!("expected seed");
         };
@@ -1676,7 +1668,6 @@ mod tests {
         let uuid = uuid_v4();
         assert_eq!(uuid.len(), 36);
         assert_eq!(uuid.as_bytes()[14], b'4');
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2263,15 +2254,42 @@ mod tests {
     }
 
     #[test]
-    fn imports_real_nvim_snippets_when_present() {
-        let Some(home) = dirs::home_dir() else {
-            return;
-        };
-        let source = home.join(".config").join("nvim").join("snippets");
-        if !source.join("rust.json").is_file() || !source.join("c.json").is_file() {
-            return;
-        }
+    fn imports_vscode_snippets_from_a_temp_fixture() {
         let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("snippets");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(
+            source.join("rust.json"),
+            r##"{
+              "attribute-macro": {"prefix":"macro_attribute","body":["#[${1:attribute_name}]","$0"]},
+              "derive": {"prefix":"derive","body":"#[derive(${1:Debug})]\n$0"},
+              "test": {"prefix":"t","body":"#[test]\nfn ${1:name}() {\n    $0\n}"},
+              "mod": {"prefix":"mod","body":"mod ${1:name} {\n    $0\n}"}
+            }"##,
+        ).unwrap();
+        std::fs::write(
+            source.join("c.json"),
+            r##"{
+              "ifndef-cpp": {"prefix":"guard","body":"#ifndef ${1:HEADER_H}\n#define $1\n$0\n#endif // !${1}"},
+              "include": {"prefix":"inc","body":"#include \"${1:stdio.h}\"\n$0"},
+              "printf": {"prefix":"pr","body":"printf(\"${1:%s}\\n\", $0);"},
+              "main": {"prefix":"main","body":"int main(void) {\n    $0\n    return 0;\n}"}
+            }"##,
+        ).unwrap();
+        std::fs::write(
+            source.join("asciidoc.json"),
+            r#"{
+              "comment": {"prefix":"c","body":"// $0"},
+              "comment-block": {"prefix":"cb","body":["////","$1","////","$0"]}
+            }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            source.join("restructuredtext.json"),
+            r#"{
+              "code": {"prefix":"code","body":".. code-block:: ${1:python}\n\n   $0","scope":"source.rst"}
+            }"#,
+        ).unwrap();
         let store = dir.path().join(FILE_NAME);
         let report = import_vscode_into(&store, &source).unwrap();
         assert!(report.imported >= 8, "imported {}", report.imported);
@@ -2293,27 +2311,23 @@ mod tests {
             .find(|snippet| snippet.id == "vscode:c:ifndef-cpp")
             .expect("c guard");
         assert!(guard.body.contains("#endif // !${1}"));
-        if source.join("asciidoc.json").is_file() {
-            let comment = entries
-                .iter()
-                .find(|snippet| snippet.id == "vscode:asciidoc:comment")
-                .expect("asciidoc comment");
-            assert_eq!(comment.body, "// $0");
-            let block = entries
-                .iter()
-                .find(|snippet| snippet.id == "vscode:asciidoc:comment-block")
-                .expect("asciidoc comment block");
-            assert_eq!(block.body, "////\n$1\n////\n$0");
-        }
-        if source.join("restructuredtext.json").is_file() {
-            let code = entries
-                .iter()
-                .find(|snippet| snippet.id == "vscode:restructuredtext:code")
-                .expect("rst code");
-            assert!(code.body.contains("${1}"));
-            assert!(code.body.contains("$0"));
-            assert!(code.keywords.iter().any(|keyword| keyword == "source.rst"));
-        }
+        let comment = entries
+            .iter()
+            .find(|snippet| snippet.id == "vscode:asciidoc:comment")
+            .expect("asciidoc comment");
+        assert_eq!(comment.body, "// $0");
+        let block = entries
+            .iter()
+            .find(|snippet| snippet.id == "vscode:asciidoc:comment-block")
+            .expect("asciidoc comment block");
+        assert_eq!(block.body, "////\n$1\n////\n$0");
+        let code = entries
+            .iter()
+            .find(|snippet| snippet.id == "vscode:restructuredtext:code")
+            .expect("rst code");
+        assert!(code.body.contains("${1:python}"));
+        assert!(code.body.contains("$0"));
+        assert!(code.keywords.iter().any(|keyword| keyword == "source.rst"));
         let again = import_vscode_into(&store, &source).unwrap();
         assert_eq!(again.imported, 0);
         assert_eq!(again.updated, report.imported);

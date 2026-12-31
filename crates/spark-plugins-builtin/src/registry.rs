@@ -1142,10 +1142,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
         registry.set_window_manager_target(Some(0));
+        assert!(registry.window_manager.target_app().is_none());
         registry.set_window_manager_target(Some(-3));
+        assert!(registry.window_manager.target_app().is_none());
         registry.set_window_manager_target(None);
+        assert!(registry.window_manager.target_app().is_none());
         registry.set_window_manager_target(Some(42));
+        assert_eq!(registry.window_manager.target_app(), Some(42));
         registry.set_window_manager_target(None);
+        assert!(registry.window_manager.target_app().is_none());
     }
 
     fn plugin_ids(registry: &BuiltinPluginRegistry, query: &str) -> Vec<&'static str> {

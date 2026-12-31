@@ -1,14 +1,16 @@
 //! Appearance, wallpaper, and operating-system settings.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(any(target_os = "macos", test))]
+use std::sync::MutexGuard;
+use std::sync::{Arc, Mutex};
 #[cfg(target_os = "macos")]
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use spark_core::{
-    ControlChoice, ItemAction, ItemControl, ItemKind, PluginActionOutcome, QueryContext, SearchItem,
-};
+#[cfg(any(target_os = "macos", test))]
+use spark_core::{ControlChoice, ItemControl};
+use spark_core::{ItemAction, ItemKind, PluginActionOutcome, QueryContext, SearchItem};
 use tokio_util::sync::CancellationToken;
 
 use crate::util::{self, BuiltinPlugin, CommandOutput, HostOs, ItemDraft, ShellCommand};
@@ -1381,6 +1383,7 @@ pub fn direct_action_restarts_ui(action_id: &str) -> bool {
     action_id.starts_with("direct:dock-") || action_id.starts_with("direct:finder-")
 }
 
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DirectControl {
     DarkMode,
@@ -1396,6 +1399,7 @@ enum DirectControl {
     KeepAwake,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl DirectControl {
     const ALL: [Self; 11] = [
         Self::DarkMode,
@@ -1485,6 +1489,7 @@ impl DirectControl {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 const DIRECT_KEYWORDS: &[(DirectControl, &str)] = &[
     (DirectControl::DarkMode, "dark mode"),
     (DirectControl::DarkMode, "dark"),
@@ -1528,6 +1533,7 @@ const DIRECT_KEYWORDS: &[(DirectControl, &str)] = &[
     (DirectControl::KeepAwake, "保持唤醒"),
 ];
 
+#[cfg(any(target_os = "macos", test))]
 fn matched_direct_controls(query: &str) -> Vec<DirectControl> {
     let folded = query.trim().to_ascii_lowercase();
     DirectControl::ALL
@@ -1540,6 +1546,7 @@ fn matched_direct_controls(query: &str) -> Vec<DirectControl> {
         .collect()
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn relevant_direct_controls(query: &str, triggered: bool) -> Vec<DirectControl> {
     let matched = matched_direct_controls(query);
     if !matched.is_empty() {
@@ -1579,6 +1586,7 @@ struct DirectSnapshot {
     keep_awake: bool,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl Default for DirectSnapshot {
     fn default() -> Self {
         Self {
@@ -1598,6 +1606,7 @@ impl Default for DirectSnapshot {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn direct_item(control: DirectControl, snap: &DirectSnapshot) -> SearchItem {
     match control {
         DirectControl::DarkMode => {
@@ -1714,6 +1723,7 @@ fn direct_item(control: DirectControl, snap: &DirectSnapshot) -> SearchItem {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn toggle_item(control: DirectControl, checked: bool, subtitle: &str) -> SearchItem {
     let action = plugin_action(control.action_id(), if checked { "off" } else { "on" });
     draft_direct(
@@ -1724,6 +1734,7 @@ fn toggle_item(control: DirectControl, checked: bool, subtitle: &str) -> SearchI
     )
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn choices_item(
     control: DirectControl,
     selected: &str,
@@ -1750,6 +1761,7 @@ fn choices_item(
     )
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn next_choice<'a>(options: &'a [ControlChoice], selected: &str) -> &'a ControlChoice {
     let index = options.iter().position(|option| option.value == selected);
     match index {
@@ -1758,6 +1770,7 @@ fn next_choice<'a>(options: &'a [ControlChoice], selected: &str) -> &'a ControlC
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn draft_direct(
     control: DirectControl,
     subtitle: &str,
@@ -1782,6 +1795,7 @@ fn draft_direct(
     )
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn settings_secondary(setting_id: &str) -> Vec<spark_core::NamedAction> {
     let Some(spec) = settings_catalog().iter().find(|spec| spec.id == setting_id) else {
         return Vec::new();
@@ -1796,6 +1810,7 @@ fn settings_secondary(setting_id: &str) -> Vec<spark_core::NamedAction> {
     )]
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn plugin_action(action_id: &str, payload: &str) -> ItemAction {
     ItemAction::ExecutePlugin {
         plugin_id: "os-system".to_owned(),
@@ -1804,6 +1819,7 @@ fn plugin_action(action_id: &str, payload: &str) -> ItemAction {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn direct_outcome(toast: impl Into<String>) -> PluginActionOutcome {
     PluginActionOutcome {
         close_launcher: false,
@@ -1813,10 +1829,12 @@ fn direct_outcome(toast: impl Into<String>) -> PluginActionOutcome {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn parse_interface_style(stdout: &str, ok: bool) -> bool {
     ok && stdout.trim().eq_ignore_ascii_case("Dark")
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn defaults_bool(stdout: &str, ok: bool, missing: bool) -> bool {
     if !ok {
         return missing;
@@ -1828,6 +1846,7 @@ fn defaults_bool(stdout: &str, ok: bool, missing: bool) -> bool {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn parse_dock_orientation(stdout: &str, ok: bool) -> &'static str {
     if !ok {
         return "bottom";
@@ -1840,6 +1859,7 @@ fn parse_dock_orientation(stdout: &str, ok: bool) -> &'static str {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn parse_wifi_device(output: &str) -> Option<String> {
     let mut wifi_port = false;
     for line in output.lines() {
@@ -1858,6 +1878,7 @@ fn parse_wifi_device(output: &str) -> Option<String> {
     None
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn parse_airport_power(output: &str) -> Option<bool> {
     let lower = output.to_ascii_lowercase();
     if lower.contains(": on") {
@@ -1869,6 +1890,7 @@ fn parse_airport_power(output: &str) -> Option<bool> {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn parse_volume_settings(output: &str) -> VolumeSettings {
     let mut output_volume = 50_u8;
     let mut muted = false;
@@ -1888,6 +1910,7 @@ fn parse_volume_settings(output: &str) -> VolumeSettings {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn selected_volume_choice(volume: u8, muted: bool) -> &'static str {
     if muted || volume == 0 {
         return "mute";
@@ -1904,6 +1927,7 @@ fn selected_volume_choice(volume: u8, muted: bool) -> &'static str {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn explicit_appearance_commands(dark: bool) -> Vec<ShellCommand> {
     let mut commands = vec![ShellCommand::new(
         "defaults",
@@ -1919,6 +1943,7 @@ fn explicit_appearance_commands(dark: bool) -> Vec<ShellCommand> {
     commands
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn auto_appearance_commands() -> Vec<ShellCommand> {
     vec![ShellCommand::new(
         "defaults",
@@ -1932,6 +1957,7 @@ fn auto_appearance_commands() -> Vec<ShellCommand> {
     )]
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn wifi_power_commands(device: &str, on: bool) -> Vec<ShellCommand> {
     vec![ShellCommand::new(
         "networksetup",
@@ -1939,6 +1965,7 @@ fn wifi_power_commands(device: &str, on: bool) -> Vec<ShellCommand> {
     )]
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn mute_commands(muted: bool) -> Vec<ShellCommand> {
     let script = if muted {
         "set volume with output muted"
@@ -1948,6 +1975,7 @@ fn mute_commands(muted: bool) -> Vec<ShellCommand> {
     vec![ShellCommand::new("osascript", ["-e", script])]
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn volume_commands(choice: &str) -> anyhow::Result<Vec<ShellCommand>> {
     let script = match choice {
         "mute" => "set volume with output muted".to_owned(),
@@ -1962,6 +1990,7 @@ fn volume_commands(choice: &str) -> anyhow::Result<Vec<ShellCommand>> {
     )])
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn defaults_bool_restart(domain: &str, key: &str, value: bool, process: &str) -> Vec<ShellCommand> {
     vec![
         ShellCommand::new(
@@ -1978,6 +2007,7 @@ fn defaults_bool_restart(domain: &str, key: &str, value: bool, process: &str) ->
     ]
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn dock_position_commands(position: &str) -> anyhow::Result<Vec<ShellCommand>> {
     let position = match position {
         "left" | "bottom" | "right" => position,
@@ -1992,10 +2022,12 @@ fn dock_position_commands(position: &str) -> anyhow::Result<Vec<ShellCommand>> {
     ])
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn keep_awake_argv() -> (&'static str, &'static [&'static str]) {
     ("caffeinate", &["-d", "-i"])
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn parse_on_off(payload: &str) -> anyhow::Result<bool> {
     match payload {
         "on" => Ok(true),
@@ -2004,10 +2036,12 @@ fn parse_on_off(payload: &str) -> anyhow::Result<bool> {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 struct ChildSlot {
     child: Mutex<Option<std::process::Child>>,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl ChildSlot {
     fn new() -> Self {
         Self {
@@ -2063,6 +2097,7 @@ impl ChildSlot {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl Drop for ChildSlot {
     fn drop(&mut self) {
         let mut guard = self.child.lock().unwrap_or_else(|err| err.into_inner());
@@ -2070,10 +2105,12 @@ impl Drop for ChildSlot {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn child_running(child: &mut std::process::Child) -> bool {
     matches!(child.try_wait(), Ok(None))
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn reap_child(child: Option<std::process::Child>) {
     let Some(mut child) = child else {
         return;
@@ -2639,14 +2676,8 @@ mod tests {
 
     #[test]
     fn wallpaper_discovery_skips_non_images_and_hidden_libraries() {
-        let root = std::env::temp_dir().join(format!(
-            "spark-walls-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
         std::fs::create_dir_all(root.join("nested")).unwrap();
         std::fs::create_dir_all(root.join(".hidden")).unwrap();
         std::fs::create_dir_all(root.join("Trip.photoslibrary")).unwrap();
@@ -2655,7 +2686,8 @@ mod tests {
         std::fs::write(root.join("notes.txt"), b"nope").unwrap();
         std::fs::write(root.join(".hidden").join("secret.png"), b"nope").unwrap();
         std::fs::write(root.join("Trip.photoslibrary").join("lib.heic"), b"nope").unwrap();
-        let found = discover_wallpapers(std::slice::from_ref(&root), 20);
+        let root_buf = root.to_path_buf();
+        let found = discover_wallpapers(std::slice::from_ref(&root_buf), 20);
         let names: Vec<_> = found
             .iter()
             .filter_map(|path| {
@@ -2670,7 +2702,6 @@ mod tests {
                 .iter()
                 .any(|name| name == "notes.txt" || name == "secret.png" || name == "lib.heic")
         );
-        let _ = std::fs::remove_dir_all(root);
     }
 
     fn titles(query: &str, triggered: bool) -> Vec<String> {

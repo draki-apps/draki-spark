@@ -2145,4 +2145,58 @@ mod tests {
         assert!(error.to_string().contains("cancelled"));
         assert!(!output.exists());
     }
+
+    #[test]
+    fn strip_exif_removes_app1_gps_and_keeps_a_decodable_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("photo.jpeg");
+        let image = RgbImage::from_fn(8, 6, |x, y| Rgb([20 + x as u8, 40, 180 + y as u8]));
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+            .encode_image(&image)
+            .unwrap();
+        assert!(jpeg.starts_with(&[0xff, 0xd8]));
+        let payload = b"Exif\0\0GPSLatitude\0GPSLongitude\0";
+        let segment_len = u16::try_from(payload.len() + 2).unwrap();
+        let mut tagged = Vec::with_capacity(jpeg.len() + payload.len() + 4);
+        tagged.extend_from_slice(&jpeg[..2]);
+        tagged.extend_from_slice(&[0xff, 0xe1]);
+        tagged.extend_from_slice(&segment_len.to_be_bytes());
+        tagged.extend_from_slice(payload);
+        tagged.extend_from_slice(&jpeg[2..]);
+        std::fs::write(&source, &tagged).unwrap();
+        assert!(tagged.windows(6).any(|window| window == b"Exif\0\0"));
+        assert!(tagged.windows(11).any(|window| window == b"GPSLatitude"));
+
+        let outputs = process_images(
+            ImageOperation::StripExif,
+            std::slice::from_ref(&source),
+            dir.path(),
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .unwrap();
+        assert_eq!(outputs.len(), 1);
+        let stripped = std::fs::read(&outputs[0]).unwrap();
+        assert!(
+            !stripped.windows(6).any(|window| window == b"Exif\0\0"),
+            "EXIF APP1 marker survived"
+        );
+        assert!(
+            !stripped.windows(11).any(|window| window == b"GPSLatitude"),
+            "GPSLatitude survived"
+        );
+        let decoded = image::ImageReader::open(&outputs[0])
+            .unwrap()
+            .with_guessed_format()
+            .unwrap()
+            .decode()
+            .unwrap()
+            .to_rgb8();
+        assert_eq!(decoded.dimensions(), (8, 6));
+        let pixel = decoded.get_pixel(1, 1).0;
+        assert!(
+            pixel[2] > pixel[0],
+            "decoded pixel lost its color: {pixel:?}"
+        );
+    }
 }

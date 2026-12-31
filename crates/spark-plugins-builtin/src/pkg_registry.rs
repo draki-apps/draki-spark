@@ -25,6 +25,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
 const CACHE_TTL: Duration = Duration::from_secs(60);
 const SEARCH_PAGE: usize = 8;
 const MAX_INSPECT_DEPS: usize = 24;
+const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_CACHE_ENTRIES: usize = 128;
 const LOOKUP_CONCURRENCY: usize = 6;
 const CRATES_ORIGIN: &str = "https://crates.io";
 const NPM_ORIGIN: &str = "https://registry.npmjs.org";
@@ -494,7 +496,20 @@ fn cache_get(cache: &Mutex<HashMap<String, (Instant, String)>>, url: &str) -> Op
 }
 
 fn cache_put(cache: &Mutex<HashMap<String, (Instant, String)>>, url: &str, body: &str) {
-    util::lock(cache).insert(url.to_owned(), (Instant::now(), body.to_owned()));
+    let mut guard = util::lock(cache);
+    if !guard.contains_key(url) {
+        while guard.len() >= MAX_CACHE_ENTRIES {
+            let Some(oldest) = guard
+                .iter()
+                .min_by_key(|(_, (stored, _))| *stored)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            guard.remove(&oldest);
+        }
+    }
+    guard.insert(url.to_owned(), (Instant::now(), body.to_owned()));
 }
 
 pub(crate) fn cache_fresh(stored: Instant, now: Instant, ttl: Duration) -> bool {
@@ -517,16 +532,36 @@ async fn fetch_text(
         _ = cancel.cancelled() => return Err(FetchFail::Cancelled),
         result = &mut pending => result.map_err(|_| FetchFail::Network)?,
     };
-    let response = response
+    let mut response = response
         .error_for_status()
         .map_err(|_| FetchFail::Network)?;
-    let pending = response.text();
-    tokio::pin!(pending);
-    tokio::select! {
-        biased;
-        _ = cancel.cancelled() => Err(FetchFail::Cancelled),
-        result = &mut pending => result.map_err(|_| FetchFail::Network),
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_RESPONSE_BYTES as u64)
+    {
+        return Err(FetchFail::Network);
     }
+    let mut body = Vec::new();
+    loop {
+        if cancel.is_cancelled() {
+            return Err(FetchFail::Cancelled);
+        }
+        let pending = response.chunk();
+        tokio::pin!(pending);
+        let chunk = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(FetchFail::Cancelled),
+            result = &mut pending => result.map_err(|_| FetchFail::Network)?,
+        };
+        let Some(chunk) = chunk else {
+            break;
+        };
+        if body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            return Err(FetchFail::Network);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    String::from_utf8(body).map_err(|_| FetchFail::Network)
 }
 
 fn search_url(kind: RegistryKind, base: &str, query: &str) -> String {

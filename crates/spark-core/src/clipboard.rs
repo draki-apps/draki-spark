@@ -1062,6 +1062,22 @@ mod tests {
             .unwrap_or_else(|| panic!("unexpected clipboard id {}", item.id))
     }
 
+    fn contains_iso_date(text: &str) -> bool {
+        let bytes = text.as_bytes();
+        bytes.windows(10).any(|window| {
+            window[0].is_ascii_digit()
+                && window[1].is_ascii_digit()
+                && window[2].is_ascii_digit()
+                && window[3].is_ascii_digit()
+                && window[4] == b'-'
+                && window[5].is_ascii_digit()
+                && window[6].is_ascii_digit()
+                && window[7] == b'-'
+                && window[8].is_ascii_digit()
+                && window[9].is_ascii_digit()
+        })
+    }
+
     #[test]
     fn ignores_blank_and_password_managers_and_dedups_by_hash() -> anyhow::Result<()> {
         let store = ClipboardStore::open_in_memory()?;
@@ -1286,7 +1302,11 @@ mod tests {
         assert_eq!(first.path.as_deref(), Some(png.to_str().unwrap()));
         assert!(first.subtitle.contains("Preview"));
         assert!(first.subtitle.contains("32×16"));
-        assert!(first.subtitle.contains("202"));
+        assert!(
+            contains_iso_date(&first.subtitle),
+            "subtitle missing YYYY-MM-DD: {}",
+            first.subtitle
+        );
         assert!(matches!(
             first.primary_action,
             ItemAction::OpenPath { ref path } if path == png.to_str().unwrap()

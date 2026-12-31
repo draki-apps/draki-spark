@@ -430,16 +430,21 @@ pub fn shorten_home_path(path: &str) -> String {
     let Some(home) = dirs::home_dir() else {
         return path.to_string();
     };
-    let home = home.to_string_lossy();
-    let home = home.trim_end_matches('/');
-    if path == home {
+    let input = Path::new(path);
+    if input == home {
         return "~".to_string();
     }
-    let prefix = format!("{home}/");
-    match path.strip_prefix(&prefix) {
-        Some("") => "~".to_string(),
-        Some(rest) => format!("~/{rest}"),
-        None => path.to_string(),
+    match input.strip_prefix(&home) {
+        Ok(rest) => {
+            let rel = rest.to_string_lossy().replace('\\', "/");
+            let rel = rel.trim_matches('/');
+            if rel.is_empty() {
+                "~".to_string()
+            } else {
+                format!("~/{rel}")
+            }
+        }
+        Err(_) => path.to_string(),
     }
 }
 
@@ -975,7 +980,8 @@ fn score_paths(found: Vec<(String, PathBuf, bool)>) -> Vec<SearchItem> {
 }
 
 fn app_bundle_target(path: &str) -> Option<String> {
-    let lower = path.to_ascii_lowercase();
+    let normalized = path.replace('\\', "/");
+    let lower = normalized.to_ascii_lowercase();
     if lower.ends_with(".app") {
         return Some(path.to_string());
     }

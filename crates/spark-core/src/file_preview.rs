@@ -162,13 +162,13 @@ fn preview_pdf(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        return Some(preview_pdf_portable(
+        Some(preview_pdf_portable(
             path,
             display_path,
             name,
             total_bytes,
             page,
-        ));
+        ))
     }
     #[cfg(target_os = "macos")]
     {
@@ -961,13 +961,67 @@ fn u32_at(bytes: &[u8], index: usize) -> u32 {
     ])
 }
 
+#[cfg(test)]
+thread_local! {
+    static PREVIEW_CACHE_DIR_OVERRIDE: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Points preview caching at a test directory and restores the previous override on drop.
+#[cfg(test)]
+struct PreviewCacheDirGuard {
+    previous: Option<PathBuf>,
+}
+
+#[cfg(test)]
+impl PreviewCacheDirGuard {
+    fn set(dir: PathBuf) -> Self {
+        let _ = std::fs::create_dir_all(&dir);
+        let previous = PREVIEW_CACHE_DIR_OVERRIDE.with(|slot| slot.borrow_mut().replace(dir));
+        Self { previous }
+    }
+}
+
+#[cfg(test)]
+impl Drop for PreviewCacheDirGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        PREVIEW_CACHE_DIR_OVERRIDE.with(|slot| {
+            *slot.borrow_mut() = previous;
+        });
+    }
+}
+
 fn cache_dir() -> PathBuf {
-    let dir = dirs::cache_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("spark")
-        .join("previews");
+    let dir = preview_cache_dir();
     let _ = std::fs::create_dir_all(&dir);
     dir
+}
+
+#[cfg(test)]
+fn preview_cache_dir() -> PathBuf {
+    PREVIEW_CACHE_DIR_OVERRIDE
+        .with(|slot| slot.borrow().clone())
+        .unwrap_or_else(fallback_preview_cache_dir)
+}
+
+#[cfg(test)]
+fn fallback_preview_cache_dir() -> PathBuf {
+    use std::sync::OnceLock;
+    static FALLBACK: OnceLock<tempfile::TempDir> = OnceLock::new();
+    FALLBACK
+        .get_or_init(|| tempfile::tempdir().expect("preview cache tempdir"))
+        .path()
+        .join("spark")
+        .join("previews")
+}
+
+#[cfg(not(test))]
+fn preview_cache_dir() -> PathBuf {
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("spark")
+        .join("previews")
 }
 
 fn cache_path(source: &Path, page: u32) -> std::io::Result<PathBuf> {
@@ -3022,7 +3076,7 @@ fn zip_bomb_suffix(uncompressed: u64, compressed: u64) -> Option<String> {
 mod macos {
     use std::ffi::{CStr, c_char, c_void};
     use std::path::Path;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, Once};
     use std::time::{Duration, Instant};
 
@@ -3078,10 +3132,53 @@ mod macos {
         epoch: i64,
     }
 
+    struct RunLoopSlot(Mutex<Option<*mut c_void>>);
+
+    // The pointer is a `CFRunLoopRef` borrowed from the rendering thread. It is
+    // cleared under this mutex before that thread leaves `quicklook_now`, and
+    // `CFRunLoopWakeUp` only runs while the mutex is held.
+    #[allow(clippy::non_send_fields_in_send_ty)]
+    unsafe impl Send for RunLoopSlot {}
+    #[allow(clippy::non_send_fields_in_send_ty)]
+    unsafe impl Sync for RunLoopSlot {}
+
+    impl RunLoopSlot {
+        fn new() -> Self {
+            Self(Mutex::new(None))
+        }
+
+        fn store(&self, run_loop: *mut c_void) {
+            *self.lock() = Some(run_loop);
+        }
+
+        fn clear(&self) {
+            *self.lock() = None;
+        }
+
+        fn wake_if_present(&self) {
+            let guard = self.lock();
+            if let Some(run_loop) = *guard {
+                unsafe { CFRunLoopWakeUp(run_loop) }
+            }
+        }
+
+        fn lock(&self) -> std::sync::MutexGuard<'_, Option<*mut c_void>> {
+            self.0.lock().unwrap_or_else(|err| err.into_inner())
+        }
+    }
+
+    struct ClearRunLoop<'a>(&'a RunLoopSlot);
+
+    impl Drop for ClearRunLoop<'_> {
+        fn drop(&mut self) {
+            self.0.clear();
+        }
+    }
+
     struct RenderSlot {
         done: AtomicBool,
         success: AtomicBool,
-        run_loop: AtomicUsize,
+        run_loop: RunLoopSlot,
         png: Mutex<Vec<u8>>,
     }
 
@@ -3521,13 +3618,11 @@ mod macos {
         let slot = Arc::new(RenderSlot {
             done: AtomicBool::new(false),
             success: AtomicBool::new(false),
-            run_loop: AtomicUsize::new(0),
+            run_loop: RunLoopSlot::new(),
             png: Mutex::new(Vec::new()),
         });
-        unsafe {
-            slot.run_loop
-                .store(CFRunLoopGetCurrent() as usize, Ordering::Release);
-        }
+        slot.run_loop.store(unsafe { CFRunLoopGetCurrent() });
+        let _clear_run_loop = ClearRunLoop(&slot.run_loop);
         let mut block = ThumbBlock {
             isa: std::ptr::addr_of!(_NSConcreteStackBlock).cast(),
             flags: BLOCK_HAS_COPY_DISPOSE | BLOCK_HAS_SIGNATURE,
@@ -3666,10 +3761,7 @@ mod macos {
                 slot.success.store(true, Ordering::Release);
             }
             slot.done.store(true, Ordering::Release);
-            let run_loop = slot.run_loop.load(Ordering::Acquire) as *mut c_void;
-            if !run_loop.is_null() {
-                CFRunLoopWakeUp(run_loop);
-            }
+            slot.run_loop.wake_if_present();
         }
     }
 
@@ -4049,15 +4141,21 @@ mod macos {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use tokio_util::sync::CancellationToken;
 
-    use crate::files::{
-        format_byte_size, preview_path, preview_path_page, preview_path_page_async,
-    };
+    #[cfg(target_os = "macos")]
+    use crate::files::preview_path_page;
+    use crate::files::{format_byte_size, preview_path, preview_path_page_async};
+    #[cfg(target_os = "macos")]
+    use std::path::PathBuf;
 
     use super::header_dimensions;
+
+    fn hold_preview_cache() -> (tempfile::TempDir, super::PreviewCacheDirGuard) {
+        let root = tempfile::tempdir().expect("preview cache dir");
+        let guard = super::PreviewCacheDirGuard::set(root.path().join("spark").join("previews"));
+        (root, guard)
+    }
 
     #[test]
     fn direct_png_preview_keeps_the_file_and_reads_pixels() {
@@ -4244,6 +4342,7 @@ mod tests {
     #[test]
     fn pdf_pages_render_distinct_cached_pngs() {
         let root = tempfile::tempdir().unwrap();
+        let (_preview_cache, _preview_cache_guard) = hold_preview_cache();
         let pdf = root.path().join("two-pages.pdf");
         std::fs::write(&pdf, two_page_pdf()).unwrap();
         let first = preview_path_page(&pdf, 1);
@@ -4269,6 +4368,7 @@ mod tests {
     #[test]
     fn quicklook_renders_svg_or_rtf_and_hits_the_cache() {
         let root = tempfile::tempdir().unwrap();
+        let (_preview_cache, _preview_cache_guard) = hold_preview_cache();
         let svg = root.path().join("mark.svg");
         std::fs::write(
             &svg,
@@ -4293,6 +4393,7 @@ mod tests {
     #[test]
     fn wav_preview_reads_duration_from_avfoundation() {
         let root = tempfile::tempdir().unwrap();
+        let (_preview_cache, _preview_cache_guard) = hold_preview_cache();
         let wav = root.path().join("tone.wav");
         std::fs::write(&wav, wav_silence(8_000, 1)).unwrap();
         let preview = preview_path(&wav);
@@ -4648,6 +4749,7 @@ mod tests {
         assert_eq!(super::wav_duration_ms(&wav_silence(8_000, 2)), Some(2_000));
 
         let root = tempfile::tempdir().unwrap();
+        let (_preview_cache, _preview_cache_guard) = hold_preview_cache();
         let svg = root.path().join("mark.svg");
         std::fs::write(&svg, view).unwrap();
         let preview = preview_path(&svg);
@@ -4668,6 +4770,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn font_specimen_renders_a_system_font() {
+        let (_preview_cache, _preview_cache_guard) = hold_preview_cache();
         let candidates = [
             "/System/Library/Fonts/Supplemental/Arial.ttf",
             "/System/Library/Fonts/Helvetica.ttc",

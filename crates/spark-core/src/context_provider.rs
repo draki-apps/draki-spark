@@ -718,6 +718,7 @@ fn is_interactive_shell(name: &str) -> bool {
 }
 
 /// Parses `lsof -Fn` cwd output (`p<pid>`, `fcwd`, `n<path>`).
+#[cfg(any(target_os = "macos", test))]
 fn parse_lsof_cwd(output: &str) -> Option<PathBuf> {
     let mut fd_is_cwd = false;
     let mut cwd = None;
@@ -923,6 +924,8 @@ fn foreground_on_tty(tty: &str) -> Option<(i32, String)> {
     parse_ps_tty(&String::from_utf8_lossy(&bytes))
 }
 
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn cwd_from_lsof(pid: i32) -> Option<PathBuf> {
     let bytes = run_command(
         "/usr/sbin/lsof",
@@ -1280,7 +1283,8 @@ mod ax {
 mod tests {
     use super::*;
     use std::fs;
-    use std::time::Instant;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     struct TempTree(PathBuf);
 
@@ -1342,7 +1346,21 @@ mod tests {
         }
     }
 
-    struct SlowProvider;
+    struct SlowProvider {
+        entered: Arc<AtomicBool>,
+        finished: Arc<AtomicBool>,
+        release: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    struct ReleaseOnDrop(Option<std::sync::mpsc::Sender<()>>);
+
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            if let Some(sender) = self.0.take() {
+                let _ = sender.send(());
+            }
+        }
+    }
 
     impl ContextProvider for SlowProvider {
         fn id(&self) -> &'static str {
@@ -1354,7 +1372,13 @@ mod tests {
         }
 
         fn probe(&self, app: &FrontmostAppRef) -> Option<ActiveContext> {
-            std::thread::sleep(Duration::from_millis(600));
+            self.entered.store(true, Ordering::SeqCst);
+            let _ = self
+                .release
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .recv();
+            self.finished.store(true, Ordering::SeqCst);
             Some(make_context(
                 self.id(),
                 app,
@@ -1436,54 +1460,53 @@ mod tests {
         window: Option<&Path>,
         desktop: Option<&Path>,
     ) -> String {
+        let render = |path: &Path| path.to_string_lossy().replace('\\', "/");
         let mut output = String::from("---selection---\n");
         for path in selection {
-            output.push_str(&path.display().to_string());
+            output.push_str(&render(path));
             output.push('\n');
         }
         output.push_str("---window---\n");
         if let Some(path) = window {
-            output.push_str(&path.display().to_string());
+            output.push_str(&render(path));
             output.push('\n');
         }
         output.push_str("---desktop---\n");
         if let Some(path) = desktop {
-            output.push_str(&path.display().to_string());
+            output.push_str(&render(path));
             output.push('\n');
         }
         output
     }
 
-    fn sample_finder_tree() -> (TempTree, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
-        let tree = TempTree::new("finder");
-        let docs = tree.path().join("Docs");
+    #[test]
+    fn finder_parser_covers_selection_window_and_desktop() {
+        let docs = PathBuf::from("/Users/test/Docs");
         let projects = docs.join("Projects");
-        let desktop = tree.path().join("Desktop");
-        let downloads = tree.path().join("Downloads");
-        fs::create_dir_all(&projects).unwrap();
-        fs::create_dir_all(&desktop).unwrap();
-        fs::create_dir_all(&downloads).unwrap();
+        let desktop = PathBuf::from("/Users/test/Desktop");
+        let downloads = PathBuf::from("/Users/test/Downloads");
         let notes = docs.join("notes.txt");
         let first = docs.join("a.txt");
         let second = docs.join("b.txt");
-        fs::write(&notes, b"n").unwrap();
-        fs::write(&first, b"a").unwrap();
-        fs::write(&second, b"b").unwrap();
-        (tree, docs, projects, desktop, downloads, notes)
-    }
-
-    #[test]
-    fn finder_parser_covers_selection_window_and_desktop() {
-        let (_tree, docs, projects, desktop, downloads, notes) = sample_finder_tree();
-        let first = docs.join("a.txt");
-        let second = docs.join("b.txt");
+        let broken = docs.join("broken-alias");
         let app = finder_app();
+        let dirs = [
+            docs.clone(),
+            projects.clone(),
+            desktop.clone(),
+            downloads.clone(),
+        ];
+        let files = [notes.clone(), first.clone(), second.clone()];
+        let exists = |path: &Path| {
+            dirs.iter().any(|dir| dir == path) || files.iter().any(|file| file == path)
+        };
+        let is_dir = |path: &Path| dirs.iter().any(|dir| dir == path);
 
         let single = finder_context_from_output(
             &finder_script(std::slice::from_ref(&notes), Some(&docs), Some(&desktop)),
             &app,
-            Path::exists,
-            Path::is_dir,
+            exists,
+            is_dir,
         )
         .expect("single file");
         assert_eq!(single.active_dir.as_deref(), Some(docs.as_path()));
@@ -1502,8 +1525,8 @@ mod tests {
                 Some(&desktop),
             ),
             &app,
-            Path::exists,
-            Path::is_dir,
+            exists,
+            is_dir,
         )
         .expect("multiple files");
         assert_eq!(multiple.active_dir.as_deref(), Some(docs.as_path()));
@@ -1516,8 +1539,8 @@ mod tests {
                 Some(&desktop),
             ),
             &app,
-            Path::exists,
-            Path::is_dir,
+            exists,
+            is_dir,
         )
         .expect("selected folder");
         assert_eq!(folder.active_dir.as_deref(), Some(docs.as_path()));
@@ -1527,8 +1550,8 @@ mod tests {
         let window = finder_context_from_output(
             &finder_script(&[], Some(&downloads), Some(&desktop)),
             &app,
-            Path::exists,
-            Path::is_dir,
+            exists,
+            is_dir,
         )
         .expect("window target");
         assert_eq!(window.active_dir.as_deref(), Some(downloads.as_path()));
@@ -1538,31 +1561,28 @@ mod tests {
             finder_context_from_output(
                 "---selection---\nmissing value\n---window---\nmissing value\n---desktop---\n",
                 &app,
-                Path::exists,
-                Path::is_dir,
+                exists,
+                is_dir,
             )
             .is_none()
         );
         let desktop_script = format!(
             "---selection---\n---window---\n---desktop---\n{}\n",
-            desktop.display()
+            desktop.to_string_lossy().replace('\\', "/")
         );
-        let desktop_ctx =
-            finder_context_from_output(&desktop_script, &app, Path::exists, Path::is_dir)
-                .expect("desktop fallback");
+        let desktop_ctx = finder_context_from_output(&desktop_script, &app, exists, is_dir)
+            .expect("desktop fallback");
         assert_eq!(desktop_ctx.active_dir.as_deref(), Some(desktop.as_path()));
         assert!(desktop_ctx.selected_files.is_empty());
 
-        let broken = docs.join("broken-alias");
         let broken_script = format!(
             "---selection---\nmissing value\n{broken}\n---window---\n{docs}\n---desktop---\n{desktop}\n",
-            broken = broken.display(),
-            docs = docs.display(),
-            desktop = desktop.display()
+            broken = broken.to_string_lossy().replace('\\', "/"),
+            docs = docs.to_string_lossy().replace('\\', "/"),
+            desktop = desktop.to_string_lossy().replace('\\', "/")
         );
-        let recovered =
-            finder_context_from_output(&broken_script, &app, Path::exists, Path::is_dir)
-                .expect("broken alias falls back to the window");
+        let recovered = finder_context_from_output(&broken_script, &app, exists, is_dir)
+            .expect("broken alias falls back to the window");
         assert_eq!(recovered.active_dir.as_deref(), Some(docs.as_path()));
         assert!(recovered.selected_files.is_empty());
 
@@ -1587,23 +1607,46 @@ mod tests {
 
     #[test]
     fn parses_percent_encoded_file_urls() {
-        let spaced = PathBuf::from("/Users/foo/My Documents/notes.txt");
-        assert_eq!(
-            parse_file_url("file:///Users/foo/My%20Documents/notes.txt").expect("space"),
-            spaced
-        );
-        let chinese = PathBuf::from("/Users/foo/文档/说明.txt");
-        assert_eq!(
-            parse_file_url("file:///Users/foo/%E6%96%87%E6%A1%A3/%E8%AF%B4%E6%98%8E.txt")
-                .expect("chinese"),
-            chinese
-        );
-        let round_trip = url::Url::from_file_path(&chinese).expect("url");
-        assert!(round_trip.as_str().contains('%'));
-        assert_eq!(
-            parse_file_url(round_trip.as_str()).expect("round trip"),
-            chinese
-        );
+        #[cfg(unix)]
+        {
+            let spaced = PathBuf::from("/Users/foo/My Documents/notes.txt");
+            assert_eq!(
+                parse_file_url("file:///Users/foo/My%20Documents/notes.txt").expect("space"),
+                spaced
+            );
+            let chinese = PathBuf::from("/Users/foo/文档/说明.txt");
+            assert_eq!(
+                parse_file_url("file:///Users/foo/%E6%96%87%E6%A1%A3/%E8%AF%B4%E6%98%8E.txt")
+                    .expect("chinese"),
+                chinese
+            );
+            let round_trip = url::Url::from_file_path(&chinese).expect("url");
+            assert!(round_trip.as_str().contains('%'));
+            assert_eq!(
+                parse_file_url(round_trip.as_str()).expect("round trip"),
+                chinese
+            );
+        }
+        #[cfg(windows)]
+        {
+            let spaced = PathBuf::from(r"C:\Users\foo\My Documents\notes.txt");
+            assert_eq!(
+                parse_file_url("file:///C:/Users/foo/My%20Documents/notes.txt").expect("space"),
+                spaced
+            );
+            let chinese = PathBuf::from(r"C:\Users\foo\文档\说明.txt");
+            assert_eq!(
+                parse_file_url("file:///C:/Users/foo/%E6%96%87%E6%A1%A3/%E8%AF%B4%E6%98%8E.txt")
+                    .expect("chinese"),
+                chinese
+            );
+            let round_trip = url::Url::from_file_path(&chinese).expect("url");
+            assert!(round_trip.as_str().contains('%'));
+            assert_eq!(
+                parse_file_url(round_trip.as_str()).expect("round trip"),
+                chinese
+            );
+        }
         assert!(parse_file_url("https://example.com/%E6%96%87%E6%A1%A3").is_none());
         assert!(parse_file_url("").is_none());
     }
@@ -1764,21 +1807,52 @@ mod tests {
 
     #[tokio::test]
     async fn probe_async_returns_before_a_slow_provider_finishes() {
+        let entered = Arc::new(AtomicBool::new(false));
+        let finished = Arc::new(AtomicBool::new(false));
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let _unblock = ReleaseOnDrop(Some(release_tx));
         let registry = Arc::new({
             let mut registry = ContextProviderRegistry::default();
-            registry.register(Arc::new(SlowProvider));
+            registry.register(Arc::new(SlowProvider {
+                entered: Arc::clone(&entered),
+                finished: Arc::clone(&finished),
+                release: Mutex::new(release_rx),
+            }));
             registry
         });
-        let started = Instant::now();
-        let result = Arc::clone(&registry)
-            .probe_async(finder_app(), Duration::from_millis(80))
-            .await;
-        assert!(result.is_none());
+        let probe = tokio::spawn({
+            let registry = Arc::clone(&registry);
+            async move {
+                registry
+                    .probe_async(finder_app(), Duration::from_millis(200))
+                    .await
+            }
+        });
+        let started = tokio::time::timeout(Duration::from_secs(2), async {
+            while !entered.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(started.is_ok(), "slow provider did not start");
         assert!(
-            started.elapsed() < Duration::from_millis(350),
-            "elapsed {:?}",
-            started.elapsed()
+            !finished.load(Ordering::SeqCst),
+            "slow provider finished before it was released"
         );
+        let result = tokio::time::timeout(Duration::from_secs(2), probe)
+            .await
+            .expect("probe_async hung past the slow provider")
+            .expect("probe task panicked");
+        assert!(result.is_none());
+        assert!(!finished.load(Ordering::SeqCst));
+        drop(_unblock);
+        let released = tokio::time::timeout(Duration::from_secs(2), async {
+            while !finished.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(released.is_ok(), "slow provider did not exit after release");
 
         let fast = Arc::new({
             let mut registry = ContextProviderRegistry::default();

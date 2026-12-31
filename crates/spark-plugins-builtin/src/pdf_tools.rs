@@ -937,9 +937,11 @@ pub(crate) fn gs_args(inputs: &[PathBuf], output: &Path) -> Vec<OsString> {
     let mut args = vec![
         arg("-dBATCH"),
         arg("-dNOPAUSE"),
+        arg("-dSAFER"),
         arg("-q"),
         arg("-sDEVICE=pdfwrite"),
         output_arg,
+        arg("--"),
     ];
     args.extend(inputs.iter().map(arg));
     args

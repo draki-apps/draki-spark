@@ -837,7 +837,7 @@ fn pid_is_protected(pid: u32) -> bool {
 fn plan_signal(action_id: &str, pid: u32) -> anyhow::Result<(&'static str, String)> {
     #[cfg(windows)]
     {
-        return windows_plan_signal(action_id, pid);
+        windows_plan_signal(action_id, pid)
     }
     #[cfg(not(windows))]
     {
@@ -1159,16 +1159,7 @@ mod tests {
             row(10, 1, "me", 5.0, 0.1, 1_000, "S", "cmd-a"),
             row(12, 1, "me", 5.0, 0.2, 2_000, "S", "cmd-b"),
             row(11, 1, "zz-user", 5.0, 0.2, 2_000, "R", "cmd-c"),
-            row(
-                501,
-                1,
-                "alice",
-                42.3,
-                1.2,
-                389_120,
-                "S",
-                vscode_command(),
-            ),
+            row(501, 1, "alice", 42.3, 1.2, 389_120, "S", vscode_command()),
             row(
                 700,
                 1,
@@ -1368,16 +1359,7 @@ Pages occupied by compressor:              600.
     #[test]
     fn builds_summary_and_rich_process_rows() {
         let rows = vec![
-            row(
-                501,
-                44,
-                "alice",
-                42.3,
-                1.2,
-                389_120,
-                "S",
-                vscode_command(),
-            ),
+            row(501, 44, "alice", 42.3, 1.2, 389_120, "S", vscode_command()),
             row(80, 1, "root", 1.0, 0.4, 204_800, "T", "/bin/sleep 10"),
             row(3, 1, "root", 0.5, 0.1, 4_096, "Z", "(orphan)"),
         ];
@@ -1702,7 +1684,7 @@ Pages occupied by compressor:              600.
     async fn execute_sends_sigterm_without_closing_launcher() {
         let plugin = ProcessManagerPlugin::new();
         let cancel = CancellationToken::new();
-        let child = std::process::Command::new("/bin/sleep")
+        let child = std::process::Command::new("sleep")
             .arg("30")
             .spawn()
             .expect("spawn sleep");

@@ -601,7 +601,7 @@ fn perform_compress(job: &ArchiveJob, password: Option<&str>) -> anyhow::Result<
     }
     #[cfg(windows)]
     {
-        return compress_on_windows(&destination, &job.directory, &relatives, password);
+        compress_on_windows(&destination, &job.directory, &relatives, password)
     }
     #[cfg(not(windows))]
     {
@@ -1083,6 +1083,16 @@ fn parse_central_directory(directory: &[u8], expected: u64) -> anyhow::Result<Ve
         if entry_end > directory.len() {
             return Err(malformed_zip());
         }
+        let version_made_by = read_u16_at(directory, cursor + 4)?;
+        let external_attrs = read_u32_at(directory, cursor + 38)?;
+        if version_made_by >> 8 == 3 {
+            let file_type = (external_attrs >> 16) & 0o170000;
+            if file_type == 0o120000
+                || (file_type != 0 && file_type != 0o100000 && file_type != 0o040000)
+            {
+                anyhow::bail!("Refused to extract archive: symlink or special file");
+            }
+        }
         let name = &directory[cursor + 46..name_end];
         if unsafe_zip_path(name) {
             anyhow::bail!("Refused to extract archive: unsafe path entry (Zip-Slip)");
@@ -1317,8 +1327,9 @@ pub(crate) fn windows_tar_compress_args(
         OsString::from("-C"),
         directory.as_os_str().to_os_string(),
     ];
+    args.push(OsString::from("--"));
     for relative in relatives {
-        args.push(relative.as_os_str().to_os_string());
+        args.push(option_safe_relative(relative));
     }
     args
 }
@@ -1358,10 +1369,17 @@ pub(crate) fn seven_zip_compress_args(
         args.push(OsString::from(format!("-p{password}")));
     }
     args.push(destination.as_os_str().to_os_string());
+    args.push(OsString::from("--"));
     for relative in relatives {
-        args.push(relative.as_os_str().to_os_string());
+        args.push(option_safe_relative(relative));
     }
     args
+}
+
+fn option_safe_relative(path: &Path) -> OsString {
+    let mut safe = OsString::from("./");
+    safe.push(path.as_os_str());
+    safe
 }
 
 pub(crate) fn seven_zip_extract_args(
@@ -2475,14 +2493,11 @@ mod tests {
         );
 
         let slip = root_path.join("slip.zip");
-        let script = "import zipfile,sys\nzipfile.ZipFile(sys.argv[1],'w').writestr('../evil.txt','pwned')\n";
-        let written = Command::new("python3")
-            .arg("-c")
-            .arg(script)
-            .arg(&slip)
-            .status()
-            .unwrap();
-        assert!(written.success());
+        fs::write(
+            &slip,
+            stored_zip(&[zip_entry_named(b"../escape.txt", 5)], b""),
+        )
+        .unwrap();
         plugin.set_active_context(None, vec![slip.clone()]);
         let slip_items = plugin
             .run_query(&ctx(Some("zip"), ""), &CancellationToken::new())
@@ -2523,7 +2538,8 @@ mod tests {
                 r"C:\work\report.zip".to_owned(),
                 "-C".to_owned(),
                 r"C:\work".to_owned(),
-                "notes.txt".to_owned(),
+                "--".to_owned(),
+                "./notes.txt".to_owned(),
             ]
         );
         let extract = windows_tar_extract_args(destination, directory);
@@ -2602,15 +2618,48 @@ mod tests {
         fs::write(dir.path().join("a.txt"), b"hello").unwrap();
         fs::create_dir(dir.path().join("sub")).unwrap();
         fs::write(dir.path().join("sub").join("b.txt"), b"world!").unwrap();
-        let status = Command::new(tool("zip").expect("zip"))
-            .args(["-q", "-r", "-y", "real.zip", "a.txt", "sub"])
-            .current_dir(dir.path())
-            .status()
-            .unwrap();
-        assert!(status.success());
-        let real_report = inspect_zip_safety(&real).unwrap();
-        assert!(real_report.entry_count >= 2, "{}", real_report.entry_count);
-        assert!(real_report.total_uncompressed >= 11);
+        if let Ok(zip_bin) = tool("zip") {
+            let status = Command::new(zip_bin)
+                .args(["-q", "-r", "-y", "real.zip", "a.txt", "sub"])
+                .current_dir(dir.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let real_report = inspect_zip_safety(&real).unwrap();
+            assert!(real_report.entry_count >= 2, "{}", real_report.entry_count);
+            assert!(real_report.total_uncompressed >= 11);
+        }
+    }
+
+    #[test]
+    fn zip_safety_rejects_unix_symlink_before_extraction() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("link.zip");
+        let mut entry = zip_entry(b"link.txt", 4);
+        entry.version_made_by = (3 << 8) | 30;
+        entry.external_attrs = 0o120000 << 16;
+        fs::write(&path, stored_zip(&[entry], b"")).unwrap();
+        let message = inspect_zip_safety(&path).unwrap_err().to_string();
+        assert!(message.contains("symlink or special file"), "{message}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        let special = dir.path().join("fifo.zip");
+        let mut fifo = zip_entry(b"fifo.txt", 1);
+        fifo.version_made_by = 3 << 8;
+        fifo.external_attrs = 0o010000 << 16;
+        fs::write(&special, stored_zip(&[fifo], b"")).unwrap();
+        let special_message = inspect_zip_safety(&special).unwrap_err().to_string();
+        assert!(
+            special_message.contains("symlink or special file"),
+            "{special_message}"
+        );
+
+        let regular = dir.path().join("file.zip");
+        let mut file = zip_entry(b"notes.txt", 3);
+        file.version_made_by = (3 << 8) | 30;
+        file.external_attrs = 0o100644 << 16;
+        fs::write(&regular, stored_zip(&[file], b"")).unwrap();
+        assert!(inspect_zip_safety(&regular).is_ok());
     }
 
     #[test]
@@ -2772,6 +2821,8 @@ mod tests {
         payload_len: usize,
         extra: &'static [u8],
         local_offset: Option<u32>,
+        version_made_by: u16,
+        external_attrs: u32,
     }
 
     fn zip_entry(name: &'static [u8], payload_len: usize) -> ZipFixture {
@@ -2787,6 +2838,8 @@ mod tests {
             payload_len,
             extra: b"",
             local_offset: None,
+            version_made_by: 20,
+            external_attrs: 0,
         }
     }
 
@@ -2826,7 +2879,7 @@ mod tests {
         let mut directory = Vec::new();
         for (entry, offset) in entries.iter().zip(offsets) {
             directory.extend_from_slice(b"PK\x01\x02");
-            push_u16(&mut directory, 20);
+            push_u16(&mut directory, entry.version_made_by);
             push_u16(&mut directory, 20);
             push_u16(&mut directory, entry.flags);
             push_u16(&mut directory, 0);
@@ -2840,7 +2893,7 @@ mod tests {
             push_u16(&mut directory, 0);
             push_u16(&mut directory, 0);
             push_u16(&mut directory, 0);
-            push_u32(&mut directory, 0);
+            push_u32(&mut directory, entry.external_attrs);
             push_u32(&mut directory, offset);
             directory.extend_from_slice(entry.name);
             directory.extend_from_slice(entry.extra);

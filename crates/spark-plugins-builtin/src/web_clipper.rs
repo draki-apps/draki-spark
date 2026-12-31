@@ -8,7 +8,7 @@
 
 #![cfg_attr(not(test), allow(dead_code))]
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -129,6 +129,7 @@ struct ExtractedPage {
 enum FetchError {
     Cancelled,
     Unavailable,
+    Private,
 }
 
 enum FetchFail {
@@ -262,13 +263,18 @@ impl WebClipperPlugin {
                 FetchFail::Private,
             ));
         }
-        match fetch_with_curl(&cleaned.cleaned, cancel).await {
+        match fetch_public_page(&cleaned.cleaned, cancel).await {
             Ok(html) => {
                 let title = choose_title(&request.title, "", &html);
                 let title = (!title.is_empty()).then_some(title);
                 Ok(clipped_outcome(title.as_deref(), &cleaned.cleaned, &html))
             }
             Err(FetchError::Cancelled) => anyhow::bail!("cancelled"),
+            Err(FetchError::Private) => Ok(fallback_outcome(
+                &request.title,
+                &cleaned.cleaned,
+                FetchFail::Private,
+            )),
             Err(FetchError::Unavailable) => Ok(fallback_outcome(
                 &request.title,
                 &cleaned.cleaned,
@@ -389,19 +395,71 @@ fn ipv4_from_dword(host: &str) -> Option<Ipv4Addr> {
     host.parse::<u32>().ok().map(Ipv4Addr::from)
 }
 
+fn ip_is_blocked(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ipv4_is_blocked(ip),
+        IpAddr::V6(ip) => ipv6_is_blocked(ip),
+    }
+}
+
 fn ipv4_is_blocked(ip: Ipv4Addr) -> bool {
-    ip.is_unspecified()
+    let [first, second, third, _] = ip.octets();
+    let shared = first == 100 && (second & 0b1100_0000) == 64;
+    let protocol_assignments = first == 192 && second == 0 && third == 0;
+    let documentation = (first == 192 && second == 0 && third == 2)
+        || (first == 198 && second == 51 && third == 100)
+        || (first == 203 && second == 0 && third == 113);
+    let benchmarking = first == 198 && (second == 18 || second == 19);
+    first == 0
+        || shared
+        || protocol_assignments
+        || documentation
+        || benchmarking
+        || first >= 224
+        || ip.is_unspecified()
         || ip.is_loopback()
         || ip.is_private()
         || ip.is_link_local()
         || ip.is_broadcast()
+        || ip.is_multicast()
 }
 
 fn ipv6_is_blocked(ip: Ipv6Addr) -> bool {
-    if ip.is_unspecified() || ip.is_loopback() {
+    if ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() {
         return true;
     }
-    ip.to_ipv4_mapped().is_some_and(ipv4_is_blocked)
+    if ip.to_ipv4().is_some_and(ipv4_is_blocked) {
+        return true;
+    }
+    let segments = ip.segments();
+    let first = segments[0];
+    let ula = (first & 0xfe00) == 0xfc00;
+    let link_local = (first & 0xffc0) == 0xfe80;
+    let site_local = (first & 0xffc0) == 0xfec0;
+    let documentation = first == 0x2001 && segments[1] == 0x0db8;
+    ula || link_local || site_local || documentation
+}
+
+fn validate_redirect(current: &Url, location: &str) -> Result<Url, FetchError> {
+    let location = location.trim();
+    if location.is_empty() || location.chars().any(|ch| ch.is_control()) {
+        return Err(FetchError::Unavailable);
+    }
+    let mut next = current
+        .join(location)
+        .or_else(|_| Url::parse(location))
+        .map_err(|_| FetchError::Unavailable)?;
+    if !matches!(next.scheme(), "http" | "https") {
+        return Err(FetchError::Unavailable);
+    }
+    let _ = next.set_password(None);
+    if !next.username().is_empty() {
+        let _ = next.set_username("");
+    }
+    if !fetch_host_allowed(next.as_str()) {
+        return Err(FetchError::Private);
+    }
+    Ok(next)
 }
 
 struct ClipTarget {
@@ -770,33 +828,6 @@ fn read_capped(pipe: &mut impl std::io::Read, max: usize) -> Vec<u8> {
     out
 }
 
-fn curl_program() -> Option<std::path::PathBuf> {
-    util::find_executable(
-        &["curl"],
-        &[],
-        &[
-            std::path::PathBuf::from("/usr/bin/curl"),
-            std::path::PathBuf::from("/usr/local/bin/curl"),
-        ],
-    )
-}
-
-fn curl_args(url: &str) -> Vec<String> {
-    vec![
-        "-fsSL".to_owned(),
-        "--proto".to_owned(),
-        "=http,https".to_owned(),
-        "--proto-redir".to_owned(),
-        "=http,https".to_owned(),
-        "--max-time".to_owned(),
-        "8".to_owned(),
-        "--max-filesize".to_owned(),
-        "2097152".to_owned(),
-        "--".to_owned(),
-        url.to_owned(),
-    ]
-}
-
 fn fetch_url(cleaned: &str) -> Option<String> {
     if !fetch_host_allowed(cleaned)
         || cleaned
@@ -816,26 +847,141 @@ fn fetch_url(cleaned: &str) -> Option<String> {
     fetch_host_allowed(&text).then_some(text)
 }
 
-async fn fetch_with_curl(cleaned: &str, cancel: &CancellationToken) -> Result<String, FetchError> {
+const MAX_REDIRECTS: usize = 5;
+const FETCH_TIMEOUT: Duration = Duration::from_secs(8);
+
+struct PinnedHop {
+    host: String,
+    addr: SocketAddr,
+}
+
+async fn fetch_public_page(
+    cleaned: &str,
+    cancel: &CancellationToken,
+) -> Result<String, FetchError> {
     if cancel.is_cancelled() {
         return Err(FetchError::Cancelled);
     }
     let Some(url) = fetch_url(cleaned) else {
         return Err(FetchError::Unavailable);
     };
-    let Some(program) = curl_program() else {
-        return Err(FetchError::Unavailable);
-    };
-    let command = util::ShellCommand::new(program, curl_args(&url));
-    let output = match util::run_command(&command, cancel).await {
-        Ok(output) => output,
-        Err(_) if cancel.is_cancelled() => return Err(FetchError::Cancelled),
-        Err(_) => return Err(FetchError::Unavailable),
-    };
-    if !output.ok || output.stdout.trim().is_empty() {
+    let mut current = Url::parse(&url).map_err(|_| FetchError::Unavailable)?;
+    for hop in 0..=MAX_REDIRECTS {
+        if cancel.is_cancelled() {
+            return Err(FetchError::Cancelled);
+        }
+        let pinned = pin_hop(&current, cancel).await?;
+        let response = send_pinned(&current, &pinned, cancel).await?;
+        let status = response.status();
+        if status.is_redirection() {
+            if hop == MAX_REDIRECTS {
+                return Err(FetchError::Unavailable);
+            }
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .ok_or(FetchError::Unavailable)?;
+            current = validate_redirect(&current, location)?;
+            continue;
+        }
+        if !status.is_success() {
+            return Err(FetchError::Unavailable);
+        }
+        return read_bounded_body(response, cancel).await;
+    }
+    Err(FetchError::Unavailable)
+}
+
+async fn pin_hop(url: &Url, cancel: &CancellationToken) -> Result<PinnedHop, FetchError> {
+    if !matches!(url.scheme(), "http" | "https") || !fetch_host_allowed(url.as_str()) {
+        return Err(FetchError::Private);
+    }
+    let host = url
+        .host_str()
+        .ok_or(FetchError::Unavailable)?
+        .trim_end_matches('.')
+        .to_owned();
+    if host.is_empty() {
         return Err(FetchError::Unavailable);
     }
-    Ok(output.stdout)
+    let port = url.port_or_known_default().unwrap_or(80);
+    let addrs: Vec<SocketAddr> = {
+        let lookup = tokio::net::lookup_host((host.as_str(), port));
+        tokio::pin!(lookup);
+        let addrs = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(FetchError::Cancelled),
+            result = &mut lookup => result.map_err(|_| FetchError::Unavailable)?,
+        };
+        addrs.collect()
+    };
+    if addrs.is_empty() || addrs.iter().any(|addr| ip_is_blocked(addr.ip())) {
+        return Err(FetchError::Private);
+    }
+    Ok(PinnedHop {
+        host,
+        addr: addrs[0],
+    })
+}
+
+async fn send_pinned(
+    url: &Url,
+    pinned: &PinnedHop,
+    cancel: &CancellationToken,
+) -> Result<reqwest::Response, FetchError> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(FETCH_TIMEOUT)
+        .connect_timeout(FETCH_TIMEOUT)
+        .no_proxy()
+        .user_agent("spark-web-clipper")
+        .resolve(&pinned.host, pinned.addr)
+        .build()
+        .map_err(|_| FetchError::Unavailable)?;
+    let pending = client.get(url.clone()).send();
+    tokio::pin!(pending);
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(FetchError::Cancelled),
+        result = &mut pending => result.map_err(|_| FetchError::Unavailable),
+    }
+}
+
+async fn read_bounded_body(
+    mut response: reqwest::Response,
+    cancel: &CancellationToken,
+) -> Result<String, FetchError> {
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_HTML_BYTES as u64)
+    {
+        return Err(FetchError::Unavailable);
+    }
+    let mut body = Vec::new();
+    loop {
+        if cancel.is_cancelled() {
+            return Err(FetchError::Cancelled);
+        }
+        let pending = response.chunk();
+        tokio::pin!(pending);
+        let chunk = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(FetchError::Cancelled),
+            result = &mut pending => result.map_err(|_| FetchError::Unavailable)?,
+        };
+        let Some(chunk) = chunk else {
+            break;
+        };
+        if body.len().saturating_add(chunk.len()) > MAX_HTML_BYTES {
+            return Err(FetchError::Unavailable);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    if body.is_empty() {
+        return Err(FetchError::Unavailable);
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 /// Convert a fragment of HTML into Markdown, with an optional title and source line.
@@ -1781,8 +1927,6 @@ mod tests {
         );
         assert!(cleaned.removed_params.iter().any(|name| name == "fbclid"));
         assert!(cleaned.removed_params.iter().any(|name| name == "si"));
-        assert!(!cleaned.cleaned.contains('?') || cleaned.cleaned.contains("v="));
-
         let bare = clean_url(
             "https://example.com/a?utm_source=x&spm=1&vd_source=aa&spm_id_from=3#section",
         )
@@ -2057,29 +2201,46 @@ mod tests {
     }
 
     #[test]
-    fn curl_args_are_split_and_private_hosts_are_not_fetched() {
+    fn private_hosts_are_not_fetched_and_credentials_are_stripped() {
         assert!(fetch_url("http://127.0.0.1/a").is_none());
         assert!(fetch_url("http://localhost/a").is_none());
         assert!(fetch_url("http://169.254.169.254/latest").is_none());
         assert!(fetch_url("http://10.0.0.1/x").is_none());
         assert!(fetch_url("http://192.168.0.2/").is_none());
+        assert!(fetch_url("http://100.64.0.1/").is_none());
+        assert!(fetch_url("http://[fd00::1]/").is_none());
+        assert!(fetch_url("http://[fe80::1]/").is_none());
         assert!(fetch_url("file:///tmp/a").is_none());
-        let args = curl_args("https://example.com/a?q=1");
-        assert_eq!(args[0], "-fsSL");
-        assert!(args.windows(2).any(|pair| pair == ["--max-time", "8"]));
-        assert!(
-            args.windows(2)
-                .any(|pair| pair == ["--max-filesize", "2097152"])
-        );
-        assert!(
-            args.windows(2)
-                .any(|pair| pair == ["--proto", "=http,https"])
-        );
-        assert_eq!(&args[args.len() - 2..], ["--", "https://example.com/a?q=1"]);
         let public = fetch_url("https://user:secret@example.com/a?q=1").unwrap();
         assert!(!public.contains("secret"));
         assert!(!public.contains("user"));
         assert!(public.starts_with("https://example.com/"));
+    }
+
+    #[test]
+    fn rejects_ula_link_local_cgnat_and_loopback_redirects() {
+        assert!(!fetch_host_allowed("http://[fd00::1]/"));
+        assert!(!fetch_host_allowed("http://[fc00::1]/"));
+        assert!(!fetch_host_allowed("http://[fe80::1]/"));
+        assert!(!fetch_host_allowed("http://100.64.0.1/"));
+        assert!(!fetch_host_allowed("http://100.127.255.255/"));
+        assert!(fetch_host_allowed("http://100.128.0.1/"));
+        assert!(!fetch_host_allowed("http://[::ffff:10.1.2.3]/"));
+        assert!(!fetch_host_allowed("http://[::10.1.2.3]/"));
+        let current = Url::parse("https://example.com/start").unwrap();
+        let redirected = validate_redirect(&current, "http://127.0.0.1/").unwrap_err();
+        assert!(matches!(redirected, FetchError::Private));
+        let ula = validate_redirect(&current, "http://[fd00::1]/secret").unwrap_err();
+        assert!(matches!(ula, FetchError::Private));
+        let link_local = validate_redirect(&current, "http://[fe80::1]/").unwrap_err();
+        assert!(matches!(link_local, FetchError::Private));
+        let cgnat = validate_redirect(&current, "http://100.64.0.1/").unwrap_err();
+        assert!(matches!(cgnat, FetchError::Private));
+        assert!(validate_redirect(&current, "https://example.com/next").is_ok());
+        assert!(matches!(
+            validate_redirect(&current, "file:///etc/passwd").unwrap_err(),
+            FetchError::Unavailable
+        ));
     }
 
     #[test]

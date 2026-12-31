@@ -1587,7 +1587,13 @@ mod tests {
         plugin.set_active_context(Some(dir.path().to_path_buf()), vec![der_path.clone()]);
         let selected = plugin.run_query(&global("证书"), &cancel).await;
         assert_eq!(selected.len(), 1);
-        assert!(selected[0].subtitle.contains("SHA") || selected[0].preview_text.is_some());
+        assert!(
+            selected[0]
+                .preview_text
+                .as_deref()
+                .unwrap()
+                .contains("SHA-256")
+        );
         assert_eq!(
             selected[0].path.as_deref(),
             Some(der_path.to_str().unwrap())

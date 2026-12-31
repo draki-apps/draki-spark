@@ -1220,6 +1220,7 @@ mod tests {
     use std::ffi::OsString;
     use std::fs;
     use std::path::{Path, PathBuf};
+    #[cfg(unix)]
     use std::process::Command;
 
     use super::*;
@@ -1238,6 +1239,12 @@ mod tests {
         assert_eq!(&bytes[..2], b"PK");
     }
 
+    #[cfg(unix)]
+    fn zip_tools_ready() -> bool {
+        Path::new("/usr/bin/unzip").is_file() && Path::new("/usr/bin/zip").is_file()
+    }
+
+    #[cfg(unix)]
     fn unzip_list(path: &Path) -> String {
         let output = Command::new("/usr/bin/unzip")
             .arg("-l")
@@ -1252,6 +1259,7 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
+    #[cfg(unix)]
     fn unzip_entry(path: &Path, name: &str) -> Vec<u8> {
         let output = Command::new("/usr/bin/unzip")
             .arg("-p")
@@ -1287,15 +1295,22 @@ mod tests {
         let file = dir.path().join("notes.txt");
         touch(&file, b"notes");
         let via_dot = dir.path().join("sub").join("..").join("notes.txt");
-        let link = dir.path().join("alias.txt");
-        std::os::unix::fs::symlink(&file, &link).unwrap();
+        #[cfg(unix)]
+        let link = {
+            let link = dir.path().join("alias.txt");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            link
+        };
 
         let buffer = FileBuffer::new();
         assert!(buffer.is_empty());
         assert_eq!(buffer.add(file.clone()), BufferChange::Added(1));
         assert_eq!(buffer.add(via_dot), BufferChange::AlreadyPresent(1));
-        assert_eq!(buffer.add(link.clone()), BufferChange::AlreadyPresent(1));
-        assert!(buffer.contains(&link));
+        #[cfg(unix)]
+        {
+            assert_eq!(buffer.add(link.clone()), BufferChange::AlreadyPresent(1));
+            assert!(buffer.contains(&link));
+        }
         assert_eq!(buffer.paths(), vec![lexical_absolute(&file).unwrap()]);
 
         let second = dir.path().join("b.txt");
@@ -1371,40 +1386,63 @@ mod tests {
         touch(&keep, b"keep");
         touch(&gone, b"gone");
         touch(&later, b"later");
-        let linked = dir.path().join("linked.txt");
-        std::os::unix::fs::symlink(&keep, &linked).unwrap();
-        let broken = dir.path().join("broken.txt");
-        std::os::unix::fs::symlink("missing-target", &broken).unwrap();
-
-        let other = dir.path().join("other.txt");
-        let other_link = dir.path().join("other-link.txt");
-        touch(&other, b"other");
-        std::os::unix::fs::symlink(&other, &other_link).unwrap();
 
         let buffer = FileBuffer::new();
-        for path in [&keep, &gone, &later, &broken, &other_link] {
+        for path in [&keep, &gone, &later] {
             assert!(matches!(buffer.add(path.clone()), BufferChange::Added(_)));
         }
-        // A symlink to a path already queued is the same file, not a second entry.
-        assert_eq!(
-            buffer.add(linked.clone()),
-            BufferChange::AlreadyPresent(buffer.len())
-        );
+        #[cfg(unix)]
+        let (linked, broken, other, other_link) = {
+            let linked = dir.path().join("linked.txt");
+            std::os::unix::fs::symlink(&keep, &linked).unwrap();
+            let broken = dir.path().join("broken.txt");
+            std::os::unix::fs::symlink("missing-target", &broken).unwrap();
+            let other = dir.path().join("other.txt");
+            let other_link = dir.path().join("other-link.txt");
+            touch(&other, b"other");
+            std::os::unix::fs::symlink(&other, &other_link).unwrap();
+            assert!(matches!(buffer.add(broken.clone()), BufferChange::Added(_)));
+            assert!(matches!(
+                buffer.add(other_link.clone()),
+                BufferChange::Added(_)
+            ));
+            // A symlink to a path already queued is the same file, not a second entry.
+            assert_eq!(
+                buffer.add(linked.clone()),
+                BufferChange::AlreadyPresent(buffer.len())
+            );
+            (linked, broken, other, other_link)
+        };
         fs::remove_file(&gone).unwrap();
         assert!(!gone.exists());
-        assert_eq!(buffer.prune_missing(), 2);
-        assert_eq!(
-            buffer.paths(),
-            vec![
-                lexical_absolute(&keep).unwrap(),
-                lexical_absolute(&later).unwrap(),
-                lexical_absolute(&other_link).unwrap()
-            ]
-        );
-        assert!(!buffer.contains(&gone));
-        assert!(!buffer.contains(&broken));
-        assert!(buffer.contains(&linked));
-        assert!(buffer.contains(&other));
+        #[cfg(unix)]
+        {
+            assert_eq!(buffer.prune_missing(), 2);
+            assert_eq!(
+                buffer.paths(),
+                vec![
+                    lexical_absolute(&keep).unwrap(),
+                    lexical_absolute(&later).unwrap(),
+                    lexical_absolute(&other_link).unwrap()
+                ]
+            );
+            assert!(!buffer.contains(&gone));
+            assert!(!buffer.contains(&broken));
+            assert!(buffer.contains(&linked));
+            assert!(buffer.contains(&other));
+        }
+        #[cfg(not(unix))]
+        {
+            assert_eq!(buffer.prune_missing(), 1);
+            assert_eq!(
+                buffer.paths(),
+                vec![
+                    lexical_absolute(&keep).unwrap(),
+                    lexical_absolute(&later).unwrap()
+                ]
+            );
+            assert!(!buffer.contains(&gone));
+        }
         assert_eq!(buffer.prune_missing(), 0);
     }
 
@@ -1468,8 +1506,12 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn archive_zip_packs_real_files_and_never_overwrites() {
+        if !zip_tools_ready() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let notes = dir.path().join("my notes.txt");
         let folder = dir.path().join("folder");
@@ -1540,8 +1582,12 @@ mod tests {
         assert_eq!(fs::read(out.join("Spark Archive.zip")).unwrap(), b"KEEPME");
     }
 
+    #[cfg(unix)]
     #[test]
     fn archive_zip_disambiguates_duplicate_entry_names() {
+        if !zip_tools_ready() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let first = dir.path().join("one").join("a.txt");
         let second = dir.path().join("two").join("a.txt");
@@ -1561,8 +1607,12 @@ mod tests {
         assert_eq!(unzip_entry(&zip, "a (2).txt"), b"two");
     }
 
+    #[cfg(unix)]
     #[test]
     fn zip_fallback_writes_a_real_archive_over_a_reserved_file() {
+        if !zip_tools_ready() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let staging = dir.path().join("stage");
         touch(&staging.join("a.txt"), b"hi");
@@ -1581,17 +1631,22 @@ mod tests {
         touch(&src.join("a.txt"), b"new");
         touch(&src.join("my notes.txt"), b"notes");
         touch(&src.join("pkg").join("nested.txt"), b"nested");
+        #[cfg(unix)]
         std::os::unix::fs::symlink("rel-target", src.join("link")).unwrap();
         touch(&dest.join("a.txt"), b"old");
         touch(&dest.join("pkg").join("nested.txt"), b"keep-nested");
 
+        #[cfg(unix)]
+        let sources = vec![
+            src.join("a.txt"),
+            src.join("my notes.txt"),
+            src.join("pkg"),
+            src.join("link"),
+        ];
+        #[cfg(not(unix))]
+        let sources = vec![src.join("a.txt"), src.join("my notes.txt"), src.join("pkg")];
         let outcome = execute_batch_action(
-            &[
-                src.join("a.txt"),
-                src.join("my notes.txt"),
-                src.join("pkg"),
-                src.join("link"),
-            ],
+            &sources,
             BatchAction::CopyToDir {
                 destination_dir: dest.clone(),
             },
@@ -1603,14 +1658,23 @@ mod tests {
             fs::read(dest.join("pkg").join("nested.txt")).unwrap(),
             b"keep-nested"
         );
+        #[cfg(unix)]
         assert_eq!(
             fs::read_link(dest.join("link")).unwrap(),
             PathBuf::from("rel-target")
         );
         assert_eq!(fs::read(src.join("a.txt")).unwrap(), b"new");
         let toast = outcome.toast.unwrap();
-        assert!(toast.contains("Copied 2 files"), "{toast}");
-        assert!(toast.contains("skipped 2 existing"), "{toast}");
+        #[cfg(unix)]
+        {
+            assert!(toast.contains("Copied 2 files"), "{toast}");
+            assert!(toast.contains("skipped 2 existing"), "{toast}");
+        }
+        #[cfg(not(unix))]
+        {
+            assert!(toast.contains("Copied 1 file"), "{toast}");
+            assert!(toast.contains("skipped 2 existing"), "{toast}");
+        }
         assert!(!outcome.should_clear_buffer);
 
         let fresh = dir.path().join("fresh");

@@ -795,11 +795,58 @@ fn read_kv_file(path: &Path) -> BTreeMap<String, String> {
 }
 
 fn write_kv_file(path: &Path, snapshot: &BTreeMap<String, String>) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+                .map_err(|err| err.to_string())?;
+        }
     }
     let body = serde_json::to_vec_pretty(snapshot).map_err(|err| err.to_string())?;
-    std::fs::write(path, body).map_err(|err| err.to_string())
+    let mut file_name = path
+        .file_name()
+        .ok_or_else(|| format!("kv path has no file name: {}", path.display()))?
+        .to_os_string();
+    file_name.push(".tmp");
+    let temporary = path.with_file_name(file_name);
+    if let Err(err) = write_kv_temporary(&temporary, &body) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(err);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(err) =
+            std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))
+        {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(err.to_string());
+        }
+    }
+    if let Err(err) = std::fs::rename(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(err.to_string());
+    }
+    Ok(())
+}
+
+fn write_kv_temporary(path: &Path, body: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|err| err.to_string())?;
+    file.write_all(body).map_err(|err| err.to_string())?;
+    Ok(())
 }
 
 fn sanitize_id(plugin_id: &str) -> String {
@@ -968,5 +1015,31 @@ mod tests {
         assert_eq!(sanitize_id(".."), "plugin");
         assert_eq!(sanitize_id("."), "plugin");
         assert_eq!(sanitize_id(""), "plugin");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kv_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plug").join("kv.json");
+        let snapshot = BTreeMap::from([("token".to_string(), "secret".to_string())]);
+        write_kv_file(&path, &snapshot).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "mode was {mode:o}");
+        let parent_mode = std::fs::metadata(path.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(
+            parent_mode & 0o777,
+            0o700,
+            "parent mode was {parent_mode:o}"
+        );
+        assert!(!path.with_file_name("kv.json.tmp").exists());
+        assert_eq!(
+            read_kv_file(&path).get("token").map(String::as_str),
+            Some("secret")
+        );
     }
 }

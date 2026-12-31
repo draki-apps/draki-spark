@@ -18,6 +18,7 @@ pub(crate) const MENU_MAX_NODES: usize = 800;
 pub(crate) const WINDOW_SCAN_BUDGET: Duration = Duration::from_millis(800);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) enum PlatformAccess {
     Ready,
     Untrusted,
@@ -25,6 +26,7 @@ pub(crate) enum PlatformAccess {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) enum AxCallError {
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Unsupported,
@@ -70,6 +72,7 @@ pub(crate) struct UiNode {
 }
 
 impl UiNode {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn new(role: &str, title: &str) -> Self {
         Self {
             role: role.to_owned(),
@@ -360,6 +363,8 @@ mod ffi {
         fn objc_getClass(name: *const c_char) -> *mut c_void;
         fn sel_registerName(name: *const c_char) -> *const c_void;
         fn objc_msgSend();
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
     }
 
     pub(super) fn platform_access() -> PlatformAccess {
@@ -717,7 +722,22 @@ mod ffi {
         }
     }
 
+    struct AutoreleasePool(*mut c_void);
+
+    impl AutoreleasePool {
+        fn push() -> Self {
+            Self(unsafe { objc_autoreleasePoolPush() })
+        }
+    }
+
+    impl Drop for AutoreleasePool {
+        fn drop(&mut self) {
+            unsafe { objc_autoreleasePoolPop(self.0) }
+        }
+    }
+
     fn activate_pid(pid: i32) -> bool {
+        let _pool = AutoreleasePool::push();
         unsafe {
             let class = objc_getClass(c"NSRunningApplication".as_ptr());
             if class.is_null() {
