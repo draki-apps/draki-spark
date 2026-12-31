@@ -86,9 +86,16 @@ draki-gpui-core = { git = "https://github.com/draki-apps/draki.git", branch = "m
 ] }
 draki-plugin-clipboard = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
 draki-plugin-global-hotkey = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
+draki-plugin-i18n = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
+draki-plugin-multi-window = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
 draki-plugin-opener = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
 draki-plugin-single-instance = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
 draki-plugin-tray = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
+draki-plugin-updater = { git = "https://github.com/draki-apps/draki.git", branch = "main", features = [
+  "engine",
+  "http",
+  "native-installer",
+] }
 
 spark-core = { path = "crates/spark-core" }
 spark-plugin-host = { path = "crates/spark-plugin-host" }
@@ -109,10 +116,13 @@ devtools = ["draki-gpui-core/devtools-capture"]
 [dependencies]
 anyhow.workspace = true
 dirs.workspace = true
+reqwest.workspace = true
+semver = "1"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
+url.workspace = true
 gpui.workspace = true
 gpui-component.workspace = true
 draki-contract.workspace = true
@@ -121,9 +131,12 @@ draki-runtime.workspace = true
 draki-gpui-core.workspace = true
 draki-plugin-clipboard.workspace = true
 draki-plugin-global-hotkey.workspace = true
+draki-plugin-i18n.workspace = true
+draki-plugin-multi-window.workspace = true
 draki-plugin-opener.workspace = true
 draki-plugin-single-instance.workspace = true
 draki-plugin-tray.workspace = true
+draki-plugin-updater.workspace = true
 spark-core.workspace = true
 spark-plugin-host.workspace = true
 spark-plugins-builtin.workspace = true

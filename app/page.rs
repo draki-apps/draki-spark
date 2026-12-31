@@ -22,6 +22,30 @@ pub struct DisplayItem {
     pub primary_action: String,
     pub can_reveal: bool,
     pub can_copy_path: bool,
+    pub secondary_actions: Vec<SecondaryActionDisplay>,
+    pub control_kind: String,
+    pub control_checked: bool,
+    pub control_value: String,
+    pub control_options: Vec<ControlChoiceDisplay>,
+}
+
+/// One plugin-declared footer slot (`Alt+1`…`Alt+5`, Vim `A S D F G`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SecondaryActionDisplay {
+    pub id: String,
+    pub label: String,
+    pub shortcut_hint: String,
+    pub icon_key: String,
+    pub icon_path: String,
+    pub tooltip: String,
+    pub letter: String,
+}
+
+/// One segment of an inline choices control.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ControlChoiceDisplay {
+    pub value: String,
+    pub label: String,
 }
 
 /// One clickable segment of the path bar (`~` › project › file).
@@ -122,6 +146,8 @@ pub struct State {
     pub selected_can_reveal: bool,
     pub selected_can_preview: bool,
     pub selected_can_copy_path: bool,
+    pub selected_actions: Vec<SecondaryActionDisplay>,
+    pub selected_control_kind: String,
     pub selected_autocomplete: String,
     pub can_preview_right: bool,
     pub can_drill_right: bool,
@@ -224,6 +250,8 @@ impl Default for State {
             selected_can_reveal: false,
             selected_can_preview: false,
             selected_can_copy_path: false,
+            selected_actions: Vec::new(),
+            selected_control_kind: String::new(),
             selected_autocomplete: String::new(),
             can_preview_right: false,
             can_drill_right: false,
@@ -706,10 +734,10 @@ fn build_path_breadcrumbs(raw: &str, last_is_file: bool) -> Vec<PathBreadcrumbDi
     };
     let last_is_file = last_is_file && !shortened.ends_with('/');
     let parts: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
+    if parts.is_empty() && root_label.is_empty() {
+        return Vec::new();
+    }
     if parts.is_empty() {
-        if root_label.is_empty() {
-            return Vec::new();
-        }
         return vec![PathBreadcrumbDisplay {
             label: root_label.to_string(),
             path: root_path.to_string(),
@@ -898,7 +926,38 @@ fn map_items(items: Vec<crate::runtime_bridge::SnapshotItem>) -> Vec<DisplayItem
                 primary_action: item.primary_action,
                 can_reveal: item.can_reveal,
                 can_copy_path: item.can_copy_path,
+                secondary_actions: map_secondary_displays(item.secondary_actions),
+                control_kind: item.control_kind,
+                control_checked: item.control_checked,
+                control_value: item.control_value,
+                control_options: item
+                    .control_options
+                    .into_iter()
+                    .map(|choice| ControlChoiceDisplay {
+                        value: choice.value,
+                        label: choice.label,
+                    })
+                    .collect(),
             }
+        })
+        .collect()
+}
+
+fn map_secondary_displays(
+    actions: Vec<crate::runtime_bridge::SecondaryActionSnapshot>,
+) -> Vec<SecondaryActionDisplay> {
+    actions
+        .into_iter()
+        .take(LEAP_LETTERS.len())
+        .enumerate()
+        .map(|(index, action)| SecondaryActionDisplay {
+            letter: LEAP_LETTERS[index].to_string(),
+            id: action.id,
+            label: action.label,
+            shortcut_hint: action.shortcut_hint,
+            icon_key: action.icon_key,
+            icon_path: action.icon_path,
+            tooltip: action.tooltip,
         })
         .collect()
 }
@@ -1014,6 +1073,18 @@ fn map_preview_entries(
         .collect()
 }
 
+fn next_control_value(options: &[ControlChoiceDisplay], current: &str) -> String {
+    if options.is_empty() {
+        return String::new();
+    }
+    let next = options
+        .iter()
+        .position(|choice| choice.value == current)
+        .map(|index| (index + 1) % options.len())
+        .unwrap_or(0);
+    options[next].value.clone()
+}
+
 #[draki_actions]
 impl State {
     #[draki(on_mount, then = "apply_bootstrap")]
@@ -1045,24 +1116,34 @@ impl State {
         self.set_query("cb ".to_string())
     }
 
-    #[draki(then = "apply_search_results")]
+    #[draki(
+        on_plugin_event = "spark-host:refresh-summon",
+        then = "apply_search_results"
+    )]
     pub fn refresh_summon(&mut self) -> crate::runtime_bridge::SearchFuture {
+        let explicit = crate::runtime_bridge::pending_summon_is_explicit();
+        if !self.prepare_summon(explicit) {
+            crate::runtime_bridge::discard_pending_summon();
+            return crate::runtime_bridge::stale_search();
+        }
+        self.searching = true;
+        crate::runtime_bridge::take_pending_summon_async()
+    }
+
+    fn prepare_summon(&mut self, explicit: bool) -> bool {
         self.vim_normal = false;
         self.show_cheatsheet = false;
         self.close_snippet_fill();
-        let explicit = crate::runtime_bridge::pending_summon_is_explicit();
         if (self.show_settings || self.show_onboarding) && !explicit {
-            crate::runtime_bridge::discard_pending_summon();
             self.summon_jump_armed = false;
-            return crate::runtime_bridge::stale_search();
+            return false;
         }
         if explicit {
             self.show_settings = false;
             self.show_onboarding = false;
         }
         self.summon_jump_armed = true;
-        self.searching = true;
-        crate::runtime_bridge::take_pending_summon_async()
+        true
     }
 
     #[draki(then = "apply_search_results")]
@@ -1547,13 +1628,15 @@ impl State {
         let Some(item) = self.items.get(self.selected_index).cloned() else {
             return crate::runtime_bridge::stale_search();
         };
+        if !item.path.is_empty()
+            && matches!(item.kind.as_str(), "folder" | "directory")
+            && !item.autocomplete.is_empty()
+        {
+            self.remember_current();
+            self.preview_open = true;
+            return self.set_query(item.autocomplete);
+        }
         if !item.path.is_empty() {
-            if matches!(item.kind.as_str(), "folder" | "directory") && !item.autocomplete.is_empty()
-            {
-                self.remember_current();
-                self.preview_open = true;
-                return self.set_query(item.autocomplete);
-            }
             return crate::runtime_bridge::stale_search();
         }
         if item.autocomplete.is_empty() || item.autocomplete == self.query {
@@ -1770,38 +1853,51 @@ impl State {
 
     #[draki(then = "apply_leap")]
     pub fn activate_leap_action(&mut self, slot: usize) -> crate::runtime_bridge::LeapFuture {
-        let action = self
-            .leap_actions
-            .get(slot)
-            .map(|item| item.action.clone())
-            .unwrap_or_default();
-        match action.as_str() {
-            "activate" => {
-                let Some(item) = self.items.get(self.selected_index) else {
-                    return crate::runtime_bridge::leap_idle();
-                };
-                let id = item.id.clone();
-                self.status_toast = "Working…".to_string();
-                let future = crate::runtime_bridge::activate_async(id);
-                crate::runtime_bridge::leap_action(future)
-            }
-            "reveal" => {
-                self.reveal_selected_in_finder();
-                crate::runtime_bridge::leap_idle()
-            }
-            "copy_path" => {
-                self.copy_selected_path();
-                crate::runtime_bridge::leap_idle()
-            }
-            "preview" => crate::runtime_bridge::leap_preview(self.preview_selected()),
-            "drill" => crate::runtime_bridge::leap_search(self.drill_into_selected()),
-            "step_back" => crate::runtime_bridge::leap_search(self.collapse_preview_or_parent()),
-            "settings" => {
-                self.toggle_settings();
-                crate::runtime_bridge::leap_idle()
-            }
-            _ => crate::runtime_bridge::leap_idle(),
+        crate::runtime_bridge::leap_action(self.activate_secondary(slot))
+    }
+
+    #[draki(then = "apply_action_feedback")]
+    pub fn activate_secondary(&mut self, slot: usize) -> crate::runtime_bridge::ActionFuture {
+        let Some(item) = self.items.get(self.selected_index) else {
+            return crate::runtime_bridge::idle_action(String::new());
+        };
+        if self.selected_actions.get(slot).is_none() {
+            return crate::runtime_bridge::idle_action(String::new());
         }
+        let id = item.id.clone();
+        crate::runtime_bridge::activate_secondary_async(id, slot)
+    }
+
+    #[draki(then = "apply_action_feedback")]
+    pub fn activate_control(
+        &mut self,
+        item_id: String,
+        value: String,
+    ) -> crate::runtime_bridge::ActionFuture {
+        self.status_toast = "Working…".to_string();
+        crate::runtime_bridge::activate_control_async(item_id, value)
+    }
+
+    #[draki(then = "apply_leap")]
+    pub fn vim_space(&mut self) -> crate::runtime_bridge::LeapFuture {
+        let Some(item) = self.items.get(self.selected_index).cloned() else {
+            return crate::runtime_bridge::leap_preview(self.toggle_preview_pane());
+        };
+        if item.control_kind.is_empty() {
+            return crate::runtime_bridge::leap_preview(self.toggle_preview_pane());
+        }
+        let value = if item.control_kind == "choices" {
+            next_control_value(&item.control_options, &item.control_value)
+        } else {
+            String::new()
+        };
+        if item.control_kind == "choices" && value.is_empty() {
+            return crate::runtime_bridge::leap_preview(self.toggle_preview_pane());
+        }
+        self.status_toast = "Working…".to_string();
+        crate::runtime_bridge::leap_action(crate::runtime_bridge::activate_control_async(
+            item.id, value,
+        ))
     }
 
     #[draki(then = "apply_preview")]
@@ -2349,6 +2445,8 @@ impl State {
             can_reveal,
             can_preview,
             can_copy_path,
+            secondary,
+            control_kind,
         ) = {
             let item = &self.items[self.selected_index];
             let footer = selection_footer(item);
@@ -2362,6 +2460,8 @@ impl State {
                 footer.can_reveal,
                 footer.can_preview,
                 footer.can_copy_path,
+                item.secondary_actions.clone(),
+                item.control_kind.clone(),
             )
         };
         self.selected_path = path;
@@ -2373,6 +2473,8 @@ impl State {
         self.selected_can_reveal = can_reveal;
         self.selected_can_preview = can_preview;
         self.selected_can_copy_path = can_copy_path;
+        self.selected_actions = secondary;
+        self.selected_control_kind = control_kind;
         self.sync_nav_flags();
         self.refresh_path_breadcrumbs();
     }
@@ -2412,6 +2514,8 @@ impl State {
         self.selected_can_reveal = false;
         self.selected_can_preview = false;
         self.selected_can_copy_path = false;
+        self.selected_actions.clear();
+        self.selected_control_kind.clear();
     }
 
     fn sync_nav_flags(&mut self) {
@@ -2432,103 +2536,19 @@ impl State {
     }
 
     fn rebuild_leap_actions(&mut self) {
-        fn push(
-            actions: &mut Vec<LeapActionDisplay>,
-            action: &str,
-            label: String,
-            hint: &str,
-            test_id: &str,
-        ) {
-            if actions.len() >= LEAP_LETTERS.len() || label.is_empty() {
-                return;
-            }
-            let letter = LEAP_LETTERS[actions.len()].to_string();
-            actions.push(LeapActionDisplay {
-                letter,
-                label,
-                hint: hint.to_string(),
-                test_id: test_id.to_string(),
-                action: action.to_string(),
-            });
-        }
-        let mut actions = Vec::new();
-        if !self.selected_primary_label.is_empty() {
-            push(
-                &mut actions,
-                "activate",
-                self.selected_primary_label.clone(),
-                "↵",
-                "spark-primary-action",
-            );
-        }
-        if self.selected_can_reveal {
-            push(
-                &mut actions,
-                "reveal",
-                "Reveal".to_string(),
-                "⇧↵",
-                "spark-reveal-btn",
-            );
-        }
-        if self.selected_can_copy_path {
-            push(
-                &mut actions,
-                "copy_path",
-                "Copy Path".to_string(),
-                "⇧⌘C",
-                "spark-copy-path-btn",
-            );
-        }
-        let folder = matches!(self.selected_kind.as_str(), "folder" | "directory");
-        if self.selected_can_preview && self.can_preview_right {
-            push(
-                &mut actions,
-                "preview",
-                "Preview".to_string(),
-                "→",
-                "spark-preview-btn",
-            );
-        } else if self.can_drill_right && !self.selected_path.is_empty() && folder {
-            push(
-                &mut actions,
-                "drill",
-                "Browse".to_string(),
-                "→",
-                "spark-browse-btn",
-            );
-        } else if self.can_drill_right && self.selected_path.is_empty() {
-            push(
-                &mut actions,
-                "drill",
-                "Drill".to_string(),
-                "→",
-                "spark-drill-btn",
-            );
-        }
-        let close_preview = self.selected_can_preview
-            && self.preview_open
-            && !self.can_preview_right
-            && self.trigger_kind != "files"
-            && self.selected_kind == "file";
-        if close_preview {
-            push(
-                &mut actions,
-                "step_back",
-                "Close".to_string(),
-                "←",
-                "spark-close-preview-btn",
-            );
-        }
-        if self.selected_primary_label.is_empty() {
-            push(
-                &mut actions,
-                "settings",
-                "Settings".to_string(),
-                "⌘,",
-                "spark-status-settings",
-            );
-        }
-        self.leap_actions = actions;
+        self.leap_actions = self
+            .selected_actions
+            .iter()
+            .take(LEAP_LETTERS.len())
+            .enumerate()
+            .map(|(index, action)| LeapActionDisplay {
+                letter: LEAP_LETTERS[index].to_string(),
+                label: action.label.clone(),
+                hint: format!("⌥{}", index + 1),
+                test_id: format!("spark-secondary-{}", index + 1),
+                action: "secondary".to_string(),
+            })
+            .collect();
     }
 
     fn capture_visible_origin(&mut self) {
@@ -2842,7 +2862,7 @@ mod tests {
         assert_footer(&state, "app", "open_path", "Open App", true, false, true);
         assert!(!state.can_drill_right);
 
-        let _ = state.move_down();
+        drop(state.move_down());
         assert_footer(&state, "file", "open_path", "Open File", true, true, true);
         state.preview_open = true;
         state.preview_path = state.selected_path.clone();
@@ -2854,7 +2874,7 @@ mod tests {
         state.sync_nav_flags();
         assert!(state.can_preview_right);
 
-        let _ = state.move_down();
+        drop(state.move_down());
         assert_footer(
             &state,
             "folder",
@@ -2866,7 +2886,7 @@ mod tests {
         );
         assert!(!state.can_drill_right);
 
-        let _ = state.select_index(3);
+        drop(state.select_index(3));
         assert_footer(
             &state,
             "setting",
@@ -2877,10 +2897,10 @@ mod tests {
             false,
         );
 
-        let _ = state.select_index(4);
+        drop(state.select_index(4));
         assert_footer(&state, "web", "open_url", "Search", false, false, false);
 
-        let _ = state.move_down();
+        drop(state.move_down());
         assert_footer(
             &state,
             "calc",
@@ -2891,7 +2911,7 @@ mod tests {
             false,
         );
 
-        let _ = state.move_down();
+        drop(state.move_down());
         assert_footer(
             &state,
             "clipboard",
@@ -2902,7 +2922,7 @@ mod tests {
             false,
         );
 
-        let _ = state.move_down();
+        drop(state.move_down());
         assert_footer(
             &state,
             "plugin",
@@ -2915,14 +2935,14 @@ mod tests {
         assert!(state.can_drill_right);
         assert!(state.query_input.is_empty());
 
-        let _ = state.move_down();
+        drop(state.move_down());
         assert_footer(&state, "system", "run_system", "Run", false, false, false);
         assert!(!state.can_drill_right);
 
-        let _ = state.move_down();
+        drop(state.move_down());
         assert_footer(&state, "plugin", "execute_plugin", "Run", true, false, true);
 
-        let _ = state.move_down();
+        drop(state.move_down());
         assert_footer(
             &state,
             "plugin",
@@ -2932,18 +2952,18 @@ mod tests {
             false,
             false,
         );
-        let _ = state.move_down();
+        drop(state.move_down());
         assert_eq!(state.selected_primary_label, "Open Link");
 
-        let _ = state.move_up();
+        drop(state.move_up());
         assert_footer(&state, "plugin", "execute_plugin", "Run", true, false, true);
 
-        let _ = state.select_index(99);
+        drop(state.select_index(99));
         assert_eq!(state.selected_primary_label, "Run");
 
-        let _ = state.select_index(0);
+        drop(state.select_index(0));
         assert_footer(&state, "app", "open_path", "Open App", true, false, true);
-        let _ = state.move_up();
+        drop(state.move_up());
         assert_eq!(state.selected_index, 0);
         assert_eq!(state.selected_primary_label, "Open App");
 
@@ -2986,11 +3006,13 @@ mod tests {
     fn refresh_summon_keeps_settings_open_for_a_plain_summon() {
         let _guard = crate::runtime_bridge::launcher_test_guard();
         crate::runtime_bridge::stage_plain_summon_for_test();
-        let mut state = State::default();
-        state.show_settings = true;
-        state.show_onboarding = true;
-        state.query = "keep-me".to_string();
-        state.query_input = "keep-me".to_string();
+        let mut state = State {
+            show_settings: true,
+            show_onboarding: true,
+            query: "keep-me".to_string(),
+            query_input: "keep-me".to_string(),
+            ..State::default()
+        };
         let future = state.refresh_summon();
         assert!(state.show_settings);
         assert!(state.show_onboarding);
@@ -3006,10 +3028,12 @@ mod tests {
     fn explicit_trigger_refresh_leaves_settings_and_beats_finder() {
         let _guard = crate::runtime_bridge::launcher_test_guard();
         crate::runtime_bridge::stage_explicit_summon_for_test("cb ");
-        let mut state = State::default();
-        state.show_settings = true;
-        state.show_onboarding = true;
-        state.query = "keep-me".to_string();
+        let mut state = State {
+            show_settings: true,
+            show_onboarding: true,
+            query: "keep-me".to_string(),
+            ..State::default()
+        };
         let future = state.refresh_summon();
         assert!(!state.show_settings);
         assert!(!state.show_onboarding);
@@ -3064,6 +3088,27 @@ mod tests {
         }
     }
 
+    fn secondary_snapshot(
+        id: &str,
+        label: &str,
+        shortcut: &str,
+        icon_key: &str,
+    ) -> crate::runtime_bridge::SecondaryActionSnapshot {
+        let tooltip = if shortcut.is_empty() {
+            format!("{label} · ⌥1")
+        } else {
+            format!("{label} · ⌥1 · {shortcut}")
+        };
+        crate::runtime_bridge::SecondaryActionSnapshot {
+            id: id.to_string(),
+            label: label.to_string(),
+            shortcut_hint: shortcut.to_string(),
+            icon_key: icon_key.to_string(),
+            icon_path: String::new(),
+            tooltip,
+        }
+    }
+
     fn footer_item(
         id: &str,
         kind: &str,
@@ -3087,6 +3132,11 @@ mod tests {
             primary_action: action.to_string(),
             can_reveal,
             can_copy_path,
+            secondary_actions: Vec::new(),
+            control_kind: String::new(),
+            control_checked: false,
+            control_value: String::new(),
+            control_options: Vec::new(),
         }
     }
 
@@ -3383,15 +3433,17 @@ mod tests {
 
     #[test]
     fn snippet_editor_refills_appends_and_clears() {
-        let mut state = State::default();
-        state.snippets = vec![SnippetDisplay {
-            id: "daily".to_string(),
-            name: "Daily Standup".to_string(),
-            keywords: vec!["standup".to_string(), "daily".to_string()],
-            keywords_text: "standup, daily".to_string(),
-            body: "Date: {date}\n- Today:".to_string(),
-            body_preview: "Date: {date} - Today:".to_string(),
-        }];
+        let mut state = State {
+            snippets: vec![SnippetDisplay {
+                id: "daily".to_string(),
+                name: "Daily Standup".to_string(),
+                keywords: vec!["standup".to_string(), "daily".to_string()],
+                keywords_text: "standup, daily".to_string(),
+                body: "Date: {date}\n- Today:".to_string(),
+                body_preview: "Date: {date} - Today:".to_string(),
+            }],
+            ..State::default()
+        };
         state.edit_snippet("missing".to_string());
         assert!(state.status_toast.contains("not found"));
         state.edit_snippet("daily".to_string());
@@ -3410,9 +3462,11 @@ mod tests {
 
     #[test]
     fn snippet_save_refreshes_the_list_and_clears_the_draft() {
-        let mut state = State::default();
-        state.snippet_name = "  ".to_string();
-        state.snippet_body = "body".to_string();
+        let mut state = State {
+            snippet_name: "  ".to_string(),
+            snippet_body: "body".to_string(),
+            ..State::default()
+        };
         state.save_snippet();
         assert_eq!(state.status_toast, "Snippet name and body are required");
 
@@ -3456,8 +3510,10 @@ mod tests {
         ]);
         assert!(mapped[0].enabled);
         assert!(!mapped[1].enabled);
-        let mut state = State::default();
-        state.browser_sources = mapped;
+        let state = State {
+            browser_sources: mapped,
+            ..State::default()
+        };
         let next = state
             .browser_sources
             .iter()
@@ -3469,37 +3525,39 @@ mod tests {
     #[test]
     fn escape_priority_is_cheatsheet_then_settings_then_normal_then_hide() {
         let _guard = crate::runtime_bridge::launcher_test_guard();
-        let mut state = State::default();
-        state.show_cheatsheet = true;
-        state.show_settings = true;
-        state.vim_normal = true;
-        state.vim_mode = true;
-        let _ = state.handle_escape();
+        let mut state = State {
+            show_cheatsheet: true,
+            show_settings: true,
+            vim_normal: true,
+            vim_mode: true,
+            ..State::default()
+        };
+        drop(state.handle_escape());
         assert!(!state.show_cheatsheet);
         assert!(state.show_settings);
         assert!(state.vim_normal);
 
-        let _ = state.handle_escape();
+        drop(state.handle_escape());
         assert!(!state.show_settings);
         assert!(state.vim_normal);
 
         state.vim_normal = false;
         state.visible_first_index = 4;
-        let _ = state.handle_escape();
+        drop(state.handle_escape());
         assert!(state.vim_normal);
         assert_eq!(state.visible_first_index, 4);
 
-        let _ = state.handle_escape();
+        drop(state.handle_escape());
         assert!(!state.vim_normal);
         assert!(!crate::runtime_bridge::launcher_is_visible());
 
         state.vim_mode = false;
         state.vim_normal = false;
         state.show_onboarding = true;
-        let _ = state.handle_escape();
+        drop(state.handle_escape());
         assert!(!state.show_onboarding);
         assert!(!state.vim_normal);
-        let _ = state.handle_escape();
+        drop(state.handle_escape());
         assert!(!state.vim_normal);
         assert!(!crate::runtime_bridge::launcher_is_visible());
     }
@@ -3508,10 +3566,12 @@ mod tests {
     fn refresh_summon_returns_to_insert_and_closes_the_cheatsheet() {
         let _guard = crate::runtime_bridge::launcher_test_guard();
         crate::runtime_bridge::stage_plain_summon_for_test();
-        let mut state = State::default();
-        state.show_settings = true;
-        state.vim_normal = true;
-        state.show_cheatsheet = true;
+        let mut state = State {
+            show_settings: true,
+            vim_normal: true,
+            show_cheatsheet: true,
+            ..State::default()
+        };
         let future = state.refresh_summon();
         assert!(!state.vim_normal);
         assert!(!state.show_cheatsheet);
@@ -3523,27 +3583,76 @@ mod tests {
     fn visible_digits_jump_relative_to_the_first_visible_row() {
         let mut state = numbered_state(12);
         state.visible_first_index = 2;
-        let _ = state.jump_visible_digit(1);
+        drop(state.jump_visible_digit(1));
         assert_eq!(state.selected_index, 2);
-        let _ = state.jump_visible_digit(9);
+        drop(state.jump_visible_digit(9));
         assert_eq!(state.selected_index, 10);
-        let _ = state.jump_visible_digit(9);
+        drop(state.jump_visible_digit(9));
         assert_eq!(state.selected_index, 10);
         state.visible_first_index = 8;
-        let _ = state.jump_visible_digit(9);
+        drop(state.jump_visible_digit(9));
         assert_eq!(state.selected_index, 10);
-        assert_eq!(
-            state
-                .leap_actions
-                .first()
-                .map(|action| action.letter.as_str()),
-            Some("A")
-        );
+        assert_eq!(state.leap_actions.len(), state.selected_actions.len());
     }
 
     #[test]
-    fn leap_letters_dispatch_the_rendered_footer_slots() {
+    fn leap_letters_follow_the_selected_secondary_slots() {
         let _guard = crate::runtime_bridge::launcher_test_guard();
+        let mut state = State::default();
+        let mut notes = footer_item(
+            "notes",
+            "file",
+            "open_path",
+            "/tmp/notes.txt",
+            true,
+            true,
+            "",
+        );
+        notes.secondary_actions = vec![
+            secondary_snapshot("reveal", "Reveal in Finder", "⌘R", "finder"),
+            secondary_snapshot("copy-path", "Copy Path", "⇧⌘C", "copy"),
+            secondary_snapshot("copy-name", "Copy Name", "", "filename"),
+        ];
+        let mut other = footer_item("other", "plugin", "execute_plugin", "", false, false, "");
+        other.secondary_actions = vec![secondary_snapshot("open", "Open Link", "", "folder")];
+        state.apply_search_snapshot(footer_snapshot(vec![notes, other]));
+        let slots: Vec<_> = state
+            .leap_actions
+            .iter()
+            .map(|action| {
+                (
+                    action.letter.as_str(),
+                    action.action.as_str(),
+                    action.test_id.as_str(),
+                    action.label.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            slots,
+            vec![
+                ("A", "secondary", "spark-secondary-1", "Reveal in Finder"),
+                ("S", "secondary", "spark-secondary-2", "Copy Path"),
+                ("D", "secondary", "spark-secondary-3", "Copy Name"),
+            ]
+        );
+        assert_eq!(state.selected_actions.len(), state.leap_actions.len());
+        assert_eq!(state.selected_actions[0].letter, "A");
+        assert_eq!(
+            state.selected_actions[0].tooltip,
+            "Reveal in Finder · ⌥1 · ⌘R"
+        );
+        state.selected_index = 1;
+        state.sync_selection();
+        assert_eq!(state.leap_actions.len(), 1);
+        assert_eq!(state.leap_actions[0].letter, "A");
+        assert_eq!(state.leap_actions[0].label, "Open Link");
+        let future = state.activate_leap_action(0);
+        drop(future);
+    }
+
+    #[test]
+    fn vim_space_toggles_preview_unless_the_row_has_a_control() {
         let mut state = State::default();
         state.apply_search_snapshot(footer_snapshot(vec![footer_item(
             "notes",
@@ -3554,94 +3663,90 @@ mod tests {
             true,
             "",
         )]));
-        let slots: Vec<_> = state
-            .leap_actions
-            .iter()
-            .map(|action| {
-                (
-                    action.letter.as_str(),
-                    action.action.as_str(),
-                    action.test_id.as_str(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            slots,
-            vec![
-                ("A", "activate", "spark-primary-action"),
-                ("S", "reveal", "spark-reveal-btn"),
-                ("D", "copy_path", "spark-copy-path-btn"),
-                ("F", "preview", "spark-preview-btn"),
-            ]
-        );
-        let preview = state.activate_leap_action(3);
+        let preview = state.vim_space();
         assert!(state.preview_open);
-        assert!(state.preview_loading);
         drop(preview);
-        state.preview_path = state.selected_path.clone();
-        state.sync_nav_flags();
-        let letters: Vec<_> = state
-            .leap_actions
-            .iter()
-            .map(|action| (action.letter.as_str(), action.action.as_str()))
-            .collect();
+
+        let mut toggled = footer_item("dark", "setting", "execute_plugin", "", false, false, "");
+        toggled.control_kind = "toggle".to_string();
+        toggled.control_checked = true;
+        state.apply_search_snapshot(footer_snapshot(vec![toggled]));
+        assert_eq!(state.selected_control_kind, "toggle");
+        let action = state.vim_space();
+        assert_eq!(state.status_toast, "Working…");
+        assert!(!state.preview_open);
+        drop(action);
+
+        let mut choices = footer_item(
+            "appearance",
+            "setting",
+            "execute_plugin",
+            "",
+            false,
+            false,
+            "",
+        );
+        choices.control_kind = "choices".to_string();
+        choices.control_value = "light".to_string();
+        choices.control_options = vec![
+            crate::runtime_bridge::ControlChoiceSnapshot {
+                value: "light".to_string(),
+                label: "Light".to_string(),
+            },
+            crate::runtime_bridge::ControlChoiceSnapshot {
+                value: "dark".to_string(),
+                label: "Dark".to_string(),
+            },
+        ];
+        state.apply_search_snapshot(footer_snapshot(vec![choices]));
         assert_eq!(
-            letters,
-            vec![
-                ("A", "activate"),
-                ("S", "reveal"),
-                ("D", "copy_path"),
-                ("F", "step_back"),
-            ]
+            next_control_value(&state.items[0].control_options, "light"),
+            "dark"
         );
-        assert_eq!(state.leap_actions[3].test_id, "spark-close-preview-btn");
-        let copied = state.activate_leap_action(2);
-        drop(copied);
-        assert!(
-            state.status_toast.contains("Copy") || state.status_toast.contains("Copied"),
-            "toast was {}",
-            state.status_toast
+        assert_eq!(
+            next_control_value(&state.items[0].control_options, "dark"),
+            "light"
         );
-        assert_eq!(state.leap_actions[1].action, "reveal");
-        assert_eq!(state.leap_actions[1].test_id, "spark-reveal-btn");
     }
 
     #[test]
     fn vim_navigation_and_jump_list_walk_backward_and_forward() {
         let mut state = numbered_state(6);
-        let _ = state.jump_visible_digit(1);
+        drop(state.jump_visible_digit(1));
         assert_eq!(state.selected_index, 0);
         state.visible_first_index = 0;
-        let _ = state.jump_visible_digit(4);
+        drop(state.jump_visible_digit(4));
         assert_eq!(state.selected_index, 3);
-        let _ = state.jump_first();
+        drop(state.jump_first());
         assert_eq!(state.selected_index, 0);
-        let _ = state.jump_last();
+        drop(state.jump_last());
         assert_eq!(state.selected_index, 5);
-        let _ = state.jump_back();
+        drop(state.jump_back());
         assert_eq!(state.selected_index, 0);
-        let _ = state.jump_back();
+        drop(state.jump_back());
         assert_eq!(state.selected_index, 3);
-        let _ = state.jump_forward();
+        drop(state.jump_forward());
         assert_eq!(state.selected_index, 0);
-        let _ = state.jump_forward();
+        drop(state.jump_forward());
         assert_eq!(state.selected_index, 5);
-        let _ = state.move_down();
+        drop(state.move_down());
         assert_eq!(state.selected_index, 5);
         state.selected_index = 2;
         state.sync_selection();
-        let _ = state.move_down();
+        drop(state.move_down());
         assert_eq!(state.selected_index, 3);
-        let _ = state.move_up();
+        drop(state.move_up());
         assert_eq!(state.selected_index, 2);
     }
 
     #[test]
     fn directory_drill_is_a_jump_list_entry() {
         let _guard = crate::runtime_bridge::launcher_test_guard();
-        let mut state = State::default();
-        state.query = "/tmp/".to_string();
-        state.trigger_kind = "files".to_string();
+        let mut state = State {
+            query: "/tmp/".to_string(),
+            trigger_kind: "files".to_string(),
+            ..State::default()
+        };
         state.apply_search_snapshot({
             let mut snapshot = footer_snapshot(vec![footer_item(
                 "docs",
@@ -3738,27 +3843,29 @@ mod tests {
     #[test]
     fn paging_reanchors_leap_badges_when_geometry_is_absent() {
         let mut state = numbered_state(20);
-        let _ = state.page_down();
+        drop(state.page_down());
         assert_eq!(state.selected_index, FULL_PAGE_ROWS);
         assert_eq!(state.visible_first_index, FULL_PAGE_ROWS);
-        let _ = state.half_page_down();
+        drop(state.half_page_down());
         assert_eq!(state.selected_index, FULL_PAGE_ROWS + HALF_PAGE_ROWS);
         assert_eq!(state.visible_first_index, state.selected_index);
-        let _ = state.page_up();
+        drop(state.page_up());
         assert_eq!(state.selected_index, HALF_PAGE_ROWS);
-        let _ = state.page_up();
+        drop(state.page_up());
         assert_eq!(state.selected_index, 0);
         assert_eq!(state.visible_first_index, 0);
-        let _ = state.jump_last();
-        let _ = state.half_page_up();
+        drop(state.jump_last());
+        drop(state.half_page_up());
         assert_eq!(state.selected_index, 19 - HALF_PAGE_ROWS);
     }
 
     #[test]
     fn disabling_vim_mode_makes_escape_hide_instead_of_entering_normal() {
         let _guard = crate::runtime_bridge::launcher_test_guard();
-        let mut state = State::default();
-        state.vim_mode = true;
+        let mut state = State {
+            vim_mode: true,
+            ..State::default()
+        };
         state.toggle_vim_mode();
         assert!(!state.vim_mode);
         assert!(!crate::runtime_bridge::load_vim_mode());
@@ -3770,7 +3877,7 @@ mod tests {
         assert!(!state.show_cheatsheet);
         state.toggle_vim_mode();
         assert!(!state.vim_mode);
-        let _ = state.handle_escape();
+        drop(state.handle_escape());
         assert!(!state.vim_normal);
         assert!(!crate::runtime_bridge::launcher_is_visible());
         state.toggle_vim_mode();
@@ -3994,7 +4101,7 @@ mod tests {
         assert_eq!(state.snippet_fill_preview, "Hello Ada / Rust");
 
         state.show_cheatsheet = true;
-        let _ = state.handle_escape();
+        drop(state.handle_escape());
         assert!(!state.show_snippet_fill);
         assert!(state.show_cheatsheet);
         assert!(crate::runtime_bridge::launcher_is_visible());

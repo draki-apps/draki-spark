@@ -13,6 +13,50 @@ use spark_core::apps::bundle_icon_candidates;
 
 const ICON_PX: &str = "128";
 
+pub fn prefetch_action_icons() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        std::thread::spawn(|| {
+            let _ = resolve_action_icon_path("finder");
+            let _ = resolve_action_icon_path("vscode");
+            let _ = resolve_action_icon_path("terminal");
+        });
+    });
+}
+
+pub fn resolve_action_icon_path(icon_key: &str) -> String {
+    match icon_key {
+        "finder" => cached_app_icon("/System/Library/CoreServices/Finder.app"),
+        "vscode" => {
+            let bundle = vscode_app_bundle();
+            if bundle.is_empty() {
+                String::new()
+            } else {
+                cached_app_icon(bundle)
+            }
+        }
+        "terminal" => cached_app_icon("/System/Applications/Utilities/Terminal.app"),
+        _ => String::new(),
+    }
+}
+
+fn vscode_app_bundle() -> &'static str {
+    static BUNDLE: OnceLock<String> = OnceLock::new();
+    BUNDLE.get_or_init(locate_vscode_bundle).as_str()
+}
+
+fn locate_vscode_bundle() -> String {
+    let mut candidates = vec![PathBuf::from("/Applications/Visual Studio Code.app")];
+    if let Some(home) = dirs::home_dir() {
+        candidates.push(home.join("Applications/Visual Studio Code.app"));
+    }
+    candidates
+        .into_iter()
+        .find(|path| path.is_dir())
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 pub fn cached_app_icon(path: &str) -> String {
     if !cfg!(target_os = "macos") {
         return String::new();
@@ -247,6 +291,24 @@ mod tests {
     fn non_app_paths_do_not_render_icons() {
         assert!(cached_app_icon("").is_empty());
         assert!(cached_app_icon("/tmp/notes.txt").is_empty());
+    }
+
+    #[test]
+    fn unknown_action_icons_leave_the_phosphor_fallback() {
+        assert!(resolve_action_icon_path("copy").is_empty());
+        assert!(resolve_action_icon_path("copy-absolute").is_empty());
+        assert!(resolve_action_icon_path("filename").is_empty());
+        assert!(resolve_action_icon_path("folder").is_empty());
+        assert!(resolve_action_icon_path("").is_empty());
+    }
+
+    #[test]
+    fn known_action_icons_resolve_without_panicking() {
+        let _ = resolve_action_icon_path("finder");
+        let _ = resolve_action_icon_path("vscode");
+        let _ = resolve_action_icon_path("terminal");
+        prefetch_action_icons();
+        prefetch_action_icons();
     }
 
     #[cfg(target_os = "macos")]

@@ -14,9 +14,10 @@ use spark_core::file_buffer::{self, BufferToggle, FileBuffer};
 use spark_core::system::execute_system_command;
 use spark_core::{
     ActiveContext, AsyncPluginProvider, ClipboardStore, ContextProviderRegistry, FilePreview,
-    FrontmostAppRef, HotkeySetupManager, ItemAction, ItemKind, PluginHotkeyBinding,
-    PluginHotkeyStore, QueryResponse, SearchItem, SparkEngine, SpotlightConflictStatus,
-    SummonContext, TaskScope, TriggerBadge, detect_summon_context, preview_path_page_async,
+    FrontmostAppRef, HotkeySetupManager, ItemAction, ItemControl, ItemKind, PluginActionOutcome,
+    PluginHotkeyBinding, PluginHotkeyStore, QueryResponse, SearchItem, SparkEngine,
+    SpotlightConflictStatus, SummonContext, TaskScope, TriggerBadge, detect_summon_context,
+    preview_path_page_async,
 };
 use spark_plugin_host::WasmPluginHost;
 use tokio_util::sync::CancellationToken;
@@ -56,10 +57,6 @@ pub enum LeapOutcome {
 
 pub fn leap_idle() -> LeapFuture {
     Box::pin(async { LeapOutcome::Idle })
-}
-
-pub fn leap_search(future: SearchFuture) -> LeapFuture {
-    Box::pin(async move { LeapOutcome::Search(future.await) })
 }
 
 pub fn leap_preview(future: PreviewFuture) -> LeapFuture {
@@ -171,6 +168,27 @@ pub struct SnapshotItem {
     pub primary_action: String,
     pub can_reveal: bool,
     pub can_copy_path: bool,
+    pub secondary_actions: Vec<SecondaryActionSnapshot>,
+    pub control_kind: String,
+    pub control_checked: bool,
+    pub control_value: String,
+    pub control_options: Vec<ControlChoiceSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecondaryActionSnapshot {
+    pub id: String,
+    pub label: String,
+    pub shortcut_hint: String,
+    pub icon_key: String,
+    pub icon_path: String,
+    pub tooltip: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControlChoiceSnapshot {
+    pub value: String,
+    pub label: String,
 }
 
 #[derive(Debug, Clone)]
@@ -329,6 +347,7 @@ pub struct SparkRuntime {
 pub fn install() -> Arc<SparkRuntime> {
     #[cfg(test)]
     isolate_test_runtime_dirs();
+    crate::app_icons::prefetch_action_icons();
     RUNTIME
         .get_or_init(|| {
             let runtime = Arc::new(SparkRuntime::boot());
@@ -374,8 +393,21 @@ pub fn show_launcher() {
     crate::window_focus::note_launcher_shown();
     LAUNCHER_VISIBLE.store(true, Ordering::SeqCst);
     if let Some(handle) = APP_HANDLE.get() {
-        let _ = handle.window(WindowCommand::SetVisible(true));
-        let _ = handle.window(WindowCommand::Focus);
+        let label = draki_runtime::PRIMARY_WINDOW_LABEL.to_string();
+        let _ = handle.window(WindowCommand::Target {
+            label: label.clone(),
+            command: Box::new(WindowCommand::SetVisible(true)),
+        });
+        let _ = handle.window(WindowCommand::Target {
+            label: label.clone(),
+            command: Box::new(WindowCommand::Focus),
+        });
+        let _ = handle.window(WindowCommand::Target {
+            label,
+            command: Box::new(WindowCommand::FocusInput {
+                id: "spark-query".to_string(),
+            }),
+        });
     }
 }
 
@@ -656,6 +688,68 @@ pub fn activate_async(id: String) -> ActionFuture {
     })
 }
 
+const SECONDARY_REENTRY: Duration = Duration::from_millis(400);
+
+fn secondary_slot_guard() -> &'static Mutex<Option<(usize, std::time::Instant)>> {
+    static GUARD: Mutex<Option<(usize, std::time::Instant)>> = Mutex::new(None);
+    &GUARD
+}
+
+pub(crate) fn claim_secondary_slot_at(slot: usize, now: std::time::Instant) -> bool {
+    let mut guard = lock_mutex(secondary_slot_guard());
+    if let Some((previous, at)) = *guard
+        && previous == slot
+        && now.saturating_duration_since(at) < SECONDARY_REENTRY
+    {
+        return false;
+    }
+    *guard = Some((slot, now));
+    true
+}
+
+fn claim_secondary_slot(slot: usize) -> bool {
+    claim_secondary_slot_at(slot, std::time::Instant::now())
+}
+
+#[cfg(test)]
+fn reset_secondary_slot_guard() {
+    *lock_mutex(secondary_slot_guard()) = None;
+}
+
+/// Runs one plugin-declared footer slot. A repeat of the same slot inside 400ms
+/// is swallowed so a held `Alt+1`…`Alt+5` does not fire again.
+pub fn activate_secondary_async(item_id: String, slot: usize) -> ActionFuture {
+    if !claim_secondary_slot(slot) {
+        return idle_action(String::new());
+    }
+    let runtime = install();
+    Box::pin(async move {
+        let task_runtime = Arc::clone(&runtime);
+        let joined = runtime
+            .tokio
+            .spawn(async move { task_runtime.perform_secondary(&item_id, slot).await });
+        joined
+            .await
+            .unwrap_or_else(|_| ActionFeedback::toast("Action failed"))
+    })
+}
+
+/// Runs the inline toggle or the choice whose value matches `value`.
+/// The host resolves the real [`ItemAction`] from the latest search. The UI
+/// never supplies a command string.
+pub fn activate_control_async(item_id: String, value: String) -> ActionFuture {
+    let runtime = install();
+    Box::pin(async move {
+        let task_runtime = Arc::clone(&runtime);
+        let joined = runtime
+            .tokio
+            .spawn(async move { task_runtime.perform_control(&item_id, &value).await });
+        joined
+            .await
+            .unwrap_or_else(|_| ActionFeedback::toast("Action failed"))
+    })
+}
+
 pub fn idle_action(message: impl Into<String>) -> ActionFuture {
     let message = message.into();
     Box::pin(async move { ActionFeedback::toast(message) })
@@ -726,7 +820,8 @@ pub fn quick_look_file(path: &str) -> bool {
     #[cfg(test)]
     lock_mutex(&QUICK_LOOK_LOG).push(text.clone());
     if let Some(handle) = APP_HANDLE.get() {
-        let _ = handle.emit_plugin_event("spark-host", "quick-look", text);
+        crate::window_focus::note_quick_look_opened();
+        let _ = handle.window(WindowCommand::PreviewFile { path: text });
     }
     true
 }
@@ -1311,29 +1406,77 @@ impl SparkRuntime {
             return ActionFeedback::toast("That result is no longer available");
         };
         let item_id = item.id.clone();
-        match item.primary_action {
+        self.execute_item_action(&query, &item_id, &item.primary_action, None)
+            .await
+    }
+
+    async fn perform_secondary(&self, item_id: &str, slot: usize) -> ActionFeedback {
+        let Some((query, item)) = self.lookup(item_id) else {
+            return ActionFeedback::toast("That result is no longer available");
+        };
+        let Some(named) = item.secondary_actions.get(slot).cloned() else {
+            return ActionFeedback::toast(String::new());
+        };
+        let named_id = named.id.clone();
+        self.execute_item_action(&query, item_id, &named.action, Some(named_id.as_str()))
+            .await
+    }
+
+    async fn perform_control(&self, item_id: &str, value: &str) -> ActionFeedback {
+        let Some((query, item)) = self.lookup(item_id) else {
+            return ActionFeedback::toast("That result is no longer available");
+        };
+        let Some(control) = item.control.clone() else {
+            return ActionFeedback::toast(String::new());
+        };
+        let action = match control {
+            ItemControl::Toggle { action, .. } => action,
+            ItemControl::Choices { options, .. } => {
+                let Some(choice) = options.into_iter().find(|choice| choice.value == value) else {
+                    return ActionFeedback::toast("That option is no longer available");
+                };
+                choice.action
+            }
+        };
+        self.execute_item_action(&query, item_id, &action, None)
+            .await
+    }
+
+    async fn execute_item_action(
+        &self,
+        query: &str,
+        item_id: &str,
+        action: &ItemAction,
+        named_id: Option<&str>,
+    ) -> ActionFeedback {
+        match action {
             ItemAction::OpenUrl { url } => {
-                self.finish_external(&query, &item_id, self.open_url(&url), "Opened")
+                self.finish_external(query, item_id, self.open_url(url), "Opened")
             }
             ItemAction::OpenPath { path } => {
-                self.finish_external(&query, &item_id, self.open_path(&path), "Opened")
+                self.finish_external(query, item_id, self.open_path(path), "Opened")
+            }
+            ItemAction::OpenWithApp { path, app } => {
+                self.finish_external(query, item_id, open_with_app(app, path), "Opened")
             }
             ItemAction::RevealInFinder { path } => self.finish_external(
-                &query,
-                &item_id,
-                self.reveal_path_inner(&path),
+                query,
+                item_id,
+                self.reveal_path_inner(path),
                 "Revealed in Finder",
             ),
-            ItemAction::CopyText { text } => self.finish_copy(&query, &item_id, &text, "Copied"),
-            ItemAction::CopyPath { path } => {
-                self.finish_copy(&query, &item_id, &path, &format!("Copied path: {path}"))
+            ItemAction::CopyText { text } => {
+                self.finish_copy(query, item_id, text, &copy_toast(named_id, text, false))
             }
-            ItemAction::PasteText { text } => self.paste_text(&query, &item_id, &text).await,
-            ItemAction::CompleteQuery { query: next } => self.complete_query(next).await,
+            ItemAction::CopyPath { path } => {
+                self.finish_copy(query, item_id, path, &copy_toast(named_id, path, true))
+            }
+            ItemAction::PasteText { text } => self.paste_text(query, item_id, text).await,
+            ItemAction::CompleteQuery { query: next } => self.complete_query(next.clone()).await,
             ItemAction::RunSystemCommand { command_id } => {
-                match execute_system_command(&command_id) {
+                match execute_system_command(command_id) {
                     Ok(toast) => {
-                        self.engine.record_activation(&query, &item_id);
+                        self.engine.record_activation(query, item_id);
                         hide_launcher();
                         ActionFeedback::toast(toast)
                     }
@@ -1346,12 +1489,12 @@ impl SparkRuntime {
                 payload,
             } => {
                 if plugin_id == file_buffer::FILE_BUFFER_PLUGIN_ID {
-                    self.execute_file_buffer(&query, &item_id, &action_id, &payload)
+                    self.execute_file_buffer(query, item_id, action_id, payload)
                         .await
                 } else if plugin_id == "snippets" && action_id == "fill" {
-                    self.snippet_fill_feedback(&payload)
+                    self.snippet_fill_feedback(payload)
                 } else {
-                    self.execute_plugin(&query, &item_id, &plugin_id, &action_id, &payload)
+                    self.execute_plugin(query, item_id, plugin_id, action_id, payload)
                         .await
                 }
             }
@@ -1446,37 +1589,56 @@ impl SparkRuntime {
         action_id: &str,
         payload: &str,
     ) -> ActionFeedback {
-        match self
+        let guard_focus = restarts_dock_or_finder(plugin_id, action_id, payload);
+        if guard_focus {
+            crate::window_focus::suppress_auto_hide_for(Duration::from_secs(2));
+        }
+        let executed = self
             .engine
             .execute_plugin_action(plugin_id, action_id, payload)
-            .await
-        {
-            Ok(outcome) => {
-                if let Some(text) = outcome.copy_text.as_deref()
-                    && let Err(err) = self.copy_text_inner(text)
-                {
-                    return ActionFeedback::toast(format!("Copy failed: {err}"));
-                }
-                if let Some(url) = outcome.open_url.as_deref()
-                    && let Err(err) = self.open_url(url)
-                {
-                    return ActionFeedback::toast(format!("Open failed: {err}"));
-                }
-                self.engine.record_activation(query, item_id);
-                if outcome.close_launcher {
-                    hide_launcher();
-                }
-                if let Some(next) = outcome.replace_query {
-                    let mut feedback = self.complete_query(next).await;
-                    if let Some(toast) = outcome.toast {
-                        feedback.toast = toast;
-                    }
-                    return feedback;
-                }
-                ActionFeedback::toast(outcome.toast.unwrap_or_default())
-            }
+            .await;
+        if guard_focus {
+            refocus_launcher();
+        }
+        match executed {
+            Ok(outcome) => self.finish_plugin_outcome(query, item_id, outcome).await,
             Err(err) => ActionFeedback::toast(format!("Plugin action failed: {err}")),
         }
+    }
+
+    async fn finish_plugin_outcome(
+        &self,
+        query: &str,
+        item_id: &str,
+        outcome: PluginActionOutcome,
+    ) -> ActionFeedback {
+        if let Some(text) = outcome.copy_text.as_deref()
+            && let Err(err) = self.copy_text_inner(text)
+        {
+            return ActionFeedback::toast(format!("Copy failed: {err}"));
+        }
+        if let Some(url) = outcome.open_url.as_deref()
+            && let Err(err) = self.open_url(url)
+        {
+            return ActionFeedback::toast(format!("Open failed: {err}"));
+        }
+        self.engine.record_activation(query, item_id);
+        if outcome.close_launcher {
+            hide_launcher();
+        }
+        if let Some(next) = outcome.replace_query {
+            let mut feedback = self.complete_query(next).await;
+            if let Some(toast) = outcome.toast {
+                feedback.toast = toast;
+            }
+            return feedback;
+        }
+        if outcome.refresh_results {
+            let generation = self.begin_search();
+            let search = self.search_snapshot(generation, query).await;
+            return ActionFeedback::refreshed(outcome.toast.unwrap_or_default(), search);
+        }
+        ActionFeedback::toast(outcome.toast.unwrap_or_default())
     }
 
     fn open_url(&self, url: &str) -> anyhow::Result<()> {
@@ -1619,12 +1781,10 @@ fn plan_plain_summon(app: &FrontmostAppRef, files_enabled: bool) -> PlainSummonP
     let registry = ContextProviderRegistry::with_defaults();
     let matched = registry.matching_provider_id(app).is_some()
         || crate::window_focus::is_finder_frontmost(app.bundle_id.as_deref(), app.name.as_deref());
-    if matched {
-        if files_enabled {
-            PlainSummonPlan::ActiveContext
-        } else {
-            PlainSummonPlan::Empty
-        }
+    if matched && files_enabled {
+        PlainSummonPlan::ActiveContext
+    } else if matched {
+        PlainSummonPlan::Empty
     } else {
         PlainSummonPlan::Context
     }
@@ -1798,10 +1958,13 @@ fn replace_pending(runtime: &SparkRuntime, next: PendingSummon) {
 }
 
 fn emit_summon_refresh() {
-    let Some(handle) = APP_HANDLE.get() else {
-        return;
-    };
-    let _ = handle.emit_plugin_event("spark-host", "refresh-summon", "");
+    if let Some(handle) = APP_HANDLE.get() {
+        let _ = handle.emit_plugin_event("spark-host", "refresh-summon", "");
+    }
+}
+
+pub(crate) fn cancel_runtime() {
+    install().scope.cancel();
 }
 
 async fn resolve_pending(pending: Option<PendingSummon>) -> ResolvedSummon {
@@ -2099,6 +2262,7 @@ fn action_type(action: &ItemAction) -> &'static str {
     match action {
         ItemAction::OpenUrl { .. } => "open_url",
         ItemAction::OpenPath { .. } => "open_path",
+        ItemAction::OpenWithApp { .. } => "open_with_app",
         ItemAction::RevealInFinder { .. } => "reveal",
         ItemAction::CopyText { .. } => "copy_text",
         ItemAction::CopyPath { .. } => "copy_path",
@@ -2106,6 +2270,127 @@ fn action_type(action: &ItemAction) -> &'static str {
         ItemAction::CompleteQuery { .. } => "complete_query",
         ItemAction::RunSystemCommand { .. } => "run_system",
         ItemAction::ExecutePlugin { .. } => "execute_plugin",
+    }
+}
+
+fn copy_toast(named_id: Option<&str>, text: &str, path_style: bool) -> String {
+    match named_id {
+        Some("copy-path") => format!("Copied path: {text}"),
+        Some("copy-absolute-path") => format!("Copied absolute path: {text}"),
+        Some("copy-name") => format!("Copied filename: {text}"),
+        _ if path_style => format!("Copied path: {text}"),
+        _ => "Copied".to_string(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OpenWithArgv {
+    program: String,
+    args: Vec<String>,
+}
+
+fn open_with_app_argv(app: &str, path: &str) -> OpenWithArgv {
+    let app = app.trim();
+    let path = path.trim();
+    #[cfg(target_os = "macos")]
+    {
+        let bundle = std::path::Path::new(app)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+        if !app.contains('/') || bundle {
+            return OpenWithArgv {
+                program: "/usr/bin/open".to_string(),
+                args: vec![
+                    "-a".to_string(),
+                    app.to_string(),
+                    "--".to_string(),
+                    path.to_string(),
+                ],
+            };
+        }
+    }
+    OpenWithArgv {
+        program: app.to_string(),
+        args: vec![path.to_string()],
+    }
+}
+
+fn open_with_app(app: &str, path: &str) -> anyhow::Result<()> {
+    let argv = open_with_app_argv(app, path);
+    if argv.program.is_empty() || argv.args.iter().any(|arg| arg.is_empty()) {
+        anyhow::bail!("missing app or path");
+    }
+    let status = std::process::Command::new(&argv.program)
+        .args(&argv.args)
+        .status()
+        .with_context(|| format!("launch {}", argv.program))?;
+    if status.success() {
+        Ok(())
+    } else {
+        anyhow::bail!("open exited with {status}");
+    }
+}
+
+fn restarts_dock_or_finder(plugin_id: &str, action_id: &str, payload: &str) -> bool {
+    plugin_id == "os-system"
+        && (payload.starts_with("dock")
+            || payload.starts_with("finder")
+            || action_id.starts_with("direct:dock")
+            || action_id.starts_with("direct:finder"))
+}
+
+fn refocus_launcher() {
+    if let Some(handle) = APP_HANDLE.get() {
+        let _ = handle.window(WindowCommand::Focus);
+    }
+}
+
+fn secondary_tooltip(label: &str, slot: usize, shortcut: &str) -> String {
+    let alt = format!("⌥{}", slot + 1);
+    let shortcut = shortcut.trim();
+    if shortcut.is_empty() {
+        format!("{label} · {alt}")
+    } else {
+        format!("{label} · {alt} · {shortcut}")
+    }
+}
+
+fn map_secondary_actions(actions: &[spark_core::NamedAction]) -> Vec<SecondaryActionSnapshot> {
+    actions
+        .iter()
+        .take(5)
+        .enumerate()
+        .map(|(slot, action)| {
+            let icon_key = action.icon_key.clone().unwrap_or_default();
+            SecondaryActionSnapshot {
+                id: action.id.clone(),
+                label: action.label.clone(),
+                shortcut_hint: action.shortcut_hint.clone(),
+                icon_path: crate::app_icons::resolve_action_icon_path(&icon_key),
+                tooltip: secondary_tooltip(&action.label, slot, &action.shortcut_hint),
+                icon_key,
+            }
+        })
+        .collect()
+}
+
+fn map_control(control: Option<ItemControl>) -> (String, bool, String, Vec<ControlChoiceSnapshot>) {
+    match control {
+        Some(ItemControl::Toggle { checked, .. }) => {
+            ("toggle".to_string(), checked, String::new(), Vec::new())
+        }
+        Some(ItemControl::Choices { selected, options }) => {
+            let mapped = options
+                .into_iter()
+                .map(|choice| ControlChoiceSnapshot {
+                    value: choice.value,
+                    label: choice.label,
+                })
+                .collect();
+            ("choices".to_string(), false, selected, mapped)
+        }
+        None => (String::new(), false, String::new(), Vec::new()),
     }
 }
 
@@ -2140,6 +2425,7 @@ fn map_item(item: SearchItem) -> SnapshotItem {
             .secondary_actions
             .iter()
             .any(|action| action_is_copy_path(&action.action));
+    let (control_kind, control_checked, control_value, control_options) = map_control(item.control);
     SnapshotItem {
         id: item.id,
         title: item.title,
@@ -2154,6 +2440,11 @@ fn map_item(item: SearchItem) -> SnapshotItem {
         primary_action: action_type(&item.primary_action).to_string(),
         can_reveal,
         can_copy_path,
+        secondary_actions: map_secondary_actions(&item.secondary_actions),
+        control_kind,
+        control_checked,
+        control_value,
+        control_options,
     }
 }
 
@@ -2370,6 +2661,7 @@ fn buffer_notice_item(action_id: &str, title: &str, subtitle: &str) -> SearchIte
             payload: String::new(),
         },
         secondary_actions: Vec::new(),
+        control: None,
     }
 }
 
@@ -2560,7 +2852,7 @@ mod macos_pasteboard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use spark_core::{ItemKind, NamedAction};
+    use spark_core::{ControlChoice, ItemControl, ItemKind, NamedAction, PluginActionOutcome};
 
     fn item(
         kind: ItemKind,
@@ -2581,6 +2873,7 @@ mod tests {
             score: 1,
             primary_action: primary,
             secondary_actions: secondary,
+            control: None,
         }
     }
 
@@ -2596,14 +2889,16 @@ mod tests {
                     id: "reveal".to_string(),
                     label: "Reveal in Finder".to_string(),
                     shortcut_hint: "Cmd+R".to_string(),
+                    icon_key: Some("finder".to_string()),
                     action: ItemAction::RevealInFinder {
                         path: "/tmp/notes.txt".to_string(),
                     },
                 },
                 NamedAction {
-                    id: "copy".to_string(),
+                    id: "copy-path".to_string(),
                     label: "Copy Path".to_string(),
                     shortcut_hint: "Cmd+Shift+C".to_string(),
+                    icon_key: Some("copy".to_string()),
                     action: ItemAction::CopyPath {
                         path: "/tmp/notes.txt".to_string(),
                     },
@@ -2615,6 +2910,18 @@ mod tests {
         assert_eq!(file.primary_action, "open_path");
         assert!(file.can_reveal);
         assert!(file.can_copy_path);
+        assert_eq!(file.secondary_actions.len(), 2);
+        assert_eq!(
+            file.secondary_actions[0].tooltip,
+            "Reveal in Finder · ⌥1 · Cmd+R"
+        );
+        assert_eq!(file.secondary_actions[1].id, "copy-path");
+        assert_eq!(
+            file.secondary_actions[1].tooltip,
+            "Copy Path · ⌥2 · Cmd+Shift+C"
+        );
+        assert!(file.secondary_actions[1].icon_path.is_empty());
+        assert!(file.control_kind.is_empty());
 
         let calc = map_item(item(
             ItemKind::Calculator,
@@ -2769,18 +3076,9 @@ mod tests {
         let zed = app_ref(16, Some("dev.zed.Zed"), Some("Zed"));
         let safari = app_ref(17, Some("com.apple.Safari"), Some("Safari"));
         let registry = ContextProviderRegistry::with_defaults();
-        assert_eq!(
-            registry.matching_provider_id(&finder).as_deref(),
-            Some("finder")
-        );
-        assert_eq!(
-            registry.matching_provider_id(&ghostty).as_deref(),
-            Some("terminal")
-        );
-        assert_eq!(
-            registry.matching_provider_id(&vscode).as_deref(),
-            Some("editor")
-        );
+        assert_eq!(registry.matching_provider_id(&finder), Some("finder"));
+        assert_eq!(registry.matching_provider_id(&ghostty), Some("terminal"));
+        assert_eq!(registry.matching_provider_id(&vscode), Some("editor"));
         for app in [&finder, &ghostty, &terminal, &vscode, &cursor, &zed] {
             assert_eq!(plan_plain_summon(app, true), PlainSummonPlan::ActiveContext);
             assert_eq!(plan_plain_summon(app, false), PlainSummonPlan::Empty);
@@ -3528,5 +3826,366 @@ mod tests {
         assert_eq!(logged.len(), 1);
         assert!(logged[0].ends_with("notes.txt"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn secondary_slot_reentry_guard_is_400ms_per_slot() {
+        let _guard = launcher_test_guard();
+        super::reset_secondary_slot_guard();
+        let start = std::time::Instant::now();
+        assert!(super::claim_secondary_slot_at(0, start));
+        assert!(!super::claim_secondary_slot_at(
+            0,
+            start + Duration::from_millis(399)
+        ));
+        assert!(super::claim_secondary_slot_at(
+            1,
+            start + Duration::from_millis(10)
+        ));
+        assert!(!super::claim_secondary_slot_at(
+            1,
+            start + Duration::from_millis(409)
+        ));
+        assert!(super::claim_secondary_slot_at(
+            1,
+            start + Duration::from_millis(410)
+        ));
+        assert!(super::claim_secondary_slot_at(
+            0,
+            start + Duration::from_millis(410)
+        ));
+        super::reset_secondary_slot_guard();
+    }
+
+    #[test]
+    fn open_with_app_argv_uses_open_or_the_binary_and_never_a_shell() {
+        let name = super::open_with_app_argv("Terminal", "/tmp/notes.txt");
+        let bundle = super::open_with_app_argv(
+            "/System/Applications/Utilities/Terminal.app",
+            "/tmp/notes.txt",
+        );
+        let binary = super::open_with_app_argv("/usr/local/bin/code", "/tmp/notes.txt");
+        for program in [&name.program, &bundle.program, &binary.program] {
+            assert_ne!(program, "sh");
+            assert_ne!(program, "/bin/sh");
+            assert_ne!(program, "/bin/bash");
+            assert_ne!(program, "cmd");
+            assert_ne!(program, "powershell");
+        }
+        if cfg!(target_os = "macos") {
+            assert_eq!(name.program, "/usr/bin/open");
+            assert_eq!(
+                name.args,
+                ["/usr/bin/open", "-a", "Terminal", "--", "/tmp/notes.txt"][1..]
+                    .iter()
+                    .map(|part| (*part).to_string())
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(
+                name.args,
+                vec![
+                    "-a".to_string(),
+                    "Terminal".to_string(),
+                    "--".to_string(),
+                    "/tmp/notes.txt".to_string()
+                ]
+            );
+            assert_eq!(bundle.program, "/usr/bin/open");
+            assert_eq!(
+                bundle.args[1],
+                "/System/Applications/Utilities/Terminal.app"
+            );
+            assert_eq!(binary.program, "/usr/local/bin/code");
+            assert_eq!(binary.args, vec!["/tmp/notes.txt".to_string()]);
+        } else {
+            assert_eq!(name.program, "Terminal");
+            assert_eq!(name.args, vec!["/tmp/notes.txt".to_string()]);
+            assert_eq!(
+                bundle.program,
+                "/System/Applications/Utilities/Terminal.app"
+            );
+            assert_eq!(bundle.args, vec!["/tmp/notes.txt".to_string()]);
+            assert_eq!(binary.program, "/usr/local/bin/code");
+        }
+    }
+
+    #[test]
+    fn copy_toasts_follow_the_named_secondary_id() {
+        assert_eq!(
+            super::copy_toast(Some("copy-path"), "~/notes", false),
+            "Copied path: ~/notes"
+        );
+        assert_eq!(
+            super::copy_toast(Some("copy-absolute-path"), "/tmp/notes", true),
+            "Copied absolute path: /tmp/notes"
+        );
+        assert_eq!(
+            super::copy_toast(Some("copy-name"), "notes.txt", false),
+            "Copied filename: notes.txt"
+        );
+        assert_eq!(super::copy_toast(None, "4", false), "Copied");
+        assert_eq!(
+            super::copy_toast(None, "/tmp/notes", true),
+            "Copied path: /tmp/notes"
+        );
+    }
+
+    #[test]
+    fn secondary_projection_keeps_five_slots_and_flattens_choices() {
+        let actions = (0..6)
+            .map(|index| NamedAction {
+                id: format!("slot-{index}"),
+                label: format!("Action {index}"),
+                shortcut_hint: String::new(),
+                icon_key: None,
+                action: ItemAction::CopyText {
+                    text: index.to_string(),
+                },
+            })
+            .collect();
+        let mut row = item(
+            ItemKind::SystemSetting,
+            ItemAction::CopyText {
+                text: "primary".to_string(),
+            },
+            actions,
+            None,
+        );
+        row.control = Some(ItemControl::Choices {
+            selected: "bottom".to_string(),
+            options: vec![ControlChoice {
+                value: "bottom".to_string(),
+                label: "Bottom".to_string(),
+                action: ItemAction::CopyText {
+                    text: "bottom".to_string(),
+                },
+            }],
+        });
+        let mapped = map_item(row);
+        assert_eq!(mapped.secondary_actions.len(), 5);
+        assert_eq!(mapped.secondary_actions[0].tooltip, "Action 0 · ⌥1");
+        assert_eq!(mapped.secondary_actions[4].tooltip, "Action 4 · ⌥5");
+        assert_eq!(mapped.control_kind, "choices");
+        assert_eq!(mapped.control_value, "bottom");
+        assert_eq!(mapped.control_options[0].label, "Bottom");
+        assert!(!mapped.control_checked);
+    }
+
+    #[test]
+    fn dock_and_finder_actions_are_the_only_focus_guards() {
+        assert!(super::restarts_dock_or_finder(
+            "os-system",
+            "direct:dock-autohide",
+            "ignored"
+        ));
+        assert!(super::restarts_dock_or_finder(
+            "os-system",
+            "direct:finder-desktop",
+            ""
+        ));
+        assert!(super::restarts_dock_or_finder(
+            "os-system",
+            "apply",
+            "dock position"
+        ));
+        assert!(super::restarts_dock_or_finder(
+            "os-system",
+            "apply",
+            "finder hidden"
+        ));
+        assert!(!super::restarts_dock_or_finder(
+            "os-system",
+            "direct:dark-mode",
+            "appearance"
+        ));
+        assert!(!super::restarts_dock_or_finder(
+            "snippets",
+            "direct:dock-autohide",
+            "dock"
+        ));
+    }
+
+    fn seed_latest(runtime: &SparkRuntime, query: &str, items: Vec<SearchItem>) {
+        let mut latest = lock_mutex(&runtime.latest);
+        latest.generation = latest.generation.saturating_add(1);
+        latest.query = query.to_string();
+        latest.items = items;
+    }
+
+    #[test]
+    fn activate_secondary_reentry_swallows_the_same_slot() {
+        let _guard = launcher_test_guard();
+        super::reset_secondary_slot_guard();
+        let runtime = install();
+        let row = item(
+            ItemKind::File,
+            ItemAction::OpenPath {
+                path: "/tmp/notes.txt".to_string(),
+            },
+            vec![
+                NamedAction {
+                    id: "copy-name".to_string(),
+                    label: "Copy Name".to_string(),
+                    shortcut_hint: String::new(),
+                    icon_key: Some("filename".to_string()),
+                    action: ItemAction::CopyText {
+                        text: "notes.txt".to_string(),
+                    },
+                },
+                NamedAction {
+                    id: "copy-path".to_string(),
+                    label: "Copy Path".to_string(),
+                    shortcut_hint: String::new(),
+                    icon_key: Some("copy".to_string()),
+                    action: ItemAction::CopyText {
+                        text: "~/notes.txt".to_string(),
+                    },
+                },
+            ],
+            Some("/tmp/notes.txt"),
+        );
+        seed_latest(&runtime, "", vec![row]);
+        let first = runtime
+            .tokio
+            .block_on(activate_secondary_async("id".to_string(), 0));
+        let repeat = runtime
+            .tokio
+            .block_on(activate_secondary_async("id".to_string(), 0));
+        assert!(
+            first.toast.starts_with("Copied filename:") || first.toast.starts_with("Copy failed"),
+            "{}",
+            first.toast
+        );
+        assert!(repeat.toast.is_empty(), "{}", repeat.toast);
+        super::reset_secondary_slot_guard();
+        let other = runtime
+            .tokio
+            .block_on(activate_secondary_async("id".to_string(), 1));
+        assert!(
+            other.toast.starts_with("Copied path:") || other.toast.starts_with("Copy failed"),
+            "{}",
+            other.toast
+        );
+        super::reset_secondary_slot_guard();
+    }
+
+    #[test]
+    fn activate_control_reads_latest_and_refresh_results_keeps_the_query() {
+        let _guard = launcher_test_guard();
+        let runtime = install();
+        let mut toggle = item(
+            ItemKind::SystemSetting,
+            ItemAction::CopyText {
+                text: "primary".to_string(),
+            },
+            Vec::new(),
+            None,
+        );
+        toggle.id = "toggle-row".to_string();
+        toggle.control = Some(ItemControl::Toggle {
+            checked: true,
+            action: ItemAction::CompleteQuery {
+                query: "spark-control-toggle".to_string(),
+            },
+        });
+        let mut choices = item(
+            ItemKind::SystemSetting,
+            ItemAction::CopyText {
+                text: "primary".to_string(),
+            },
+            Vec::new(),
+            None,
+        );
+        choices.id = "choice-row".to_string();
+        choices.control = Some(ItemControl::Choices {
+            selected: "light".to_string(),
+            options: vec![
+                ControlChoice {
+                    value: "light".to_string(),
+                    label: "Light".to_string(),
+                    action: ItemAction::CompleteQuery {
+                        query: "spark-light".to_string(),
+                    },
+                },
+                ControlChoice {
+                    value: "dark".to_string(),
+                    label: "Dark".to_string(),
+                    action: ItemAction::CompleteQuery {
+                        query: "spark-dark".to_string(),
+                    },
+                },
+            ],
+        });
+        seed_latest(&runtime, "sys", vec![toggle, choices]);
+        let missing = runtime.tokio.block_on(activate_control_async(
+            "choice-row".to_string(),
+            "nope".to_string(),
+        ));
+        assert!(!missing.refresh);
+        assert!(missing.toast.contains("option"), "{}", missing.toast);
+
+        seed_latest(
+            &runtime,
+            "sys",
+            vec![item(
+                ItemKind::SystemSetting,
+                ItemAction::CopyText {
+                    text: "primary".to_string(),
+                },
+                Vec::new(),
+                None,
+            )],
+        );
+        // re-seed the real rows after the missing-option lookup consumed nothing
+        let mut toggle = item(
+            ItemKind::SystemSetting,
+            ItemAction::CopyText {
+                text: "primary".to_string(),
+            },
+            Vec::new(),
+            None,
+        );
+        toggle.id = "toggle-row".to_string();
+        toggle.control = Some(ItemControl::Toggle {
+            checked: false,
+            action: ItemAction::CompleteQuery {
+                query: "spark-control-toggle".to_string(),
+            },
+        });
+        seed_latest(&runtime, "sys", vec![toggle]);
+        let toggled = runtime.tokio.block_on(activate_control_async(
+            "toggle-row".to_string(),
+            String::new(),
+        ));
+        assert!(toggled.refresh, "{}", toggled.toast);
+        assert_eq!(toggled.search.query, "spark-control-toggle");
+
+        let refreshed = runtime.tokio.block_on(runtime.finish_plugin_outcome(
+            "notes",
+            "toggle-row",
+            PluginActionOutcome {
+                refresh_results: true,
+                toast: Some("Dock updated".to_string()),
+                ..PluginActionOutcome::default()
+            },
+        ));
+        assert!(refreshed.refresh);
+        assert_eq!(refreshed.toast, "Dock updated");
+        assert_eq!(refreshed.search.query, "notes");
+        assert!(!refreshed.search.stale);
+
+        let replaced = runtime.tokio.block_on(runtime.finish_plugin_outcome(
+            "notes",
+            "toggle-row",
+            PluginActionOutcome {
+                refresh_results: true,
+                replace_query: Some("cb ".to_string()),
+                toast: Some("moved".to_string()),
+                ..PluginActionOutcome::default()
+            },
+        ));
+        assert_eq!(replaced.toast, "moved");
+        assert_eq!(replaced.search.query, "cb ");
+        assert!(replaced.refresh);
     }
 }

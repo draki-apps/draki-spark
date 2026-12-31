@@ -1,19 +1,9 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set windows-shell := ["bash", "-euo", "pipefail", "-c"]
 
-# Allow <Image handle={item.icon_path}> inside result rows
-patch-image-handle:
-    node scripts/patch-draki-image-handle.mjs
-
-# Allow padding and gap on <ScrollArea> so result rows can be direct scroll children
-patch-scroll-area:
-    node scripts/patch-draki-scroll-area.mjs
-
 # Compile TSX views into native GPUI Rust
-codegen: patch-image-handle patch-scroll-area
+codegen:
     draki build --codegen-only
-    node scripts/patch-results-scroll.mjs
-    node scripts/patch-summon-refresh.mjs
 
 # Build all bundled wasm32-wasip2 plugins
 [script]

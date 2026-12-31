@@ -1,8 +1,9 @@
 //! Keyboard follow for the `spark-results` list.
 //!
 //! GPUI only records direct children of a scrolled element. The results view
-//! therefore renders each row as a direct child of that `ScrollArea`, and codegen
-//! stashes the live [`gpui::ScrollHandle`] here during render.
+//! therefore renders each row as a direct child of that `ScrollArea`. Draki
+//! publishes the live [`gpui::ScrollHandle`] by id, and [`observe_id`] stores it
+//! for arrow keys and Vim paging.
 
 use std::cell::{Cell, RefCell};
 
@@ -35,6 +36,15 @@ pub fn observe(id: &str, handle: ScrollHandle) {
     } else if id == PREVIEW_SCROLL_ID {
         PREVIEW_SCROLL.with(|slot| *slot.borrow_mut() = Some(handle));
     }
+}
+
+/// Receives the scroll handle Draki just published for `id`.
+///
+/// The registry is already updated, so a fresh lookup is preferred. The published
+/// handle is only a fallback if that lookup misses.
+pub fn observe_id(id: &str, published: ScrollHandle) {
+    let handle = draki_gpui_core::scroll_handle_by_id(id).unwrap_or(published);
+    observe(id, handle);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,10 +106,8 @@ pub fn plan_arrow(
         .rows
         .get(selected)
         .is_some_and(|row| row_in_view(*row, geom));
-    if !visible {
-        if let Some(index) = first_visible(geom) {
-            return index.min(len - 1);
-        }
+    if !visible && let Some(index) = first_visible(geom) {
+        return index.min(len - 1);
     }
     step_index(selected, len, direction)
 }

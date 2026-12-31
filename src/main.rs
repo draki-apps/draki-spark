@@ -3,6 +3,8 @@ mod generated;
 mod plugin_hub;
 mod results_scroll;
 mod runtime_bridge;
+#[allow(dead_code)]
+mod updater;
 mod window_focus;
 
 use std::sync::Arc;
@@ -108,6 +110,7 @@ fn main() {
 
         let mut tray_config = TrayConfig::new("spark")
             .with_tooltip("Spark")
+            .with_icon_as_template(true)
             .with_show_menu_on_left_click(false)
             .with_menu(vec![
                 TrayMenuItem::Action {
@@ -149,9 +152,11 @@ fn main() {
 
     builder
         .on_window_ready(|_ctx, window| {
+            draki_gpui_core::set_scroll_handle_observer(results_scroll::observe_id);
             window_focus::watch_window(window);
             runtime_bridge::show_launcher();
             Ok(())
         })
+        .on_shutdown(|_| runtime_bridge::cancel_runtime())
         .run();
 }

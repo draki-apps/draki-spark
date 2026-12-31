@@ -24,9 +24,6 @@ use std::time::{Duration, Instant};
 
 use crate::runtime_bridge;
 
-#[cfg(target_os = "macos")]
-gpui::actions!(spark_quick_look, [QuickLook]);
-
 /// Ignore blur briefly after a summon. macOS can deliver a transitional
 /// resign while the panel is being ordered front and made key.
 const SUMMON_FOCUS_GUARD: Duration = Duration::from_millis(300);
@@ -155,9 +152,49 @@ pub fn on_window_activation(focused: bool) {
     on_window_activation_with_key_class(focused, current_key_window_class());
 }
 
+fn auto_hide_deadline() -> std::sync::MutexGuard<'static, Option<Instant>> {
+    static DEADLINE: Mutex<Option<Instant>> = Mutex::new(None);
+    DEADLINE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Ignore blur until `duration` elapses. Dock and Finder restarts resign key
+/// without the user leaving Spark; the panel must stay up across that gap.
+pub fn suppress_auto_hide_for(duration: Duration) {
+    let until = Instant::now() + duration;
+    let mut deadline = auto_hide_deadline();
+    let next = match *deadline {
+        Some(existing) if existing > until => existing,
+        _ => until,
+    };
+    *deadline = Some(next);
+}
+
+fn auto_hide_suppressed(at: Instant) -> bool {
+    auto_hide_deadline().is_some_and(|until| at < until)
+}
+
+#[cfg(test)]
+fn set_auto_hide_deadline_for_test(deadline: Option<Instant>) {
+    *auto_hide_deadline() = deadline;
+}
+
+#[cfg(test)]
+fn prepare_latched_window_for_test() {
+    let mut focus = controller();
+    focus.enabled = true;
+    focus.latched = true;
+    focus.hidden = false;
+    focus.guard_until = Some(Instant::now() - Duration::from_millis(5));
+}
+
 fn on_window_activation_with_key_class(focused: bool, key_class: Option<String>) {
     if !focused && blur_while_quick_look(key_class.as_deref()) {
         note_quick_look_opened();
+        return;
+    }
+    if !focused && auto_hide_suppressed(Instant::now()) {
         return;
     }
     let decision = controller().on_activation(focused, Instant::now());
@@ -240,25 +277,6 @@ fn take_quick_look_suppress() -> bool {
 pub fn dismiss_quick_look_panel() {
     #[cfg(target_os = "macos")]
     macos::close_visible_quick_look();
-}
-
-#[cfg(target_os = "macos")]
-pub fn push_quick_look_dismiss_keys(cx: &mut gpui::App) -> Vec<gpui::KeyBinding> {
-    let saved = cx.key_bindings().borrow().bindings().cloned().collect();
-    cx.bind_keys([
-        gpui::KeyBinding::new("cmd-y", QuickLook, None),
-        gpui::KeyBinding::new("space", QuickLook, None),
-        gpui::KeyBinding::new("escape", QuickLook, None),
-    ]);
-    saved
-}
-
-#[cfg(target_os = "macos")]
-pub fn pop_quick_look_dismiss_keys(cx: &mut gpui::App, saved: Vec<gpui::KeyBinding>) {
-    cx.clear_key_bindings();
-    if !saved.is_empty() {
-        cx.bind_keys(saved);
-    }
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -1111,6 +1129,25 @@ mod tests {
         super::watch_window(&other);
 
         super::set_exclude_from_switcher(previous);
+    }
+
+    #[test]
+    fn suppress_auto_hide_for_ignores_blur_until_the_deadline() {
+        let _guard = runtime_bridge::launcher_test_guard();
+        super::set_auto_hide_enabled(true);
+        super::set_auto_hide_deadline_for_test(None);
+        runtime_bridge::show_launcher();
+        super::prepare_latched_window_for_test();
+        super::suppress_auto_hide_for(Duration::from_secs(2));
+        super::on_window_activation(false);
+        assert!(runtime_bridge::launcher_is_visible());
+
+        super::set_auto_hide_deadline_for_test(Some(Instant::now() - Duration::from_millis(1)));
+        super::prepare_latched_window_for_test();
+        super::set_auto_hide_deadline_for_test(Some(Instant::now() - Duration::from_millis(1)));
+        super::on_window_activation(false);
+        assert!(!runtime_bridge::launcher_is_visible());
+        super::set_auto_hide_deadline_for_test(None);
     }
 
     #[test]

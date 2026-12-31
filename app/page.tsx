@@ -2,6 +2,7 @@ import {
   type BoolExpr,
   Button,
   batch,
+  blur,
   Column,
   Container,
   type DrakiChild,
@@ -20,6 +21,7 @@ import {
   Stack,
   type StrExpr,
   type StrInput,
+  Switch,
   snapToEnd,
   Text,
   TextEditor,
@@ -57,6 +59,7 @@ import {
   ClockCounterClockwiseIcon,
   CodeIcon,
   CommandIcon,
+  CopyIcon,
   CpuIcon,
   CubeIcon,
   FileAudioIcon,
@@ -111,7 +114,7 @@ import Github from '@thesvg/react/github';
 import Wikipedia from '@thesvg/react/wikipedia';
 import Youtube from '@thesvg/react/youtube';
 import { SiGoogle } from 'react-icons/si';
-import { actions, model } from './.draki/page.gen';
+import { actions, type DisplayItemExpr, model } from './.draki/page.gen';
 import { geist, geistMono } from './fonts.ts';
 
 const GLASS_SHELL =
@@ -756,7 +759,7 @@ function resultGlyph(
     .not()
     .branch(
       <Container class={RESULT_SLOT}>
-        <Image handle={iconPath} contentFit="cover" className="w-9 h-9" />
+        <Image filePath={iconPath} contentFit="cover" className="w-9 h-9" />
       </Container>,
       <Container class={RESULT_SLOT}>
         <Container class={ICON_TILE}>{glyph}</Container>
@@ -852,6 +855,185 @@ function leapLetterBadge(letter: StrExpr) {
             ),
         ),
     );
+}
+
+function secondaryGlyph(iconKey: StrExpr, iconPath: StrExpr) {
+  return iconPath
+    .isEmpty()
+    .not()
+    .branch(
+      <Image filePath={iconPath} contentFit="contain" className="w-4 h-4" />,
+      iconKey
+        .eq('finder')
+        .or(iconKey.eq('folder'))
+        .branch(
+          <FolderOpenIcon className="size-4 text-[#c46a00] dark:text-[#f5a756]" />,
+          iconKey
+            .eq('vscode')
+            .or(iconKey.eq('code'))
+            .branch(
+              <CodeIcon className="size-4 text-[#0891B2] dark:text-[#22D3EE]" />,
+              iconKey
+                .eq('terminal')
+                .branch(
+                  <TerminalWindowIcon className="size-4 text-[#0891B2]" />,
+                  iconKey
+                    .eq('copy')
+                    .branch(
+                      <CopyIcon className="size-4 text-[#5a5c60] dark:text-[#c7cad1]" />,
+                      iconKey
+                        .eq('copy-absolute')
+                        .branch(
+                          <ClipboardTextIcon className="size-4 text-[#1e8241] dark:text-[#67cc82]" />,
+                          iconKey
+                            .eq('filename')
+                            .branch(
+                              <TextAaIcon className="size-4 text-[#6d5efc] dark:text-[#a78bfa]" />,
+                              <CopyIcon className="size-4 text-[#5a5c60] dark:text-[#c7cad1]" />,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    );
+}
+
+function secondaryChip(
+  action: {
+    icon_key: StrExpr;
+    icon_path: StrExpr;
+    tooltip: StrExpr;
+    letter: StrExpr;
+  },
+  testId: string,
+  hint: string,
+  onClick: EventHandler,
+) {
+  return (
+    <Tooltip content={action.tooltip}>
+      <Button
+        data-testid={testId}
+        class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
+        onClick={onClick}
+      >
+        <Row class="gap-1 items-center">
+          {model.vim_mode
+            .and(model.vim_normal)
+            .branch(leapLetterBadge(action.letter))}
+          <Container class={KBD_CHIP}>
+            <Text style={{ fontFamily: geistMono }} class={KBD_TEXT}>
+              {hint}
+            </Text>
+          </Container>
+          {secondaryGlyph(action.icon_key, action.icon_path)}
+        </Row>
+      </Button>
+    </Tooltip>
+  );
+}
+
+function footerHint(label: string, hint: string) {
+  return (
+    <Row class="gap-1 items-center">
+      <Container class={KBD_CHIP}>
+        <Text style={{ fontFamily: geistMono }} class={KBD_TEXT}>
+          {hint}
+        </Text>
+      </Container>
+      <Text style={{ fontFamily: geist }} class={HINT}>
+        {label}
+      </Text>
+    </Row>
+  );
+}
+
+function inlineControl(item: DisplayItemExpr) {
+  return item.control_kind.eq('toggle').branch(
+    <Container
+      data-testid="spark-inline-toggle"
+      class="items-center content-center"
+    >
+      <Switch
+        checked={item.control_checked}
+        onToggle={actions.activateControl(item.id, '')}
+      />
+    </Container>,
+    <Row class="gap-1 items-center">
+      {item.control_options.each(
+        choice => (
+          <Button
+            data-testid="spark-inline-choice"
+            data-active={choice.value.eq(item.control_value)}
+            class="px-2 py-0.5 rounded-full bg-[#e2e9ee] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10 data-[active]:bg-[#006cec]/16 data-[active]:border-[#006cec]/40"
+            onClick={actions.activateControl(item.id, choice.value)}
+          >
+            <Text
+              style={{ fontFamily: geist }}
+              class="text-[11px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
+            >
+              {choice.label}
+            </Text>
+          </Button>
+        ),
+        { key: choice => choice.value },
+      )}
+    </Row>,
+  );
+}
+
+function resultRow(
+  item: DisplayItemExpr,
+  idx: NumExpr,
+  rowClass: string,
+  titleClass: string,
+) {
+  const body = (
+    <Row class={rowClass}>
+      {resultIconWithLeap(
+        item.icon_key,
+        item.icon_path,
+        item.icon_category,
+        item.swatch,
+        idx,
+      )}
+      <Column class="gap-0 overflow-hidden">
+        <Text
+          style={{ fontFamily: geist }}
+          data-active={model.selected_index.eq(idx)}
+          class={titleClass}
+        >
+          {item.title}
+        </Text>
+        <Text style={{ fontFamily: geist }} class={HINT}>
+          {item.subtitle}
+        </Text>
+      </Column>
+      <Spacer />
+      {resultTrailing(item.badge, model.selected_index.eq(idx))}
+    </Row>
+  );
+  return item.control_kind.isEmpty().branch(
+    <KitButton
+      variant="ghost"
+      data-active={model.selected_index.eq(idx)}
+      className={ROW_CLS}
+      onClick={batch(actions.selectIndex(idx), actions.activateSelected)}
+    >
+      {body}
+    </KitButton>,
+    <Row class="w-full gap-1 items-center">
+      <KitButton
+        variant="ghost"
+        data-active={model.selected_index.eq(idx)}
+        className={ROW_CLS}
+        onClick={actions.selectIndex(idx)}
+      >
+        {body}
+      </KitButton>
+      {inlineControl(item)}
+    </Row>,
+  );
 }
 
 function resultTrailing(badge: StrExpr, selected: BoolExpr) {
@@ -978,6 +1160,31 @@ export default function SparkPage() {
     allowInInput: true,
     when: mainLauncherActive,
   });
+  useShortcut('Alt+1', actions.activateSecondary(0), {
+    allowInInput: true,
+    repeat: true,
+    when: mainLauncherActive,
+  });
+  useShortcut('Alt+2', actions.activateSecondary(1), {
+    allowInInput: true,
+    repeat: true,
+    when: mainLauncherActive,
+  });
+  useShortcut('Alt+3', actions.activateSecondary(2), {
+    allowInInput: true,
+    repeat: true,
+    when: mainLauncherActive,
+  });
+  useShortcut('Alt+4', actions.activateSecondary(3), {
+    allowInInput: true,
+    repeat: true,
+    when: mainLauncherActive,
+  });
+  useShortcut('Alt+5', actions.activateSecondary(4), {
+    allowInInput: true,
+    repeat: true,
+    when: mainLauncherActive,
+  });
   useShortcuts(
     {
       'Shift+Enter': actions.revealSelectedInFinder,
@@ -987,7 +1194,6 @@ export default function SparkPage() {
       'CmdOrCtrl+Shift+C': actions.copySelectedPath,
       'Alt+Cmd+V': actions.openClipboard,
       'Ctrl+Shift+V': actions.openClipboard,
-      Escape: actions.handleEscape,
       'CmdOrCtrl+,': actions.toggleSettings,
     },
     { allowInInput: true },
@@ -1011,9 +1217,26 @@ export default function SparkPage() {
   const cheatToggle = mainLauncherActive
     .and(model.vim_mode)
     .and(model.vim_normal.or(model.show_cheatsheet));
+  const enterNormalGuard = model.vim_mode
+    .and(model.vim_normal.not())
+    .and(mainLauncherActive);
+  const otherEscapeGuard = enterNormalGuard.not();
 
-  useShortcut('Ctrl+[', actions.handleEscape, {
+  useShortcut('Escape', batch(actions.handleEscape, blur()), {
     allowInInput: true,
+    when: enterNormalGuard,
+  });
+  useShortcut('Ctrl+[', batch(actions.handleEscape, blur()), {
+    allowInInput: true,
+    when: enterNormalGuard,
+  });
+  useShortcut('Escape', batch(actions.handleEscape, focus('spark-query')), {
+    allowInInput: true,
+    when: otherEscapeGuard,
+  });
+  useShortcut('Ctrl+[', batch(actions.handleEscape, focus('spark-query')), {
+    allowInInput: true,
+    when: otherEscapeGuard,
   });
   useShortcut('Ctrl+N', actions.moveDown, {
     allowInInput: true,
@@ -1166,7 +1389,7 @@ export default function SparkPage() {
     allowInInput: true,
     when: normalModeActive,
   });
-  useShortcut('Space', actions.togglePreviewPane, {
+  useShortcut('Space', actions.vimSpace, {
     allowInInput: true,
     when: normalModeActive,
   });
@@ -1855,47 +2078,13 @@ export default function SparkPage() {
                     <Container class="w-[332px] h-full overflow-hidden">
                       {resultsScroll(backgroundScrollEnabled, () =>
                         model.items.each(
-                          (item, idx) => (
-                            <KitButton
-                              variant="ghost"
-                              data-active={model.selected_index.eq(idx)}
-                              className={ROW_CLS}
-                              onClick={batch(
-                                actions.selectIndex(idx),
-                                actions.activateSelected,
-                              )}
-                            >
-                              <Row class="w-full gap-2.5 items-center overflow-hidden">
-                                {resultIconWithLeap(
-                                  item.icon_key,
-                                  item.icon_path,
-                                  item.icon_category,
-                                  item.swatch,
-                                  idx,
-                                )}
-                                <Column class="gap-0 overflow-hidden">
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    data-active={model.selected_index.eq(idx)}
-                                    class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5] data-[active]:text-[#005cd4] dark:data-[active]:text-[#8ec4ff]"
-                                  >
-                                    {item.title}
-                                  </Text>
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[11px] text-[#5a5c60] dark:text-[#97989b]"
-                                  >
-                                    {item.subtitle}
-                                  </Text>
-                                </Column>
-                                <Spacer />
-                                {resultTrailing(
-                                  item.badge,
-                                  model.selected_index.eq(idx),
-                                )}
-                              </Row>
-                            </KitButton>
-                          ),
+                          (item, idx) =>
+                            resultRow(
+                              item,
+                              idx,
+                              'w-full gap-2.5 items-center overflow-hidden',
+                              'text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5] data-[active]:text-[#005cd4] dark:data-[active]:text-[#8ec4ff]',
+                            ),
                           { key: item => item.id },
                         ),
                       )}
@@ -1903,47 +2092,13 @@ export default function SparkPage() {
                     <Container class="w-full h-full overflow-hidden">
                       {resultsScroll(backgroundScrollEnabled, () =>
                         model.items.each(
-                          (item, idx) => (
-                            <KitButton
-                              variant="ghost"
-                              data-active={model.selected_index.eq(idx)}
-                              className={ROW_CLS}
-                              onClick={batch(
-                                actions.selectIndex(idx),
-                                actions.activateSelected,
-                              )}
-                            >
-                              <Row class="w-full gap-3 items-center overflow-hidden">
-                                {resultIconWithLeap(
-                                  item.icon_key,
-                                  item.icon_path,
-                                  item.icon_category,
-                                  item.swatch,
-                                  idx,
-                                )}
-                                <Column class="gap-0 overflow-hidden">
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    data-active={model.selected_index.eq(idx)}
-                                    class="text-[14px] font-medium text-[#0d0e10] dark:text-[#f2f3f5] data-[active]:text-[#005cd4] dark:data-[active]:text-[#8ec4ff]"
-                                  >
-                                    {item.title}
-                                  </Text>
-                                  <Text
-                                    style={{ fontFamily: geist }}
-                                    class="text-[11px] text-[#5a5c60] dark:text-[#97989b]"
-                                  >
-                                    {item.subtitle}
-                                  </Text>
-                                </Column>
-                                <Spacer />
-                                {resultTrailing(
-                                  item.badge,
-                                  model.selected_index.eq(idx),
-                                )}
-                              </Row>
-                            </KitButton>
-                          ),
+                          (item, idx) =>
+                            resultRow(
+                              item,
+                              idx,
+                              'w-full gap-3 items-center overflow-hidden',
+                              'text-[14px] font-medium text-[#0d0e10] dark:text-[#f2f3f5] data-[active]:text-[#005cd4] dark:data-[active]:text-[#8ec4ff]',
+                            ),
                           { key: item => item.id },
                         ),
                       )}
@@ -2180,7 +2335,7 @@ export default function SparkPage() {
                                     <Column class="w-full px-4 py-3 gap-2">
                                       <Container class="w-full overflow-hidden rounded-xl">
                                         <Image
-                                          handle={model.preview_image_path}
+                                          filePath={model.preview_image_path}
                                           contentFit="contain"
                                           className="w-full h-[260px]"
                                         />
@@ -2372,32 +2527,116 @@ export default function SparkPage() {
                 </Container>
                 <Spacer />
                 <Row class="gap-1.5 items-center">
-                  {model.leap_actions.each(
-                    (action, idx) => (
+                  {model.selected_actions.each(
+                    (action, idx) =>
+                      idx
+                        .eq(0)
+                        .branch(
+                          secondaryChip(
+                            action,
+                            'spark-secondary-1',
+                            '⌥1',
+                            actions.activateSecondary(0),
+                          ),
+                          idx
+                            .eq(1)
+                            .branch(
+                              secondaryChip(
+                                action,
+                                'spark-secondary-2',
+                                '⌥2',
+                                actions.activateSecondary(1),
+                              ),
+                              idx
+                                .eq(2)
+                                .branch(
+                                  secondaryChip(
+                                    action,
+                                    'spark-secondary-3',
+                                    '⌥3',
+                                    actions.activateSecondary(2),
+                                  ),
+                                  idx
+                                    .eq(3)
+                                    .branch(
+                                      secondaryChip(
+                                        action,
+                                        'spark-secondary-4',
+                                        '⌥4',
+                                        actions.activateSecondary(3),
+                                      ),
+                                      secondaryChip(
+                                        action,
+                                        'spark-secondary-5',
+                                        '⌥5',
+                                        actions.activateSecondary(4),
+                                      ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    { key: action => action.id.concat(action.letter) },
+                  )}
+                  {model.selected_can_preview
+                    .and(model.can_preview_right)
+                    .branch(
                       <Button
-                        data-testid={action.test_id}
+                        data-testid="spark-preview-btn"
                         class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
-                        onClick={actions.activateLeapAction(idx)}
+                        onClick={actions.previewSelected}
                       >
-                        <Row class="gap-1 items-center">
-                          {model.vim_mode
-                            .and(model.vim_normal)
-                            .branch(leapLetterBadge(action.letter))}
-                          <Container class={KBD_CHIP}>
-                            <Text
-                              style={{ fontFamily: geistMono }}
-                              class={KBD_TEXT}
-                            >
-                              {action.hint}
-                            </Text>
-                          </Container>
-                          <Text style={{ fontFamily: geist }} class={HINT}>
-                            {action.label}
-                          </Text>
-                        </Row>
-                      </Button>
-                    ),
-                    { key: action => action.test_id.concat(action.letter) },
+                        {footerHint('Preview', '→')}
+                      </Button>,
+                    )}
+                  {model.can_drill_right
+                    .and(model.selected_path.isEmpty().not())
+                    .and(
+                      model.selected_kind
+                        .eq('folder')
+                        .or(model.selected_kind.eq('directory')),
+                    )
+                    .branch(
+                      <Button
+                        data-testid="spark-browse-btn"
+                        class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
+                        onClick={actions.drillIntoSelected}
+                      >
+                        {footerHint('Browse', '→')}
+                      </Button>,
+                    )}
+                  {model.can_drill_right
+                    .and(model.selected_path.isEmpty())
+                    .branch(
+                      <Button
+                        data-testid="spark-drill-btn"
+                        class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
+                        onClick={actions.drillIntoSelected}
+                      >
+                        {footerHint('Drill', '→')}
+                      </Button>,
+                    )}
+                  {model.selected_can_preview
+                    .and(model.preview_open)
+                    .and(model.can_preview_right.not())
+                    .and(model.trigger_kind.eq('files').not())
+                    .and(model.selected_kind.eq('file'))
+                    .branch(
+                      <Button
+                        data-testid="spark-close-preview-btn"
+                        class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
+                        onClick={actions.stepBack}
+                      >
+                        {footerHint('Close', '←')}
+                      </Button>,
+                    )}
+                  {model.selected_primary_label.isEmpty().branch(
+                    <Button
+                      data-testid="spark-status-settings"
+                      class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
+                      onClick={actions.toggleSettings}
+                    >
+                      {footerHint('Settings', '⌘,')}
+                    </Button>,
                   )}
                 </Row>
               </GlassStatusBar>

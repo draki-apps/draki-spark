@@ -13,7 +13,8 @@
     "resizable": false,
     "alwaysOnTop": true,
     "transparentTitlebar": true,
-    "blurredBackground": true
+    "blurredBackground": true,
+    "accessory": true
   },
   "bundle": {
     "productName": "Spark",

@@ -250,6 +250,9 @@ name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
+dependencies = [
+ "derive_arbitrary",
+]
 
 [[package]]
 name = "arboard"
@@ -1033,6 +1036,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cfb"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a347dcabdae9c31b0825fd6a8bed285ec9c2acb89c47827126d52fa4f59cece3"
+dependencies = [
+ "fnv",
+ "uuid",
+ "web-time",
+]
+
+[[package]]
 name = "cfg-expr"
 version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1655,6 +1669,19 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "crown"
+version = "0.31.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac3d9d6d1327ac51e2551f979d1988ffa3dd125e88510e048d32cc5ce64e6c23"
+dependencies = [
+ "block-padding",
+ "bytes",
+ "document-features",
+ "paste",
+ "tinyvec",
+]
+
+[[package]]
+name = "crown"
 version = "0.36.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6f801472a17ca0854900428d5ab2524f32621abfe5cac2db11d1915a33d68b21"
@@ -1793,6 +1820,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "derive_arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.14",
+]
+
+[[package]]
 name = "derive_more"
 version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1922,13 +1960,13 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "draki-contract"
-version = "0.2.0"
-source = "git+https://github.com/draki-apps/draki.git?branch=main#10c128246d0a1a613385cf1fb0f613aa553b96a5"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
 
 [[package]]
 name = "draki-devtools"
-version = "0.2.0"
-source = "git+https://github.com/draki-apps/draki.git?branch=main#10c128246d0a1a613385cf1fb0f613aa553b96a5"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -1943,8 +1981,8 @@ dependencies = [
 
 [[package]]
 name = "draki-gpui-core"
-version = "0.2.0"
-source = "git+https://github.com/draki-apps/draki.git?branch=main#10c128246d0a1a613385cf1fb0f613aa553b96a5"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
 dependencies = [
  "draki-devtools",
  "draki-motion",
@@ -1953,6 +1991,7 @@ dependencies = [
  "gpui",
  "gpui-component",
  "gpui_platform",
+ "objc2 0.6.5",
  "qrcode 0.13.0",
  "raw-window-handle",
  "serde_json",
@@ -1961,21 +2000,21 @@ dependencies = [
 
 [[package]]
 name = "draki-motion"
-version = "0.2.0"
-source = "git+https://github.com/draki-apps/draki.git?branch=main#10c128246d0a1a613385cf1fb0f613aa553b96a5"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
 dependencies = [
  "draki-runtime",
 ]
 
 [[package]]
 name = "draki-ops"
-version = "0.2.0"
-source = "git+https://github.com/draki-apps/draki.git?branch=main#10c128246d0a1a613385cf1fb0f613aa553b96a5"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
 
 [[package]]
 name = "draki-plugin-clipboard"
-version = "0.2.0"
-source = "git+https://github.com/draki-apps/draki.git?branch=main#10c128246d0a1a613385cf1fb0f613aa553b96a5"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
 dependencies = [
  "arboard",
  "draki-runtime",
@@ -1989,8 +2028,8 @@ dependencies = [
 
 [[package]]
 name = "draki-plugin-global-hotkey"
-version = "0.2.0"
-source = "git+https://github.com/draki-apps/draki.git?branch=main#10c128246d0a1a613385cf1fb0f613aa553b96a5"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
 dependencies = [
  "draki-runtime",
  "flume",
@@ -2003,9 +2042,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "draki-plugin-i18n"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
+dependencies = [
+ "derive_more",
+ "draki-runtime",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.28",
+ "web-sys",
+]
+
+[[package]]
+name = "draki-plugin-multi-window"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
+dependencies = [
+ "draki-runtime",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.28",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "draki-plugin-opener"
-version = "0.2.0"
-source = "git+https://github.com/draki-apps/draki.git?branch=main#10c128246d0a1a613385cf1fb0f613aa553b96a5"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
 dependencies = [
  "draki-runtime",
  "open",
@@ -2016,8 +2082,8 @@ dependencies = [
 
 [[package]]
 name = "draki-plugin-screenshot"
-version = "0.2.0"
-source = "git+https://github.com/draki-apps/draki.git?branch=main#10c128246d0a1a613385cf1fb0f613aa553b96a5"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
 dependencies = [
  "draki-runtime",
  "image",
@@ -2031,8 +2097,8 @@ dependencies = [
 
 [[package]]
 name = "draki-plugin-single-instance"
-version = "0.2.0"
-source = "git+https://github.com/draki-apps/draki.git?branch=main#10c128246d0a1a613385cf1fb0f613aa553b96a5"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
 dependencies = [
  "draki-runtime",
  "flume",
@@ -2047,8 +2113,8 @@ dependencies = [
 
 [[package]]
 name = "draki-plugin-tray"
-version = "0.2.0"
-source = "git+https://github.com/draki-apps/draki.git?branch=main#10c128246d0a1a613385cf1fb0f613aa553b96a5"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
 dependencies = [
  "draki-runtime",
  "flume",
@@ -2059,9 +2125,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "draki-plugin-updater"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
+dependencies = [
+ "aws-lc-rs",
+ "draki-runtime",
+ "semver",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.28",
+ "updater-plus",
+ "url",
+]
+
+[[package]]
 name = "draki-runtime"
-version = "0.2.0"
-source = "git+https://github.com/draki-apps/draki.git?branch=main#10c128246d0a1a613385cf1fb0f613aa553b96a5"
+version = "0.2.2"
+source = "git+https://github.com/draki-apps/draki.git?branch=main#25c3af5d8bb5399335afa9f1dcb4f86e585bf706"
 dependencies = [
  "derive_more",
  "flume",
@@ -2368,6 +2449,16 @@ dependencies = [
  "libc",
  "thiserror 1.0.69",
  "winapi",
+]
+
+[[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
 ]
 
 [[package]]
@@ -3472,6 +3563,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "h2"
+version = "0.4.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8"
+dependencies = [
+ "atomic-waker",
+ "bytes",
+ "fnv",
+ "futures-core",
+ "futures-sink",
+ "http",
+ "indexmap 2.15.0",
+ "slab",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3701,7 +3811,9 @@ checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
 dependencies = [
  "atomic-waker",
  "bytes",
+ "futures-channel",
  "futures-core",
+ "h2",
  "http",
  "http-body",
  "httparse",
@@ -3747,9 +3859,11 @@ dependencies = [
  "pin-project-lite",
  "socket2",
  "sync_wrapper",
+ "system-configuration",
  "tokio",
  "tower-service",
  "tracing",
+ "windows-registry",
 ]
 
 [[package]]
@@ -4020,6 +4134,15 @@ dependencies = [
  "hashbrown 0.17.2",
  "serde",
  "serde_core",
+]
+
+[[package]]
+name = "infer"
+version = "0.22.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4200d433cbd5178df7797c9c2e75b348b728e39631cf14520d1e2fc424201f4"
+dependencies = [
+ "cfb",
 ]
 
 [[package]]
@@ -4397,6 +4520,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "lazy-regex"
+version = "3.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0a2cce8a22920a29fdcc8c9170aa5d29edd9fbcf8bea856e24c2cb1c2419f67"
+dependencies = [
+ "lazy-regex-proc_macros",
+ "once_cell",
+ "regex",
+]
+
+[[package]]
+name = "lazy-regex-proc_macros"
+version = "3.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f1e4b1f1d8c71edb4ff2b2150ec4606445fd2ddf67ddc097655daf59286baa6"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "regex",
+ "syn 3.0.14",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4766,6 +4912,12 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
+name = "minisign-verify"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22f9645cb765ea72b8111f36c522475d2daa0d22c957a9826437e97534bc4e9e"
 
 [[package]]
 name = "miniz_oxide"
@@ -5477,6 +5629,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-osa-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f112d1746737b0da274ef79a23aac283376f335f4095a083a267a082f21db0c0"
+dependencies = [
+ "bitflags 2.13.4",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-quartz-core"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5659,6 +5823,20 @@ checksum = "7e27344bab6bd370563c941d3bc338c1af8c6b93245abbe4a9a75f7c03a8c41f"
 dependencies = [
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "osakit"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "732c71caeaa72c065bb69d7ea08717bd3f4863a4f451402fc9513e29dbd5261b"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-osa-kit",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -6742,7 +6920,10 @@ checksum = "0e0653e9e1f72c9407e6ce9b60f1b71b1a8a1d73ad6ba82a8060205ac785ebe6"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "encoding_rs",
  "futures-core",
+ "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
@@ -6751,6 +6932,7 @@ dependencies = [
  "hyper-util",
  "js-sys",
  "log",
+ "mime",
  "percent-encoding",
  "pin-project-lite",
  "quinn",
@@ -6762,12 +6944,14 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
+ "tokio-util",
  "tower",
  "tower-http",
  "tower-service",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-streams",
  "web-sys",
 ]
 
@@ -7148,6 +7332,15 @@ dependencies = [
  "quick-error 1.2.3",
  "tempfile",
  "wait-timeout",
+]
+
+[[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+dependencies = [
+ "twox-hash",
 ]
 
 [[package]]
@@ -7655,13 +7848,18 @@ dependencies = [
  "draki-ops",
  "draki-plugin-clipboard",
  "draki-plugin-global-hotkey",
+ "draki-plugin-i18n",
+ "draki-plugin-multi-window",
  "draki-plugin-opener",
  "draki-plugin-single-instance",
  "draki-plugin-tray",
+ "draki-plugin-updater",
  "draki-runtime",
  "gpui",
  "gpui-component",
  "raw-window-handle",
+ "reqwest",
+ "semver",
  "serde",
  "serde_json",
  "spark-core",
@@ -7669,6 +7867,7 @@ dependencies = [
  "spark-plugins-builtin",
  "tokio",
  "tokio-util",
+ "url",
 ]
 
 [[package]]
@@ -7720,7 +7919,7 @@ name = "spark-plugins-builtin"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "crown",
+ "crown 0.36.1",
  "dirs",
  "flate2",
  "image",
@@ -7968,6 +8167,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "system-configuration"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "501336eb7ba9e417300a6a0fa985721065467aa83a6dcf0422a8e43e4c0328fa"
+dependencies = [
+ "bitflags 2.13.4",
+ "core-foundation",
+ "system-configuration-sys",
+]
+
+[[package]]
+name = "system-configuration-sys"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e1d1b10ced5ca923a1fcb8d03e96b8d3268065d724548c0211415ff6ac6bac4"
+dependencies = [
+ "core-foundation-sys",
+ "libc",
+]
+
+[[package]]
 name = "system-deps"
 version = "7.0.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7990,6 +8210,17 @@ dependencies = [
  "serde",
  "slotmap",
  "smallvec",
+]
+
+[[package]]
+name = "tar"
+version = "0.4.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
+dependencies = [
+ "filetime",
+ "libc",
+ "xattr",
 ]
 
 [[package]]
@@ -8252,6 +8483,7 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "futures-util",
+ "libc",
  "pin-project-lite",
  "tokio",
 ]
@@ -8480,6 +8712,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
+
+[[package]]
 name = "typeid"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8587,6 +8825,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
+name = "updater-plus"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12ac3038f6eb341ada92773f1fac7e07bc78649b1902cae0959583b260829306"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "crown 0.31.1",
+ "document-features",
+ "flate2",
+ "futures-util",
+ "http",
+ "infer",
+ "lazy-regex",
+ "minisign-verify",
+ "osakit",
+ "percent-encoding",
+ "reqwest",
+ "ruzstd",
+ "semver",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.28",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
+ "windows-sys 0.60.2",
+ "zip",
+]
+
+[[package]]
 name = "url"
 version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8596,6 +8868,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]
@@ -8842,6 +9115,19 @@ dependencies = [
  "indexmap 2.15.0",
  "wasm-encoder",
  "wasmparser",
+]
+
+[[package]]
+name = "wasm-streams"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d1ec4f6517c9e11ae630e200b2b65d193279042e28edd4a2cda233e46670bbb"
+dependencies = [
+ "futures-util",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -9550,7 +9836,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "12342cb4d8e3b046f3d80effd474a7a02447231330ef77d71daa6fbc40681143"
 dependencies = [
  "windows-core 0.57.0",
- "windows-targets",
+ "windows-targets 0.52.6",
 ]
 
 [[package]]
@@ -9641,7 +9927,7 @@ dependencies = [
  "windows-implement 0.57.0",
  "windows-interface 0.57.0",
  "windows-result 0.1.2",
- "windows-targets",
+ "windows-targets 0.52.6",
 ]
 
 [[package]]
@@ -9862,7 +10148,7 @@ version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e383302e8ec8515204254685643de10811af0ed97ea37210dc26fb0032647f8"
 dependencies = [
- "windows-targets",
+ "windows-targets 0.52.6",
 ]
 
 [[package]]
@@ -9925,7 +10211,7 @@ version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
 dependencies = [
- "windows-targets",
+ "windows-targets 0.52.6",
 ]
 
 [[package]]
@@ -9934,7 +10220,16 @@ version = "0.59.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
- "windows-targets",
+ "windows-targets 0.52.6",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.60.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2f500e4d28234f72040990ec9d39e3a6b950f9f22d3dba18416c35882612bcb"
+dependencies = [
+ "windows-targets 0.53.5",
 ]
 
 [[package]]
@@ -9961,14 +10256,31 @@ version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b724f72796e036ab90c1021d4780d4d3d648aca59e491e6b98e725b84e99973"
 dependencies = [
- "windows_aarch64_gnullvm",
- "windows_aarch64_msvc",
- "windows_i686_gnu",
- "windows_i686_gnullvm",
- "windows_i686_msvc",
- "windows_x86_64_gnu",
- "windows_x86_64_gnullvm",
- "windows_x86_64_msvc",
+ "windows_aarch64_gnullvm 0.52.6",
+ "windows_aarch64_msvc 0.52.6",
+ "windows_i686_gnu 0.52.6",
+ "windows_i686_gnullvm 0.52.6",
+ "windows_i686_msvc 0.52.6",
+ "windows_x86_64_gnu 0.52.6",
+ "windows_x86_64_gnullvm 0.52.6",
+ "windows_x86_64_msvc 0.52.6",
+]
+
+[[package]]
+name = "windows-targets"
+version = "0.53.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4945f9f551b88e0d65f3db0bc25c33b8acea4d9e41163edf90dcd0b19f9069f3"
+dependencies = [
+ "windows-link 0.2.1",
+ "windows_aarch64_gnullvm 0.53.1",
+ "windows_aarch64_msvc 0.53.1",
+ "windows_i686_gnu 0.53.1",
+ "windows_i686_gnullvm 0.53.1",
+ "windows_i686_msvc 0.53.1",
+ "windows_x86_64_gnu 0.53.1",
+ "windows_x86_64_gnullvm 0.53.1",
+ "windows_x86_64_msvc 0.53.1",
 ]
 
 [[package]]
@@ -10023,10 +10335,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3"
 
 [[package]]
+name = "windows_aarch64_gnullvm"
+version = "0.53.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9d8416fa8b42f5c947f8482c43e7d89e73a173cead56d044f6a56104a6d1b53"
+
+[[package]]
 name = "windows_aarch64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09ec2a7bb152e2252b53fa7803150007879548bc709c039df7627cabbd05d469"
+
+[[package]]
+name = "windows_aarch64_msvc"
+version = "0.53.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b9d782e804c2f632e395708e99a94275910eb9100b2114651e04744e9b125006"
 
 [[package]]
 name = "windows_i686_gnu"
@@ -10035,10 +10359,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8e9b5ad5ab802e97eb8e295ac6720e509ee4c243f69d781394014ebfe8bbfa0b"
 
 [[package]]
+name = "windows_i686_gnu"
+version = "0.53.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "960e6da069d81e09becb0ca57a65220ddff016ff2d6af6a223cf372a506593a3"
+
+[[package]]
 name = "windows_i686_gnullvm"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0eee52d38c090b3caa76c563b86c3a4bd71ef1a819287c19d586d7334ae8ed66"
+
+[[package]]
+name = "windows_i686_gnullvm"
+version = "0.53.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa7359d10048f68ab8b09fa71c3daccfb0e9b559aed648a8f95469c27057180c"
 
 [[package]]
 name = "windows_i686_msvc"
@@ -10047,10 +10383,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66"
 
 [[package]]
+name = "windows_i686_msvc"
+version = "0.53.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e7ac75179f18232fe9c285163565a57ef8d3c89254a30685b57d83a38d326c2"
+
+[[package]]
 name = "windows_x86_64_gnu"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "147a5c80aabfbf0c7d901cb5895d1de30ef2907eb21fbbab29ca94c5b08b1a78"
+
+[[package]]
+name = "windows_x86_64_gnu"
+version = "0.53.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c3842cdd74a865a8066ab39c8a7a473c0778a3f29370b5fd6b4b9aa7df4a499"
 
 [[package]]
 name = "windows_x86_64_gnullvm"
@@ -10059,10 +10407,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d"
 
 [[package]]
+name = "windows_x86_64_gnullvm"
+version = "0.53.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ffa179e2d07eee8ad8f57493436566c7cc30ac536a3379fdf008f47f6bb7ae1"
+
+[[package]]
 name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+
+[[package]]
+name = "windows_x86_64_msvc"
+version = "0.53.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 
 [[package]]
 name = "winnow"
@@ -10180,6 +10540,16 @@ name = "x11rb-protocol"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+
+[[package]]
+name = "xattr"
+version = "1.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "963d6fab92d5504b971dc8bd90ca743c2575e590bc8071ea5bc571598667ae08"
+dependencies = [
+ "libc",
+ "rustix",
+]
 
 [[package]]
 name = "xcap"
@@ -10696,6 +11066,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "zip"
+version = "4.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "caa8cd6af31c3b31c6631b8f483848b91589021b28fffe50adada48d4f4d2ed1"
+dependencies = [
+ "arbitrary",
+ "crc32fast",
+ "flate2",
+ "indexmap 2.15.0",
+ "memchr",
+ "zopfli",
+]
+
+[[package]]
 name = "zlib-rs"
 version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10715,6 +11099,18 @@ checksum = "be8eafa6d56f6eb4297814ce6df32f8a08a4f48a045e6afcc64704ef7c5cb291"
 dependencies = [
  "libc",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "zopfli"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11"
+dependencies = [
+ "bumpalo",
+ "crc32fast",
+ "log",
+ "simd-adler32",
 ]
 
 [[package]]
