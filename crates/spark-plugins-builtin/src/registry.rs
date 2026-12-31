@@ -29,7 +29,9 @@ use crate::menu_bar::MenuBarPlugin;
 use crate::os_system::OsSystemPlugin;
 use crate::process_manager::ProcessManagerPlugin;
 use crate::quicklinks::{QuicklinkEntry, QuicklinksPlugin};
-use crate::snippets::{self, SnippetEntry, SnippetsPlugin};
+use crate::snippets::{
+    self, SnippetEntry, SnippetImportReport, SnippetImportSource, SnippetsPlugin,
+};
 use crate::tailscale::TailscalePlugin;
 use crate::util::{self, BuiltinPlugin};
 use crate::window_manager::WindowManagerPlugin;
@@ -166,6 +168,15 @@ impl BuiltinPluginRegistry {
         let path = self.snippets_file_path();
         let _guard = util::lock(&self.snippets_io);
         snippets::delete_entry(&path, id)
+    }
+
+    pub fn discover_vscode_snippet_sources(&self) -> Vec<SnippetImportSource> {
+        snippets::discover_vscode_snippet_sources()
+    }
+
+    pub fn import_vscode_snippets(&self, path: &Path) -> anyhow::Result<SnippetImportReport> {
+        let plugin = SnippetsPlugin::new(self.config_dir.clone(), Arc::clone(&self.snippets_io));
+        plugin.import_vscode_path(path)
     }
 
     pub fn quicklinks_file_path(&self) -> PathBuf {
@@ -747,6 +758,38 @@ mod tests {
         assert!(registry.get_snippet("greeting").is_none());
         assert!(deleted.iter().all(|snippet| snippet.id != "greeting"));
         assert_eq!(registry.list_snippets().len(), deleted.len());
+    }
+
+    #[test]
+    fn registry_imports_vscode_snippets_without_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let source = dir.path().join("in");
+        std::fs::create_dir_all(source.join("lang")).unwrap();
+        std::fs::write(
+            source.join("lang").join("rust.json"),
+            "{\n  \"Fn\": {\n    \"prefix\": \"fn\",\n    \"body\": \"fn ${1:name}() {\\n    $0\\n}\"\n  }\n}\n",
+        )
+        .unwrap();
+        let report = registry.import_vscode_snippets(&source).unwrap();
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.updated, 0);
+        let snippet = registry.get_snippet("vscode:rust:fn").unwrap();
+        assert!(snippet.body.contains("${1:name}"));
+        assert!(snippet.body.contains("$0"));
+        assert!(snippet.keywords.iter().any(|keyword| keyword == "rust"));
+        registry
+            .upsert_snippet(None, "Hand".into(), vec!["hand".into()], "keep".into())
+            .unwrap();
+        let again = registry.import_vscode_snippets(&source).unwrap();
+        assert_eq!(again.imported, 0);
+        assert_eq!(again.updated, 1);
+        assert_eq!(
+            registry.get_snippet("vscode:rust:fn").unwrap().body,
+            snippet.body
+        );
+        assert_eq!(registry.get_snippet("hand").unwrap().body, "keep");
+        let _sources = registry.discover_vscode_snippet_sources();
     }
 
     #[tokio::test]

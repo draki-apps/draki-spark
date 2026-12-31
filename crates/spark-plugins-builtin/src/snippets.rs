@@ -1,7 +1,8 @@
 //! Saved snippets with `{date}`, `{time}`, `{datetime}`, `{clipboard}`, and `{uuid}`
 //! expansion, plus interactive `${1:Default}` / `$1` / `$0` placeholders.
+//! VS Code, Cursor, Windsurf, and Neovim JSONC snippet files can be imported.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -57,6 +58,12 @@ impl SnippetsPlugin {
 
     fn file_path(&self) -> PathBuf {
         stored_file_path(&self.config_dir)
+    }
+
+    /// Imports one `.json` / `.code-snippets` file, or a directory of them.
+    pub fn import_vscode_path(&self, path: &Path) -> anyhow::Result<SnippetImportReport> {
+        let _guard = util::lock(&self.io);
+        import_vscode_into(&self.file_path(), path)
     }
 
     pub(crate) async fn run_query(
@@ -838,6 +845,691 @@ fn explicit_id_is_safe(id: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
 }
 
+const IMPORT_WALK_DEPTH: usize = 3;
+const DISCOVERY_WALK_DEPTH: usize = 2;
+const MAX_SLUG_CHARS: usize = 60;
+
+/// An editor snippet directory that exists and contains snippet files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnippetImportSource {
+    pub id: String,
+    pub label: String,
+    pub path: PathBuf,
+    pub file_count: usize,
+}
+
+/// Counts from one VS Code / Neovim snippet import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnippetImportReport {
+    pub imported: usize,
+    pub updated: usize,
+    pub skipped: usize,
+    /// Snippets stored in `snippets.json` after the import.
+    pub total_snippets: usize,
+}
+
+struct SnippetRoot {
+    id: String,
+    label: String,
+    path: PathBuf,
+}
+
+struct RootEnv<'a> {
+    os: util::HostOs,
+    home: Option<&'a Path>,
+    xdg_config_home: Option<&'a str>,
+    local_app_data: Option<&'a Path>,
+    roaming_app_data: Option<&'a Path>,
+}
+
+struct SnippetWalk {
+    files: Vec<PathBuf>,
+    skipped: usize,
+}
+
+struct ScannedSnippets {
+    entries: Vec<SnippetEntry>,
+    skipped: usize,
+}
+
+/// Parses a VS Code, Cursor, Windsurf, or Neovim JSONC snippet map.
+///
+/// `file_stem` is the language file stem (`rust`, `typescript`, `global`).
+/// Placeholders such as `${1:val}` and `$0` are copied through unchanged.
+pub fn parse_vscode_snippets_jsonc(
+    text: &str,
+    file_stem: &str,
+) -> anyhow::Result<Vec<SnippetEntry>> {
+    Ok(parse_vscode_snippets_detailed(text, file_stem)?.0)
+}
+
+/// Finds snippet directories for Neovim, VS Code, Cursor, and Windsurf.
+pub fn discover_vscode_snippet_sources() -> Vec<SnippetImportSource> {
+    let home = dirs::home_dir();
+    let xdg = std::env::var("XDG_CONFIG_HOME").ok();
+    let local = dirs::data_local_dir();
+    let roaming = dirs::config_dir();
+    let roots = platform_snippet_roots(&RootEnv {
+        os: util::host_os(),
+        home: home.as_deref(),
+        xdg_config_home: xdg.as_deref(),
+        local_app_data: local.as_deref(),
+        roaming_app_data: roaming.as_deref(),
+    });
+    discover_from_roots(roots)
+}
+
+fn import_vscode_into(store: &Path, source: &Path) -> anyhow::Result<SnippetImportReport> {
+    let scanned = scan_vscode_source(source)?;
+    if scanned.entries.is_empty() {
+        return Ok(SnippetImportReport {
+            imported: 0,
+            updated: 0,
+            skipped: scanned.skipped,
+            total_snippets: stored_snippet_count(store)?,
+        });
+    }
+    let mut snippets = load_for_mutation(store)?;
+    let mut imported = 0usize;
+    let mut updated = 0usize;
+    for entry in scanned.entries {
+        if let Some(existing) = snippets.iter_mut().find(|snippet| snippet.id == entry.id) {
+            existing.name = entry.name;
+            existing.keywords = entry.keywords;
+            existing.body = entry.body;
+            updated += 1;
+        } else {
+            snippets.push(entry);
+            imported += 1;
+        }
+    }
+    write_entries(store, &snippets)?;
+    Ok(SnippetImportReport {
+        imported,
+        updated,
+        skipped: scanned.skipped,
+        total_snippets: snippets.len(),
+    })
+}
+
+fn stored_snippet_count(path: &Path) -> anyhow::Result<usize> {
+    if !path.exists() {
+        return Ok(0);
+    }
+    let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    decode_snippets(&bytes)
+        .map(|snippets| snippets.len())
+        .context("snippets.json is invalid")
+}
+
+fn scan_vscode_source(source: &Path) -> anyhow::Result<ScannedSnippets> {
+    if !source.exists() {
+        anyhow::bail!("snippet source `{}` was not found", source.display());
+    }
+    if source.is_dir() {
+        return Ok(parse_snippet_files(&walk_snippet_files(
+            source,
+            IMPORT_WALK_DEPTH,
+        )));
+    }
+    if !source.is_file() {
+        anyhow::bail!(
+            "snippet source `{}` is not a snippet file or directory",
+            source.display()
+        );
+    }
+    let name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    if !is_snippet_filename(name) {
+        anyhow::bail!(
+            "snippet source `{}` is not a .json or .code-snippets file",
+            source.display()
+        );
+    }
+    if is_package_json_name(name) {
+        return Ok(ScannedSnippets {
+            entries: Vec::new(),
+            skipped: 1,
+        });
+    }
+    Ok(parse_snippet_files(&SnippetWalk {
+        files: vec![source.to_path_buf()],
+        skipped: 0,
+    }))
+}
+
+fn parse_snippet_files(walk: &SnippetWalk) -> ScannedSnippets {
+    let mut scanned = ScannedSnippets {
+        entries: Vec::new(),
+        skipped: walk.skipped,
+    };
+    for file in &walk.files {
+        absorb_snippet_file(file, &mut scanned);
+    }
+    scanned
+}
+
+fn absorb_snippet_file(path: &Path, scanned: &mut ScannedSnippets) {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(_) => {
+            scanned.skipped += 1;
+            return;
+        }
+    };
+    let stem = raw_file_stem(path);
+    let Ok((snippets, skipped_entries)) = parse_vscode_snippets_detailed(&text, &stem) else {
+        scanned.skipped += 1;
+        return;
+    };
+    if snippets.is_empty() {
+        scanned.skipped += 1;
+        return;
+    }
+    scanned.skipped += skipped_entries;
+    scanned.entries.extend(snippets);
+}
+
+fn walk_snippet_files(root: &Path, max_depth: usize) -> SnippetWalk {
+    let mut walk = SnippetWalk {
+        files: Vec::new(),
+        skipped: 0,
+    };
+    collect_snippet_files(root, 0, max_depth, &mut walk);
+    walk.files.sort();
+    walk
+}
+
+fn collect_snippet_files(dir: &Path, depth: usize, max_depth: usize, walk: &mut SnippetWalk) {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        walk.skipped += 1;
+        return;
+    };
+    let mut entries: Vec<_> = read.filter_map(Result::ok).collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            walk.skipped += 1;
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            walk.skipped += 1;
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if file_type.is_dir() {
+            if depth < max_depth {
+                collect_snippet_files(&path, depth + 1, max_depth, walk);
+            }
+            continue;
+        }
+        if !file_type.is_file() || !is_snippet_filename(&name) {
+            continue;
+        }
+        if is_package_json_name(&name) {
+            walk.skipped += 1;
+            continue;
+        }
+        walk.files.push(path);
+    }
+}
+
+fn count_snippet_files(root: &Path, max_depth: usize) -> usize {
+    walk_snippet_files(root, max_depth).files.len()
+}
+
+fn is_snippet_filename(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".json") || lower.ends_with(".code-snippets")
+}
+
+fn is_package_json_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("package.json")
+}
+
+fn raw_file_stem(path: &Path) -> String {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return String::new();
+    };
+    let lower = name.to_ascii_lowercase();
+    if let Some(stem) = lower.strip_suffix(".code-snippets") {
+        stem.to_owned()
+    } else if let Some(stem) = lower.strip_suffix(".json") {
+        stem.to_owned()
+    } else {
+        lower
+    }
+}
+
+fn parse_vscode_snippets_detailed(
+    text: &str,
+    file_stem: &str,
+) -> anyhow::Result<(Vec<SnippetEntry>, usize)> {
+    let cleaned = strip_jsonc(text);
+    let value: serde_json::Value =
+        serde_json::from_str(&cleaned).context("snippet JSON is invalid")?;
+    let Some(map) = value.as_object() else {
+        anyhow::bail!("snippet JSON is not an object");
+    };
+    let stem = import_stem(file_stem);
+    let keyword = stem_keyword(file_stem);
+    let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    let mut snippets = Vec::new();
+    let mut skipped = 0usize;
+    let mut used_ids = HashSet::new();
+    for key in keys {
+        let Some(value) = map.get(key) else {
+            continue;
+        };
+        if key.starts_with('$')
+            && !value
+                .as_object()
+                .is_some_and(|object| object.contains_key("body"))
+        {
+            continue;
+        }
+        match snippet_from_vscode_value(key, value, &stem, keyword.as_deref(), &mut used_ids) {
+            Some(entry) => snippets.push(entry),
+            None => skipped += 1,
+        }
+    }
+    Ok((snippets, skipped))
+}
+
+fn snippet_from_vscode_value(
+    key: &str,
+    value: &serde_json::Value,
+    stem: &str,
+    stem_keyword: Option<&str>,
+    used_ids: &mut HashSet<String>,
+) -> Option<SnippetEntry> {
+    let object = value.as_object()?;
+    let body = join_snippet_body(string_list(object.get("body")?)?)?;
+    let mut keywords = Vec::new();
+    if let Some(prefix) = object.get("prefix") {
+        keywords.extend(string_list(prefix)?);
+    }
+    if let Some(scope) = object.get("scope")
+        && let Some(parts) = string_list(scope)
+    {
+        for part in parts {
+            keywords.extend(scope_keywords(&part));
+        }
+    }
+    if let Some(stem_keyword) = stem_keyword {
+        keywords.push(stem_keyword.to_owned());
+    }
+    let description = object
+        .get("description")
+        .and_then(string_list)
+        .map(|parts| parts.join("\n"))
+        .unwrap_or_default();
+    Some(SnippetEntry {
+        id: allocate_import_id(stem, key, used_ids),
+        name: vscode_snippet_name(key, &description),
+        keywords: normalize_keywords(keywords),
+        body,
+    })
+}
+
+fn join_snippet_body(parts: Vec<String>) -> Option<String> {
+    let body = parts.join("\n");
+    if body.trim().is_empty() {
+        None
+    } else {
+        Some(body)
+    }
+}
+
+fn string_list(value: &serde_json::Value) -> Option<Vec<String>> {
+    match value {
+        serde_json::Value::String(text) => Some(vec![text.clone()]),
+        serde_json::Value::Array(items) => {
+            let mut texts = Vec::with_capacity(items.len());
+            for item in items {
+                let serde_json::Value::String(text) = item else {
+                    return None;
+                };
+                texts.push(text.clone());
+            }
+            Some(texts)
+        }
+        _ => None,
+    }
+}
+
+fn scope_keywords(scope: &str) -> Vec<String> {
+    scope
+        .split(',')
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn vscode_snippet_name(key: &str, description: &str) -> String {
+    let key = key.trim();
+    if !key.is_empty() {
+        return key.to_owned();
+    }
+    for line in description.lines() {
+        let line = line.trim();
+        if !line.is_empty() {
+            return line.to_owned();
+        }
+    }
+    "Snippet".to_owned()
+}
+
+fn allocate_import_id(stem: &str, key: &str, used: &mut HashSet<String>) -> String {
+    let key_slug = import_slug(key);
+    let mut candidate = format!("vscode:{stem}:{key_slug}");
+    if used.insert(candidate.clone()) {
+        return candidate;
+    }
+    for suffix in 2..10_000 {
+        candidate = format!("vscode:{stem}:{key_slug}-{suffix}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+    candidate = format!("vscode:{stem}:{key_slug}-{}", used.len());
+    let _ = used.insert(candidate.clone());
+    candidate
+}
+
+fn import_stem(file_stem: &str) -> String {
+    let slug = slugify_token(file_stem);
+    if slug.is_empty() {
+        "snippets".to_owned()
+    } else {
+        slug
+    }
+}
+
+fn import_slug(value: &str) -> String {
+    let slug = slugify_token(value);
+    if slug.is_empty() {
+        "snippet".to_owned()
+    } else {
+        slug
+    }
+}
+
+fn stem_keyword(file_stem: &str) -> Option<String> {
+    let slug = slugify_token(file_stem);
+    if slug.is_empty() || slug.eq_ignore_ascii_case("global") {
+        None
+    } else {
+        Some(slug)
+    }
+}
+
+fn slugify_token(value: &str) -> String {
+    let mut slug = String::new();
+    let mut pending_dash = false;
+    for ch in value.chars() {
+        if ch.is_alphanumeric() {
+            if pending_dash && !slug.is_empty() {
+                slug.push('-');
+            }
+            pending_dash = false;
+            slug.push(if ch.is_ascii() {
+                ch.to_ascii_lowercase()
+            } else {
+                ch
+            });
+        } else {
+            pending_dash = true;
+        }
+    }
+    let mut truncated = String::new();
+    for (index, ch) in slug.chars().enumerate() {
+        if index >= MAX_SLUG_CHARS {
+            break;
+        }
+        truncated.push(ch);
+    }
+    while truncated.ends_with('-') {
+        truncated.pop();
+    }
+    truncated
+}
+
+/// Removes JSONC comments and trailing commas without touching string contents.
+fn strip_jsonc(input: &str) -> String {
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let chars: Vec<char> = input.chars().collect();
+    let mut stripped = String::with_capacity(input.len());
+    let mut index = 0;
+    let mut in_string = false;
+    while index < chars.len() {
+        let ch = chars[index];
+        if in_string {
+            stripped.push(ch);
+            if ch == '\\' && index + 1 < chars.len() {
+                stripped.push(chars[index + 1]);
+                index += 2;
+                continue;
+            }
+            if ch == '"' {
+                in_string = false;
+            }
+            index += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            stripped.push(ch);
+            index += 1;
+            continue;
+        }
+        if ch == '/' && index + 1 < chars.len() && chars[index + 1] == '/' {
+            index += 2;
+            while index < chars.len() && chars[index] != '\n' {
+                index += 1;
+            }
+            continue;
+        }
+        if ch == '/' && index + 1 < chars.len() && chars[index + 1] == '*' {
+            index += 2;
+            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
+                index += 1;
+            }
+            if index + 1 < chars.len() {
+                index += 2;
+            } else {
+                break;
+            }
+            continue;
+        }
+        stripped.push(ch);
+        index += 1;
+    }
+    strip_trailing_commas(&stripped)
+}
+
+fn strip_trailing_commas(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut index = 0;
+    let mut in_string = false;
+    while index < chars.len() {
+        let ch = chars[index];
+        if in_string {
+            out.push(ch);
+            if ch == '\\' && index + 1 < chars.len() {
+                out.push(chars[index + 1]);
+                index += 2;
+                continue;
+            }
+            if ch == '"' {
+                in_string = false;
+            }
+            index += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            out.push(ch);
+            index += 1;
+            continue;
+        }
+        if ch == ','
+            && next_non_whitespace(&chars, index + 1).is_some_and(|next| next == '}' || next == ']')
+        {
+            index += 1;
+            continue;
+        }
+        out.push(ch);
+        index += 1;
+    }
+    out
+}
+
+fn next_non_whitespace(chars: &[char], mut index: usize) -> Option<char> {
+    while index < chars.len() && chars[index].is_whitespace() {
+        index += 1;
+    }
+    chars.get(index).copied()
+}
+
+fn platform_snippet_roots(env: &RootEnv<'_>) -> Vec<SnippetRoot> {
+    let mut roots = Vec::new();
+    match env.os {
+        util::HostOs::Windows => {
+            if let Some(local) = env.local_app_data {
+                roots.push(snippet_root(
+                    "nvim",
+                    "Neovim",
+                    local.join("nvim").join("snippets"),
+                ));
+            }
+            if let Some(roaming) = env.roaming_app_data {
+                roots.push(snippet_root(
+                    "vscode",
+                    "VS Code",
+                    roaming.join("Code").join("User").join("snippets"),
+                ));
+                roots.push(snippet_root(
+                    "cursor",
+                    "Cursor",
+                    roaming.join("Cursor").join("User").join("snippets"),
+                ));
+                roots.push(snippet_root(
+                    "windsurf",
+                    "Windsurf",
+                    roaming.join("Windsurf").join("User").join("snippets"),
+                ));
+            }
+        }
+        util::HostOs::Macos => {
+            if let Some(home) = env.home {
+                roots.push(snippet_root(
+                    "nvim",
+                    "Neovim",
+                    home.join(".config").join("nvim").join("snippets"),
+                ));
+                let support = home.join("Library").join("Application Support");
+                roots.push(snippet_root(
+                    "vscode",
+                    "VS Code",
+                    support.join("Code").join("User").join("snippets"),
+                ));
+                roots.push(snippet_root(
+                    "cursor",
+                    "Cursor",
+                    support.join("Cursor").join("User").join("snippets"),
+                ));
+                roots.push(snippet_root(
+                    "windsurf",
+                    "Windsurf",
+                    support.join("Windsurf").join("User").join("snippets"),
+                ));
+            }
+        }
+        util::HostOs::Linux => {
+            if let Some(home) = env.home {
+                let config = home.join(".config");
+                roots.push(snippet_root(
+                    "nvim",
+                    "Neovim",
+                    config.join("nvim").join("snippets"),
+                ));
+                roots.push(snippet_root(
+                    "vscode",
+                    "VS Code",
+                    config.join("Code").join("User").join("snippets"),
+                ));
+                roots.push(snippet_root(
+                    "cursor",
+                    "Cursor",
+                    config.join("Cursor").join("User").join("snippets"),
+                ));
+                roots.push(snippet_root(
+                    "windsurf",
+                    "Windsurf",
+                    config.join("Windsurf").join("User").join("snippets"),
+                ));
+            }
+        }
+    }
+    if let Some(xdg) = env
+        .xdg_config_home
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        roots.push(snippet_root(
+            "nvim-xdg",
+            "Neovim (XDG)",
+            PathBuf::from(xdg).join("nvim").join("snippets"),
+        ));
+    }
+    roots
+}
+
+fn snippet_root(id: &str, label: &str, path: PathBuf) -> SnippetRoot {
+    SnippetRoot {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        path,
+    }
+}
+
+fn discover_from_roots(roots: Vec<SnippetRoot>) -> Vec<SnippetImportSource> {
+    let mut sources = Vec::new();
+    let mut seen = HashSet::new();
+    for root in roots {
+        if !root.path.is_dir() {
+            continue;
+        }
+        let key = std::fs::canonicalize(&root.path).unwrap_or_else(|_| root.path.clone());
+        if !seen.insert(key) {
+            continue;
+        }
+        let file_count = count_snippet_files(&root.path, DISCOVERY_WALK_DEPTH);
+        if file_count == 0 {
+            continue;
+        }
+        sources.push(SnippetImportSource {
+            id: root.id,
+            label: root.label,
+            path: root.path,
+            file_count,
+        });
+    }
+    sources
+}
+
 fn items_from_snippets(
     snippets: &[SnippetEntry],
     query: &str,
@@ -1216,5 +1908,421 @@ mod tests {
             .await
             .expect_err("unknown action");
         assert!(err.to_string().contains("unsupported snippets action"));
+    }
+
+    #[test]
+    fn parses_jsonc_without_corrupting_strings() {
+        let text = r##"{
+          // header comment
+          "$schema": "https://example.com/schema",
+          "Url": {
+            "prefix": "url",
+            "body": "https://example.com/a//b a/*b*/c ${1:val}",
+            "description": "a/*b*/c",
+          },
+          /* block
+             "body": "NOPE",
+          */
+          "Keep": {
+            "prefix": ["log", " log ", "clg", ""],
+            "body": ["console.log(${1:val});", "$0", "#endif // !${1}"],
+            "description": ["Log value", "extra"],
+            "scope": "typescript, javascript",
+          },
+          "StringBody": {
+            "prefix": "echo",
+            "body": "echo ${1:val}\n$0",
+          },
+          "Empty": {
+            "prefix": "nope",
+            "body": ["", "   "],
+          },
+          "": {
+            "prefix": "blank",
+            "body": "from description",
+            "description": ["Title line", "more"],
+          },
+          "Print log": {
+            "prefix": "log",
+            "body": "A",
+          },
+          "print_log": {
+            "prefix": "other",
+            "body": "B",
+          },
+        }"##;
+        let snippets = parse_vscode_snippets_jsonc(text, "global").unwrap();
+        let url = snippets
+            .iter()
+            .find(|snippet| snippet.name == "Url")
+            .unwrap();
+        assert_eq!(url.body, "https://example.com/a//b a/*b*/c ${1:val}");
+        assert!(!url.body.contains("NOPE"));
+        assert_eq!(url.id, "vscode:global:url");
+        assert_eq!(url.keywords, vec!["url".to_owned()]);
+        let keep = snippets
+            .iter()
+            .find(|snippet| snippet.name == "Keep")
+            .unwrap();
+        assert_eq!(keep.body, "console.log(${1:val});\n$0\n#endif // !${1}");
+        assert_eq!(
+            keep.keywords,
+            vec![
+                "log".to_owned(),
+                "clg".to_owned(),
+                "typescript".to_owned(),
+                "javascript".to_owned(),
+            ]
+        );
+        let string_body = snippets
+            .iter()
+            .find(|snippet| snippet.name == "StringBody")
+            .unwrap();
+        assert_eq!(string_body.body, "echo ${1:val}\n$0");
+        assert!(snippets.iter().all(|snippet| snippet.name != "Empty"));
+        let blank = snippets
+            .iter()
+            .find(|snippet| snippet.body == "from description")
+            .unwrap();
+        assert_eq!(blank.name, "Title line");
+        assert_eq!(
+            snippets
+                .iter()
+                .find(|snippet| snippet.body == "A")
+                .unwrap()
+                .id,
+            "vscode:global:print-log"
+        );
+        assert_eq!(
+            snippets
+                .iter()
+                .find(|snippet| snippet.body == "B")
+                .unwrap()
+                .id,
+            "vscode:global:print-log-2"
+        );
+        let skipped = parse_vscode_snippets_detailed(text, "global").unwrap().1;
+        assert_eq!(skipped, 1);
+    }
+
+    #[test]
+    fn directory_import_skips_package_json_and_reimport_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("incoming");
+        let nested = source.join("nested").join("deep").join("level3");
+        std::fs::create_dir_all(nested.join("level4")).unwrap();
+        std::fs::write(
+            source.join("package.json"),
+            r#"{"name":"pack","contributes":{"snippets":[]}}"#,
+        )
+        .unwrap();
+        std::fs::write(source.join("nested").join("package.json"), "{}").unwrap();
+        std::fs::write(source.join("bad.json"), "{ this is not json").unwrap();
+        std::fs::write(
+            source.join(".hidden.json"),
+            r#"{"Hidden":{"prefix":"h","body":"no"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            source.join("global.code-snippets"),
+            r#"{
+              // comment
+              "Print log": {
+                "prefix": ["log", "clg"],
+                "body": ["console.log(${1:val});", "$0"],
+                "description": "Log value",
+                "scope": "typescript, javascript",
+              },
+            }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            source.join("nested").join("typescript.json"),
+            r#"{
+              "Comp": {"prefix":"comp","body":["const ${1:name} = ${2:value};","$0"]},
+              "Nope": {"prefix":"nope","body":["", " "]}
+            }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            source.join("nested").join("deep").join("more.json"),
+            r#"{"Deep":{"prefix":"deep","body":"deep ${1:val}"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            nested.join("still.json"),
+            r#"{"Still":{"prefix":"still","body":"still $0"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            nested.join("level4").join("too-deep.json"),
+            r#"{"TooDeep":{"prefix":"too","body":"nope"}}"#,
+        )
+        .unwrap();
+
+        let plugin = SnippetsPlugin::new(dir.path().to_path_buf(), Arc::new(Mutex::new(())));
+        let report = plugin.import_vscode_path(&source).unwrap();
+        assert_eq!(report.imported, 4);
+        assert_eq!(report.updated, 0);
+        assert_eq!(report.skipped, 4);
+        assert_eq!(report.total_snippets, 10);
+        let entries = list_entries(&plugin.file_path());
+        assert!(entries.iter().any(|snippet| snippet.id == "date"));
+        let log = entries
+            .iter()
+            .find(|snippet| snippet.id == "vscode:global:print-log")
+            .unwrap();
+        assert_eq!(log.name, "Print log");
+        assert_eq!(log.body, "console.log(${1:val});\n$0");
+        assert_eq!(
+            log.keywords,
+            vec![
+                "log".to_owned(),
+                "clg".to_owned(),
+                "typescript".to_owned(),
+                "javascript".to_owned(),
+            ]
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|snippet| snippet.id == "vscode:typescript:comp")
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|snippet| snippet.id == "vscode:more:deep")
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|snippet| snippet.id == "vscode:still:still")
+        );
+        assert!(entries.iter().all(|snippet| snippet.name != "TooDeep"));
+        assert!(entries.iter().all(|snippet| snippet.name != "Hidden"));
+
+        std::fs::write(
+            source.join("global.code-snippets"),
+            r#"{"Print log":{"prefix":["log","clg"],"body":"UPDATED ${1:val}\n$0","scope":"typescript, javascript"}}"#,
+        )
+        .unwrap();
+        upsert_entry(
+            &plugin.file_path(),
+            None,
+            "Hand Written".into(),
+            vec!["hand".into()],
+            "keep me".into(),
+        )
+        .unwrap();
+        let again = plugin.import_vscode_path(&source).unwrap();
+        assert_eq!(again.imported, 0);
+        assert_eq!(again.updated, 4);
+        assert_eq!(again.total_snippets, 11);
+        let entries = list_entries(&plugin.file_path());
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|snippet| snippet.id.starts_with("vscode:"))
+                .count(),
+            4
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .find(|snippet| snippet.id == "vscode:global:print-log")
+                .unwrap()
+                .body,
+            "UPDATED ${1:val}\n$0"
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|snippet| snippet.name == "Hand Written" && snippet.body == "keep me")
+        );
+        assert!(entries.iter().any(|snippet| snippet.id == "date"));
+    }
+
+    #[test]
+    fn refuses_to_overwrite_corrupt_snippets_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("rust.json");
+        std::fs::write(
+            source.as_path(),
+            r#"{"Fn":{"prefix":"fn","body":"fn ${1:name}() {$0}"}}"#,
+        )
+        .unwrap();
+        let store = dir.path().join(FILE_NAME);
+        std::fs::write(&store, b"{").unwrap();
+        let plugin = SnippetsPlugin::new(dir.path().to_path_buf(), Arc::new(Mutex::new(())));
+        let err = plugin
+            .import_vscode_path(&source)
+            .expect_err("corrupt store");
+        assert!(err.to_string().contains("invalid"));
+        assert_eq!(std::fs::read(&store).unwrap(), b"{");
+    }
+
+    #[test]
+    fn discovers_editor_snippet_roots_and_nested_files() {
+        let home = Path::new("/Users/ada");
+        let macos = platform_snippet_roots(&RootEnv {
+            os: util::HostOs::Macos,
+            home: Some(home),
+            xdg_config_home: Some("/Users/ada/.config"),
+            local_app_data: None,
+            roaming_app_data: None,
+        });
+        assert!(
+            macos.iter().any(|root| {
+                root.id == "nvim" && root.path == home.join(".config/nvim/snippets")
+            })
+        );
+        assert!(macos.iter().any(|root| {
+            root.path == home.join("Library/Application Support/Code/User/snippets")
+        }));
+        assert!(macos.iter().any(|root| {
+            root.path == home.join("Library/Application Support/Cursor/User/snippets")
+        }));
+        assert!(macos.iter().any(|root| {
+            root.path == home.join("Library/Application Support/Windsurf/User/snippets")
+        }));
+        assert!(macos.iter().any(|root| root.id == "nvim-xdg"));
+
+        let linux_home = Path::new("/home/ada");
+        let linux = platform_snippet_roots(&RootEnv {
+            os: util::HostOs::Linux,
+            home: Some(linux_home),
+            xdg_config_home: None,
+            local_app_data: None,
+            roaming_app_data: None,
+        });
+        assert!(
+            linux
+                .iter()
+                .any(|root| { root.path == linux_home.join(".config/Code/User/snippets") })
+        );
+        assert!(
+            linux
+                .iter()
+                .any(|root| { root.path == linux_home.join(".config/nvim/snippets") })
+        );
+
+        let local = Path::new("/local");
+        let roaming = Path::new("/roaming");
+        let windows = platform_snippet_roots(&RootEnv {
+            os: util::HostOs::Windows,
+            home: Some(Path::new("/home")),
+            xdg_config_home: None,
+            local_app_data: Some(local),
+            roaming_app_data: Some(roaming),
+        });
+        assert!(
+            windows
+                .iter()
+                .any(|root| { root.id == "nvim" && root.path == local.join("nvim/snippets") })
+        );
+        assert!(windows.iter().any(|root| {
+            root.id == "vscode" && root.path == roaming.join("Code/User/snippets")
+        }));
+        assert!(
+            windows
+                .iter()
+                .any(|root| root.path == roaming.join("Cursor/User/snippets"))
+        );
+        assert!(
+            windows
+                .iter()
+                .any(|root| { root.path == roaming.join("Windsurf/User/snippets") })
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let nvim = dir.path().join("nvim");
+        std::fs::create_dir_all(nvim.join("lang").join("too").join("far")).unwrap();
+        std::fs::write(nvim.join("package.json"), "{}").unwrap();
+        std::fs::write(nvim.join(".secret.json"), r#"{}"#).unwrap();
+        std::fs::write(nvim.join("lang").join("rust.json"), "{}").unwrap();
+        std::fs::write(nvim.join("lang").join("too").join("seen.json"), "{}").unwrap();
+        std::fs::write(
+            nvim.join("lang")
+                .join("too")
+                .join("far")
+                .join("hidden-by-depth.json"),
+            "{}",
+        )
+        .unwrap();
+        let empty = dir.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let sources = discover_from_roots(vec![
+            snippet_root("nvim", "Neovim", nvim.clone()),
+            snippet_root("vscode", "VS Code", empty),
+            snippet_root("nvim-xdg", "Neovim (XDG)", nvim),
+        ]);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].id, "nvim");
+        assert_eq!(sources[0].label, "Neovim");
+        assert_eq!(sources[0].file_count, 2);
+    }
+
+    #[test]
+    fn imports_real_nvim_snippets_when_present() {
+        let Some(home) = dirs::home_dir() else {
+            return;
+        };
+        let source = home.join(".config").join("nvim").join("snippets");
+        if !source.join("rust.json").is_file() || !source.join("c.json").is_file() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join(FILE_NAME);
+        let report = import_vscode_into(&store, &source).unwrap();
+        assert!(report.imported >= 8, "imported {}", report.imported);
+        let entries = list_entries(&store);
+        let rust = entries
+            .iter()
+            .find(|snippet| snippet.id == "vscode:rust:attribute-macro")
+            .expect("rust attribute macro");
+        assert!(rust.body.contains("${1:attribute_name}"));
+        assert!(rust.body.contains("$0"));
+        assert!(
+            rust.keywords
+                .iter()
+                .any(|keyword| keyword == "macro_attribute")
+        );
+        assert!(rust.keywords.iter().any(|keyword| keyword == "rust"));
+        let guard = entries
+            .iter()
+            .find(|snippet| snippet.id == "vscode:c:ifndef-cpp")
+            .expect("c guard");
+        assert!(guard.body.contains("#endif // !${1}"));
+        if source.join("asciidoc.json").is_file() {
+            let comment = entries
+                .iter()
+                .find(|snippet| snippet.id == "vscode:asciidoc:comment")
+                .expect("asciidoc comment");
+            assert_eq!(comment.body, "// $0");
+            let block = entries
+                .iter()
+                .find(|snippet| snippet.id == "vscode:asciidoc:comment-block")
+                .expect("asciidoc comment block");
+            assert_eq!(block.body, "////\n$1\n////\n$0");
+        }
+        if source.join("restructuredtext.json").is_file() {
+            let code = entries
+                .iter()
+                .find(|snippet| snippet.id == "vscode:restructuredtext:code")
+                .expect("rst code");
+            assert!(code.body.contains("${1}"));
+            assert!(code.body.contains("$0"));
+            assert!(code.keywords.iter().any(|keyword| keyword == "source.rst"));
+        }
+        let again = import_vscode_into(&store, &source).unwrap();
+        assert_eq!(again.imported, 0);
+        assert_eq!(again.updated, report.imported);
+        assert_eq!(
+            list_entries(&store)
+                .iter()
+                .filter(|snippet| snippet.id.starts_with("vscode:"))
+                .count(),
+            report.imported
+        );
     }
 }

@@ -31,8 +31,9 @@ pub use hash_tools::HashThresholdConfig;
 pub use quicklinks::QuicklinkEntry;
 pub use registry::{BuiltinPluginRegistry, PluginToggleInfo};
 pub use snippets::{
-    SnippetEntry, SnippetPlaceholder, has_snippet_placeholders, parse_snippet_placeholders,
-    render_snippet_with_values,
+    SnippetEntry, SnippetImportReport, SnippetImportSource, SnippetPlaceholder,
+    discover_vscode_snippet_sources, has_snippet_placeholders, parse_snippet_placeholders,
+    parse_vscode_snippets_jsonc, render_snippet_with_values,
 };
 
 pub(crate) mod util {
