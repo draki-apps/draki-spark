@@ -128,7 +128,8 @@ fn main() {
                     enabled: true,
                 },
             ]);
-        if let Ok(icon) = TrayIconData::new(TRAY_ICON_RGBA.to_vec(), TRAY_ICON_SIZE, TRAY_ICON_SIZE)
+        if let Ok(icon) =
+            TrayIconData::from_rgba(TRAY_ICON_RGBA.to_vec(), TRAY_ICON_SIZE, TRAY_ICON_SIZE)
         {
             tray_config = tray_config.with_icon(icon);
         }
