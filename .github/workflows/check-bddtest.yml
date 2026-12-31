@@ -270,7 +270,7 @@ jobs:
           openbox >/tmp/openbox.log 2>&1 &
           sleep 0.5
           set +e
-          just bdd-shard "${{ matrix.shard }}"
+          just bdd-shard "${{ matrix.shard }}" --skip-codegen --skip-build
           rc=$?
           set -e
           if [ -f tests/bdd/scripts/ci_summary.py ]; then

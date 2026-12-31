@@ -8,9 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(target_os = "macos")]
+use spark_core::PluginActionOutcome;
 #[cfg(any(target_os = "macos", test))]
 use spark_core::{ControlChoice, ItemControl};
-use spark_core::{ItemAction, ItemKind, PluginActionOutcome, QueryContext, SearchItem};
+use spark_core::{ItemAction, ItemKind, QueryContext, SearchItem};
 use tokio_util::sync::CancellationToken;
 
 use crate::util::{self, BuiltinPlugin, CommandOutput, HostOs, ItemDraft, ShellCommand};
@@ -71,13 +73,14 @@ impl OsSystemPlugin {
         if cancel.is_cancelled() {
             return Vec::new();
         }
-        let mut items = build_os_items(util::host_os(), text, triggered, &wallpapers);
         #[cfg(target_os = "macos")]
-        {
-            items = self
-                .attach_direct_controls(text, triggered, items, cancel)
-                .await;
-        }
+        let items = {
+            let items = build_os_items(util::host_os(), text, triggered, &wallpapers);
+            self.attach_direct_controls(text, triggered, items, cancel)
+                .await
+        };
+        #[cfg(not(target_os = "macos"))]
+        let items = build_os_items(util::host_os(), text, triggered, &wallpapers);
         items
     }
 
@@ -1558,18 +1561,21 @@ fn relevant_direct_controls(query: &str, triggered: bool) -> Vec<DirectControl> 
     Vec::new()
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AppearanceReading {
     dark: bool,
     auto: bool,
 }
 
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct VolumeSettings {
     output: u8,
     muted: bool,
 }
 
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DirectSnapshot {
     dark: bool,
@@ -1819,7 +1825,7 @@ fn plugin_action(action_id: &str, payload: &str) -> ItemAction {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn direct_outcome(toast: impl Into<String>) -> PluginActionOutcome {
     PluginActionOutcome {
         close_launcher: false,
@@ -1943,7 +1949,7 @@ fn explicit_appearance_commands(dark: bool) -> Vec<ShellCommand> {
     commands
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn auto_appearance_commands() -> Vec<ShellCommand> {
     vec![ShellCommand::new(
         "defaults",
@@ -1957,7 +1963,7 @@ fn auto_appearance_commands() -> Vec<ShellCommand> {
     )]
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn wifi_power_commands(device: &str, on: bool) -> Vec<ShellCommand> {
     vec![ShellCommand::new(
         "networksetup",
@@ -1965,7 +1971,7 @@ fn wifi_power_commands(device: &str, on: bool) -> Vec<ShellCommand> {
     )]
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn mute_commands(muted: bool) -> Vec<ShellCommand> {
     let script = if muted {
         "set volume with output muted"
@@ -2027,7 +2033,7 @@ fn keep_awake_argv() -> (&'static str, &'static [&'static str]) {
     ("caffeinate", &["-d", "-i"])
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn parse_on_off(payload: &str) -> anyhow::Result<bool> {
     match payload {
         "on" => Ok(true),

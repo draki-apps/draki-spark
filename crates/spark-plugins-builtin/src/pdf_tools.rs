@@ -1775,6 +1775,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     fn pdf_escape(text: &str) -> String {
         let mut escaped = String::new();
         for ch in text.chars() {
@@ -1790,6 +1791,7 @@ mod tests {
         escaped
     }
 
+    #[cfg(target_os = "macos")]
     fn single_page_pdf(text: &str) -> Vec<u8> {
         let content = format!("BT /F1 24 Tf 72 72 Td ({}) Tj ET", pdf_escape(text));
         let objects = [

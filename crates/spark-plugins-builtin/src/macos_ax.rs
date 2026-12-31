@@ -12,6 +12,7 @@ use crate::util::{self, ItemDraft};
 pub(crate) const ACCESSIBILITY_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 
+#[cfg(target_os = "macos")]
 pub(crate) const MENU_WALK_TIMEOUT: Duration = Duration::from_millis(250);
 pub(crate) const MENU_MAX_DEPTH: usize = 5;
 pub(crate) const MENU_MAX_NODES: usize = 800;

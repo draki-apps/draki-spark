@@ -55,7 +55,9 @@ const MIN_PASSWORD_LEN: usize = 8;
 const MAX_PASSWORD_LEN: usize = 128;
 const DEFAULT_PASSWORD_LEN: usize = 24;
 const STAGED_TTL: Duration = Duration::from_secs(120);
+#[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "dev.draki.spark.totp";
+#[cfg(target_os = "macos")]
 const KEYCHAIN_ACCOUNT: &str = "vault";
 
 const GLOBAL_PHRASES: &[&str] = &[

@@ -41,8 +41,8 @@ check-bdd-shards:
     python3 scripts/check-bdd-shards.py
 
 # Run one BDD shard
-bdd-shard shard:
-    python3 tests/bdd/scripts/run_bdd.py --shard "{{ shard }}"
+bdd-shard shard *args:
+    python3 tests/bdd/scripts/run_bdd.py --shard "{{ shard }}" {{ args }}
 
 # Run the BDD suite
 test-bdd *args:

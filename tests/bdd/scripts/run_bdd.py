@@ -58,7 +58,6 @@ def cargo_build(binary: str, features: str | None = None) -> None:
 
 
 def codegen(devtools: bool = False) -> None:
-    subprocess.run(["node", "scripts/patch-draki-image-handle.mjs"], cwd=REPO_ROOT, check=True)
     cmd = ["draki", "build", "--codegen-only"]
     if devtools:
         cmd.append("--devtools")

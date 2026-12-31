@@ -2758,7 +2758,10 @@ fn clipboard_image_due(
     if pasteboard_image_changed(previous, current) {
         return true;
     }
-    !cfg!(target_os = "macos") && since_last >= CLIPBOARD_IMAGE_FALLBACK
+    !cfg!(target_os = "macos")
+        && previous.is_none()
+        && current.is_none()
+        && since_last >= CLIPBOARD_IMAGE_FALLBACK
 }
 
 fn pasteboard_change_count() -> Option<isize> {

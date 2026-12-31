@@ -5,6 +5,7 @@
 //! origin on that same display (Y grows downward). Layout math runs entirely
 //! in the Accessibility space, after [`visible_frame_to_ax_rect`].
 
+#[cfg(any(target_os = "macos", test))]
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -29,9 +30,11 @@ const ACCESSIBILITY_URL: &str =
     "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility";
 #[cfg(target_os = "macos")]
 const ACCESSIBILITY_TOAST: &str = "Allow Spark in Privacy & Security → Accessibility";
+#[cfg(any(target_os = "macos", test))]
 const ALMOST_RATIO: f64 = 0.85;
 
 /// AppKit rectangle. Origin is the bottom-left, and Y grows upward.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScreenRect {
     pub x: f64,
@@ -41,6 +44,7 @@ pub struct ScreenRect {
 }
 
 /// Accessibility rectangle. Origin is the top-left of the primary display, and Y grows downward.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AxRect {
     pub x: f64,
@@ -279,6 +283,7 @@ const LAYOUTS: &[LayoutSpec] = &[
 /// focused app before Spark itself becomes active.
 pub struct WindowManagerPlugin {
     target_pid: Mutex<Option<i32>>,
+    #[cfg(any(target_os = "macos", test))]
     previous_frames: Mutex<HashMap<i32, AxRect>>,
 }
 
@@ -286,6 +291,7 @@ impl WindowManagerPlugin {
     pub fn new() -> Self {
         Self {
             target_pid: Mutex::new(None),
+            #[cfg(any(target_os = "macos", test))]
             previous_frames: Mutex::new(HashMap::new()),
         }
     }
@@ -394,6 +400,7 @@ impl BuiltinPlugin for WindowManagerPlugin {
 ///
 /// `visible` is an `NSScreen.visibleFrame` (menu bar and Dock already removed).
 /// The returned rectangle is safe to write to `kAXPosition` / `kAXSize`.
+#[cfg(any(target_os = "macos", test))]
 pub fn visible_frame_to_ax_rect(primary_screen_height: f64, visible: ScreenRect) -> AxRect {
     AxRect {
         x: visible.x,
@@ -408,6 +415,7 @@ pub fn visible_frame_to_ax_rect(primary_screen_height: f64, visible: ScreenRect)
 /// `active_screen` and `all_screens` are visible frames already converted with
 /// [`visible_frame_to_ax_rect`]. [`WindowLayoutAction::Restore`] returns
 /// `current`; the pre-snap frame lives in the plugin and is applied by execute.
+#[cfg(any(target_os = "macos", test))]
 pub fn compute_layout_rect(
     action: WindowLayoutAction,
     current: AxRect,
@@ -435,6 +443,7 @@ pub fn compute_layout_rect(
 }
 
 /// Screen whose visible frame contains the window center, else the greatest overlap.
+#[cfg(any(target_os = "macos", test))]
 pub fn screen_containing(window: AxRect, screens: &[AxRect]) -> Option<AxRect> {
     if screens.is_empty() || !finite_rect(window) {
         return None;
@@ -465,6 +474,7 @@ pub fn matches_layout_query(query: &str) -> bool {
     !search_layouts(query, false, 1).is_empty()
 }
 
+#[cfg(any(target_os = "macos", test))]
 struct MemoryUpdate {
     pid: i32,
     action: WindowLayoutAction,
@@ -480,6 +490,7 @@ struct MoveOutcome {
     memory: Option<MemoryUpdate>,
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn commit_layout_memory(frames: &mut HashMap<i32, AxRect>, update: &MemoryUpdate) {
     if !update.succeeded {
         return;
@@ -656,14 +667,17 @@ fn with_accessibility_guide(mut items: Vec<SearchItem>, needed: bool) -> Vec<Sea
     items
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn usable_screen(screen: AxRect) -> bool {
     finite_rect(screen) && screen.width > 0.0 && screen.height > 0.0
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn finite_rect(rect: AxRect) -> bool {
     rect.x.is_finite() && rect.y.is_finite() && rect.width.is_finite() && rect.height.is_finite()
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn split_length(length: f64) -> (f64, f64) {
     if !length.is_finite() || length <= 0.0 {
         return (0.0, 0.0);
@@ -672,6 +686,7 @@ fn split_length(length: f64) -> (f64, f64) {
     (first, length - first)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn vertical_half(screen: AxRect, right: bool) -> AxRect {
     let (left_width, right_width) = split_length(screen.width);
     if right {
@@ -691,6 +706,7 @@ fn vertical_half(screen: AxRect, right: bool) -> AxRect {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn horizontal_half(screen: AxRect, bottom: bool) -> AxRect {
     let (top_height, bottom_height) = split_length(screen.height);
     if bottom {
@@ -710,6 +726,7 @@ fn horizontal_half(screen: AxRect, bottom: bool) -> AxRect {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn quarter(screen: AxRect, right: bool, bottom: bool) -> AxRect {
     let column = vertical_half(screen, right);
     let row = horizontal_half(screen, bottom);
@@ -721,6 +738,7 @@ fn quarter(screen: AxRect, right: bool, bottom: bool) -> AxRect {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn almost_maximize(screen: AxRect) -> AxRect {
     let width = screen.width * ALMOST_RATIO;
     let height = screen.height * ALMOST_RATIO;
@@ -732,6 +750,7 @@ fn almost_maximize(screen: AxRect) -> AxRect {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn center_window(current: AxRect, screen: AxRect) -> AxRect {
     if !finite_rect(current) {
         return current;
@@ -744,6 +763,7 @@ fn center_window(current: AxRect, screen: AxRect) -> AxRect {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn next_display(current: AxRect, active: AxRect, screens: &[AxRect]) -> AxRect {
     let Some(next) = next_screen(active, screens) else {
         return current;
@@ -751,6 +771,7 @@ fn next_display(current: AxRect, active: AxRect, screens: &[AxRect]) -> AxRect {
     map_into_screen(current, active, next)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn next_screen(active: AxRect, screens: &[AxRect]) -> Option<AxRect> {
     if screens.is_empty() {
         return None;
@@ -773,6 +794,7 @@ fn next_screen(active: AxRect, screens: &[AxRect]) -> Option<AxRect> {
     Some(screens[(index + 1) % screens.len()])
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn map_into_screen(current: AxRect, from: AxRect, to: AxRect) -> AxRect {
     if !usable_screen(from) || !usable_screen(to) || !finite_rect(current) {
         return current;
@@ -786,6 +808,7 @@ fn map_into_screen(current: AxRect, from: AxRect, to: AxRect) -> AxRect {
     contain_visible(rect, to)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn contain_visible(mut rect: AxRect, screen: AxRect) -> AxRect {
     if !finite_rect(rect) || !usable_screen(screen) {
         return rect;
@@ -819,10 +842,12 @@ fn contain_visible(mut rect: AxRect, screen: AxRect) -> AxRect {
     rect
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn contains_point(screen: AxRect, x: f64, y: f64) -> bool {
     x >= screen.x && y >= screen.y && x < screen.x + screen.width && y < screen.y + screen.height
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn overlap_area(a: AxRect, b: AxRect) -> f64 {
     let left = a.x.max(b.x);
     let top = a.y.max(b.y);
@@ -831,6 +856,7 @@ fn overlap_area(a: AxRect, b: AxRect) -> f64 {
     (right - left).max(0.0) * (bottom - top).max(0.0)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn rects_near(left: AxRect, right: AxRect, epsilon: f64) -> bool {
     (left.x - right.x).abs() <= epsilon
         && (left.y - right.y).abs() <= epsilon

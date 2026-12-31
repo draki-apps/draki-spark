@@ -297,6 +297,7 @@ fn preferred_name(primary: &str, fallback: &str) -> String {
 }
 
 /// Prefer the window whose title still matches, then the original index.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn pick_window_index(titles: &[&str], index: usize, title: &str) -> Option<usize> {
     let wanted = title.trim();
     if !wanted.is_empty() && index < titles.len() && titles[index].trim() == wanted {
