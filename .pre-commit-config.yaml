@@ -1,0 +1,86 @@
+# See https://pre-commit.com/hooks.html for more hooks
+# Generated Draki GPUI views, Stitch reference downloads, binary lookup tables,
+# and lockfiles are excluded from formatting and static style rewrites.
+exclude: >-
+  (?x)(
+    ^src/generated/
+    |^\.stitch/
+    |^crates/spark-core/src/pinyin\.bin$
+    |(^|/)package-lock\.json$
+    |(^|/)pnpm-lock\.yaml$
+  )
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-case-conflict
+      - id: check-illegal-windows-names
+      - id: check-symlinks
+      - id: destroyed-symlinks
+      - id: fix-byte-order-marker
+      - id: requirements-txt-fixer
+      - id: check-merge-conflict
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+      - id: trailing-whitespace
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.8
+    hooks:
+      # Lint and format every tracked Python file (BDD suite and helper scripts).
+      - id: ruff
+        args: [--fix]
+        types_or: [python, pyi]
+      - id: ruff-format
+        types_or: [python, pyi]
+
+  - repo: local
+    hooks:
+      - id: toml
+        name: toml
+        language: system
+        types_or: [toml]
+        entry: taplo format
+
+  - repo: https://github.com/biomejs/pre-commit
+    rev: "v2.5.14"
+    hooks:
+      - id: biome-check
+        additional_dependencies: ["@biomejs/biome@2.5.14"]
+        language_version: "24.16.0"
+        exclude: "^CHANGELOG\\.md$"
+
+  - repo: https://github.com/bneijt/deno-pre-commit
+    rev: 2.7.9
+    hooks:
+      - id: deno-fmt
+        language_version: "24.16.0"
+        exclude: ^README\.md$
+        exclude_types: ["javascript", "jsx", "ts", "tsx", "json"]
+
+  - repo: https://github.com/cathaysia/style
+    rev: v0.1.13
+    hooks:
+      - id: move-module-mod
+      - id: check-linear-history
+      - id: compact_workspace_deps
+      - id: full-qualify-log
+      - id: ast-grep-rules
+      # Existing monolithic files exceed 400 lines / 5 params while being split
+      # into submodules; run on demand via `pre-commit run --hook-stage manual`.
+      - id: check-line-length
+        stages: [manual]
+      - id: check-function-params
+        args: [--max-params, "5"]
+        stages: [manual]
+
+  - repo: local
+    hooks:
+      - id: rustfmt
+        name: rustfmt
+        language: system
+        types_or: [rust]
+        entry: rustfmt --edition 2024
+        files: \.rs$
