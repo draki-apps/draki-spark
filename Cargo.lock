@@ -7648,6 +7648,7 @@ dependencies = [
  "nucleo-matcher",
  "plist",
  "qrcode 0.14.1",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
