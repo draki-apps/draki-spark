@@ -41,4 +41,3 @@ runs:
       run: |
         set -euo pipefail
         pnpm install --frozen-lockfile
-        node scripts/patch-draki-image-handle.mjs
