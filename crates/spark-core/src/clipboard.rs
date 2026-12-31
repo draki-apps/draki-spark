@@ -806,7 +806,11 @@ fn clipboard_item(
             action: ItemAction::CopyText {
                 text: content.to_string(),
             },
+
+            icon_key: None,
         }],
+
+        control: None,
     }
 }
 
@@ -872,6 +876,8 @@ fn image_item(
             action: ItemAction::CopyText {
                 text: ocr.to_string(),
             },
+
+            icon_key: None,
         });
     }
     if !image_path.is_empty() {
@@ -882,6 +888,8 @@ fn image_item(
             action: ItemAction::RevealInFinder {
                 path: image_path.to_string(),
             },
+
+            icon_key: None,
         });
     }
     secondary_actions.push(NamedAction {
@@ -893,6 +901,8 @@ fn image_item(
             action_id: "toggle-pin".to_string(),
             payload: id.to_string(),
         },
+
+        icon_key: None,
     });
     SearchItem {
         id: format!("clipboard:{id}"),
@@ -907,6 +917,8 @@ fn image_item(
         score,
         primary_action,
         secondary_actions,
+
+        control: None,
     }
 }
 

@@ -361,27 +361,31 @@ fn app_item(entry: &AppEntry, score: i64) -> SearchItem {
             path: entry.path.clone(),
         },
         secondary_actions: path_actions(&entry.path),
+
+        control: None,
     }
 }
 
 fn path_actions(path: &str) -> Vec<NamedAction> {
     vec![
-        NamedAction {
-            id: "reveal-in-finder".to_string(),
-            label: "Reveal in Finder".to_string(),
-            shortcut_hint: "Cmd+R".to_string(),
-            action: ItemAction::RevealInFinder {
+        NamedAction::new(
+            "reveal-in-finder",
+            "Reveal in Finder",
+            "Cmd+R",
+            ItemAction::RevealInFinder {
                 path: path.to_string(),
             },
-        },
-        NamedAction {
-            id: "copy-path".to_string(),
-            label: "Copy Path".to_string(),
-            shortcut_hint: "Cmd+Shift+C".to_string(),
-            action: ItemAction::CopyPath {
+        )
+        .with_icon("finder"),
+        NamedAction::new(
+            "copy-path",
+            "Copy Path",
+            "Cmd+Shift+C",
+            ItemAction::CopyPath {
                 path: path.to_string(),
             },
-        },
+        )
+        .with_icon("copy"),
     ]
 }
 

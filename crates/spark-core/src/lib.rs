@@ -33,9 +33,9 @@ pub use files::{
 };
 pub use hotkey_setup::{HotkeySetupManager, HotkeyStrategy, SpotlightConflictStatus};
 pub use model::{
-    AsyncClose, AsyncPluginProvider, DummyPluginProvider, ItemAction, ItemKind, NamedAction,
-    PluginActionOutcome, PluginTriggerMeta, QueryContext, QueryResponse, SearchItem, TaskScope,
-    TriggerBadge, TriggerKind,
+    AsyncClose, AsyncPluginProvider, ControlChoice, DummyPluginProvider, ItemAction, ItemControl,
+    ItemKind, NamedAction, PluginActionOutcome, PluginTriggerMeta, QueryContext, QueryResponse,
+    SearchItem, TaskScope, TriggerBadge, TriggerKind,
 };
 pub use preferences::{AppPreferences, detect_system_locale, normalize_locale};
 pub use webdav_sync::{

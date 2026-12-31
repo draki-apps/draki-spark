@@ -1007,6 +1007,8 @@ fn app_bundle_item(bundle: &str, score: i64) -> SearchItem {
             path: bundle.to_string(),
         },
         secondary_actions: path_actions(bundle),
+
+        control: None,
     }
 }
 
@@ -1039,6 +1041,8 @@ fn file_item(name: &str, abs_path: &str, is_dir: bool, score: i64) -> SearchItem
             path: abs_path.to_string(),
         },
         secondary_actions: path_actions(abs_path),
+
+        control: None,
     }
 }
 
@@ -1053,24 +1057,237 @@ fn directory_autocomplete(shortened: &str) -> String {
 }
 
 fn path_actions(path: &str) -> Vec<NamedAction> {
+    if app_bundle_target(path).is_some() {
+        return bundle_path_actions(path);
+    }
+    let is_dir = Path::new(path).is_dir();
+    let vscode = detected_vscode_app();
+    path_actions_with_editors(path, is_dir, vscode.as_deref())
+}
+
+fn bundle_path_actions(path: &str) -> Vec<NamedAction> {
     vec![
-        NamedAction {
-            id: "reveal-in-finder".to_string(),
-            label: "Reveal in Finder".to_string(),
-            shortcut_hint: "Cmd+R".to_string(),
-            action: ItemAction::RevealInFinder {
-                path: path.to_string(),
+        footer_action(
+            "reveal-in-finder",
+            "Reveal in Finder",
+            "⌘R",
+            "finder",
+            ItemAction::RevealInFinder {
+                path: path.to_owned(),
             },
-        },
-        NamedAction {
-            id: "copy-path".to_string(),
-            label: "Copy Path".to_string(),
-            shortcut_hint: "Cmd+Shift+C".to_string(),
-            action: ItemAction::CopyPath {
-                path: path.to_string(),
+        ),
+        footer_action(
+            "copy-path",
+            "Copy Path",
+            "⇧⌘C",
+            "copy",
+            ItemAction::CopyPath {
+                path: path.to_owned(),
             },
-        },
+        ),
     ]
+}
+
+pub(crate) fn path_actions_with_editors(
+    path: &str,
+    is_dir: bool,
+    vscode_app: Option<&str>,
+) -> Vec<NamedAction> {
+    let mut actions = Vec::with_capacity(5);
+    actions.push(footer_action(
+        "reveal-in-finder",
+        "Reveal in Finder",
+        "⌘R",
+        "finder",
+        ItemAction::RevealInFinder {
+            path: path.to_owned(),
+        },
+    ));
+    let vscode = vscode_app.map(str::trim).filter(|app| !app.is_empty());
+    let mut opened_terminal = false;
+    if let Some(app) = vscode {
+        actions.push(footer_action(
+            "open-in-vscode",
+            "Open in VS Code",
+            String::new(),
+            "vscode",
+            ItemAction::OpenWithApp {
+                path: path.to_owned(),
+                app: app.to_owned(),
+            },
+        ));
+    } else if is_dir {
+        actions.push(terminal_action(path));
+        opened_terminal = true;
+    }
+    let short = shorten_home_path(path);
+    if short != path {
+        push_slot(
+            &mut actions,
+            footer_action(
+                "copy-path",
+                "Copy Path",
+                "⇧⌘C",
+                "copy",
+                ItemAction::CopyText { text: short },
+            ),
+        );
+        push_slot(
+            &mut actions,
+            footer_action(
+                "copy-absolute-path",
+                "Copy Absolute Path",
+                String::new(),
+                "copy-absolute",
+                ItemAction::CopyPath {
+                    path: path.to_owned(),
+                },
+            ),
+        );
+    } else {
+        push_slot(
+            &mut actions,
+            footer_action(
+                "copy-path",
+                "Copy Path",
+                "⇧⌘C",
+                "copy",
+                ItemAction::CopyPath {
+                    path: path.to_owned(),
+                },
+            ),
+        );
+    }
+    push_slot(
+        &mut actions,
+        footer_action(
+            "copy-name",
+            "Copy Name",
+            String::new(),
+            "filename",
+            ItemAction::CopyText {
+                text: file_name_of(path),
+            },
+        ),
+    );
+    if is_dir && !opened_terminal {
+        push_slot(&mut actions, terminal_action(path));
+    }
+    actions.truncate(5);
+    actions
+}
+
+fn push_slot(actions: &mut Vec<NamedAction>, action: NamedAction) {
+    if !(actions.len() < 5) {
+        return;
+    }
+    actions.push(action);
+}
+
+fn terminal_action(path: &str) -> NamedAction {
+    footer_action(
+        "open-in-terminal",
+        "Open in Terminal",
+        String::new(),
+        "terminal",
+        ItemAction::OpenWithApp {
+            path: path.to_owned(),
+            app: terminal_app().to_owned(),
+        },
+    )
+}
+
+fn terminal_app() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "/System/Applications/Utilities/Terminal.app"
+    } else if cfg!(target_os = "windows") {
+        "wt.exe"
+    } else {
+        "x-terminal-emulator"
+    }
+}
+
+fn file_name_of(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| path.to_owned())
+}
+
+fn footer_action(
+    id: &str,
+    label: &str,
+    shortcut: impl Into<String>,
+    icon_key: &str,
+    action: ItemAction,
+) -> NamedAction {
+    NamedAction::new(id, label, shortcut, action).with_icon(icon_key)
+}
+
+fn detected_vscode_app() -> Option<String> {
+    static CACHE: OnceLock<Option<String>> = OnceLock::new();
+    CACHE.get_or_init(locate_vscode_app).clone()
+}
+
+fn locate_vscode_app() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        for candidate in macos_vscode_app_candidates() {
+            if candidate.is_dir() {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    locate_code_cli()
+}
+
+#[cfg(target_os = "macos")]
+fn macos_vscode_app_candidates() -> Vec<PathBuf> {
+    let mut paths = vec![PathBuf::from("/Applications/Visual Studio Code.app")];
+    if let Some(home) = dirs::home_dir() {
+        paths.push(home.join("Applications/Visual Studio Code.app"));
+    }
+    paths
+}
+
+fn locate_code_cli() -> Option<String> {
+    let path_var = std::env::var_os("PATH")?;
+    for directory in std::env::split_paths(&path_var) {
+        for name in code_cli_names() {
+            let candidate = directory.join(name);
+            if is_executable_file(&candidate) {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
+}
+
+fn code_cli_names() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &["code.cmd", "code.exe", "code"]
+    } else {
+        &["code"]
+    }
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 fn walk_blocking(
@@ -1609,16 +1826,44 @@ mod tests {
             &item.primary_action,
             ItemAction::OpenPath { path: action_path } if action_path == path
         ));
-        assert_eq!(item.secondary_actions[0].shortcut_hint, "Cmd+R");
+        assert!(item.secondary_actions.len() <= 5);
+        assert!(
+            item.secondary_actions
+                .iter()
+                .all(|action| !action.id.is_empty())
+        );
+        assert_eq!(item.secondary_actions[0].id, "reveal-in-finder");
+        assert_eq!(item.secondary_actions[0].shortcut_hint, "⌘R");
+        assert_eq!(
+            item.secondary_actions[0].icon_key.as_deref(),
+            Some("finder")
+        );
         assert!(matches!(
             &item.secondary_actions[0].action,
             ItemAction::RevealInFinder { path: action_path } if action_path == path
         ));
-        assert_eq!(item.secondary_actions[1].shortcut_hint, "Cmd+Shift+C");
-        assert!(matches!(
-            &item.secondary_actions[1].action,
-            ItemAction::CopyPath { path: action_path } if action_path == path
-        ));
+        assert!(
+            item.secondary_actions
+                .iter()
+                .any(|action| action.id == "copy-path")
+        );
+        assert!(
+            item.secondary_actions
+                .iter()
+                .any(|action| action.id == "copy-name")
+        );
+        if !(item.kind == ItemKind::Directory) {
+            return;
+        }
+        assert!(
+            item.secondary_actions
+                .iter()
+                .any(|action| { action.id == "open-in-terminal" || action.id == "open-in-vscode" })
+        );
+    }
+
+    fn action_ids(actions: &[NamedAction]) -> Vec<&str> {
+        actions.iter().map(|action| action.id.as_str()).collect()
     }
 
     #[test]
@@ -2310,5 +2555,111 @@ mod tests {
             "a cancelled pinyin query must not fill the cache"
         );
         clear_search_cache();
+    }
+
+    #[test]
+    fn path_actions_fill_five_compact_slots_without_host_vscode() {
+        let home = dirs::home_dir().unwrap();
+        let home = home.to_string_lossy();
+        let file = format!("{home}/docs/notes.txt");
+        let directory = format!("{home}/docs");
+        let vscode = "/Applications/Visual Studio Code.app";
+
+        let with_editor = path_actions_with_editors(&file, false, Some(vscode));
+        assert_eq!(
+            action_ids(&with_editor),
+            [
+                "reveal-in-finder",
+                "open-in-vscode",
+                "copy-path",
+                "copy-absolute-path",
+                "copy-name",
+            ]
+        );
+        assert!(matches!(
+            &with_editor[1].action,
+            ItemAction::OpenWithApp { path, app } if path == &file && app == vscode
+        ));
+        assert_eq!(with_editor[1].icon_key.as_deref(), Some("vscode"));
+        assert!(matches!(
+            &with_editor[2].action,
+            ItemAction::CopyText { text } if text == "~/docs/notes.txt"
+        ));
+        assert!(matches!(
+            &with_editor[3].action,
+            ItemAction::CopyPath { path } if path == &file
+        ));
+        assert_eq!(with_editor[3].icon_key.as_deref(), Some("copy-absolute"));
+        assert!(matches!(
+            &with_editor[4].action,
+            ItemAction::CopyText { text } if text == "notes.txt"
+        ));
+        assert_eq!(with_editor.len(), 5);
+
+        let directory_with_editor = path_actions_with_editors(&directory, true, Some(vscode));
+        assert_eq!(directory_with_editor.len(), 5);
+        assert!(!action_ids(&directory_with_editor).contains(&"open-in-terminal"));
+
+        let directory_without_editor = path_actions_with_editors(&directory, true, None);
+        assert_eq!(
+            action_ids(&directory_without_editor),
+            [
+                "reveal-in-finder",
+                "open-in-terminal",
+                "copy-path",
+                "copy-absolute-path",
+                "copy-name",
+            ]
+        );
+        assert!(matches!(
+            &directory_without_editor[1].action,
+            ItemAction::OpenWithApp { path, app }
+                if path == &directory && app == terminal_app()
+        ));
+
+        let absolute_dir = "/tmp/spark-notes";
+        let absolute_with_editor = path_actions_with_editors(absolute_dir, true, Some(vscode));
+        assert_eq!(
+            action_ids(&absolute_with_editor),
+            [
+                "reveal-in-finder",
+                "open-in-vscode",
+                "copy-path",
+                "copy-name",
+                "open-in-terminal",
+            ]
+        );
+        assert!(matches!(
+            &absolute_with_editor[2].action,
+            ItemAction::CopyPath { path } if path == absolute_dir
+        ));
+        let absolute_without_editor = path_actions_with_editors(absolute_dir, true, None);
+        assert_eq!(
+            action_ids(&absolute_without_editor),
+            [
+                "reveal-in-finder",
+                "open-in-terminal",
+                "copy-path",
+                "copy-name",
+            ]
+        );
+        let absolute_file = path_actions_with_editors("/tmp/notes.txt", false, None);
+        assert_eq!(
+            action_ids(&absolute_file),
+            ["reveal-in-finder", "copy-path", "copy-name"]
+        );
+        assert!(
+            absolute_file
+                .iter()
+                .all(|action| action.id != "open-in-terminal")
+        );
+
+        let bundle = path_actions("/tmp/Example.app");
+        assert_eq!(action_ids(&bundle), ["reveal-in-finder", "copy-path"]);
+        assert!(bundle.iter().all(|action| action.id != "open-in-vscode"));
+        assert!(matches!(
+            &bundle[1].action,
+            ItemAction::CopyPath { path } if path == "/tmp/Example.app"
+        ));
     }
 }

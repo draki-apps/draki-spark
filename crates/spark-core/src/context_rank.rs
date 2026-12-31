@@ -336,6 +336,8 @@ pub fn build_lazy_empty_state_items(
             score: plugin_score,
             primary_action: ItemAction::CompleteQuery { query },
             secondary_actions: Vec::new(),
+
+            control: None,
         });
         plugin_score = plugin_score.saturating_sub(SCORE_PLUGIN_STEP);
     }
@@ -447,6 +449,8 @@ fn push_builtin(items: &mut Vec<SearchItem>, seen: &mut HashSet<String>, row: Bu
         score: row.score,
         primary_action: ItemAction::CompleteQuery { query },
         secondary_actions: Vec::new(),
+
+        control: None,
     });
 }
 
@@ -600,6 +604,8 @@ mod tests {
                 query: String::new(),
             },
             secondary_actions: Vec::new(),
+
+            control: None,
         }
     }
 

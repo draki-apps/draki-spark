@@ -44,6 +44,7 @@ pub use browser_tabs::{
     ActiveBrowserTab, BrowserTab, is_supported_browser, probe_active_tab_for_app,
 };
 pub use hash_tools::HashThresholdConfig;
+pub use os_system::direct_action_restarts_ui;
 pub use quicklinks::QuicklinkEntry;
 pub use registry::{BuiltinPluginRegistry, PluginToggleInfo};
 pub use snippets::{
@@ -63,7 +64,8 @@ pub(crate) mod util {
     use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
     use nucleo_matcher::{Config, Matcher, Utf32Str};
     use spark_core::{
-        ItemAction, ItemKind, NamedAction, PluginActionOutcome, QueryContext, SearchItem,
+        ItemAction, ItemControl, ItemKind, NamedAction, PluginActionOutcome, QueryContext,
+        SearchItem,
     };
     use tokio_util::sync::CancellationToken;
 
@@ -247,12 +249,17 @@ pub(crate) mod util {
     }
 
     pub(crate) fn named(id: &str, label: &str, shortcut: &str, action: ItemAction) -> NamedAction {
-        NamedAction {
-            id: id.to_owned(),
-            label: label.to_owned(),
-            shortcut_hint: shortcut.to_owned(),
-            action,
-        }
+        NamedAction::new(id, label, shortcut, action)
+    }
+
+    pub(crate) fn named_with_icon(
+        id: &str,
+        label: &str,
+        shortcut: &str,
+        icon_key: &str,
+        action: ItemAction,
+    ) -> NamedAction {
+        named(id, label, shortcut, action).with_icon(icon_key)
     }
 
     pub(crate) struct ItemDraft {
@@ -270,6 +277,13 @@ pub(crate) mod util {
     }
 
     pub(crate) fn draft_item(draft: ItemDraft) -> SearchItem {
+        draft_item_with_control(draft, None)
+    }
+
+    pub(crate) fn draft_item_with_control(
+        draft: ItemDraft,
+        control: Option<ItemControl>,
+    ) -> SearchItem {
         SearchItem {
             id: draft.id,
             title: draft.title,
@@ -283,6 +297,7 @@ pub(crate) mod util {
             score: draft.score,
             primary_action: draft.primary,
             secondary_actions: draft.secondary,
+            control,
         }
     }
 

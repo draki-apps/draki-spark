@@ -783,6 +783,8 @@ fn plugin_discovery_items(triggers: &[PluginTriggerMeta], query: &str) -> Vec<Se
             score,
             primary_action: ItemAction::CompleteQuery { query: completed },
             secondary_actions: Vec::new(),
+
+            control: None,
         });
     }
     items
@@ -808,6 +810,8 @@ fn ensure_bare_trigger_completes(items: &mut Vec<SearchItem>, trigger: &str) {
             score: 1,
             primary_action: ItemAction::CompleteQuery { query },
             secondary_actions: Vec::new(),
+
+            control: None,
         });
         return;
     }
@@ -878,6 +882,8 @@ mod tests {
                 text: id.to_string(),
             },
             secondary_actions: Vec::new(),
+
+            control: None,
         }
     }
 
@@ -1384,6 +1390,8 @@ mod tests {
                     text: "Enter a color".to_string(),
                 },
                 secondary_actions: Vec::new(),
+
+                control: None,
             }],
         }));
 

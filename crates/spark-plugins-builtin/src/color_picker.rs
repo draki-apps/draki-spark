@@ -2391,6 +2391,8 @@ mod tests {
                 copy_text: Some("#38BDF8".to_owned()),
                 open_url: None,
                 replace_query: Some("color #38BDF8".to_owned()),
+
+                refresh_results: false,
             }
         );
         assert_eq!(
@@ -2401,6 +2403,8 @@ mod tests {
                 copy_text: None,
                 open_url: None,
                 replace_query: None,
+
+                refresh_results: false,
             }
         );
     }
@@ -2422,6 +2426,8 @@ mod tests {
                 copy_text: None,
                 open_url: None,
                 replace_query: None,
+
+                refresh_results: false,
             }
         );
     }

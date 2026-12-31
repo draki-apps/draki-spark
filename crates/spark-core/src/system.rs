@@ -280,6 +280,8 @@ fn command_item(command: &SystemCommand, score: i64) -> SearchItem {
             command_id: command.id.to_string(),
         },
         secondary_actions: Vec::new(),
+
+        control: None,
     }
 }
 

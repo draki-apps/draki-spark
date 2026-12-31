@@ -1,10 +1,14 @@
 //! Appearance, wallpaper, and operating-system settings.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use spark_core::{ItemAction, ItemKind, QueryContext, SearchItem};
+use spark_core::{
+    ControlChoice, ItemAction, ItemControl, ItemKind, PluginActionOutcome, QueryContext, SearchItem,
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::util::{self, BuiltinPlugin, CommandOutput, HostOs, ItemDraft, ShellCommand};
@@ -29,6 +33,8 @@ const MAX_WALK_DEPTH: usize = 5;
 pub(crate) struct OsSystemPlugin {
     config_dir: PathBuf,
     wallpaper_lock: Arc<Mutex<()>>,
+    #[cfg(target_os = "macos")]
+    direct: Arc<DirectRuntime>,
 }
 
 impl OsSystemPlugin {
@@ -36,6 +42,8 @@ impl OsSystemPlugin {
         Self {
             config_dir,
             wallpaper_lock: Arc::new(Mutex::new(())),
+            #[cfg(target_os = "macos")]
+            direct: Arc::new(DirectRuntime::new()),
         }
     }
 
@@ -61,7 +69,14 @@ impl OsSystemPlugin {
         if cancel.is_cancelled() {
             return Vec::new();
         }
-        build_os_items(util::host_os(), text, triggered, &wallpapers)
+        let mut items = build_os_items(util::host_os(), text, triggered, &wallpapers);
+        #[cfg(target_os = "macos")]
+        {
+            items = self
+                .attach_direct_controls(text, triggered, items, cancel)
+                .await;
+        }
+        items
     }
 
     pub(crate) async fn run_execute(
@@ -77,6 +92,10 @@ impl OsSystemPlugin {
             "appearance" => self.apply_appearance(payload, cancel).await,
             "wallpaper" => self.apply_wallpaper(payload, cancel).await,
             "open-setting" => open_linux_setting(payload, cancel).await,
+            #[cfg(target_os = "macos")]
+            action_id if action_id.starts_with("direct:") => {
+                self.apply_direct(action_id, payload, cancel).await
+            }
             other => anyhow::bail!("unsupported system action `{other}`"),
         }
     }
@@ -1358,6 +1377,1141 @@ fn is_panel_slug(value: &str) -> bool {
             .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' || ch == '-')
 }
 
+pub fn direct_action_restarts_ui(action_id: &str) -> bool {
+    action_id.starts_with("direct:dock-") || action_id.starts_with("direct:finder-")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DirectControl {
+    DarkMode,
+    Appearance,
+    Wifi,
+    Mute,
+    Volume,
+    DockAutoHide,
+    DockPosition,
+    HiddenFiles,
+    FileExtensions,
+    DesktopIcons,
+    KeepAwake,
+}
+
+impl DirectControl {
+    const ALL: [Self; 11] = [
+        Self::DarkMode,
+        Self::Appearance,
+        Self::Wifi,
+        Self::Mute,
+        Self::Volume,
+        Self::DockAutoHide,
+        Self::DockPosition,
+        Self::HiddenFiles,
+        Self::FileExtensions,
+        Self::DesktopIcons,
+        Self::KeepAwake,
+    ];
+
+    fn item_id(self) -> &'static str {
+        match self {
+            Self::DarkMode => "os-system:direct:dark-mode",
+            Self::Appearance => "os-system:direct:appearance",
+            Self::Wifi => "os-system:direct:wifi",
+            Self::Mute => "os-system:direct:mute",
+            Self::Volume => "os-system:direct:volume",
+            Self::DockAutoHide => "os-system:direct:dock-autohide",
+            Self::DockPosition => "os-system:direct:dock-position",
+            Self::HiddenFiles => "os-system:direct:hidden-files",
+            Self::FileExtensions => "os-system:direct:file-extensions",
+            Self::DesktopIcons => "os-system:direct:desktop-icons",
+            Self::KeepAwake => "os-system:direct:keep-awake",
+        }
+    }
+
+    fn action_id(self) -> &'static str {
+        match self {
+            Self::DarkMode => "direct:dark-mode",
+            Self::Appearance => "direct:appearance",
+            Self::Wifi => "direct:wifi",
+            Self::Mute => "direct:mute",
+            Self::Volume => "direct:volume",
+            Self::DockAutoHide => "direct:dock-autohide",
+            Self::DockPosition => "direct:dock-position",
+            Self::HiddenFiles => "direct:finder-hidden-files",
+            Self::FileExtensions => "direct:finder-file-extensions",
+            Self::DesktopIcons => "direct:finder-desktop-icons",
+            Self::KeepAwake => "direct:keep-awake",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::DarkMode => "Dark Mode",
+            Self::Appearance => "Appearance",
+            Self::Wifi => "Wi-Fi",
+            Self::Mute => "Mute Sound",
+            Self::Volume => "Output Volume",
+            Self::DockAutoHide => "Dock Auto-Hide",
+            Self::DockPosition => "Dock Position",
+            Self::HiddenFiles => "Show Hidden Files",
+            Self::FileExtensions => "Show File Extensions",
+            Self::DesktopIcons => "Show Desktop Icons",
+            Self::KeepAwake => "Keep Awake",
+        }
+    }
+
+    fn icon_key(self) -> &'static str {
+        match self {
+            Self::DarkMode | Self::Appearance => "theme",
+            Self::Wifi => "network",
+            Self::Mute | Self::Volume => "sound",
+            Self::DockAutoHide | Self::DockPosition => "dock",
+            Self::HiddenFiles | Self::FileExtensions | Self::DesktopIcons => "finder",
+            Self::KeepAwake => "power",
+        }
+    }
+
+    fn settings_id(self) -> &'static str {
+        match self {
+            Self::DarkMode | Self::Appearance => "appearance",
+            Self::Wifi => "wifi",
+            Self::Mute | Self::Volume => "sound",
+            Self::DockAutoHide
+            | Self::DockPosition
+            | Self::HiddenFiles
+            | Self::FileExtensions
+            | Self::DesktopIcons => "desktop",
+            Self::KeepAwake => "battery",
+        }
+    }
+}
+
+const DIRECT_KEYWORDS: &[(DirectControl, &str)] = &[
+    (DirectControl::DarkMode, "dark mode"),
+    (DirectControl::DarkMode, "dark"),
+    (DirectControl::DarkMode, "深色模式"),
+    (DirectControl::DarkMode, "深色"),
+    (DirectControl::Appearance, "appearance"),
+    (DirectControl::Appearance, "theme"),
+    (DirectControl::Appearance, "light"),
+    (DirectControl::Appearance, "dark"),
+    (DirectControl::Appearance, "auto"),
+    (DirectControl::Appearance, "外观"),
+    (DirectControl::Appearance, "浅色"),
+    (DirectControl::Appearance, "深色"),
+    (DirectControl::Appearance, "自动"),
+    (DirectControl::Wifi, "wi-fi"),
+    (DirectControl::Wifi, "wifi"),
+    (DirectControl::Wifi, "无线网络"),
+    (DirectControl::Mute, "mute"),
+    (DirectControl::Mute, "静音"),
+    (DirectControl::Volume, "volume"),
+    (DirectControl::Volume, "音量"),
+    (DirectControl::DockAutoHide, "auto-hide"),
+    (DirectControl::DockAutoHide, "autohide"),
+    (DirectControl::DockAutoHide, "dock"),
+    (DirectControl::DockAutoHide, "程序坞"),
+    (DirectControl::DockPosition, "dock position"),
+    (DirectControl::DockPosition, "dock"),
+    (DirectControl::DockPosition, "程序坞"),
+    (DirectControl::HiddenFiles, "hidden files"),
+    (DirectControl::HiddenFiles, "show hidden"),
+    (DirectControl::HiddenFiles, "隐藏文件"),
+    (DirectControl::FileExtensions, "file extensions"),
+    (DirectControl::FileExtensions, "extensions"),
+    (DirectControl::FileExtensions, "扩展名"),
+    (DirectControl::DesktopIcons, "desktop icons"),
+    (DirectControl::DesktopIcons, "桌面图标"),
+    (DirectControl::KeepAwake, "keep awake"),
+    (DirectControl::KeepAwake, "keep-awake"),
+    (DirectControl::KeepAwake, "caffeinate"),
+    (DirectControl::KeepAwake, "防休眠"),
+    (DirectControl::KeepAwake, "保持唤醒"),
+];
+
+fn matched_direct_controls(query: &str) -> Vec<DirectControl> {
+    let folded = query.trim().to_ascii_lowercase();
+    DirectControl::ALL
+        .into_iter()
+        .filter(|control| {
+            DIRECT_KEYWORDS
+                .iter()
+                .any(|(candidate, surface)| candidate == control && alias_hits(&folded, surface))
+        })
+        .collect()
+}
+
+fn relevant_direct_controls(query: &str, triggered: bool) -> Vec<DirectControl> {
+    let matched = matched_direct_controls(query);
+    if !matched.is_empty() {
+        return matched;
+    }
+    if triggered && query.trim().is_empty() {
+        return DirectControl::ALL.to_vec();
+    }
+    Vec::new()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AppearanceReading {
+    dark: bool,
+    auto: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VolumeSettings {
+    output: u8,
+    muted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DirectSnapshot {
+    dark: bool,
+    auto: bool,
+    wifi_device: Option<String>,
+    wifi_on: bool,
+    muted: bool,
+    output_volume: u8,
+    dock_autohide: bool,
+    dock_position: String,
+    hidden_files: bool,
+    file_extensions: bool,
+    desktop_icons: bool,
+    keep_awake: bool,
+}
+
+impl Default for DirectSnapshot {
+    fn default() -> Self {
+        Self {
+            dark: false,
+            auto: false,
+            wifi_device: None,
+            wifi_on: false,
+            muted: false,
+            output_volume: 50,
+            dock_autohide: false,
+            dock_position: "bottom".to_owned(),
+            hidden_files: false,
+            file_extensions: false,
+            desktop_icons: true,
+            keep_awake: false,
+        }
+    }
+}
+
+fn direct_item(control: DirectControl, snap: &DirectSnapshot) -> SearchItem {
+    match control {
+        DirectControl::DarkMode => {
+            let subtitle = if snap.auto {
+                "Auto"
+            } else if snap.dark {
+                "On"
+            } else {
+                "Off"
+            };
+            toggle_item(control, snap.dark, subtitle)
+        }
+        DirectControl::Appearance => {
+            let (selected, subtitle) = if snap.auto {
+                ("auto", "Auto")
+            } else if snap.dark {
+                ("dark", "Dark")
+            } else {
+                ("light", "Light")
+            };
+            choices_item(
+                control,
+                selected,
+                subtitle,
+                &[("light", "Light"), ("dark", "Dark"), ("auto", "Auto")],
+            )
+        }
+        DirectControl::Wifi => {
+            let subtitle = if snap.wifi_device.is_none() {
+                "No Wi-Fi device"
+            } else if snap.wifi_on {
+                "On"
+            } else {
+                "Off"
+            };
+            toggle_item(
+                control,
+                snap.wifi_on && snap.wifi_device.is_some(),
+                subtitle,
+            )
+        }
+        DirectControl::Mute => toggle_item(
+            control,
+            snap.muted,
+            if snap.muted { "Muted" } else { "Unmuted" },
+        ),
+        DirectControl::Volume => {
+            let selected = selected_volume_choice(snap.output_volume, snap.muted);
+            let subtitle = if selected == "mute" {
+                "Muted".to_owned()
+            } else {
+                format!("{selected}%")
+            };
+            choices_item(
+                control,
+                selected,
+                &subtitle,
+                &[
+                    ("mute", "Mute"),
+                    ("25", "25%"),
+                    ("50", "50%"),
+                    ("75", "75%"),
+                    ("100", "100%"),
+                ],
+            )
+        }
+        DirectControl::DockAutoHide => toggle_item(
+            control,
+            snap.dock_autohide,
+            if snap.dock_autohide { "On" } else { "Off" },
+        ),
+        DirectControl::DockPosition => {
+            let selected = parse_dock_orientation(&snap.dock_position, true);
+            let subtitle = match selected {
+                "left" => "Left",
+                "right" => "Right",
+                _ => "Bottom",
+            };
+            choices_item(
+                control,
+                selected,
+                subtitle,
+                &[("left", "Left"), ("bottom", "Bottom"), ("right", "Right")],
+            )
+        }
+        DirectControl::HiddenFiles => toggle_item(
+            control,
+            snap.hidden_files,
+            if snap.hidden_files { "Shown" } else { "Hidden" },
+        ),
+        DirectControl::FileExtensions => toggle_item(
+            control,
+            snap.file_extensions,
+            if snap.file_extensions {
+                "Shown"
+            } else {
+                "Hidden"
+            },
+        ),
+        DirectControl::DesktopIcons => toggle_item(
+            control,
+            snap.desktop_icons,
+            if snap.desktop_icons {
+                "Shown"
+            } else {
+                "Hidden"
+            },
+        ),
+        DirectControl::KeepAwake => toggle_item(
+            control,
+            snap.keep_awake,
+            if snap.keep_awake { "On" } else { "Off" },
+        ),
+    }
+}
+
+fn toggle_item(control: DirectControl, checked: bool, subtitle: &str) -> SearchItem {
+    let action = plugin_action(control.action_id(), if checked { "off" } else { "on" });
+    draft_direct(
+        control,
+        subtitle,
+        action.clone(),
+        Some(ItemControl::Toggle { checked, action }),
+    )
+}
+
+fn choices_item(
+    control: DirectControl,
+    selected: &str,
+    subtitle: &str,
+    options: &[(&str, &str)],
+) -> SearchItem {
+    let options: Vec<ControlChoice> = options
+        .iter()
+        .map(|(value, label)| ControlChoice {
+            value: (*value).to_owned(),
+            label: (*label).to_owned(),
+            action: plugin_action(control.action_id(), value),
+        })
+        .collect();
+    let primary = next_choice(&options, selected).action.clone();
+    draft_direct(
+        control,
+        subtitle,
+        primary,
+        Some(ItemControl::Choices {
+            selected: selected.to_owned(),
+            options,
+        }),
+    )
+}
+
+fn next_choice<'a>(options: &'a [ControlChoice], selected: &str) -> &'a ControlChoice {
+    let index = options.iter().position(|option| option.value == selected);
+    match index {
+        Some(index) => &options[(index + 1) % options.len()],
+        None => &options[0],
+    }
+}
+
+fn draft_direct(
+    control: DirectControl,
+    subtitle: &str,
+    primary: ItemAction,
+    control_ui: Option<ItemControl>,
+) -> SearchItem {
+    util::draft_item_with_control(
+        ItemDraft {
+            id: control.item_id().to_owned(),
+            title: control.title().to_owned(),
+            subtitle: subtitle.to_owned(),
+            kind: ItemKind::SystemCommand,
+            icon_key: control.icon_key().to_owned(),
+            path: None,
+            preview_text: None,
+            badge: None,
+            score: 1_200,
+            primary,
+            secondary: settings_secondary(control.settings_id()),
+        },
+        control_ui,
+    )
+}
+
+fn settings_secondary(setting_id: &str) -> Vec<spark_core::NamedAction> {
+    let Some(spec) = settings_catalog().iter().find(|spec| spec.id == setting_id) else {
+        return Vec::new();
+    };
+    let (action, _) = setting_action(HostOs::Macos, spec);
+    vec![util::named_with_icon(
+        "open-settings",
+        "Open System Settings",
+        "",
+        "settings",
+        action,
+    )]
+}
+
+fn plugin_action(action_id: &str, payload: &str) -> ItemAction {
+    ItemAction::ExecutePlugin {
+        plugin_id: "os-system".to_owned(),
+        action_id: action_id.to_owned(),
+        payload: payload.to_owned(),
+    }
+}
+
+fn direct_outcome(toast: impl Into<String>) -> PluginActionOutcome {
+    PluginActionOutcome {
+        close_launcher: false,
+        refresh_results: true,
+        toast: Some(toast.into()),
+        ..PluginActionOutcome::default()
+    }
+}
+
+fn parse_interface_style(stdout: &str, ok: bool) -> bool {
+    ok && stdout.trim().eq_ignore_ascii_case("Dark")
+}
+
+fn defaults_bool(stdout: &str, ok: bool, missing: bool) -> bool {
+    if !ok {
+        return missing;
+    }
+    match stdout.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" => true,
+        "0" | "false" | "no" => false,
+        _ => missing,
+    }
+}
+
+fn parse_dock_orientation(stdout: &str, ok: bool) -> &'static str {
+    if !ok {
+        return "bottom";
+    }
+    match stdout.trim().to_ascii_lowercase().as_str() {
+        "left" => "left",
+        "right" => "right",
+        "bottom" => "bottom",
+        _ => "bottom",
+    }
+}
+
+fn parse_wifi_device(output: &str) -> Option<String> {
+    let mut wifi_port = false;
+    for line in output.lines() {
+        let line = line.trim();
+        if let Some(port) = line.strip_prefix("Hardware Port:") {
+            let port = port.trim();
+            wifi_port = port.eq_ignore_ascii_case("Wi-Fi") || port.eq_ignore_ascii_case("AirPort");
+        } else if wifi_port && let Some(device) = line.strip_prefix("Device:") {
+            let device = device.trim();
+            if !device.is_empty() && device.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+                return Some(device.to_owned());
+            }
+            wifi_port = false;
+        }
+    }
+    None
+}
+
+fn parse_airport_power(output: &str) -> Option<bool> {
+    let lower = output.to_ascii_lowercase();
+    if lower.contains(": on") {
+        Some(true)
+    } else if lower.contains(": off") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn parse_volume_settings(output: &str) -> VolumeSettings {
+    let mut output_volume = 50_u8;
+    let mut muted = false;
+    for part in output.split(',') {
+        let part = part.trim();
+        if let Some(value) = part.strip_prefix("output volume:") {
+            if let Ok(parsed) = value.trim().parse::<u8>() {
+                output_volume = parsed.min(100);
+            }
+        } else if let Some(value) = part.strip_prefix("output muted:") {
+            muted = value.trim().eq_ignore_ascii_case("true");
+        }
+    }
+    VolumeSettings {
+        output: output_volume,
+        muted,
+    }
+}
+
+fn selected_volume_choice(volume: u8, muted: bool) -> &'static str {
+    if muted || volume == 0 {
+        return "mute";
+    }
+    let nearest = [25_u8, 50, 75, 100]
+        .into_iter()
+        .min_by_key(|step| (i16::from(volume) - i16::from(*step)).abs())
+        .unwrap_or(25);
+    match nearest {
+        25 => "25",
+        50 => "50",
+        75 => "75",
+        _ => "100",
+    }
+}
+
+fn explicit_appearance_commands(dark: bool) -> Vec<ShellCommand> {
+    let mut commands = vec![ShellCommand::new(
+        "defaults",
+        [
+            "write",
+            "-g",
+            "AppleInterfaceStyleSwitchesAutomatically",
+            "-bool",
+            "false",
+        ],
+    )];
+    commands.extend(set_appearance_commands(HostOs::Macos, dark));
+    commands
+}
+
+fn auto_appearance_commands() -> Vec<ShellCommand> {
+    vec![ShellCommand::new(
+        "defaults",
+        [
+            "write",
+            "-g",
+            "AppleInterfaceStyleSwitchesAutomatically",
+            "-bool",
+            "true",
+        ],
+    )]
+}
+
+fn wifi_power_commands(device: &str, on: bool) -> Vec<ShellCommand> {
+    vec![ShellCommand::new(
+        "networksetup",
+        ["-setairportpower", device, if on { "on" } else { "off" }],
+    )]
+}
+
+fn mute_commands(muted: bool) -> Vec<ShellCommand> {
+    let script = if muted {
+        "set volume with output muted"
+    } else {
+        "set volume without output muted"
+    };
+    vec![ShellCommand::new("osascript", ["-e", script])]
+}
+
+fn volume_commands(choice: &str) -> anyhow::Result<Vec<ShellCommand>> {
+    let script = match choice {
+        "mute" => "set volume with output muted".to_owned(),
+        "25" | "50" | "75" | "100" => {
+            format!("set volume output volume {choice} without output muted")
+        }
+        other => anyhow::bail!("unsupported volume `{other}`"),
+    };
+    Ok(vec![ShellCommand::new(
+        "osascript",
+        [String::from("-e"), script],
+    )])
+}
+
+fn defaults_bool_restart(domain: &str, key: &str, value: bool, process: &str) -> Vec<ShellCommand> {
+    vec![
+        ShellCommand::new(
+            "defaults",
+            [
+                "write",
+                domain,
+                key,
+                "-bool",
+                if value { "true" } else { "false" },
+            ],
+        ),
+        ShellCommand::new("killall", [process]),
+    ]
+}
+
+fn dock_position_commands(position: &str) -> anyhow::Result<Vec<ShellCommand>> {
+    let position = match position {
+        "left" | "bottom" | "right" => position,
+        other => anyhow::bail!("unsupported dock position `{other}`"),
+    };
+    Ok(vec![
+        ShellCommand::new(
+            "defaults",
+            ["write", "com.apple.dock", "orientation", position],
+        ),
+        ShellCommand::new("killall", ["Dock"]),
+    ])
+}
+
+fn keep_awake_argv() -> (&'static str, &'static [&'static str]) {
+    ("caffeinate", &["-d", "-i"])
+}
+
+fn parse_on_off(payload: &str) -> anyhow::Result<bool> {
+    match payload {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        other => anyhow::bail!("unsupported toggle `{other}`"),
+    }
+}
+
+struct ChildSlot {
+    child: Mutex<Option<std::process::Child>>,
+}
+
+impl ChildSlot {
+    fn new() -> Self {
+        Self {
+            child: Mutex::new(None),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<std::process::Child>> {
+        self.child.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
+    fn is_running(&self) -> bool {
+        let mut guard = self.lock();
+        let running = match guard.as_mut() {
+            Some(child) => child_running(child),
+            None => false,
+        };
+        if !running {
+            *guard = None;
+        }
+        running
+    }
+
+    #[cfg(all(test, unix))]
+    fn pid(&self) -> Option<u32> {
+        self.lock().as_ref().map(std::process::Child::id)
+    }
+
+    fn set_enabled(&self, enabled: bool, program: &str, args: &[&str]) -> anyhow::Result<()> {
+        let mut guard = self.lock();
+        if enabled {
+            if let Some(child) = guard.as_mut()
+                && child_running(child)
+            {
+                return Ok(());
+            }
+            reap_child(guard.take());
+            let mut command = std::process::Command::new(program);
+            command
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            let child = command
+                .spawn()
+                .map_err(|err| anyhow::anyhow!("failed to spawn {program}: {err}"))?;
+            *guard = Some(child);
+            Ok(())
+        } else {
+            reap_child(guard.take());
+            Ok(())
+        }
+    }
+}
+
+impl Drop for ChildSlot {
+    fn drop(&mut self) {
+        let mut guard = self.child.lock().unwrap_or_else(|err| err.into_inner());
+        reap_child(guard.take());
+    }
+}
+
+fn child_running(child: &mut std::process::Child) -> bool {
+    matches!(child.try_wait(), Ok(None))
+}
+
+fn reap_child(child: Option<std::process::Child>) {
+    let Some(mut child) = child else {
+        return;
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(target_os = "macos")]
+enum WifiDeviceCache {
+    Unknown,
+    Missing,
+    Found(String),
+}
+
+#[cfg(target_os = "macos")]
+struct DirectRuntime {
+    appearance: util::Cache<AppearanceReading>,
+    wifi_device: Mutex<WifiDeviceCache>,
+    wifi_power: util::Cache<bool>,
+    volume: util::Cache<VolumeSettings>,
+    dock_autohide: util::Cache<bool>,
+    dock_position: util::Cache<String>,
+    hidden_files: util::Cache<bool>,
+    file_extensions: util::Cache<bool>,
+    desktop_icons: util::Cache<bool>,
+    keep_awake: ChildSlot,
+}
+
+#[cfg(target_os = "macos")]
+impl DirectRuntime {
+    fn new() -> Self {
+        let ttl = Duration::from_secs(2);
+        Self {
+            appearance: util::Cache::new(ttl),
+            wifi_device: Mutex::new(WifiDeviceCache::Unknown),
+            wifi_power: util::Cache::new(ttl),
+            volume: util::Cache::new(ttl),
+            dock_autohide: util::Cache::new(ttl),
+            dock_position: util::Cache::new(ttl),
+            hidden_files: util::Cache::new(ttl),
+            file_extensions: util::Cache::new(ttl),
+            desktop_icons: util::Cache::new(ttl),
+            keep_awake: ChildSlot::new(),
+        }
+    }
+
+    fn clear_caches(&self) {
+        self.appearance.clear();
+        self.wifi_power.clear();
+        self.volume.clear();
+        self.dock_autohide.clear();
+        self.dock_position.clear();
+        self.hidden_files.clear();
+        self.file_extensions.clear();
+        self.desktop_icons.clear();
+    }
+
+    async fn snapshot(
+        &self,
+        controls: &[DirectControl],
+        cancel: &CancellationToken,
+    ) -> DirectSnapshot {
+        let mut snap = DirectSnapshot::default();
+        if controls.contains(&DirectControl::DarkMode)
+            || controls.contains(&DirectControl::Appearance)
+        {
+            let reading = self.appearance(cancel).await;
+            snap.dark = reading.dark;
+            snap.auto = reading.auto;
+        }
+        if controls.contains(&DirectControl::Wifi) {
+            snap.wifi_device = self.wifi_device(cancel).await;
+            if let Some(device) = snap.wifi_device.clone() {
+                snap.wifi_on = self.wifi_power(&device, cancel).await;
+            }
+        }
+        if controls.contains(&DirectControl::Mute) || controls.contains(&DirectControl::Volume) {
+            let volume = self.volume_settings(cancel).await;
+            snap.muted = volume.muted;
+            snap.output_volume = volume.output;
+        }
+        if controls.contains(&DirectControl::DockAutoHide) {
+            snap.dock_autohide = self
+                .cached_bool(
+                    &self.dock_autohide,
+                    &["read", "com.apple.dock", "autohide"],
+                    false,
+                    cancel,
+                )
+                .await;
+        }
+        if controls.contains(&DirectControl::DockPosition) {
+            snap.dock_position = self.dock_position(cancel).await;
+        }
+        if controls.contains(&DirectControl::HiddenFiles) {
+            snap.hidden_files = self
+                .cached_bool(
+                    &self.hidden_files,
+                    &["read", "com.apple.finder", "AppleShowAllFiles"],
+                    false,
+                    cancel,
+                )
+                .await;
+        }
+        if controls.contains(&DirectControl::FileExtensions) {
+            snap.file_extensions = self
+                .cached_bool(
+                    &self.file_extensions,
+                    &["read", "NSGlobalDomain", "AppleShowAllExtensions"],
+                    false,
+                    cancel,
+                )
+                .await;
+        }
+        if controls.contains(&DirectControl::DesktopIcons) {
+            snap.desktop_icons = self
+                .cached_bool(
+                    &self.desktop_icons,
+                    &["read", "com.apple.finder", "CreateDesktop"],
+                    true,
+                    cancel,
+                )
+                .await;
+        }
+        if controls.contains(&DirectControl::KeepAwake) {
+            snap.keep_awake = self.keep_awake.is_running();
+        }
+        snap
+    }
+
+    async fn appearance(&self, cancel: &CancellationToken) -> AppearanceReading {
+        if let Some(hit) = self.appearance.get() {
+            return hit;
+        }
+        let style = read_cmd("defaults", &["read", "-g", "AppleInterfaceStyle"], cancel).await;
+        let auto = read_cmd(
+            "defaults",
+            &["read", "-g", "AppleInterfaceStyleSwitchesAutomatically"],
+            cancel,
+        )
+        .await;
+        let reading = AppearanceReading {
+            dark: parse_interface_style(&style.stdout, style.ok),
+            auto: defaults_bool(&auto.stdout, auto.ok, false),
+        };
+        self.appearance.set(reading.clone());
+        reading
+    }
+
+    async fn wifi_device(&self, cancel: &CancellationToken) -> Option<String> {
+        {
+            let guard = self
+                .wifi_device
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            match &*guard {
+                WifiDeviceCache::Found(device) => return Some(device.clone()),
+                WifiDeviceCache::Missing => return None,
+                WifiDeviceCache::Unknown => {}
+            }
+        }
+        let output = read_cmd("networksetup", &["-listallhardwareports"], cancel).await;
+        if !output.ok && output.stdout.trim().is_empty() {
+            return None;
+        }
+        let device = parse_wifi_device(&output.stdout);
+        let mut guard = self
+            .wifi_device
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        *guard = match &device {
+            Some(name) => WifiDeviceCache::Found(name.clone()),
+            None => WifiDeviceCache::Missing,
+        };
+        device
+    }
+
+    async fn wifi_power(&self, device: &str, cancel: &CancellationToken) -> bool {
+        if let Some(hit) = self.wifi_power.get() {
+            return hit;
+        }
+        let output = read_cmd("networksetup", &["-getairportpower", device], cancel).await;
+        let on = parse_airport_power(&output.stdout).unwrap_or(false);
+        if output.ok {
+            self.wifi_power.set(on);
+        }
+        on
+    }
+
+    async fn volume_settings(&self, cancel: &CancellationToken) -> VolumeSettings {
+        if let Some(hit) = self.volume.get() {
+            return hit;
+        }
+        let output = read_cmd("osascript", &["-e", "get volume settings"], cancel).await;
+        let parsed = parse_volume_settings(&output.stdout);
+        if output.ok {
+            self.volume.set(parsed.clone());
+        }
+        parsed
+    }
+
+    async fn dock_position(&self, cancel: &CancellationToken) -> String {
+        if let Some(hit) = self.dock_position.get() {
+            return hit;
+        }
+        let output = read_cmd(
+            "defaults",
+            &["read", "com.apple.dock", "orientation"],
+            cancel,
+        )
+        .await;
+        let value = parse_dock_orientation(&output.stdout, output.ok).to_owned();
+        self.dock_position.set(value.clone());
+        value
+    }
+
+    async fn cached_bool(
+        &self,
+        cache: &util::Cache<bool>,
+        args: &[&str],
+        missing: bool,
+        cancel: &CancellationToken,
+    ) -> bool {
+        if let Some(hit) = cache.get() {
+            return hit;
+        }
+        let output = read_cmd("defaults", args, cancel).await;
+        let value = defaults_bool(&output.stdout, output.ok, missing);
+        cache.set(value);
+        value
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl OsSystemPlugin {
+    async fn attach_direct_controls(
+        &self,
+        query: &str,
+        triggered: bool,
+        mut items: Vec<SearchItem>,
+        cancel: &CancellationToken,
+    ) -> Vec<SearchItem> {
+        if cancel.is_cancelled() {
+            return items;
+        }
+        let controls = relevant_direct_controls(query, triggered);
+        if controls.is_empty() {
+            return items;
+        }
+        let snapshot = self.direct.snapshot(&controls, cancel).await;
+        items.extend(
+            controls
+                .iter()
+                .copied()
+                .map(|control| direct_item(control, &snapshot)),
+        );
+        util::sort_items(&mut items);
+        items
+    }
+
+    async fn apply_direct(
+        &self,
+        action_id: &str,
+        payload: &str,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<PluginActionOutcome> {
+        let toast = self.perform_direct(action_id, payload, cancel).await?;
+        self.direct.clear_caches();
+        Ok(direct_outcome(toast))
+    }
+
+    async fn perform_direct(
+        &self,
+        action_id: &str,
+        payload: &str,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<String> {
+        match action_id {
+            "direct:dark-mode" => {
+                let dark = parse_on_off(payload)?;
+                run_all(&explicit_appearance_commands(dark), cancel).await?;
+                Ok(if dark {
+                    "Dark Mode on"
+                } else {
+                    "Dark Mode off"
+                }
+                .to_owned())
+            }
+            "direct:appearance" => match payload {
+                "light" => {
+                    run_all(&explicit_appearance_commands(false), cancel).await?;
+                    Ok("Appearance set to Light".to_owned())
+                }
+                "dark" => {
+                    run_all(&explicit_appearance_commands(true), cancel).await?;
+                    Ok("Appearance set to Dark".to_owned())
+                }
+                "auto" => {
+                    run_all(&auto_appearance_commands(), cancel).await?;
+                    Ok("Appearance set to Auto".to_owned())
+                }
+                other => anyhow::bail!("unsupported appearance `{other}`"),
+            },
+            "direct:wifi" => {
+                let on = parse_on_off(payload)?;
+                let Some(device) = self.direct.wifi_device(cancel).await else {
+                    anyhow::bail!("Wi-Fi device not found");
+                };
+                run_all(&wifi_power_commands(&device, on), cancel).await?;
+                Ok(format!("Wi-Fi {}", if on { "on" } else { "off" }))
+            }
+            "direct:mute" => {
+                let muted = parse_on_off(payload)?;
+                run_all(&mute_commands(muted), cancel).await?;
+                Ok(if muted {
+                    "Sound muted"
+                } else {
+                    "Sound unmuted"
+                }
+                .to_owned())
+            }
+            "direct:volume" => {
+                let commands = volume_commands(payload)?;
+                run_all(&commands, cancel).await?;
+                Ok(if payload == "mute" {
+                    "Sound muted".to_owned()
+                } else {
+                    format!("Volume set to {payload}%")
+                })
+            }
+            "direct:dock-autohide" => {
+                let enabled = parse_on_off(payload)?;
+                run_all(
+                    &defaults_bool_restart("com.apple.dock", "autohide", enabled, "Dock"),
+                    cancel,
+                )
+                .await?;
+                Ok(format!(
+                    "Dock auto-hide {}",
+                    if enabled { "on" } else { "off" }
+                ))
+            }
+            "direct:dock-position" => {
+                let commands = dock_position_commands(payload)?;
+                run_all(&commands, cancel).await?;
+                Ok(format!("Dock moved to {payload}"))
+            }
+            "direct:finder-hidden-files" => {
+                let shown = parse_on_off(payload)?;
+                run_all(
+                    &defaults_bool_restart(
+                        "com.apple.finder",
+                        "AppleShowAllFiles",
+                        shown,
+                        "Finder",
+                    ),
+                    cancel,
+                )
+                .await?;
+                Ok(if shown {
+                    "Hidden files shown"
+                } else {
+                    "Hidden files hidden"
+                }
+                .to_owned())
+            }
+            "direct:finder-file-extensions" => {
+                let shown = parse_on_off(payload)?;
+                run_all(
+                    &defaults_bool_restart(
+                        "NSGlobalDomain",
+                        "AppleShowAllExtensions",
+                        shown,
+                        "Finder",
+                    ),
+                    cancel,
+                )
+                .await?;
+                Ok(if shown {
+                    "File extensions shown".to_owned()
+                } else {
+                    "File extensions hidden".to_owned()
+                })
+            }
+            "direct:finder-desktop-icons" => {
+                let shown = parse_on_off(payload)?;
+                run_all(
+                    &defaults_bool_restart("com.apple.finder", "CreateDesktop", shown, "Finder"),
+                    cancel,
+                )
+                .await?;
+                Ok(if shown {
+                    "Desktop icons shown"
+                } else {
+                    "Desktop icons hidden"
+                }
+                .to_owned())
+            }
+            "direct:keep-awake" => {
+                let on = parse_on_off(payload)?;
+                let (program, args) = keep_awake_argv();
+                self.direct.keep_awake.set_enabled(on, program, args)?;
+                Ok(if on {
+                    "Keep awake on"
+                } else {
+                    "Keep awake off"
+                }
+                .to_owned())
+            }
+            other => anyhow::bail!("unsupported system action `{other}`"),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn read_cmd(program: &str, args: &[&str], cancel: &CancellationToken) -> CommandOutput {
+    match util::run_command(&ShellCommand::new(program, args.iter().copied()), cancel).await {
+        Ok(output) => output,
+        Err(_) => CommandOutput {
+            ok: false,
+            stdout: String::new(),
+            stderr: String::new(),
+        },
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn run_all(commands: &[ShellCommand], cancel: &CancellationToken) -> anyhow::Result<()> {
+    for command in commands {
+        let output = util::run_command(command, cancel).await?;
+        if !output.ok {
+            return Err(util::command_error(&command.program, &output));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1644,5 +2798,260 @@ mod tests {
             item.title == "Bluetooth"
                 && action_url(item) == "x-apple.systempreferences:com.apple.BluetoothSettings"
         }));
+    }
+
+    fn plugin_payload(action: &ItemAction) -> String {
+        match action {
+            ItemAction::ExecutePlugin {
+                action_id, payload, ..
+            } => {
+                format!("{action_id}:{payload}")
+            }
+            other => format!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn direct_controls_match_eleven_keywords_and_skip_unrelated_queries() {
+        let cases = [
+            ("深色模式", DirectControl::DarkMode),
+            ("dark mode", DirectControl::DarkMode),
+            ("外观", DirectControl::Appearance),
+            ("appearance", DirectControl::Appearance),
+            ("wifi", DirectControl::Wifi),
+            ("无线网络", DirectControl::Wifi),
+            ("静音", DirectControl::Mute),
+            ("mute", DirectControl::Mute),
+            ("音量", DirectControl::Volume),
+            ("volume", DirectControl::Volume),
+            ("程序坞", DirectControl::DockAutoHide),
+            ("dock", DirectControl::DockPosition),
+            ("隐藏文件", DirectControl::HiddenFiles),
+            ("扩展名", DirectControl::FileExtensions),
+            ("桌面图标", DirectControl::DesktopIcons),
+            ("防休眠", DirectControl::KeepAwake),
+            ("保持唤醒", DirectControl::KeepAwake),
+            ("caffeinate", DirectControl::KeepAwake),
+        ];
+        for (query, control) in cases {
+            assert!(
+                matched_direct_controls(query).contains(&control),
+                "{query} should match {control:?}"
+            );
+        }
+        assert!(matched_direct_controls("darkroom photography").is_empty());
+        assert!(matched_direct_controls("hello world").is_empty());
+        assert!(relevant_direct_controls("bluetooth", false).is_empty());
+        assert!(relevant_direct_controls("sys bluetooth", true).is_empty());
+        assert_eq!(
+            relevant_direct_controls("   ", true),
+            DirectControl::ALL.to_vec()
+        );
+        assert_eq!(
+            matched_direct_controls("dock"),
+            vec![DirectControl::DockAutoHide, DirectControl::DockPosition]
+        );
+        let dark = matched_direct_controls("dark");
+        assert!(dark.contains(&DirectControl::DarkMode));
+        assert!(dark.contains(&DirectControl::Appearance));
+        assert!(!dark.contains(&DirectControl::Wifi));
+    }
+
+    #[test]
+    fn direct_controls_parse_macos_output_and_build_live_items() {
+        assert!(parse_interface_style("Dark\n", true));
+        assert!(!parse_interface_style("", false));
+        assert!(defaults_bool("YES", true, false));
+        assert!(defaults_bool("true", true, false));
+        assert!(defaults_bool("1", true, false));
+        assert!(!defaults_bool("NO", true, true));
+        assert!(!defaults_bool("0", true, true));
+        assert!(!defaults_bool("false", true, true));
+        assert!(!defaults_bool("", false, false));
+        assert!(defaults_bool("", false, true));
+        assert_eq!(parse_dock_orientation("", false), "bottom");
+        assert_eq!(parse_dock_orientation("left\n", true), "left");
+        assert_eq!(parse_dock_orientation("RIGHT", true), "right");
+        assert_eq!(parse_dock_orientation("nope", true), "bottom");
+
+        let ports = "\
+Hardware Port: Ethernet
+Device: en0
+Ethernet Address: aa:bb
+
+Hardware Port: Wi-Fi
+Device: en1
+Ethernet Address: cc:dd
+
+Hardware Port: Thunderbolt Bridge
+Device: bridge0
+";
+        assert_eq!(parse_wifi_device(ports).as_deref(), Some("en1"));
+        assert_eq!(
+            parse_wifi_device("Hardware Port: AirPort\nDevice: en2\n").as_deref(),
+            Some("en2")
+        );
+        assert!(parse_wifi_device("Hardware Port: Ethernet\nDevice: en0\n").is_none());
+        assert_eq!(parse_airport_power("Wi-Fi Power (en1): On\n"), Some(true));
+        assert_eq!(parse_airport_power("Wi-Fi Power (en1): Off"), Some(false));
+
+        let muted = parse_volume_settings(
+            "output volume:0, input volume:50, alert volume:100, output muted:true",
+        );
+        assert!(muted.muted);
+        assert_eq!(muted.output, 0);
+        assert_eq!(selected_volume_choice(muted.output, muted.muted), "mute");
+        let audible_zero = parse_volume_settings(
+            "output volume:0, input volume:0, alert volume:0, output muted:false",
+        );
+        assert!(!audible_zero.muted);
+        assert_eq!(
+            selected_volume_choice(audible_zero.output, audible_zero.muted),
+            "mute"
+        );
+        assert_ne!(selected_volume_choice(0, true), "25");
+        let mid = parse_volume_settings(
+            "output volume:50, input volume:40, alert volume:75, output muted:false",
+        );
+        assert_eq!(selected_volume_choice(mid.output, mid.muted), "50");
+        assert_eq!(selected_volume_choice(50, true), "mute");
+        assert_eq!(selected_volume_choice(100, false), "100");
+        assert_eq!(selected_volume_choice(30, false), "25");
+
+        let mut snap = DirectSnapshot {
+            dark: true,
+            auto: true,
+            ..Default::default()
+        };
+        let dark = direct_item(DirectControl::DarkMode, &snap);
+        assert_eq!(dark.id, "os-system:direct:dark-mode");
+        assert_eq!(dark.subtitle, "Auto");
+        assert!(matches!(
+            dark.control,
+            Some(ItemControl::Toggle { checked: true, .. })
+        ));
+        assert_eq!(plugin_payload(&dark.primary_action), "direct:dark-mode:off");
+        let ItemControl::Toggle { action, .. } = dark.control.clone().unwrap() else {
+            panic!("toggle");
+        };
+        assert_eq!(action, dark.primary_action);
+        assert!(
+            dark.secondary_actions
+                .iter()
+                .any(|action| action.label == "Open System Settings")
+        );
+        match &dark.secondary_actions[0].action {
+            ItemAction::OpenUrl { url } => assert!(url.contains("Appearance-Settings")),
+            other => panic!("expected settings url, got {other:?}"),
+        }
+
+        let appearance = direct_item(DirectControl::Appearance, &snap);
+        assert_eq!(appearance.id, "os-system:direct:appearance");
+        let ItemControl::Choices { selected, options } = appearance.control.clone().unwrap() else {
+            panic!("choices");
+        };
+        assert_eq!(selected, "auto");
+        assert_eq!(
+            plugin_payload(&appearance.primary_action),
+            "direct:appearance:light"
+        );
+        assert_eq!(options.len(), 3);
+
+        snap.muted = true;
+        snap.output_volume = 0;
+        let volume = direct_item(DirectControl::Volume, &snap);
+        assert_eq!(volume.id, "os-system:direct:volume");
+        let ItemControl::Choices { selected, .. } = volume.control.unwrap() else {
+            panic!("volume");
+        };
+        assert_eq!(selected, "mute");
+        assert_eq!(plugin_payload(&volume.primary_action), "direct:volume:25");
+
+        snap.dock_position = "bottom".to_owned();
+        let dock = direct_item(DirectControl::DockPosition, &snap);
+        assert_eq!(dock.id, "os-system:direct:dock-position");
+        assert_eq!(
+            plugin_payload(&dock.primary_action),
+            "direct:dock-position:right"
+        );
+        assert!(direct_action_restarts_ui("direct:dock-position"));
+        assert!(direct_action_restarts_ui("direct:finder-hidden-files"));
+        assert!(!direct_action_restarts_ui("direct:wifi"));
+
+        let hidden = direct_item(DirectControl::HiddenFiles, &snap);
+        assert_eq!(hidden.id, "os-system:direct:hidden-files");
+        assert_eq!(
+            plugin_payload(&hidden.primary_action),
+            "direct:finder-hidden-files:on"
+        );
+        let icons = direct_item(DirectControl::DesktopIcons, &snap);
+        assert!(matches!(
+            icons.control,
+            Some(ItemControl::Toggle { checked: true, .. })
+        ));
+        assert_eq!(icons.id, "os-system:direct:desktop-icons");
+
+        let hide = defaults_bool_restart("com.apple.dock", "autohide", true, "Dock");
+        assert_eq!(hide[0].args[4], "true");
+        assert_eq!(hide[1].program, "killall");
+        assert_eq!(hide[1].args, ["Dock"]);
+        let position = dock_position_commands("left").unwrap();
+        assert!(position[0].args.iter().any(|arg| arg == "left"));
+        assert_eq!(position[1].args, ["Dock"]);
+        let volume_script = volume_commands("50").unwrap();
+        assert!(volume_script[0].args[1].contains("output volume 50"));
+        assert!(volume_script[0].args[1].contains("without output muted"));
+        let mute = volume_commands("mute").unwrap();
+        assert!(mute[0].args[1].contains("with output muted"));
+        assert!(volume_commands("0").is_err());
+        let explicit = explicit_appearance_commands(true);
+        assert!(
+            explicit
+                .iter()
+                .any(|command| command.args.iter().any(|arg| arg == "false"))
+        );
+        assert!(explicit.iter().any(|command| {
+            command
+                .args
+                .iter()
+                .any(|arg| arg.contains("dark mode to true"))
+        }));
+        assert_eq!(keep_awake_argv().0, "caffeinate");
+        assert_eq!(keep_awake_argv().1, ["-d", "-i"]);
+        let outcome = direct_outcome("Dark Mode on");
+        assert!(!outcome.close_launcher);
+        assert!(outcome.refresh_results);
+        assert_eq!(outcome.toast.as_deref(), Some("Dark Mode on"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn caffeinate_slot_toggles_and_drop_reaps_without_killall() {
+        let slot = ChildSlot::new();
+        assert!(!slot.is_running());
+        slot.set_enabled(true, "sleep", &["30"]).unwrap();
+        let pid = slot.pid().expect("pid");
+        assert!(slot.is_running());
+        assert!(pid_alive(pid));
+        slot.set_enabled(true, "sleep", &["30"]).unwrap();
+        assert_eq!(slot.pid(), Some(pid));
+        slot.set_enabled(false, "sleep", &["30"]).unwrap();
+        assert!(!slot.is_running());
+        assert!(!pid_alive(pid));
+        slot.set_enabled(true, "sleep", &["30"]).unwrap();
+        let pid = slot.pid().expect("respawned");
+        drop(slot);
+        assert!(!pid_alive(pid));
+    }
+
+    #[cfg(unix)]
+    fn pid_alive(pid: u32) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
     }
 }

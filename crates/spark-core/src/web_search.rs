@@ -246,7 +246,11 @@ fn web_item(engine: &WebSearchEngine, query: &str, url: &str, score: i64) -> Sea
             action: ItemAction::CopyText {
                 text: url.to_string(),
             },
+
+            icon_key: None,
         }],
+
+        control: None,
     }
 }
 

@@ -540,6 +540,8 @@ fn batch_item(index: usize, item: ItemDraft, subtitle: &str) -> SearchItem {
             payload,
         },
         secondary_actions: Vec::new(),
+
+        control: None,
     }
 }
 

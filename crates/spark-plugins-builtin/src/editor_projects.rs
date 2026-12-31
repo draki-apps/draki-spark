@@ -465,26 +465,29 @@ pub(crate) fn items_from_projects(projects: &[Project], query: &str) -> Vec<Sear
                 payload,
             },
             secondary: vec![
-                util::named(
+                util::named_with_icon(
                     "reveal",
                     "Reveal in Finder",
                     "⌘R",
+                    "finder",
                     ItemAction::RevealInFinder {
                         path: path_text.clone(),
                     },
                 ),
-                util::named(
+                util::named_with_icon(
                     "copy-path",
                     "Copy Path",
                     "⇧⌘C",
+                    "copy",
                     ItemAction::CopyPath {
                         path: path_text.clone(),
                     },
                 ),
-                util::named(
+                util::named_with_icon(
                     "open-path",
                     "Open Path",
                     "⌘O",
+                    "folder",
                     ItemAction::OpenPath { path: path_text },
                 ),
             ],

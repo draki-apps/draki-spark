@@ -107,14 +107,20 @@ fn calculator_item(expr: &str, formatted: &str) -> SearchItem {
                 action: ItemAction::CopyText {
                     text: formatted.to_string(),
                 },
+
+                icon_key: None,
             },
             NamedAction {
                 id: "paste-result".to_string(),
                 label: "Paste Result".to_string(),
                 shortcut_hint: String::new(),
                 action: paste,
+
+                icon_key: None,
             },
         ],
+
+        control: None,
     }
 }
 

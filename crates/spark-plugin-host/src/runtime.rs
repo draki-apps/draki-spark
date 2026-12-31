@@ -512,9 +512,24 @@ fn map_result(plugin_id: &str, item: draki::spark_plugin::types::ResultItem) -> 
                 id: action.id.clone(),
                 label: action.label.clone(),
                 shortcut_hint: action.shortcut_hint.clone(),
+                icon_key: action_icon_key(action.kind),
                 action: map_action(plugin_id, action),
             })
             .collect(),
+
+        control: None,
+    }
+}
+
+fn action_icon_key(kind: draki::spark_plugin::types::ActionKind) -> Option<String> {
+    match kind {
+        draki::spark_plugin::types::ActionKind::RevealInFinder => Some("finder".to_owned()),
+        draki::spark_plugin::types::ActionKind::CopyText
+        | draki::spark_plugin::types::ActionKind::CopyPath => Some("copy".to_owned()),
+        draki::spark_plugin::types::ActionKind::OpenPath => Some("folder".to_owned()),
+        draki::spark_plugin::types::ActionKind::OpenUrl
+        | draki::spark_plugin::types::ActionKind::CompleteQuery
+        | draki::spark_plugin::types::ActionKind::PluginExecute => None,
     }
 }
 
@@ -546,6 +561,8 @@ fn map_outcome(outcome: draki::spark_plugin::types::ActionOutcome) -> PluginActi
         copy_text: outcome.copy_text,
         open_url: outcome.open_url,
         replace_query: outcome.replace_query,
+
+        refresh_results: false,
     }
 }
 
