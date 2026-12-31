@@ -250,6 +250,8 @@ class LinuxX11Backend(PlatformBackend):
             found = self._first_sizable(matched)
             if found is not None:
                 return found
+            if title_hint.casefold() != "spark":
+                return None
             return self._first_sizable(pid_windows)
         if pid_windows:
             return self._first_sizable(pid_windows)
@@ -305,9 +307,10 @@ class LinuxX11Backend(PlatformBackend):
         return WindowGeometry(wid=wid, x=abs_x, y=abs_y, width=width, height=height)
 
     def focus_window(self, wid: str) -> None:
-        self._run(["xdotool", "windowactivate", wid], check=False)
+        self._run(["wmctrl", "-i", "-a", wid], check=False)
         self._run(["xdotool", "windowraise", wid], check=False)
-        time.sleep(0.05)
+        self._run(["xdotool", "windowactivate", "--sync", wid], check=False)
+        time.sleep(0.08)
 
     def mouse_location(self) -> tuple[int, int]:
         res = self._run(["xdotool", "getmouselocation", "--shell"], check=False)

@@ -294,7 +294,7 @@ export default function SettingsPage() {
           </Column>
         </Container>
         <Container class="w-px h-full bg-[#aab3b9]/70 dark:bg-white/12" />
-        <Column class="w-full h-full">
+        <Column class="w-[575px] h-full">
           <Container class="w-full h-[56px] px-5 border-b border-[#151618]/8 dark:border-white/8">
             <Row class="w-full h-full items-center">
               <Text
@@ -860,7 +860,7 @@ export default function SettingsPage() {
                             plugin => (
                               <Container class="w-full px-3.5 py-2 border-t border-[#151618]/8 dark:border-white/8">
                                 <Row class="w-full gap-2 items-center">
-                                  <Column class="gap-0.5">
+                                  <Column class="w-[420px] gap-0.5 overflow-hidden">
                                     <Row class="gap-2 items-center">
                                       <Text
                                         data-testid="spark-plugin-name"
@@ -915,10 +915,10 @@ export default function SettingsPage() {
                         '选择哪些浏览器出现在书签和历史记录中',
                       )}
                     </Text>
-                    <Row class="w-full gap-2">
+                    <Column class="w-full gap-1.5">
                       {model.browser_sources.each(
                         source => (
-                          <Container class="w-[248px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-white/6 border border-[#151618]/8 dark:border-white/10">
+                          <Container class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-white/6 border border-[#151618]/8 dark:border-white/10">
                             <Row class="w-full items-center">
                               <Text
                                 style={{ fontFamily: geist }}
@@ -938,7 +938,7 @@ export default function SettingsPage() {
                         ),
                         { key: source => source.id },
                       )}
-                    </Row>
+                    </Column>
                   </Column>
                 </Container>
                 <Container class={CARD}>
