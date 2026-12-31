@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -828,6 +829,442 @@ fn tool(name: &str) -> anyhow::Result<PathBuf> {
     })
 }
 
+const MAX_CENTRAL_DIR_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_EXTRACT_ENTRIES: usize = 50_000;
+const MAX_EXTRACT_UNCOMPRESSED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const SUSPICIOUS_RATIO_THRESHOLD: u64 = 100;
+const SUSPICIOUS_UNCOMPRESSED_FLOOR: u64 = 64 * 1024 * 1024;
+const ZIP_LOCAL_HEADER_MIN: u64 = 30;
+const EOCD_SIGNATURE: u32 = 0x0605_4b50;
+const ZIP64_EOCD_SIGNATURE: u32 = 0x0606_4b50;
+const ZIP64_LOCATOR_SIGNATURE: u32 = 0x0706_4b50;
+const CENTRAL_DIRECTORY_SIGNATURE: u32 = 0x0201_4b50;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ZipSafetyReport {
+    pub(crate) entry_count: usize,
+    pub(crate) total_compressed: u64,
+    pub(crate) total_uncompressed: u64,
+}
+
+struct CentralEntry {
+    compressed: u64,
+    uncompressed: u64,
+    local_offset: u64,
+}
+
+struct CentralDirectoryLoc {
+    entry_count: u64,
+    cd_offset: u64,
+    cd_size: u64,
+    eocd_offset: u64,
+}
+
+struct ClassicEocd {
+    disk_number: u16,
+    cd_disk: u16,
+    entries_on_disk: u16,
+    total_entries: u16,
+    cd_size: u32,
+    cd_offset: u32,
+}
+
+/// Inspect ZIP EOCD and central-directory metadata without inflating payloads.
+pub(crate) fn inspect_zip_safety(path: &Path) -> anyhow::Result<ZipSafetyReport> {
+    let mut file = fs::File::open(path).map_err(|error| {
+        anyhow::anyhow!("Refused to extract archive: could not read archive ({error})")
+    })?;
+    let file_len = file
+        .metadata()
+        .map_err(|error| {
+            anyhow::anyhow!("Refused to extract archive: could not read archive ({error})")
+        })?
+        .len();
+    let location = locate_central_directory(&mut file, file_len)?;
+    if location.entry_count > MAX_EXTRACT_ENTRIES as u64 {
+        anyhow::bail!("Refused to extract archive: entry count exceeds 50000 safety limit");
+    }
+    if location.cd_size > MAX_CENTRAL_DIR_BYTES {
+        anyhow::bail!("Refused to extract archive: central directory exceeds 16 MiB safety limit");
+    }
+    let directory = read_central_directory(&mut file, file_len, &location)?;
+    let entries = parse_central_directory(&directory, location.entry_count)?;
+    let mut total_compressed = 0u64;
+    let mut total_uncompressed = 0u64;
+    for entry in &entries {
+        total_compressed = total_compressed.saturating_add(entry.compressed);
+        total_uncompressed = total_uncompressed.saturating_add(entry.uncompressed);
+    }
+    if total_uncompressed > MAX_EXTRACT_UNCOMPRESSED_BYTES {
+        anyhow::bail!("Refused to extract archive: uncompressed size exceeds 2 GiB safety limit");
+    }
+    if declared_ratio_is_suspicious(total_uncompressed, total_compressed) {
+        let ratio = compression_ratio_label(total_uncompressed, total_compressed);
+        anyhow::bail!("Refused to extract archive: suspected ZIP bomb (compression ratio {ratio})");
+    }
+    ensure_local_offsets_safe(&entries, file_len)?;
+    Ok(ZipSafetyReport {
+        entry_count: entries.len(),
+        total_compressed,
+        total_uncompressed,
+    })
+}
+
+fn declared_ratio_is_suspicious(uncompressed: u64, compressed: u64) -> bool {
+    let over_floor = uncompressed > SUSPICIOUS_UNCOMPRESSED_FLOOR;
+    let ratio_too_high = uncompressed > compressed.saturating_mul(SUSPICIOUS_RATIO_THRESHOLD);
+    let empty_compressed = compressed == 0 && uncompressed > SUSPICIOUS_UNCOMPRESSED_FLOOR;
+    over_floor && (ratio_too_high || empty_compressed)
+}
+
+fn compression_ratio_label(uncompressed: u64, compressed: u64) -> String {
+    if compressed == 0 {
+        return "infinite".to_owned();
+    }
+    let ratio = uncompressed / compressed;
+    format!("{ratio}:1")
+}
+
+fn locate_central_directory(
+    file: &mut fs::File,
+    file_len: u64,
+) -> anyhow::Result<CentralDirectoryLoc> {
+    if file_len < 22 {
+        anyhow::bail!("Refused to extract archive: malformed ZIP header");
+    }
+    let tail_len = (u64::from(u16::MAX) + 22).min(file_len);
+    let tail_start = file_len - tail_len;
+    let mut tail = vec![0u8; usize::try_from(tail_len).unwrap_or(0)];
+    if tail.len() as u64 != tail_len {
+        anyhow::bail!("Refused to extract archive: malformed ZIP header");
+    }
+    read_exact_at(file, tail_start, &mut tail)?;
+    let eocd_rel = find_eocd_offset(&tail)?;
+    let eocd_offset = tail_start + u64::try_from(eocd_rel).map_err(|_| malformed_zip())?;
+    let classic = parse_classic_eocd(&tail[eocd_rel..])?;
+    if classic_needs_zip64(&classic) {
+        return parse_zip64_directory(file, file_len, eocd_offset);
+    }
+    if classic.disk_number != 0
+        || classic.cd_disk != 0
+        || classic.entries_on_disk != classic.total_entries
+    {
+        return Err(malformed_zip());
+    }
+    Ok(CentralDirectoryLoc {
+        entry_count: u64::from(classic.total_entries),
+        cd_offset: u64::from(classic.cd_offset),
+        cd_size: u64::from(classic.cd_size),
+        eocd_offset,
+    })
+}
+
+fn classic_needs_zip64(eocd: &ClassicEocd) -> bool {
+    eocd.disk_number == u16::MAX
+        || eocd.cd_disk == u16::MAX
+        || eocd.entries_on_disk == u16::MAX
+        || eocd.total_entries == u16::MAX
+        || eocd.cd_size == u32::MAX
+        || eocd.cd_offset == u32::MAX
+}
+
+fn parse_classic_eocd(eocd: &[u8]) -> anyhow::Result<ClassicEocd> {
+    if read_u32_at(eocd, 0)? != EOCD_SIGNATURE {
+        return Err(malformed_zip());
+    }
+    Ok(ClassicEocd {
+        disk_number: read_u16_at(eocd, 4)?,
+        cd_disk: read_u16_at(eocd, 6)?,
+        entries_on_disk: read_u16_at(eocd, 8)?,
+        total_entries: read_u16_at(eocd, 10)?,
+        cd_size: read_u32_at(eocd, 12)?,
+        cd_offset: read_u32_at(eocd, 16)?,
+    })
+}
+
+fn parse_zip64_directory(
+    file: &mut fs::File,
+    file_len: u64,
+    eocd_offset: u64,
+) -> anyhow::Result<CentralDirectoryLoc> {
+    if eocd_offset < 20 {
+        return Err(malformed_zip());
+    }
+    let mut locator = [0u8; 20];
+    read_exact_at(file, eocd_offset - 20, &mut locator)?;
+    if read_u32_at(&locator, 0)? != ZIP64_LOCATOR_SIGNATURE {
+        return Err(malformed_zip());
+    }
+    let zip64_offset = read_u64_at(&locator, 8)?;
+    let mut header = [0u8; 56];
+    read_exact_at(file, zip64_offset, &mut header)?;
+    if read_u32_at(&header, 0)? != ZIP64_EOCD_SIGNATURE {
+        return Err(malformed_zip());
+    }
+    let record_size = read_u64_at(&header, 4)?;
+    if record_size < 44 {
+        return Err(malformed_zip());
+    }
+    let record_end = zip64_offset
+        .checked_add(12)
+        .and_then(|value| value.checked_add(record_size))
+        .ok_or_else(malformed_zip)?;
+    if record_end > file_len || read_u32_at(&header, 16)? != 0 || read_u32_at(&header, 20)? != 0 {
+        return Err(malformed_zip());
+    }
+    let entries_on_disk = read_u64_at(&header, 24)?;
+    let total_entries = read_u64_at(&header, 32)?;
+    if entries_on_disk != total_entries {
+        return Err(malformed_zip());
+    }
+    Ok(CentralDirectoryLoc {
+        entry_count: total_entries,
+        cd_offset: read_u64_at(&header, 48)?,
+        cd_size: read_u64_at(&header, 40)?,
+        eocd_offset,
+    })
+}
+
+fn read_central_directory(
+    file: &mut fs::File,
+    file_len: u64,
+    location: &CentralDirectoryLoc,
+) -> anyhow::Result<Vec<u8>> {
+    let cd_end = location
+        .cd_offset
+        .checked_add(location.cd_size)
+        .ok_or_else(malformed_zip)?;
+    if cd_end > file_len {
+        return Err(malformed_zip());
+    }
+    let eocd_fixed_end = location
+        .eocd_offset
+        .checked_add(22)
+        .ok_or_else(malformed_zip)?;
+    if location.cd_offset < eocd_fixed_end && cd_end > location.eocd_offset {
+        return Err(malformed_zip());
+    }
+    let len = usize::try_from(location.cd_size).map_err(|_| malformed_zip())?;
+    let mut buffer = vec![0u8; len];
+    if !buffer.is_empty() {
+        read_exact_at(file, location.cd_offset, &mut buffer)?;
+    }
+    Ok(buffer)
+}
+
+fn parse_central_directory(directory: &[u8], expected: u64) -> anyhow::Result<Vec<CentralEntry>> {
+    let mut cursor = 0usize;
+    let mut entries = Vec::new();
+    while u64::try_from(entries.len()).unwrap_or(u64::MAX) < expected {
+        if cursor
+            .checked_add(46)
+            .is_none_or(|end| end > directory.len())
+        {
+            return Err(malformed_zip());
+        }
+        if read_u32_at(directory, cursor)? != CENTRAL_DIRECTORY_SIGNATURE {
+            return Err(malformed_zip());
+        }
+        let mut compressed = u64::from(read_u32_at(directory, cursor + 20)?);
+        let mut uncompressed = u64::from(read_u32_at(directory, cursor + 24)?);
+        let name_len = usize::from(read_u16_at(directory, cursor + 28)?);
+        let extra_len = usize::from(read_u16_at(directory, cursor + 30)?);
+        let comment_len = usize::from(read_u16_at(directory, cursor + 32)?);
+        let disk_start = read_u16_at(directory, cursor + 34)?;
+        let mut local_offset = u64::from(read_u32_at(directory, cursor + 42)?);
+        let name_end = cursor
+            .checked_add(46)
+            .and_then(|value| value.checked_add(name_len))
+            .ok_or_else(malformed_zip)?;
+        let extra_end = name_end.checked_add(extra_len).ok_or_else(malformed_zip)?;
+        let entry_end = extra_end
+            .checked_add(comment_len)
+            .ok_or_else(malformed_zip)?;
+        if entry_end > directory.len() {
+            return Err(malformed_zip());
+        }
+        let name = &directory[cursor + 46..name_end];
+        if unsafe_zip_path(name) {
+            anyhow::bail!("Refused to extract archive: unsafe path entry (Zip-Slip)");
+        }
+        let extra = &directory[name_end..extra_end];
+        if compressed == u64::from(u32::MAX)
+            || uncompressed == u64::from(u32::MAX)
+            || local_offset == u64::from(u32::MAX)
+            || disk_start == u16::MAX
+        {
+            apply_zip64_extra(
+                extra,
+                &mut compressed,
+                &mut uncompressed,
+                &mut local_offset,
+                disk_start,
+            )?;
+        }
+        entries.push(CentralEntry {
+            compressed,
+            uncompressed,
+            local_offset,
+        });
+        if entries.len() > MAX_EXTRACT_ENTRIES {
+            anyhow::bail!("Refused to extract archive: entry count exceeds 50000 safety limit");
+        }
+        cursor = entry_end;
+    }
+    if cursor != directory.len() {
+        return Err(malformed_zip());
+    }
+    Ok(entries)
+}
+
+fn apply_zip64_extra(
+    extra: &[u8],
+    compressed: &mut u64,
+    uncompressed: &mut u64,
+    local_offset: &mut u64,
+    disk_start: u16,
+) -> anyhow::Result<()> {
+    let mut index = 0usize;
+    while index + 4 <= extra.len() {
+        let id = read_u16_at(extra, index)?;
+        let size = usize::from(read_u16_at(extra, index + 2)?);
+        let data_start = index + 4;
+        let data_end = data_start.checked_add(size).ok_or_else(malformed_zip)?;
+        if data_end > extra.len() {
+            return Err(malformed_zip());
+        }
+        if id == 0x0001 {
+            let data = &extra[data_start..data_end];
+            let mut pos = 0usize;
+            if *uncompressed == u64::from(u32::MAX) {
+                *uncompressed = read_u64_at(data, pos)?;
+                pos += 8;
+            }
+            if *compressed == u64::from(u32::MAX) {
+                *compressed = read_u64_at(data, pos)?;
+                pos += 8;
+            }
+            if *local_offset == u64::from(u32::MAX) {
+                *local_offset = read_u64_at(data, pos)?;
+                pos += 8;
+            }
+            if disk_start == u16::MAX {
+                let disk = read_u32_at(data, pos)?;
+                if disk != 0 {
+                    return Err(malformed_zip());
+                }
+            }
+            return Ok(());
+        }
+        index = data_end;
+    }
+    Err(malformed_zip())
+}
+
+fn unsafe_zip_path(name: &[u8]) -> bool {
+    if name.is_empty() || name.contains(&0) {
+        return true;
+    }
+    if name[0] == b'/' || name[0] == b'\\' {
+        return true;
+    }
+    if name.len() >= 2 && name[0].is_ascii_alphabetic() && name[1] == b':' {
+        return true;
+    }
+    let mut start = 0usize;
+    for (index, byte) in name.iter().copied().enumerate() {
+        if byte == b'/' || byte == b'\\' {
+            if &name[start..index] == b".." {
+                return true;
+            }
+            start = index + 1;
+        }
+    }
+    &name[start..] == b".."
+}
+
+fn ensure_local_offsets_safe(entries: &[CentralEntry], file_len: u64) -> anyhow::Result<()> {
+    let mut spans = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let end = entry
+            .local_offset
+            .checked_add(ZIP_LOCAL_HEADER_MIN)
+            .and_then(|value| value.checked_add(entry.compressed))
+            .ok_or_else(corrupt_offsets)?;
+        if entry.local_offset >= file_len || end > file_len {
+            return Err(corrupt_offsets());
+        }
+        spans.push((entry.local_offset, end));
+    }
+    spans.sort_by_key(|span| (span.0, span.1));
+    for pair in spans.windows(2) {
+        if pair[1].0 < pair[0].1 {
+            return Err(corrupt_offsets());
+        }
+    }
+    Ok(())
+}
+
+fn find_eocd_offset(tail: &[u8]) -> anyhow::Result<usize> {
+    if tail.len() < 22 {
+        return Err(malformed_zip());
+    }
+    let mut index = tail.len() - 22;
+    loop {
+        if tail[index] == 0x50
+            && tail[index + 1] == 0x4b
+            && tail[index + 2] == 0x05
+            && tail[index + 3] == 0x06
+        {
+            let comment_len = usize::from(u16::from_le_bytes([tail[index + 20], tail[index + 21]]));
+            if index.checked_add(22 + comment_len) == Some(tail.len()) {
+                return Ok(index);
+            }
+        }
+        if index == 0 {
+            break;
+        }
+        index -= 1;
+    }
+    Err(malformed_zip())
+}
+
+fn read_exact_at(file: &mut fs::File, offset: u64, buffer: &mut [u8]) -> anyhow::Result<()> {
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|_| malformed_zip())?;
+    file.read_exact(buffer).map_err(|_| malformed_zip())?;
+    Ok(())
+}
+
+fn read_u16_at(buffer: &[u8], offset: usize) -> anyhow::Result<u16> {
+    let bytes = buffer.get(offset..offset + 2).ok_or_else(malformed_zip)?;
+    let mut array = [0u8; 2];
+    array.copy_from_slice(bytes);
+    Ok(u16::from_le_bytes(array))
+}
+
+fn read_u32_at(buffer: &[u8], offset: usize) -> anyhow::Result<u32> {
+    let bytes = buffer.get(offset..offset + 4).ok_or_else(malformed_zip)?;
+    let mut array = [0u8; 4];
+    array.copy_from_slice(bytes);
+    Ok(u32::from_le_bytes(array))
+}
+
+fn read_u64_at(buffer: &[u8], offset: usize) -> anyhow::Result<u64> {
+    let bytes = buffer.get(offset..offset + 8).ok_or_else(malformed_zip)?;
+    let mut array = [0u8; 8];
+    array.copy_from_slice(bytes);
+    Ok(u64::from_le_bytes(array))
+}
+
+fn malformed_zip() -> anyhow::Error {
+    anyhow::anyhow!("Refused to extract archive: malformed ZIP header")
+}
+
+fn corrupt_offsets() -> anyhow::Error {
+    anyhow::anyhow!("Refused to extract archive: overlapping or corrupt local header offsets")
+}
+
 fn extract_archive(
     archive: &Path,
     destination: &Path,
@@ -841,6 +1278,7 @@ fn extract_archive(
     #[cfg(not(windows))]
     {
         let _ = encrypted;
+        inspect_zip_safety(archive)?;
         let entries = archive_entries(archive, password)?;
         ensure_entries_safe(&entries, password)?;
         let argv = unzip_argv(archive, destination, password);
@@ -1094,6 +1532,7 @@ fn extract_on_windows(
     password: Option<&str>,
     encrypted: bool,
 ) -> anyhow::Result<()> {
+    inspect_zip_safety(archive)?;
     if encrypted || password.is_some() {
         let Some(seven) = find_7z() else {
             anyhow::bail!(WINDOWS_ZIP_PASSWORD_MESSAGE);
@@ -2118,5 +2557,386 @@ mod tests {
         let args = powershell_command_args("Expand-Archive");
         assert_eq!(args[0], "-NoProfile");
         assert_eq!(args[3], "Expand-Archive");
+    }
+
+    #[test]
+    fn zip_safety_accepts_normal_encrypted_and_zip64_archives() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ok.zip");
+        fs::write(
+            &path,
+            stored_zip(
+                &[
+                    zip_entry(b"notes/readme.txt", b"hello".len()),
+                    zip_entry(b"notes/nested.txt", b"yo".len()),
+                    zip_entry(b"dir/", 0),
+                    zip_entry(b"weird..name.txt", b"ok".len()),
+                    zip_entry_with_extra(b"extra.txt", b"abc".len(), b"\x55\x54\x05\x00abcde"),
+                ],
+                b"archive-comment",
+            ),
+        )
+        .unwrap();
+        let report = inspect_zip_safety(&path).unwrap();
+        assert_eq!(report.entry_count, 5);
+        assert_eq!(report.total_uncompressed, 12);
+        assert_eq!(report.total_compressed, report.total_uncompressed);
+
+        let encrypted = dir.path().join("enc.zip");
+        let mut secret = zip_entry(b"secret.txt", b"payload".len());
+        secret.flags = 1;
+        fs::write(&encrypted, stored_zip(&[secret], b"")).unwrap();
+        let encrypted_report = inspect_zip_safety(&encrypted).unwrap();
+        assert_eq!(encrypted_report.entry_count, 1);
+        assert_eq!(encrypted_report.total_uncompressed, 7);
+        assert_eq!(encrypted_report.total_compressed, 7);
+
+        let zip64 = dir.path().join("zip64.zip");
+        fs::write(&zip64, zip64_single_entry()).unwrap();
+        let zip64_report = inspect_zip_safety(&zip64).unwrap();
+        assert_eq!(zip64_report.entry_count, 1);
+        assert_eq!(zip64_report.total_uncompressed, 2);
+        assert_eq!(zip64_report.total_compressed, 2);
+
+        let real = dir.path().join("real.zip");
+        fs::write(dir.path().join("a.txt"), b"hello").unwrap();
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        fs::write(dir.path().join("sub").join("b.txt"), b"world!").unwrap();
+        let status = Command::new(tool("zip").expect("zip"))
+            .args(["-q", "-r", "-y", "real.zip", "a.txt", "sub"])
+            .current_dir(dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let real_report = inspect_zip_safety(&real).unwrap();
+        assert!(real_report.entry_count >= 2, "{}", real_report.entry_count);
+        assert!(real_report.total_uncompressed >= 11);
+    }
+
+    #[test]
+    fn zip_safety_rejects_zip_slip_paths() {
+        for name in [
+            b"../escape.txt".as_slice(),
+            b"sub/../../escape.txt".as_slice(),
+            b"/etc/passwd".as_slice(),
+            br"C:\evil.txt".as_slice(),
+            b"safe/\0hidden".as_slice(),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("slip.zip");
+            fs::write(&path, stored_zip(&[zip_entry_named(name, 1)], b"")).unwrap();
+            let message = inspect_zip_safety(&path).unwrap_err().to_string();
+            assert_eq!(
+                message, "Refused to extract archive: unsafe path entry (Zip-Slip)",
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn zip_safety_rejects_bombs_size_limits_and_corrupt_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let bomb = dir.path().join("bomb.zip");
+        let mut bomb_entry = zip_entry(b"payload.bin", 10 * 1024);
+        bomb_entry.uncompressed = 200 * 1024 * 1024;
+        fs::write(&bomb, stored_zip(&[bomb_entry], b"")).unwrap();
+        let bomb_message = inspect_zip_safety(&bomb).unwrap_err().to_string();
+        assert!(
+            bomb_message.contains("suspected ZIP bomb (compression ratio 20480:1)"),
+            "{bomb_message}"
+        );
+
+        let huge = dir.path().join("huge.zip");
+        let mut huge_entry = zip_entry(b"huge.bin", 32);
+        huge_entry.uncompressed = u32::try_from((2u64 * 1024 * 1024 * 1024) + 1).unwrap();
+        fs::write(&huge, stored_zip(&[huge_entry], b"")).unwrap();
+        let huge_message = inspect_zip_safety(&huge).unwrap_err().to_string();
+        assert_eq!(
+            huge_message,
+            "Refused to extract archive: uncompressed size exceeds 2 GiB safety limit"
+        );
+
+        let crowded = dir.path().join("crowded.zip");
+        let mut crowded_bytes = stored_zip(&[zip_entry(b"one.txt", 1)], b"");
+        let count = 50_001u16;
+        let eocd = crowded_bytes.len() - 22;
+        crowded_bytes[eocd + 8..eocd + 10].copy_from_slice(&count.to_le_bytes());
+        crowded_bytes[eocd + 10..eocd + 12].copy_from_slice(&count.to_le_bytes());
+        fs::write(&crowded, crowded_bytes).unwrap();
+        let crowded_message = inspect_zip_safety(&crowded).unwrap_err().to_string();
+        assert!(
+            crowded_message.contains("entry count exceeds 50000"),
+            "{crowded_message}"
+        );
+
+        let truncated = dir.path().join("truncated.zip");
+        let mut truncated_bytes = stored_zip(&[zip_entry(b"one.txt", 4)], b"");
+        let eocd = truncated_bytes.len() - 22;
+        truncated_bytes[eocd + 12..eocd + 16].copy_from_slice(&10u32.to_le_bytes());
+        fs::write(&truncated, truncated_bytes).unwrap();
+        let truncated_message = inspect_zip_safety(&truncated).unwrap_err().to_string();
+        assert!(
+            truncated_message.contains("malformed ZIP header"),
+            "{truncated_message}"
+        );
+
+        let overlap = dir.path().join("overlap.zip");
+        let mut second = zip_entry(b"b.txt", 2);
+        second.local_offset = Some(0);
+        fs::write(&overlap, stored_zip(&[zip_entry(b"a.txt", 2), second], b"")).unwrap();
+        let overlap_message = inspect_zip_safety(&overlap).unwrap_err().to_string();
+        assert!(
+            overlap_message.contains("overlapping or corrupt local header offsets"),
+            "{overlap_message}"
+        );
+
+        let corrupt = dir.path().join("corrupt.zip");
+        let mut escaped = zip_entry(b"a.txt", 1);
+        escaped.local_offset = Some(100_000);
+        fs::write(&corrupt, stored_zip(&[escaped], b"")).unwrap();
+        let corrupt_message = inspect_zip_safety(&corrupt).unwrap_err().to_string();
+        assert!(
+            corrupt_message.contains("overlapping or corrupt local header offsets"),
+            "{corrupt_message}"
+        );
+
+        let garbage = dir.path().join("garbage.zip");
+        fs::write(&garbage, b"PK").unwrap();
+        assert!(
+            inspect_zip_safety(&garbage)
+                .unwrap_err()
+                .to_string()
+                .contains("malformed")
+        );
+    }
+
+    #[tokio::test]
+    async fn extract_rejects_malicious_zip_without_creating_files() {
+        let root = tempfile::tempdir().unwrap();
+        let root_path = root.path().to_path_buf();
+        let archive = root_path.join("bomb.zip");
+        let mut bomb_entry = zip_entry(b"payload.bin", 10 * 1024);
+        bomb_entry.uncompressed = 200 * 1024 * 1024;
+        fs::write(&archive, stored_zip(&[bomb_entry], b"")).unwrap();
+        let plugin = ArchiveCompressPlugin::new();
+        plugin.set_active_context(None, vec![archive.clone()]);
+        let items = plugin
+            .run_query(&ctx(Some("zip"), ""), &CancellationToken::new())
+            .await;
+        let extract = items
+            .iter()
+            .find(|item| item.title.starts_with("Extract "))
+            .unwrap();
+        let (action, payload) = execute_payload(extract);
+        let error = plugin
+            .run_execute(action, payload, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("suspected ZIP bomb"), "{message}");
+        assert!(!root_path.join("bomb").exists());
+        assert!(!root_path.join("payload.bin").exists());
+        assert_eq!(fs::read_dir(&root_path).unwrap().count(), 1);
+
+        let slip = root_path.join("slip.zip");
+        fs::write(
+            &slip,
+            stored_zip(&[zip_entry_named(b"../escape.txt", 5)], b""),
+        )
+        .unwrap();
+        plugin.set_active_context(None, vec![slip.clone()]);
+        let slip_items = plugin
+            .run_query(&ctx(Some("zip"), ""), &CancellationToken::new())
+            .await;
+        let slip_extract = slip_items
+            .iter()
+            .find(|item| item.title.starts_with("Extract "))
+            .unwrap();
+        let (action, payload) = execute_payload(slip_extract);
+        let slip_error = plugin
+            .run_execute(action, payload, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(slip_error.to_string().contains("Zip-Slip"), "{slip_error}");
+        assert!(!root_path.join("slip").exists());
+        assert!(!root_path.join("escape.txt").exists());
+        assert!(archive.is_file());
+        assert!(slip.is_file());
+    }
+
+    struct ZipFixture {
+        name: &'static [u8],
+        flags: u16,
+        compressed: u32,
+        uncompressed: u32,
+        payload_len: usize,
+        extra: &'static [u8],
+        local_offset: Option<u32>,
+    }
+
+    fn zip_entry(name: &'static [u8], payload_len: usize) -> ZipFixture {
+        zip_entry_named(name, payload_len)
+    }
+
+    fn zip_entry_named(name: &'static [u8], payload_len: usize) -> ZipFixture {
+        ZipFixture {
+            name,
+            flags: 0,
+            compressed: u32::try_from(payload_len).unwrap(),
+            uncompressed: u32::try_from(payload_len).unwrap(),
+            payload_len,
+            extra: b"",
+            local_offset: None,
+        }
+    }
+
+    fn zip_entry_with_extra(
+        name: &'static [u8],
+        payload_len: usize,
+        extra: &'static [u8],
+    ) -> ZipFixture {
+        let mut entry = zip_entry(name, payload_len);
+        entry.extra = extra;
+        entry
+    }
+
+    fn stored_zip(entries: &[ZipFixture], comment: &[u8]) -> Vec<u8> {
+        let mut locals = Vec::new();
+        let mut offsets = Vec::with_capacity(entries.len());
+        for entry in entries {
+            if let Some(offset) = entry.local_offset {
+                offsets.push(offset);
+                continue;
+            }
+            offsets.push(u32::try_from(locals.len()).unwrap());
+            locals.extend_from_slice(b"PK\x03\x04");
+            push_u16(&mut locals, 20);
+            push_u16(&mut locals, entry.flags);
+            push_u16(&mut locals, 0);
+            push_u16(&mut locals, 0);
+            push_u16(&mut locals, 0);
+            push_u32(&mut locals, 0);
+            push_u32(&mut locals, u32::try_from(entry.payload_len).unwrap());
+            push_u32(&mut locals, entry.uncompressed);
+            push_u16(&mut locals, u16::try_from(entry.name.len()).unwrap());
+            push_u16(&mut locals, 0);
+            locals.extend_from_slice(entry.name);
+            locals.resize(locals.len() + entry.payload_len, 0);
+        }
+        let mut directory = Vec::new();
+        for (entry, offset) in entries.iter().zip(offsets) {
+            directory.extend_from_slice(b"PK\x01\x02");
+            push_u16(&mut directory, 20);
+            push_u16(&mut directory, 20);
+            push_u16(&mut directory, entry.flags);
+            push_u16(&mut directory, 0);
+            push_u16(&mut directory, 0);
+            push_u16(&mut directory, 0);
+            push_u32(&mut directory, 0);
+            push_u32(&mut directory, entry.compressed);
+            push_u32(&mut directory, entry.uncompressed);
+            push_u16(&mut directory, u16::try_from(entry.name.len()).unwrap());
+            push_u16(&mut directory, u16::try_from(entry.extra.len()).unwrap());
+            push_u16(&mut directory, 0);
+            push_u16(&mut directory, 0);
+            push_u16(&mut directory, 0);
+            push_u32(&mut directory, 0);
+            push_u32(&mut directory, offset);
+            directory.extend_from_slice(entry.name);
+            directory.extend_from_slice(entry.extra);
+        }
+        let mut archive = locals;
+        let cd_offset = u32::try_from(archive.len()).unwrap();
+        let cd_size = u32::try_from(directory.len()).unwrap();
+        archive.extend_from_slice(&directory);
+        archive.extend_from_slice(b"PK\x05\x06");
+        push_u16(&mut archive, 0);
+        push_u16(&mut archive, 0);
+        let count = u16::try_from(entries.len()).unwrap();
+        push_u16(&mut archive, count);
+        push_u16(&mut archive, count);
+        push_u32(&mut archive, cd_size);
+        push_u32(&mut archive, cd_offset);
+        push_u16(&mut archive, u16::try_from(comment.len()).unwrap());
+        archive.extend_from_slice(comment);
+        archive
+    }
+
+    fn zip64_single_entry() -> Vec<u8> {
+        let mut archive = Vec::new();
+        archive.extend_from_slice(b"PK\x03\x04");
+        push_u16(&mut archive, 45);
+        push_u16(&mut archive, 0);
+        push_u16(&mut archive, 0);
+        push_u16(&mut archive, 0);
+        push_u16(&mut archive, 0);
+        push_u32(&mut archive, 0);
+        push_u32(&mut archive, 2);
+        push_u32(&mut archive, 2);
+        push_u16(&mut archive, 5);
+        push_u16(&mut archive, 0);
+        archive.extend_from_slice(b"a.txt");
+        archive.extend_from_slice(b"hi");
+        let cd_offset = u64::try_from(archive.len()).unwrap();
+        archive.extend_from_slice(b"PK\x01\x02");
+        push_u16(&mut archive, 45);
+        push_u16(&mut archive, 45);
+        push_u16(&mut archive, 0);
+        push_u16(&mut archive, 0);
+        push_u16(&mut archive, 0);
+        push_u16(&mut archive, 0);
+        push_u32(&mut archive, 0);
+        push_u32(&mut archive, u32::MAX);
+        push_u32(&mut archive, u32::MAX);
+        push_u16(&mut archive, 5);
+        push_u16(&mut archive, 28);
+        push_u16(&mut archive, 0);
+        push_u16(&mut archive, 0);
+        push_u16(&mut archive, 0);
+        push_u32(&mut archive, 0);
+        push_u32(&mut archive, u32::MAX);
+        archive.extend_from_slice(b"a.txt");
+        push_u16(&mut archive, 0x0001);
+        push_u16(&mut archive, 24);
+        push_u64(&mut archive, 2);
+        push_u64(&mut archive, 2);
+        push_u64(&mut archive, 0);
+        let cd_size = u64::try_from(archive.len()).unwrap() - cd_offset;
+        let zip64_offset = u64::try_from(archive.len()).unwrap();
+        archive.extend_from_slice(b"PK\x06\x06");
+        push_u64(&mut archive, 44);
+        push_u16(&mut archive, 45);
+        push_u16(&mut archive, 45);
+        push_u32(&mut archive, 0);
+        push_u32(&mut archive, 0);
+        push_u64(&mut archive, 1);
+        push_u64(&mut archive, 1);
+        push_u64(&mut archive, cd_size);
+        push_u64(&mut archive, cd_offset);
+        archive.extend_from_slice(b"PK\x06\x07");
+        push_u32(&mut archive, 0);
+        push_u64(&mut archive, zip64_offset);
+        push_u32(&mut archive, 1);
+        archive.extend_from_slice(b"PK\x05\x06");
+        push_u16(&mut archive, u16::MAX);
+        push_u16(&mut archive, u16::MAX);
+        push_u16(&mut archive, u16::MAX);
+        push_u16(&mut archive, u16::MAX);
+        push_u32(&mut archive, u32::MAX);
+        push_u32(&mut archive, u32::MAX);
+        push_u16(&mut archive, 0);
+        archive
+    }
+
+    fn push_u16(buffer: &mut Vec<u8>, value: u16) {
+        buffer.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn push_u32(buffer: &mut Vec<u8>, value: u32) {
+        buffer.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn push_u64(buffer: &mut Vec<u8>, value: u64) {
+        buffer.extend_from_slice(&value.to_le_bytes());
     }
 }
