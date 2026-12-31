@@ -1,0 +1,230 @@
+name: check-unittest
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: check-unittest-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check-wasm:
+    name: check-wasm
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Spark toolchain
+        uses: ./.github/actions/setup-spark-toolchain
+        with:
+          components: rustfmt,clippy
+          targets: wasm32-wasip2
+          cache-key: wasm-plugins
+
+      - name: Test and build WASM plugins
+        run: just test-wasm
+
+      - name: Stage WASM plugins
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          plugins=(github ai emoji devtools translate)
+          stage="dist/wasm-plugins"
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          for name in "${plugins[@]}"; do
+            plugin_dir="plugins/spark-plugin-${name}"
+            found=""
+            for dir in \
+              "${plugin_dir}/target/wasm32-wasip2/release" \
+              "target/wasm32-wasip2/release"
+            do
+              [ -d "$dir" ] || continue
+              for wasm in "$dir/spark_plugin_${name}.wasm" "$dir/libspark_plugin_${name}.wasm"; do
+                if [ -s "$wasm" ]; then
+                  found="$wasm"
+                  break
+                fi
+              done
+              if [ -n "$found" ]; then
+                break
+              fi
+            done
+            if [ -z "$found" ]; then
+              local_dir="${plugin_dir}/target/wasm32-wasip2/release"
+              if [ -d "$local_dir" ]; then
+                wasms=( "$local_dir"/*.wasm )
+                if [ "${#wasms[@]}" -eq 1 ] && [ -s "${wasms[0]}" ]; then
+                  found="${wasms[0]}"
+                fi
+              fi
+            fi
+            if [ -z "$found" ]; then
+              echo "::error::missing non-empty wasm32-wasip2 release artifact for spark-plugin-${name}"
+              exit 1
+            fi
+            dest="${stage}/spark-plugin-${name}"
+            mkdir -p "$dest"
+            cp "$found" "${dest}/$(basename "$found")"
+            printf 'staged %s\n' "${dest}/$(basename "$found")"
+          done
+
+      - name: Upload WASM plugins
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-plugins
+          path: dist/wasm-plugins
+          if-no-files-found: error
+
+  cargo-test:
+    name: cargo-test
+    needs: check-wasm
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libgtk-3-dev libssl-dev libclang-dev \
+            libpipewire-0.3-dev libspa-0.2-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev \
+            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libwayland-dev libvulkan-dev libasound2-dev
+
+      - name: Setup Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Setup Spark toolchain
+        uses: ./.github/actions/setup-spark-toolchain
+        with:
+          components: rustfmt,clippy
+          targets: wasm32-wasip2
+          cache-key: cargo-test
+
+      - name: Download WASM plugins
+        uses: actions/download-artifact@v7
+        with:
+          name: wasm-plugins
+          path: dist/wasm-plugins
+
+      - name: Install WASM plugins into release target dirs
+        run: |
+          set -euo pipefail
+          for name in github ai emoji devtools translate; do
+            wasm="$(find dist -type f \( -name "spark_plugin_${name}.wasm" -o -name "libspark_plugin_${name}.wasm" \) ! -path '*/build/*' | head -n 1)"
+            if [ -z "$wasm" ]; then
+              echo "::error::missing downloaded wasm for spark-plugin-${name}"
+              exit 1
+            fi
+            dest="plugins/spark-plugin-${name}/target/wasm32-wasip2/release"
+            mkdir -p "$dest" target/wasm32-wasip2/release
+            cp "$wasm" "$dest/"
+            cp "$wasm" target/wasm32-wasip2/release/
+          done
+
+      - name: Codegen
+        run: just codegen
+
+      - name: Check formatting
+        run: just fmt-check
+
+      - name: Cargo test
+        run: just test-rust
+
+      - name: Cargo.lock sync self-test
+        run: python3 scripts/sync_cargo_lock_versions.py --self-test
+
+      - name: Cargo.lock sync check
+        run: python3 scripts/sync_cargo_lock_versions.py --check
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libgtk-3-dev libssl-dev libclang-dev \
+            libpipewire-0.3-dev libspa-0.2-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev \
+            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libwayland-dev libvulkan-dev libasound2-dev
+
+      - name: Setup Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Setup Spark toolchain
+        uses: ./.github/actions/setup-spark-toolchain
+        with:
+          components: rustfmt,clippy
+          targets: wasm32-wasip2
+          cache-key: clippy
+
+      - name: Codegen
+        run: just codegen
+
+      - name: Cargo clippy
+        run: just clippy
+
+  build-matrix:
+    name: build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - macos-15
+          - windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libgtk-3-dev libssl-dev libclang-dev \
+            libpipewire-0.3-dev libspa-0.2-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev \
+            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libwayland-dev libvulkan-dev libasound2-dev
+
+      - name: Setup Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Setup Spark toolchain
+        uses: ./.github/actions/setup-spark-toolchain
+        with:
+          components: rustfmt,clippy
+          targets: wasm32-wasip2
+          cache-key: build-${{ matrix.os }}
+
+      - name: Codegen
+        run: just codegen
+
+      - name: Release build
+        run: cargo build --workspace --release

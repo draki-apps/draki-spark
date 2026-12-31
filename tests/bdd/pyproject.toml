@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spark-bdd"
+version = "0.1.0"
+description = "FastNet-style Behave suite for Draki Spark"
+requires-python = ">=3.9"
+license = "GPL-2.0-only"
+dependencies = [
+    "behave>=1.2.6",
+    "requests>=2.32",
+]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.9"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 115
+target-version = "py39"
+src = ["src", "features", "scripts", "tests"]
+extend-exclude = [".venv", ".tmp", "**/__pycache__"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "W"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/spark_bdd/artifacts.py" = ["E501"]
+"src/spark_bdd/platform_backend.py" = ["E501"]
+"features/environment.py" = ["E402"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

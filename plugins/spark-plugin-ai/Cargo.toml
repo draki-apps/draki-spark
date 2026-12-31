@@ -1,0 +1,22 @@
+[package]
+name = "spark-plugin-ai"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+description = "First-party data-only WebAssembly plugin for AI chat sessions in Draki Spark"
+
+[lib]
+name = "spark_plugin_ai"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wit-bindgen = "0.64"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+
+# Standalone workspace so this plugin builds without editing the root workspace.
+[workspace]

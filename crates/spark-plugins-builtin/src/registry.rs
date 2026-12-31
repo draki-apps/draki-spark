@@ -1,0 +1,898 @@
+//! Persisted enablement registry for first-party plugins.
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+use anyhow::Context;
+use serde::{Deserialize, Serialize};
+use spark_core::{
+    AsyncPluginProvider, PluginActionOutcome, PluginTriggerMeta, QueryContext, SearchItem,
+};
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+
+use crate::bitwarden::BitwardenPlugin;
+use crate::bookmarks::BookmarksPlugin;
+use crate::browser_config::{BrowserSourceCard, BrowserSourceStore};
+use crate::browser_history::BrowserHistoryPlugin;
+use crate::case_converter::CaseConverterPlugin;
+use crate::color_picker::{self, ColorConverterPlugin};
+use crate::editor_projects::EditorProjectsPlugin;
+use crate::kill_process::KillProcessPlugin;
+use crate::live_grep::LiveGrepPlugin;
+use crate::menu_bar::MenuBarPlugin;
+use crate::os_system::OsSystemPlugin;
+use crate::quicklinks::{QuicklinkEntry, QuicklinksPlugin};
+use crate::snippets::{self, SnippetEntry, SnippetsPlugin};
+use crate::tailscale::TailscalePlugin;
+use crate::util::{self, BuiltinPlugin};
+use crate::window_manager::WindowManagerPlugin;
+use crate::window_switcher::WindowSwitcherPlugin;
+
+const STATE_FILE: &str = "plugins_state.json";
+
+/// User-facing description of a built-in plugin and whether it is enabled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginToggleInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub trigger: String,
+    pub icon_key: String,
+    pub accent_hex: String,
+    pub category: String,
+    pub enabled: bool,
+}
+
+/// Fan-out host for the built-in plugins. Enablement is persisted in `plugins_state.json`.
+pub struct BuiltinPluginRegistry {
+    config_dir: PathBuf,
+    enabled: Mutex<BTreeMap<String, bool>>,
+    sources: Arc<BrowserSourceStore>,
+    #[cfg(test)]
+    bookmarks: Arc<BookmarksPlugin>,
+    #[cfg(test)]
+    history: Arc<BrowserHistoryPlugin>,
+    snippets_io: Arc<Mutex<()>>,
+    live_grep: Arc<LiveGrepPlugin>,
+    menu_bar: Arc<MenuBarPlugin>,
+    quicklinks: Arc<QuicklinksPlugin>,
+    window_manager: Arc<WindowManagerPlugin>,
+    plugins: Vec<Arc<dyn BuiltinPlugin>>,
+}
+
+impl BuiltinPluginRegistry {
+    pub fn new(config_dir: PathBuf) -> Self {
+        let sources = Arc::new(BrowserSourceStore::new(&config_dir));
+        let bookmarks = BookmarksPlugin::new(Arc::clone(&sources));
+        let history = BrowserHistoryPlugin::new(Arc::clone(&sources));
+        let snippets_io = Arc::new(Mutex::new(()));
+        let live_grep = Arc::new(LiveGrepPlugin::new());
+        let menu_bar = Arc::new(MenuBarPlugin::new());
+        let quicklinks = Arc::new(QuicklinksPlugin::new(config_dir.clone()));
+        let window_manager = Arc::new(WindowManagerPlugin::new());
+        let plugins = installed_plugins(
+            &config_dir,
+            &bookmarks,
+            &history,
+            Arc::clone(&snippets_io),
+            &live_grep,
+            &menu_bar,
+            &quicklinks,
+            &window_manager,
+        );
+        let enabled = load_state(&config_dir.join(STATE_FILE), &plugins);
+        Self {
+            config_dir,
+            enabled: Mutex::new(enabled),
+            sources,
+            #[cfg(test)]
+            bookmarks,
+            #[cfg(test)]
+            history,
+            snippets_io,
+            live_grep,
+            menu_bar,
+            quicklinks,
+            window_manager,
+            plugins,
+        }
+    }
+
+    /// Browser source rows in stable order. Missing or corrupt config means every browser is on.
+    pub fn list_browser_sources(&self) -> Vec<BrowserSourceCard> {
+        self.sources.list()
+    }
+
+    /// Persist one browser switch and immediately clear bookmark and history caches.
+    pub fn set_browser_source_enabled(
+        &self,
+        id: &str,
+        enabled: bool,
+    ) -> anyhow::Result<Vec<BrowserSourceCard>> {
+        self.sources.set_enabled(id, enabled)
+    }
+
+    pub fn snippets_file_path(&self) -> PathBuf {
+        snippets::stored_file_path(&self.config_dir)
+    }
+
+    pub fn list_snippets(&self) -> Vec<SnippetEntry> {
+        let path = self.snippets_file_path();
+        let _guard = util::lock(&self.snippets_io);
+        snippets::list_entries(&path)
+    }
+
+    pub fn upsert_snippet(
+        &self,
+        id: Option<String>,
+        name: String,
+        keywords: Vec<String>,
+        body: String,
+    ) -> anyhow::Result<Vec<SnippetEntry>> {
+        let path = self.snippets_file_path();
+        let _guard = util::lock(&self.snippets_io);
+        snippets::upsert_entry(&path, id, name, keywords, body)
+    }
+
+    pub fn delete_snippet(&self, id: &str) -> anyhow::Result<Vec<SnippetEntry>> {
+        let path = self.snippets_file_path();
+        let _guard = util::lock(&self.snippets_io);
+        snippets::delete_entry(&path, id)
+    }
+
+    pub fn quicklinks_file_path(&self) -> PathBuf {
+        self.quicklinks.file_path()
+    }
+
+    pub fn list_quicklinks(&self) -> Vec<QuicklinkEntry> {
+        self.quicklinks.list_entries()
+    }
+
+    pub fn upsert_quicklink(
+        &self,
+        id: Option<String>,
+        name: String,
+        keyword: String,
+        url_template: String,
+    ) -> anyhow::Result<Vec<QuicklinkEntry>> {
+        self.quicklinks
+            .upsert_entry(id, name, keyword, url_template)
+    }
+
+    pub fn delete_quicklink(&self, id: &str) -> anyhow::Result<Vec<QuicklinkEntry>> {
+        self.quicklinks.delete_entry(id)
+    }
+
+    /// Frontmost app to snap. `None`, `0`, and negative pids clear the target.
+    pub fn set_window_manager_target(&self, pid: Option<i32>) {
+        self.window_manager.set_target_app(pid);
+    }
+
+    /// Remember the directory Live Grep should search. `None` clears the override.
+    pub fn set_grep_root(&self, root: Option<PathBuf>) {
+        self.live_grep.set_grep_root(root);
+    }
+
+    /// The Live Grep root, or the working directory / home directory when unset.
+    pub fn grep_root(&self) -> PathBuf {
+        self.live_grep.grep_root()
+    }
+
+    /// App that was frontmost before the launcher opened. `None` clears it.
+    pub fn set_menu_bar_target(&self, pid: Option<i32>, app_name: Option<String>) {
+        self.menu_bar.set_target_app(pid, app_name);
+    }
+
+    pub fn list_plugins(&self) -> Vec<PluginToggleInfo> {
+        self.plugins
+            .iter()
+            .map(|plugin| toggle_info(plugin.meta(), self.is_enabled(plugin.meta().id)))
+            .collect()
+    }
+
+    pub fn is_enabled(&self, id: &str) -> bool {
+        util::lock(&self.enabled).get(id).copied().unwrap_or(false)
+    }
+
+    pub fn set_enabled(&self, id: &str, enabled: bool) -> anyhow::Result<()> {
+        let mut state = util::lock(&self.enabled);
+        if !state.contains_key(id) {
+            anyhow::bail!("unknown plugin `{id}`");
+        }
+        let previous = state[id];
+        state.insert(id.to_owned(), enabled);
+        if let Err(err) = persist_state(&self.config_dir.join(STATE_FILE), &state) {
+            state.insert(id.to_owned(), previous);
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    fn matching(&self, ctx: &QueryContext) -> Vec<Arc<dyn BuiltinPlugin>> {
+        let trigger = util::normalized_trigger(ctx);
+        let text = util::search_text(ctx);
+        self.plugins
+            .iter()
+            .filter(|plugin| self.is_enabled(plugin.meta().id))
+            .filter(|plugin| match trigger {
+                Some(trigger) => plugin.meta().trigger.eq_ignore_ascii_case(trigger),
+                None => {
+                    let id = plugin.meta().id;
+                    id == "os-system"
+                        || id == "window-manager"
+                        || (id == "quicklinks" && self.quicklinks.matches_global(text))
+                        || (id == "color-converter" && color_picker::looks_like_color(text))
+                }
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+impl AsyncPluginProvider for BuiltinPluginRegistry {
+    fn static_triggers(&self) -> Vec<PluginTriggerMeta> {
+        self.plugins
+            .iter()
+            .filter(|plugin| self.is_enabled(plugin.meta().id))
+            .map(|plugin| {
+                let meta = plugin.meta();
+                PluginTriggerMeta {
+                    plugin_id: meta.id.to_owned(),
+                    name: meta.name.to_owned(),
+                    trigger: meta.trigger.to_owned(),
+                    icon_key: meta.icon_key.to_owned(),
+                    accent_hex: meta.accent_hex.to_owned(),
+                    placeholder: meta.placeholder.to_owned(),
+                    debounce_ms: meta.debounce_ms,
+                }
+            })
+            .collect()
+    }
+
+    fn query<'a>(
+        &'a self,
+        ctx: QueryContext,
+        cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Vec<SearchItem>> + Send + 'a>> {
+        Box::pin(async move {
+            if cancel.is_cancelled() {
+                return Vec::new();
+            }
+            let selected = self.matching(&ctx);
+            if selected.is_empty() {
+                return Vec::new();
+            }
+            let limit = ctx.limit;
+            let mut tasks = JoinSet::new();
+            for plugin in selected {
+                let ctx = ctx.clone();
+                let cancel = cancel.clone();
+                tasks.spawn(async move {
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => Vec::new(),
+                        items = plugin.query(&ctx, &cancel) => items,
+                    }
+                });
+            }
+            let mut items = Vec::new();
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => {
+                        tasks.abort_all();
+                        break;
+                    }
+                    joined = tasks.join_next() => {
+                        match joined {
+                            Some(Ok(batch)) => items.extend(batch),
+                            Some(Err(_)) => {}
+                            None => break,
+                        }
+                    }
+                }
+            }
+            util::finalize(items, limit)
+        })
+    }
+
+    fn execute<'a>(
+        &'a self,
+        plugin_id: &'a str,
+        action_id: &'a str,
+        payload: &'a str,
+        cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<PluginActionOutcome>> + Send + 'a>> {
+        let plugin_id = plugin_id.to_owned();
+        let action_id = action_id.to_owned();
+        let payload = payload.to_owned();
+        Box::pin(async move {
+            if cancel.is_cancelled() {
+                anyhow::bail!("cancelled");
+            }
+            let Some(plugin) = self
+                .plugins
+                .iter()
+                .find(|plugin| plugin.meta().id == plugin_id)
+            else {
+                anyhow::bail!("unknown plugin `{plugin_id}`");
+            };
+            if !self.is_enabled(&plugin_id) {
+                anyhow::bail!("plugin `{plugin_id}` is disabled");
+            }
+            plugin.execute(&action_id, &payload, &cancel).await
+        })
+    }
+}
+
+fn installed_plugins(
+    config_dir: &Path,
+    bookmarks: &Arc<BookmarksPlugin>,
+    history: &Arc<BrowserHistoryPlugin>,
+    snippets_io: Arc<Mutex<()>>,
+    live_grep: &Arc<LiveGrepPlugin>,
+    menu_bar: &Arc<MenuBarPlugin>,
+    quicklinks: &Arc<QuicklinksPlugin>,
+    window_manager: &Arc<WindowManagerPlugin>,
+) -> Vec<Arc<dyn BuiltinPlugin>> {
+    vec![
+        Arc::new(OsSystemPlugin::new(config_dir.to_path_buf())),
+        bookmarks.clone(),
+        history.clone(),
+        Arc::new(KillProcessPlugin::new()),
+        Arc::new(SnippetsPlugin::new(config_dir.to_path_buf(), snippets_io)),
+        Arc::new(EditorProjectsPlugin::new()),
+        Arc::new(BitwardenPlugin::new()),
+        Arc::new(TailscalePlugin::new()),
+        Arc::new(CaseConverterPlugin::new()),
+        Arc::new(ColorConverterPlugin::new()),
+        live_grep.clone(),
+        Arc::new(WindowSwitcherPlugin::new()),
+        menu_bar.clone(),
+        quicklinks.clone(),
+        window_manager.clone(),
+    ]
+}
+
+fn toggle_info(meta: &util::PluginMeta, enabled: bool) -> PluginToggleInfo {
+    PluginToggleInfo {
+        id: meta.id.to_owned(),
+        name: meta.name.to_owned(),
+        description: meta.description.to_owned(),
+        trigger: meta.trigger.to_owned(),
+        icon_key: meta.icon_key.to_owned(),
+        accent_hex: meta.accent_hex.to_owned(),
+        category: meta.category.to_owned(),
+        enabled,
+    }
+}
+
+fn default_state(plugins: &[Arc<dyn BuiltinPlugin>]) -> BTreeMap<String, bool> {
+    plugins
+        .iter()
+        .map(|plugin| (plugin.meta().id.to_owned(), true))
+        .collect()
+}
+
+fn load_state(path: &Path, plugins: &[Arc<dyn BuiltinPlugin>]) -> BTreeMap<String, bool> {
+    let mut state = default_state(plugins);
+    let Ok(bytes) = std::fs::read(path) else {
+        return state;
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return default_state(plugins);
+    };
+    let Some(object) = value.as_object() else {
+        return default_state(plugins);
+    };
+    for (id, flag) in object {
+        if state.contains_key(id)
+            && let Some(enabled) = flag.as_bool()
+        {
+            state.insert(id.clone(), enabled);
+        }
+    }
+    state
+}
+
+fn persist_state(path: &Path, state: &BTreeMap<String, bool>) -> anyhow::Result<()> {
+    let mut merged: BTreeMap<String, serde_json::Value> = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    for (id, enabled) in state {
+        merged.insert(id.clone(), serde_json::Value::Bool(*enabled));
+    }
+    let bytes = serde_json::to_vec_pretty(&merged).context("encode plugin state")?;
+    util::write_atomic(path, &bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spark_core::AsyncPluginProvider;
+
+    fn ctx(trigger: Option<&str>, terms: &str) -> QueryContext {
+        QueryContext {
+            generation: 1,
+            raw_query: match trigger {
+                Some(trigger) if terms.is_empty() => trigger.to_owned(),
+                Some(trigger) => format!("{trigger} {terms}"),
+                None => terms.to_owned(),
+            },
+            trigger: trigger.map(str::to_owned),
+            terms: terms.to_owned(),
+            limit: 50,
+        }
+    }
+
+    #[test]
+    fn defaults_are_all_enabled_and_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let listed = registry.list_plugins();
+        assert_eq!(listed.len(), 15);
+        assert!(listed.iter().all(|plugin| plugin.enabled));
+        assert!(registry.is_enabled("os-system"));
+        assert!(registry.is_enabled("tailscale"));
+        assert!(registry.is_enabled("window-switcher"));
+        assert!(registry.is_enabled("menu-bar"));
+        assert!(!registry.is_enabled("missing"));
+        let ids: Vec<_> = listed.iter().map(|plugin| plugin.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "os-system",
+                "bookmarks",
+                "browser-history",
+                "kill-process",
+                "snippets",
+                "editor-projects",
+                "bitwarden",
+                "tailscale",
+                "case-converter",
+                "color-converter",
+                "live-grep",
+                "window-switcher",
+                "menu-bar",
+                "quicklinks",
+                "window-manager",
+            ]
+        );
+
+        registry.set_enabled("bookmarks", false).unwrap();
+        let reloaded = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        assert!(!reloaded.is_enabled("bookmarks"));
+        assert!(reloaded.is_enabled("snippets"));
+        let triggers = reloaded.static_triggers();
+        assert_eq!(triggers.len(), 14);
+        assert!(
+            triggers
+                .iter()
+                .all(|trigger| trigger.plugin_id != "bookmarks")
+        );
+    }
+
+    #[test]
+    fn partial_and_corrupt_state_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(STATE_FILE),
+            r#"{"snippets":false,"unknown":false}"#,
+        )
+        .unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        assert!(!registry.is_enabled("snippets"));
+        assert!(registry.is_enabled("bitwarden"));
+
+        std::fs::write(dir.path().join(STATE_FILE), "{").unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        assert!(registry.list_plugins().iter().all(|plugin| plugin.enabled));
+    }
+
+    #[test]
+    fn unknown_plugin_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let err = registry.set_enabled("nope", false).unwrap_err();
+        assert!(err.to_string().contains("unknown plugin"));
+        assert!(!dir.path().join(STATE_FILE).exists());
+    }
+
+    #[tokio::test]
+    async fn disabled_snippets_do_not_touch_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        registry.set_enabled("snippets", false).unwrap();
+        let items = registry
+            .query(ctx(Some("snip"), ""), CancellationToken::new())
+            .await;
+        assert!(items.is_empty());
+        assert!(!dir.path().join("snippets.json").exists());
+        let err = registry
+            .execute("snippets", "expand", "date", CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("disabled"));
+        assert!(!dir.path().join("snippets.json").exists());
+    }
+
+    #[tokio::test]
+    async fn pre_cancelled_query_does_not_seed_snippets() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let items = registry.query(ctx(Some("snip"), ""), cancel).await;
+        assert!(items.is_empty());
+        assert!(!dir.path().join("snippets.json").exists());
+    }
+
+    #[tokio::test]
+    async fn global_dark_query_stays_on_system_and_snip_trigger_lists_snippets() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let dark = registry
+            .query(ctx(None, "dark mode"), CancellationToken::new())
+            .await;
+        assert!(!dark.is_empty());
+        assert!(dark.iter().all(|item| item.id.starts_with("os-system:")));
+        assert!(dark.iter().any(|item| item.title.contains("Dark")));
+
+        let snippets = registry
+            .query(ctx(Some("SNIP"), ""), CancellationToken::new())
+            .await;
+        assert!(snippets.len() >= 6);
+        assert!(snippets.iter().all(|item| item.id.starts_with("snippets:")));
+        assert!(dir.path().join("snippets.json").is_file());
+    }
+
+    #[tokio::test]
+    async fn limit_zero_means_fifty_and_explicit_limit_truncates() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let mut wide = ctx(Some("snip"), "");
+        wide.limit = 0;
+        let items = registry.query(wide, CancellationToken::new()).await;
+        assert_eq!(items.len(), 6);
+
+        let mut narrow = ctx(Some("snip"), "");
+        narrow.limit = 1;
+        let items = registry.query(narrow, CancellationToken::new()).await;
+        assert_eq!(items.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn execute_unknown_plugin_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let err = registry
+            .execute("missing", "go", "", CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("unknown plugin"));
+    }
+
+    #[test]
+    fn browser_sources_round_trip_and_clear_both_caches() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let cards = registry.list_browser_sources();
+        assert_eq!(cards.len(), 7);
+        assert!(cards.iter().all(|card| card.enabled));
+        assert_eq!(cards[0].id, "chrome");
+        assert_eq!(cards[0].name, "Chrome");
+        assert!(!dir.path().join("browser_sources.json").exists());
+
+        registry.bookmarks.prime_cache_for_test();
+        registry.history.prime_cache_for_test();
+        assert!(registry.bookmarks.cache_is_primed());
+        assert!(registry.history.cache_is_primed());
+        registry.set_browser_source_enabled("chrome", true).unwrap();
+        assert!(registry.bookmarks.cache_is_primed());
+
+        let updated = registry
+            .set_browser_source_enabled("Firefox", false)
+            .unwrap();
+        assert!(
+            updated
+                .iter()
+                .any(|card| card.id == "firefox" && !card.enabled)
+        );
+        assert!(!registry.bookmarks.cache_is_primed());
+        assert!(!registry.history.cache_is_primed());
+        let reloaded = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        assert!(
+            reloaded
+                .list_browser_sources()
+                .iter()
+                .any(|card| card.id == "firefox" && !card.enabled)
+        );
+        let err = registry
+            .set_browser_source_enabled("opera", true)
+            .unwrap_err();
+        assert!(err.to_string().contains("unknown browser source"));
+
+        let history = registry
+            .static_triggers()
+            .into_iter()
+            .find(|trigger| trigger.plugin_id == "browser-history")
+            .unwrap();
+        assert_eq!(history.name, "Browser History");
+        assert_eq!(history.trigger, "bh");
+        assert_eq!(history.icon_key, "globe");
+        assert_eq!(history.placeholder, "Search browser history");
+        assert_eq!(history.debounce_ms, 60);
+        let info = registry
+            .list_plugins()
+            .into_iter()
+            .find(|plugin| plugin.id == "browser-history")
+            .unwrap();
+        assert_eq!(info.category, "Web");
+    }
+
+    #[test]
+    fn snippet_registry_crud_matches_the_public_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        assert_eq!(
+            registry.snippets_file_path(),
+            dir.path().join("snippets.json")
+        );
+        let listed = registry.list_snippets();
+        assert_eq!(listed.len(), 6);
+        assert!(!registry.snippets_file_path().exists());
+        assert!(registry.delete_snippet("missing").is_err());
+        assert!(!registry.snippets_file_path().exists());
+        assert!(
+            registry
+                .upsert_snippet(None, " ".into(), vec![], "x".into())
+                .is_err()
+        );
+
+        let created = registry
+            .upsert_snippet(
+                None,
+                "Greeting".into(),
+                vec!["hi".into()],
+                "hello there".into(),
+            )
+            .unwrap();
+        let greeting = created
+            .iter()
+            .find(|snippet| snippet.name == "Greeting")
+            .unwrap();
+        assert_eq!(greeting.id, "greeting");
+        assert_eq!(greeting.keywords, vec!["hi".to_owned()]);
+        let updated = registry
+            .upsert_snippet(
+                Some(greeting.id.clone()),
+                "Greeting".into(),
+                vec!["hi".into(), "hello".into()],
+                "hello".into(),
+            )
+            .unwrap();
+        assert_eq!(
+            updated
+                .iter()
+                .find(|snippet| snippet.id == "greeting")
+                .unwrap()
+                .body,
+            "hello"
+        );
+        let deleted = registry.delete_snippet("greeting").unwrap();
+        assert!(deleted.iter().all(|snippet| snippet.id != "greeting"));
+        assert_eq!(registry.list_snippets().len(), deleted.len());
+    }
+
+    #[tokio::test]
+    async fn global_hex_uses_color_converter_and_grep_root_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let colors = registry
+            .query(ctx(None, "#006cec"), CancellationToken::new())
+            .await;
+        assert!(!colors.is_empty());
+        assert!(
+            colors
+                .iter()
+                .all(|item| item.id.starts_with("color-converter:"))
+        );
+        assert!(
+            colors
+                .iter()
+                .all(|item| item.badge.as_deref() == Some("#006CEC"))
+        );
+        assert!(colors.iter().any(|item| item.title == "blue-600"));
+
+        let plain = registry
+            .query(ctx(None, "hello world"), CancellationToken::new())
+            .await;
+        assert!(plain.iter().all(|item| item.id.starts_with("os-system:")));
+
+        let root = tempfile::tempdir().unwrap();
+        registry.set_grep_root(Some(root.path().to_path_buf()));
+        assert_eq!(registry.grep_root(), root.path());
+        registry.set_grep_root(None);
+        assert!(registry.grep_root().is_dir());
+        assert_ne!(registry.grep_root(), root.path());
+    }
+
+    #[test]
+    fn quicklinks_and_window_manager_are_installed_and_discoverable() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let listed = registry.list_plugins();
+        let quicklinks = listed
+            .iter()
+            .find(|plugin| plugin.id == "quicklinks")
+            .unwrap();
+        assert_eq!(quicklinks.trigger, "ql");
+        assert_eq!(quicklinks.name, "Quicklinks");
+        assert!(quicklinks.enabled);
+        let window_manager = listed
+            .iter()
+            .find(|plugin| plugin.id == "window-manager")
+            .unwrap();
+        assert_eq!(window_manager.trigger, "wm");
+        assert_eq!(window_manager.name, "Window Management");
+        assert!(window_manager.enabled);
+
+        let triggers = registry.static_triggers();
+        assert!(
+            triggers
+                .iter()
+                .any(|trigger| trigger.plugin_id == "quicklinks" && trigger.trigger == "ql")
+        );
+        assert!(
+            triggers
+                .iter()
+                .any(|trigger| trigger.plugin_id == "window-manager" && trigger.trigger == "wm")
+        );
+    }
+
+    #[tokio::test]
+    async fn triggers_for_quicklinks_and_window_manager_are_routed() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let quicklinks = registry
+            .query(ctx(Some("ql"), ""), CancellationToken::new())
+            .await;
+        assert!(quicklinks.len() >= 3);
+        assert!(
+            quicklinks
+                .iter()
+                .all(|item| item.id.starts_with("quicklinks:"))
+        );
+        let layouts = registry
+            .query(ctx(Some("wm"), "left half"), CancellationToken::new())
+            .await;
+        assert!(
+            layouts
+                .iter()
+                .any(|item| item.id == "window-manager:left-half")
+        );
+        assert!(
+            layouts
+                .iter()
+                .all(|item| item.id.starts_with("window-manager:"))
+        );
+    }
+
+    #[tokio::test]
+    async fn global_queries_route_quicklinks_and_window_manager_without_noise() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        let crates = registry
+            .query(ctx(None, "crate tokio"), CancellationToken::new())
+            .await;
+        assert!(crates.iter().any(|item| item.id.starts_with("quicklinks:")));
+        assert!(
+            crates
+                .iter()
+                .all(|item| !item.id.starts_with("window-manager:"))
+        );
+
+        let left = registry
+            .query(ctx(None, "左半屏"), CancellationToken::new())
+            .await;
+        assert!(
+            left.iter()
+                .any(|item| item.id == "window-manager:left-half")
+        );
+        assert!(left.iter().all(|item| !item.id.starts_with("quicklinks:")));
+
+        let english = registry
+            .query(ctx(None, "left half"), CancellationToken::new())
+            .await;
+        assert!(
+            english
+                .iter()
+                .any(|item| item.id == "window-manager:left-half")
+        );
+        assert!(
+            english
+                .iter()
+                .all(|item| !item.id.starts_with("quicklinks:"))
+        );
+
+        let quiet = tempfile::tempdir().unwrap();
+        let untouched = BuiltinPluginRegistry::new(quiet.path().to_path_buf());
+        let noise = untouched
+            .query(ctx(None, "hello world"), CancellationToken::new())
+            .await;
+        assert!(
+            noise.iter().all(|item| !item.id.starts_with("quicklinks:")
+                && !item.id.starts_with("window-manager:"))
+        );
+        assert!(!quiet.path().join("quicklinks.json").exists());
+    }
+
+    #[test]
+    fn quicklink_registry_crud_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        assert_eq!(
+            registry.quicklinks_file_path(),
+            dir.path().join("quicklinks.json")
+        );
+        let listed = registry.list_quicklinks();
+        assert_eq!(listed.len(), 3);
+        assert_eq!(listed[0].keyword, "crate");
+        assert!(registry.delete_quicklink("missing").is_err());
+        assert!(
+            registry
+                .upsert_quicklink(None, " ".into(), "x".into(), "https://example.com".into())
+                .is_err()
+        );
+
+        let created = registry
+            .upsert_quicklink(
+                None,
+                "Example".into(),
+                "ex".into(),
+                "https://example.com/search?q={query}".into(),
+            )
+            .unwrap();
+        let example = created
+            .iter()
+            .find(|entry| entry.name == "Example")
+            .unwrap();
+        assert_eq!(example.keyword, "ex");
+        assert_eq!(example.id, "example");
+        let updated = registry
+            .upsert_quicklink(
+                Some(example.id.clone()),
+                "Example".into(),
+                "ex".into(),
+                "https://example.com/{query}".into(),
+            )
+            .unwrap();
+        assert_eq!(
+            updated
+                .iter()
+                .find(|entry| entry.id == "example")
+                .unwrap()
+                .url_template,
+            "https://example.com/{query}"
+        );
+        let deleted = registry.delete_quicklink("example").unwrap();
+        assert!(deleted.iter().all(|entry| entry.id != "example"));
+        assert_eq!(registry.list_quicklinks().len(), deleted.len());
+    }
+
+    #[test]
+    fn window_manager_target_can_be_set_and_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = BuiltinPluginRegistry::new(dir.path().to_path_buf());
+        registry.set_window_manager_target(Some(0));
+        registry.set_window_manager_target(Some(-3));
+        registry.set_window_manager_target(None);
+        registry.set_window_manager_target(Some(42));
+        registry.set_window_manager_target(None);
+    }
+}

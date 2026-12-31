@@ -1,0 +1,9 @@
+set shell := ["bash", "-cu"]
+
+# Run the full Behave suite (or pass runner flags, for example --shard core_search).
+bdd *args:
+    python3 scripts/run_bdd.py {{args}}
+
+# Run one CI shard: core_search, files_and_clipboard, plugins_and_wasm, context_and_hotkeys, gui_launcher.
+shard name *args:
+    python3 scripts/run_bdd.py --shard {{name}} {{args}}

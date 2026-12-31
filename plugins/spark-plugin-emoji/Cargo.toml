@@ -1,0 +1,21 @@
+[package]
+name = "spark-plugin-emoji"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+publish = false
+description = "Data-only WebAssembly plugin that searches Unicode emoji and symbols"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wit-bindgen = "0.64"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

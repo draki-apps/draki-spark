@@ -1,0 +1,24 @@
+[package]
+name = "spark-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "GUI-free domain engine for Draki Spark: search, calculator, apps, files, clipboard, Spotlight hotkey setup, and WebDAV config sync"
+
+[dependencies]
+anyhow.workspace = true
+dirs.workspace = true
+nucleo-matcher.workspace = true
+numbat.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "io-util"] }
+tokio-util.workspace = true
+toml.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,24 @@
+{
+  "name": "spark-ui",
+  "version": "0.1.0",
+  "license": "GPL-2.0-only",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@draki/core": "^0.2.0",
+    "@draki/gpui-core": "^0.2.0",
+    "@draki/gpui-kit": "^0.2.0",
+    "@draki/motion": "^0.2.0",
+    "@draki/tailwind": "^0.2.0",
+    "class-variance-authority": "^0.7.1",
+    "tailwind-merge": "^3.0.1"
+  },
+  "devDependencies": {
+    "@fontsource/geist": "^5.3.1",
+    "@fontsource/geist-mono": "^5.3.1",
+    "@phosphor-icons/react": "^2.1.10",
+    "@thesvg/react": "^3.3.12",
+    "react": "^19.3.1",
+    "react-icons": "^5.7.0"
+  }
+}

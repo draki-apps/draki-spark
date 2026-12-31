@@ -1,0 +1,10 @@
+minimumReleaseAgeExclude:
+  - "@draki/chart@0.2.0"
+  - "@draki/core@0.2.0"
+  - "@draki/gpui-core@0.2.0"
+  - "@draki/gpui-kit@0.2.0"
+  - "@draki/motion@0.2.0"
+  - "@draki/tailwind@0.2.0"
+
+allowBuilds:
+  esbuild: true

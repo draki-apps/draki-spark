@@ -1,0 +1,2448 @@
+//! Race-free host facade for Spark search, unified plugins, clipboard history, and launcher hotkeys.
+
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use anyhow::Context;
+use draki_plugin_clipboard::{ClipboardPlugin, DummyClipboardListener, SystemClipboard};
+use draki_plugin_opener::OpenerPlugin;
+use draki_runtime::{AppHandle, WindowCommand};
+use spark_core::system::execute_system_command;
+use spark_core::file_buffer::{self, BufferToggle, FileBuffer};
+use spark_core::{
+    AsyncPluginProvider, ClipboardStore, FilePreview, HotkeySetupManager, ItemAction, ItemKind,
+    PluginHotkeyBinding, PluginHotkeyStore, QueryResponse, SearchItem, SparkEngine,
+    SpotlightConflictStatus, SummonContext, TaskScope, TriggerBadge, detect_summon_context,
+    preview_path_async,
+};
+use spark_plugin_host::WasmPluginHost;
+use tokio_util::sync::CancellationToken;
+
+pub use crate::plugin_hub::PluginCard;
+use crate::plugin_hub::PluginHub;
+
+#[path = "search_debounce.rs"]
+mod search_debounce;
+
+use search_debounce::{commit_after_debounce, debounce_delay_for_query, supersede_debounce};
+
+const SEARCH_LIMIT: usize = 16;
+const CLIPBOARD_POLL_FAST: Duration = Duration::from_millis(400);
+const CLIPBOARD_POLL_IDLE: Duration = Duration::from_millis(1200);
+
+type OsClipboard = ClipboardPlugin<SystemClipboard, DummyClipboardListener>;
+type BoxedFuture<T> = Pin<Box<dyn std::future::Future<Output = T> + Send>>;
+
+pub type SearchFuture = BoxedFuture<SearchSnapshot>;
+pub type BootstrapFuture = BoxedFuture<BootstrapSnapshot>;
+pub type ActionFuture = BoxedFuture<ActionFeedback>;
+pub type PreviewFuture = BoxedFuture<PreviewSnapshot>;
+
+static RUNTIME: OnceLock<Arc<SparkRuntime>> = OnceLock::new();
+static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+static LAUNCHER_VISIBLE: AtomicBool = AtomicBool::new(true);
+static PREVIEW_GEN: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone)]
+pub struct PreviewDirEntrySnapshot {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub meta: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreviewSnapshot {
+    pub stale: bool,
+    pub path: String,
+    pub name: String,
+    pub kind: String,
+    pub language: String,
+    pub summary: String,
+    pub markdown: String,
+    pub entries: Vec<PreviewDirEntrySnapshot>,
+    pub truncated: bool,
+}
+
+impl PreviewSnapshot {
+    pub fn stale() -> Self {
+        Self {
+            stale: true,
+            path: String::new(),
+            name: String::new(),
+            kind: String::new(),
+            language: String::new(),
+            summary: String::new(),
+            markdown: String::new(),
+            entries: Vec::new(),
+            truncated: false,
+        }
+    }
+
+    fn from_core(preview: FilePreview) -> Self {
+        Self {
+            stale: false,
+            path: preview.path,
+            name: preview.name,
+            kind: preview.kind,
+            language: preview.language,
+            summary: preview.summary,
+            markdown: preview.markdown,
+            entries: preview
+                .entries
+                .into_iter()
+                .map(|entry| PreviewDirEntrySnapshot {
+                    name: entry.name,
+                    path: entry.path,
+                    is_dir: entry.is_dir,
+                    meta: entry.meta,
+                })
+                .collect(),
+            truncated: preview.truncated,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SnapshotItem {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub kind: String,
+    pub icon_key: String,
+    pub icon_path: String,
+    pub badge: String,
+    pub path: String,
+    pub preview_text: String,
+    pub autocomplete: String,
+    pub primary_action: String,
+    pub can_reveal: bool,
+    pub can_copy_path: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PluginHotkeyCard {
+    pub plugin_id: String,
+    pub label: String,
+    pub trigger: String,
+    pub shortcut: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct SearchSnapshot {
+    pub stale: bool,
+    pub query: String,
+    pub trigger_kind: String,
+    pub trigger_label: String,
+    pub trigger_keyword: String,
+    pub trigger_placeholder: String,
+    pub items: Vec<SnapshotItem>,
+    pub plugins: Vec<PluginCard>,
+    pub status_hint: String,
+    /// Finder child to highlight after a directory browse. Empty summons leave this unset.
+    pub select_path: Option<String>,
+    pub buffer_count: usize,
+}
+
+impl SearchSnapshot {
+    pub fn stale() -> Self {
+        Self {
+            stale: true,
+            query: String::new(),
+            trigger_kind: "none".to_string(),
+            trigger_label: String::new(),
+            trigger_keyword: String::new(),
+            trigger_placeholder: String::new(),
+            items: Vec::new(),
+            plugins: Vec::new(),
+            status_hint: String::new(),
+            select_path: None,
+            buffer_count: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserSourceCard {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnippetCard {
+    pub id: String,
+    pub name: String,
+    pub keywords: Vec<String>,
+    pub body: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct BootstrapSnapshot {
+    pub active_hotkey: String,
+    pub spotlight_conflict: bool,
+    pub spotlight_disabled_by_spark: bool,
+    pub hotkey_guidance: String,
+    pub show_onboarding: bool,
+    pub github_token_saved: bool,
+    pub plugins: Vec<PluginCard>,
+    pub plugin_hotkeys: Vec<PluginHotkeyCard>,
+    pub browser_sources: Vec<BrowserSourceCard>,
+    pub snippets: Vec<SnippetCard>,
+    pub search: SearchSnapshot,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActionFeedback {
+    pub toast: String,
+    pub refresh: bool,
+    pub search: SearchSnapshot,
+}
+
+impl ActionFeedback {
+    pub fn toast(message: impl Into<String>) -> Self {
+        Self {
+            toast: message.into(),
+            refresh: false,
+            search: SearchSnapshot::stale(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct HotkeyView {
+    pub active_hotkey: String,
+    pub spotlight_conflict: bool,
+    pub spotlight_disabled_by_spark: bool,
+    pub hotkey_guidance: String,
+    pub show_onboarding: bool,
+}
+
+struct LatestSearch {
+    generation: u64,
+    query: String,
+    items: Vec<SearchItem>,
+}
+
+pub struct SparkRuntime {
+    tokio: tokio::runtime::Runtime,
+    engine: SparkEngine,
+    hub: Arc<PluginHub>,
+    opener: Mutex<OpenerPlugin>,
+    clipboard_io: Mutex<Option<OsClipboard>>,
+    hotkeys: Mutex<HotkeySetupManager>,
+    plugin_hotkeys: Mutex<PluginHotkeyStore>,
+    summon_ctx: Mutex<SummonContext>,
+    pending_summon: Mutex<Option<PendingSummon>>,
+    scope: TaskScope,
+    latest: Mutex<LatestSearch>,
+    preview_cancel: Mutex<Option<CancellationToken>>,
+    search_debounce_cancel: Mutex<Option<CancellationToken>>,
+    search_flight: tokio::sync::Mutex<()>,
+    token_marker: PathBuf,
+    file_buffer: Mutex<FileBuffer>,
+    clipboard_source_app: Mutex<Option<String>>,
+}
+
+pub fn install() -> Arc<SparkRuntime> {
+    #[cfg(test)]
+    isolate_test_runtime_dirs();
+    RUNTIME
+        .get_or_init(|| {
+            let runtime = Arc::new(SparkRuntime::boot());
+            runtime.spawn_clipboard_watcher();
+            runtime
+        })
+        .clone()
+}
+
+pub fn install_app_handle(handle: AppHandle) {
+    let _ = APP_HANDLE.set(handle);
+}
+
+pub fn current_app_handle() -> Option<AppHandle> {
+    APP_HANDLE.get().cloned()
+}
+
+/// Returns a safe startup shortcut that will not crash `GlobalHotkeyPlugin::on_boot`
+/// if macOS Spotlight currently still owns `Cmd+Space`.
+pub fn safe_startup_hotkey() -> String {
+    let runtime = install();
+    let status = runtime.with_hotkeys(|manager| manager.inspect_status());
+    let wants_cmd_space = status.active_hotkey.eq_ignore_ascii_case("Cmd+Space");
+    if wants_cmd_space && (status.macos_spotlight_enabled || status.input_source_conflict) {
+        return "Alt+Space".to_string();
+    }
+    status.active_hotkey
+}
+
+pub fn enabled_plugin_hotkeys() -> Vec<PluginHotkeyBinding> {
+    let runtime = install();
+    lock_mutex(&runtime.plugin_hotkeys).enabled_bindings()
+}
+
+pub fn trigger_for_hotkey_id(hotkey_id: &str) -> Option<String> {
+    let runtime = install();
+    lock_mutex(&runtime.plugin_hotkeys)
+        .trigger_for_hotkey_id(hotkey_id)
+        .map(ToString::to_string)
+}
+
+pub fn show_launcher() {
+    crate::window_focus::note_launcher_shown();
+    LAUNCHER_VISIBLE.store(true, Ordering::SeqCst);
+    if let Some(handle) = APP_HANDLE.get() {
+        let _ = handle.window(WindowCommand::SetVisible(true));
+        let _ = handle.window(WindowCommand::Focus);
+    }
+}
+
+pub fn launcher_is_visible() -> bool {
+    LAUNCHER_VISIBLE.load(Ordering::SeqCst)
+}
+
+pub fn hide_launcher() {
+    LAUNCHER_VISIBLE.store(false, Ordering::SeqCst);
+    if let Some(handle) = APP_HANDLE.get() {
+        let _ = handle.window(WindowCommand::SetVisible(false));
+    }
+}
+
+pub fn toggle_launcher() {
+    if LAUNCHER_VISIBLE.load(Ordering::SeqCst) {
+        hide_launcher();
+    } else {
+        summon_launcher();
+    }
+}
+
+/// Shows Spark and probes whether the user's previous focus was inside a text field (<= 80ms),
+/// updating the UI lazily to promote Clipboard History / Snippets when applicable.
+pub fn summon_launcher() {
+    let runtime = install();
+    let front = crate::window_focus::external_frontmost_app();
+    remember_external_frontmost(&runtime, front.as_ref());
+    let bundle = front.as_ref().and_then(|app| app.bundle_id.clone());
+    let name = front.as_ref().and_then(|app| app.name.clone());
+    queue_plain_summon_with(
+        &runtime,
+        bundle.as_deref(),
+        name.as_deref(),
+        runtime.hub.is_core_enabled("files"),
+    );
+    show_launcher();
+    emit_summon_refresh();
+}
+
+/// Shows Spark and jumps directly into a plugin trigger (e.g. `Alt+Cmd+V` / `Ctrl+Shift+V` -> `cb `).
+///
+/// An explicit trigger is recorded only. It does not probe Finder and always wins over a
+/// directory browse that was queued earlier.
+pub fn summon_with_trigger(trigger: &str) {
+    let runtime = install();
+    let front = crate::window_focus::external_frontmost_app();
+    remember_external_frontmost(&runtime, front.as_ref());
+    replace_pending(&runtime, PendingSummon::Trigger(trigger.to_string()));
+    show_launcher();
+    emit_summon_refresh();
+}
+
+/// Toggles a file or folder in the multi-file buffer and returns the toast plus new count.
+pub fn toggle_buffered_path(path: &str) -> (String, usize) {
+    let runtime = install();
+    let buffer = lock_mutex(&runtime.file_buffer);
+    let change = buffer.toggle(PathBuf::from(path));
+    let count = buffer.len();
+    (buffer_toggle_toast(change), count)
+}
+
+#[cfg(test)]
+pub(crate) fn clear_file_buffer_for_test() {
+    lock_mutex(&install().file_buffer).clear();
+}
+
+/// True when the queued summon is an explicit plugin trigger such as `cb `.
+pub fn pending_summon_is_explicit() -> bool {
+    matches!(
+        lock_mutex(&install().pending_summon).as_ref(),
+        Some(PendingSummon::Trigger(_))
+    )
+}
+
+/// Drops a queued summon, aborting any Finder or focus probe still in flight.
+pub fn discard_pending_summon() {
+    let runtime = install();
+    if let Some(pending) = lock_mutex(&runtime.pending_summon).take() {
+        pending.abort();
+    }
+}
+
+/// Drains any pending global-hotkey summon trigger (such as `cb `), Finder directory, or
+/// focus probe and returns the refreshed search snapshot.
+///
+/// The search generation is reserved before the probe is awaited. Typing during that wait
+/// moves the generation forward, so this result comes back [`SearchSnapshot::stale`] and
+/// cannot replace the user's query.
+pub fn take_pending_summon_async() -> SearchFuture {
+    let runtime = install();
+    let generation = runtime.begin_search();
+    Box::pin(async move {
+        let runtime_handle = Arc::clone(&runtime);
+        let joined = runtime.tokio.spawn(async move {
+            let pending = lock_mutex(&runtime_handle.pending_summon).take();
+            let resolved = resolve_pending(pending).await;
+            let _flight = runtime_handle.search_flight.lock().await;
+            if !runtime_handle.is_latest_generation(generation) {
+                return SearchSnapshot::stale();
+            }
+            let (query, ctx, select_path) = match resolved {
+                ResolvedSummon::Trigger(query) => {
+                    (query, runtime_handle.current_summon_ctx(), None)
+                }
+                ResolvedSummon::Context(ctx) => {
+                    *lock_mutex(&runtime_handle.summon_ctx) = ctx.clone();
+                    (String::new(), ctx, None)
+                }
+                ResolvedSummon::Directory { query, select_path } => {
+                    let mut ctx = runtime_handle.current_summon_ctx();
+                    ctx.pin_path = select_path.clone();
+                    (query, ctx, select_path)
+                }
+                ResolvedSummon::Empty => (String::new(), runtime_handle.current_summon_ctx(), None),
+            };
+            let mut snapshot = runtime_handle
+                .search_snapshot_with(generation, &query, ctx)
+                .await;
+            if snapshot.stale {
+                return snapshot;
+            }
+            snapshot.select_path = select_path;
+            snapshot
+        });
+        joined.await.unwrap_or_else(|_| SearchSnapshot::stale())
+    })
+}
+
+/// Debounced search for typed input.
+///
+/// Empty text and a bare trigger run immediately. Every other query waits for the base
+/// input delay or the plugin manifest `debounce_ms`, whichever is higher. A newer call
+/// cancels the pending wait and any search already running in the engine.
+pub fn search_async(query: String) -> SearchFuture {
+    let runtime = install();
+    let generation = runtime.begin_search();
+    let permit = supersede_debounce(
+        &runtime.search_debounce_cancel,
+        &runtime.scope.token(),
+        generation,
+    );
+    runtime.engine.cancel_active_search();
+    let delay = debounce_delay_for_query(&query, &runtime.engine.plugin_triggers());
+    let cancel = permit.cancel.clone();
+    Box::pin(async move {
+        let task_runtime = Arc::clone(&runtime);
+        let joined = runtime.tokio.spawn(async move {
+            let latest_runtime = Arc::clone(&task_runtime);
+            let search_runtime = Arc::clone(&task_runtime);
+            let snapshot = commit_after_debounce(
+                delay,
+                permit,
+                move || latest_runtime.current_generation(),
+                move || async move {
+                    let _flight = search_runtime.search_flight.lock().await;
+                    if cancel.is_cancelled() || !search_runtime.is_latest_generation(generation) {
+                        return SearchSnapshot::stale();
+                    }
+                    if cancel.is_cancelled() || !search_runtime.is_latest_generation(generation) {
+                        return SearchSnapshot::stale();
+                    }
+                    let snapshot = search_runtime.search_snapshot(generation, &query).await;
+                    if cancel.is_cancelled() || !search_runtime.is_latest_generation(generation) {
+                        return SearchSnapshot::stale();
+                    }
+                    snapshot
+                },
+            )
+            .await;
+            snapshot.unwrap_or_else(SearchSnapshot::stale)
+        });
+        joined.await.unwrap_or_else(|_| SearchSnapshot::stale())
+    })
+}
+
+pub fn stale_search() -> SearchFuture {
+    Box::pin(async { SearchSnapshot::stale() })
+}
+
+pub fn bootstrap_async() -> BootstrapFuture {
+    let runtime = install();
+    let generation = runtime.begin_search();
+    Box::pin(async move {
+        let task_runtime = Arc::clone(&runtime);
+        let joined = runtime.tokio.spawn(async move {
+            let hotkey = task_runtime.hotkey_view();
+            let ctx = detect_summon_context().await;
+            *lock_mutex(&task_runtime.summon_ctx) = ctx;
+            let search = task_runtime.search_snapshot(generation, "").await;
+            BootstrapSnapshot {
+                active_hotkey: hotkey.active_hotkey,
+                spotlight_conflict: hotkey.spotlight_conflict,
+                spotlight_disabled_by_spark: hotkey.spotlight_disabled_by_spark,
+                hotkey_guidance: hotkey.hotkey_guidance,
+                show_onboarding: hotkey.show_onboarding,
+                github_token_saved: task_runtime.token_marker.is_file(),
+                plugins: search.plugins.clone(),
+                plugin_hotkeys: task_runtime.plugin_hotkey_cards(),
+                browser_sources: task_runtime
+                    .hub
+                    .list_browser_sources()
+                    .into_iter()
+                    .map(map_browser_source)
+                    .collect(),
+                snippets: task_runtime
+                    .hub
+                    .list_snippets()
+                    .into_iter()
+                    .map(map_snippet)
+                    .collect(),
+                search,
+            }
+        });
+        joined.await.unwrap_or_else(|_| BootstrapSnapshot {
+            active_hotkey: "Alt+Space".to_string(),
+            spotlight_conflict: false,
+            spotlight_disabled_by_spark: false,
+            hotkey_guidance: String::new(),
+            show_onboarding: false,
+            github_token_saved: false,
+            plugins: Vec::new(),
+            plugin_hotkeys: Vec::new(),
+            browser_sources: Vec::new(),
+            snippets: Vec::new(),
+            search: SearchSnapshot::stale(),
+        })
+    })
+}
+
+pub fn reload_and_search(query: String) -> SearchFuture {
+    let runtime = install();
+    let generation = runtime.begin_search();
+    Box::pin(async move {
+        let task_runtime = Arc::clone(&runtime);
+        let joined = runtime.tokio.spawn(async move {
+            task_runtime.engine.reload_apps();
+            task_runtime.search_snapshot(generation, &query).await
+        });
+        joined.await.unwrap_or_else(|_| SearchSnapshot::stale())
+    })
+}
+
+pub fn activate_async(id: String) -> ActionFuture {
+    let runtime = install();
+    Box::pin(async move {
+        let task_runtime = Arc::clone(&runtime);
+        let joined = runtime
+            .tokio
+            .spawn(async move { task_runtime.perform_activation(&id).await });
+        joined
+            .await
+            .unwrap_or_else(|_| ActionFeedback::toast("Action failed"))
+    })
+}
+
+pub fn idle_action(message: impl Into<String>) -> ActionFuture {
+    let message = message.into();
+    Box::pin(async move { ActionFeedback::toast(message) })
+}
+
+pub fn stale_preview() -> PreviewFuture {
+    Box::pin(async { PreviewSnapshot::stale() })
+}
+
+/// Asynchronously loads a bounded directory listing or syntax-highlighted file preview,
+/// cancelling any superseded preview request immediately so arrow-key scrolling stays smooth.
+pub fn load_preview_async(path: String) -> PreviewFuture {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return stale_preview();
+    }
+    let runtime = install();
+    let generation = PREVIEW_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+    let cancel = runtime.scope.token().child_token();
+    {
+        let mut active = lock_mutex(&runtime.preview_cancel);
+        if let Some(prev) = active.replace(cancel.clone()) {
+            prev.cancel();
+        }
+    }
+    Box::pin(async move {
+        let joined = runtime.tokio.spawn(async move {
+            let preview = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => None,
+                preview = preview_path_async(PathBuf::from(trimmed), cancel.clone()) => preview,
+            };
+            if cancel.is_cancelled() || PREVIEW_GEN.load(Ordering::Acquire) != generation {
+                return PreviewSnapshot::stale();
+            }
+            preview.map_or_else(PreviewSnapshot::stale, PreviewSnapshot::from_core)
+        });
+        joined.await.unwrap_or_else(|_| PreviewSnapshot::stale())
+    })
+}
+
+pub fn reveal_path(path: &str) -> anyhow::Result<()> {
+    install().reveal_path_inner(path)
+}
+
+pub fn copy_text(text: &str) -> anyhow::Result<()> {
+    install().copy_text_inner(text)
+}
+
+pub fn toggle_plugin(id: &str, enabled: bool) -> anyhow::Result<Vec<PluginCard>> {
+    let runtime = install();
+    runtime
+        .hub
+        .set_enabled(id, enabled, Some(&runtime.engine))?;
+    Ok(runtime.hub.list_cards())
+}
+
+pub fn toggle_browser_source(id: &str, enabled: bool) -> anyhow::Result<Vec<BrowserSourceCard>> {
+    let runtime = install();
+    Ok(runtime
+        .hub
+        .set_browser_source_enabled(id, enabled)?
+        .into_iter()
+        .map(map_browser_source)
+        .collect())
+}
+
+pub fn save_snippet(
+    id: Option<String>,
+    name: String,
+    keywords: Vec<String>,
+    body: String,
+) -> anyhow::Result<Vec<SnippetCard>> {
+    let runtime = install();
+    Ok(runtime
+        .hub
+        .upsert_snippet(id, name, keywords, body)?
+        .into_iter()
+        .map(map_snippet)
+        .collect())
+}
+
+pub fn delete_snippet(id: &str) -> anyhow::Result<Vec<SnippetCard>> {
+    let runtime = install();
+    Ok(runtime
+        .hub
+        .delete_snippet(id)?
+        .into_iter()
+        .map(map_snippet)
+        .collect())
+}
+
+pub fn open_snippets_file() -> anyhow::Result<()> {
+    let runtime = install();
+    let path = runtime.hub.snippets_file_path();
+    if !path.is_file() {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let snippets = runtime.hub.list_snippets();
+        let bytes = serde_json::to_vec_pretty(&serde_json::json!({ "snippets": snippets }))
+            .context("encode snippets.json")?;
+        std::fs::write(&path, bytes).with_context(|| format!("write {}", path.display()))?;
+    }
+    runtime.open_path(&path.to_string_lossy())
+}
+
+pub fn toggle_plugin_hotkey(
+    plugin_id: &str,
+    enabled: bool,
+) -> anyhow::Result<Vec<PluginHotkeyCard>> {
+    let runtime = install();
+    let mut store = lock_mutex(&runtime.plugin_hotkeys);
+    let shortcut = store
+        .bindings()
+        .iter()
+        .find(|binding| binding.plugin_id == plugin_id)
+        .map(|binding| binding.shortcut.clone())
+        .with_context(|| format!("unknown plugin hotkey `{plugin_id}`"))?;
+    store.set_binding(plugin_id, &shortcut, enabled)?;
+    Ok(store.bindings().iter().map(map_hotkey_card).collect())
+}
+
+pub fn open_keyboard_settings() -> anyhow::Result<HotkeyView> {
+    HotkeySetupManager::open_macos_keyboard_settings()?;
+    Ok(install().hotkey_view())
+}
+
+pub fn disable_spotlight_and_bind_cmd_space() -> anyhow::Result<HotkeyView> {
+    install().with_hotkeys(|manager| {
+        let status = manager.disable_macos_spotlight_hotkey()?;
+        Ok(view_from_status(status))
+    })
+}
+
+pub fn restore_spotlight_hotkey() -> anyhow::Result<HotkeyView> {
+    install().with_hotkeys(|manager| {
+        let status = manager.restore_macos_spotlight_hotkey()?;
+        Ok(view_from_status(status))
+    })
+}
+
+pub fn choose_custom_hotkey(shortcut: &str) -> anyhow::Result<HotkeyView> {
+    install().with_hotkeys(|manager| {
+        let status = manager.set_custom_hotkey(shortcut)?;
+        Ok(view_from_status(status))
+    })
+}
+
+pub fn dismiss_onboarding() -> anyhow::Result<HotkeyView> {
+    install().with_hotkeys(|manager| {
+        manager.complete_onboarding()?;
+        Ok(view_from_status(manager.inspect_status()))
+    })
+}
+
+pub fn save_github_token(token: &str) -> anyhow::Result<()> {
+    let runtime = install();
+    let host = runtime
+        .hub
+        .wasm_host()
+        .context("plugin host is not available")?;
+    let plugin_id = github_plugin_id(host);
+    let saved_token = host.set_plugin_kv(&plugin_id, "token", token);
+    let saved_github = host.set_plugin_kv(&plugin_id, "github_token", token);
+    saved_token.or(saved_github)?;
+    if let Some(parent) = runtime.token_marker.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&runtime.token_marker, b"1\n")?;
+    Ok(())
+}
+
+impl SparkRuntime {
+    fn boot() -> Self {
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("spark")
+            .enable_all()
+            .build()
+            .expect("spark tokio runtime");
+
+        let config_dir = spark_config_dir();
+        let data_dir = spark_data_dir();
+        let _ = std::fs::create_dir_all(&config_dir);
+        let _ = std::fs::create_dir_all(&data_dir);
+
+        let clipboard = match ClipboardStore::open(&data_dir.join("clipboard.sqlite")) {
+            Ok(store) => Arc::new(store),
+            Err(err) => {
+                eprintln!("spark: clipboard database unavailable ({err}); using memory");
+                Arc::new(ClipboardStore::open_in_memory().expect("in-memory clipboard database"))
+            }
+        };
+
+        let cache_dir = data_dir.join("wasm-cache");
+        let plugin_data_dir = data_dir.join("plugin-data");
+        let _ = std::fs::create_dir_all(&cache_dir);
+        let _ = std::fs::create_dir_all(&plugin_data_dir);
+        let wasm_host = {
+            let _runtime = tokio.enter();
+            match WasmPluginHost::new(plugin_directories(), cache_dir, plugin_data_dir) {
+                Ok(host) => Some(Arc::new(host)),
+                Err(err) => {
+                    eprintln!("spark: wasm plugins unavailable: {err}");
+                    None
+                }
+            }
+        };
+
+        let hub = Arc::new(PluginHub::new(config_dir.clone(), wasm_host));
+        let engine = SparkEngine::new(clipboard, Arc::clone(&hub) as Arc<dyn AsyncPluginProvider>);
+        hub.apply_core_states(&engine);
+
+        let clipboard_io = Mutex::new(match ClipboardPlugin::system() {
+            Ok(plugin) => Some(plugin),
+            Err(err) => {
+                eprintln!("spark: system clipboard unavailable: {err}");
+                None
+            }
+        });
+
+        Self {
+            tokio,
+            engine,
+            hub,
+            opener: Mutex::new(OpenerPlugin::system()),
+            clipboard_io,
+            hotkeys: Mutex::new(HotkeySetupManager::load_or_default(&config_dir)),
+            plugin_hotkeys: Mutex::new(PluginHotkeyStore::load_or_default(&config_dir)),
+            summon_ctx: Mutex::new(SummonContext::default()),
+            pending_summon: Mutex::new(None),
+            scope: TaskScope::new(),
+            latest: Mutex::new(LatestSearch {
+                generation: 0,
+                query: String::new(),
+                items: Vec::new(),
+            }),
+            preview_cancel: Mutex::new(None),
+            search_debounce_cancel: Mutex::new(None),
+            search_flight: tokio::sync::Mutex::new(()),
+            token_marker: data_dir.join("github-token.present"),
+            file_buffer: Mutex::new(FileBuffer::new()),
+            clipboard_source_app: Mutex::new(None),
+        }
+    }
+
+    fn spawn_clipboard_watcher(self: &Arc<Self>) {
+        let runtime = Arc::clone(self);
+        let shutdown = self.scope.token();
+        let _guard = self.tokio.enter();
+        self.scope.spawn(async move {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => {}
+                _ = runtime.watch_clipboard() => {}
+            }
+        });
+    }
+
+    async fn watch_clipboard(&self) {
+        let mut last = self.read_os_clipboard().unwrap_or_default();
+        let mut quiet_polls = 0u32;
+        let mut last_change = pasteboard_change_count();
+        loop {
+            let delay = if quiet_polls >= 10 {
+                CLIPBOARD_POLL_IDLE
+            } else {
+                CLIPBOARD_POLL_FAST
+            };
+            tokio::time::sleep(delay).await;
+            if !self.hub.is_core_enabled("clipboard") {
+                quiet_polls = quiet_polls.saturating_add(1);
+                continue;
+            }
+            self.poll_clipboard_image(&mut last_change);
+            let Ok(text) = self.read_os_clipboard() else {
+                quiet_polls = quiet_polls.saturating_add(1);
+                continue;
+            };
+            if text.is_empty() || text == last {
+                quiet_polls = quiet_polls.saturating_add(1);
+                continue;
+            }
+            quiet_polls = 0;
+            last = text.clone();
+            if let Err(err) = self.engine.clipboard().record(&text, None) {
+                eprintln!("spark: clipboard history: {err}");
+            }
+        }
+    }
+
+    fn current_summon_ctx(&self) -> SummonContext {
+        lock_mutex(&self.summon_ctx).clone()
+    }
+
+    fn plugin_hotkey_cards(&self) -> Vec<PluginHotkeyCard> {
+        lock_mutex(&self.plugin_hotkeys)
+            .bindings()
+            .iter()
+            .map(map_hotkey_card)
+            .collect()
+    }
+
+    fn begin_search(&self) -> u64 {
+        let mut latest = lock_mutex(&self.latest);
+        latest.generation = latest.generation.saturating_add(1);
+        latest.generation
+    }
+
+    fn current_generation(&self) -> u64 {
+        lock_mutex(&self.latest).generation
+    }
+
+    fn is_latest_generation(&self, generation: u64) -> bool {
+        self.current_generation() == generation
+    }
+
+    async fn search_snapshot(&self, generation: u64, query: &str) -> SearchSnapshot {
+        self.search_snapshot_with(generation, query, self.current_summon_ctx())
+            .await
+    }
+
+    async fn search_snapshot_with(
+        &self,
+        generation: u64,
+        query: &str,
+        ctx: SummonContext,
+    ) -> SearchSnapshot {
+        if !self.is_latest_generation(generation) {
+            return SearchSnapshot::stale();
+        }
+        if parse_buffer_query(query).is_some() {
+            return self.finish_buffer_search(generation, query);
+        }
+        pin_grep_root(&self.hub, query);
+        let response = self
+            .engine
+            .search_with_context(query, SEARCH_LIMIT, &ctx)
+            .await;
+        if !self.is_latest_generation(generation) {
+            return SearchSnapshot::stale();
+        }
+        self.finish_search(generation, query, response)
+    }
+
+    fn finish_buffer_search(&self, generation: u64, query: &str) -> SearchSnapshot {
+        let Some(parsed) = parse_buffer_query(query) else {
+            return SearchSnapshot::stale();
+        };
+        let (items, count) = {
+            let buffer = lock_mutex(&self.file_buffer);
+            let items = buffer_result_items(&buffer, parsed.filter, vscode_available());
+            (items, buffer.len())
+        };
+        {
+            let mut latest = lock_mutex(&self.latest);
+            if latest.generation != generation {
+                return SearchSnapshot::stale();
+            }
+            latest.query = query.to_string();
+            latest.items = items.clone();
+        }
+        SearchSnapshot {
+            stale: false,
+            query: query.to_string(),
+            trigger_kind: "buffer".to_string(),
+            trigger_label: "Buffer".to_string(),
+            trigger_keyword: parsed.keyword.to_string(),
+            trigger_placeholder: "Filter buffered files".to_string(),
+            items: items.into_iter().map(map_item).collect(),
+            plugins: self.hub.list_cards(),
+            status_hint: if count == 0 {
+                "File buffer is empty".to_string()
+            } else {
+                format!("{count} buffered")
+            },
+            select_path: None,
+            buffer_count: count,
+        }
+    }
+
+    fn finish_search(
+        &self,
+        generation: u64,
+        query: &str,
+        response: QueryResponse,
+    ) -> SearchSnapshot {
+        let buffer_count = lock_mutex(&self.file_buffer).len();
+        {
+            let mut latest = lock_mutex(&self.latest);
+            if latest.generation != generation {
+                return SearchSnapshot::stale();
+            }
+            latest.query = query.to_string();
+            latest.items = response.items.clone();
+        }
+
+        let (trigger_kind, trigger_label, trigger_keyword, trigger_placeholder) =
+            trigger_fields(response.trigger_badge);
+        SearchSnapshot {
+            stale: false,
+            query: query.to_string(),
+            trigger_kind,
+            trigger_label,
+            trigger_keyword,
+            trigger_placeholder,
+            items: response.items.into_iter().map(map_item).collect(),
+            plugins: self.hub.list_cards(),
+            status_hint: response.status_hint,
+            select_path: None,
+            buffer_count,
+        }
+    }
+
+    fn poll_clipboard_image(&self, last_change: &mut Option<isize>) {
+        let change = pasteboard_change_count();
+        if !pasteboard_image_changed(*last_change, change) {
+            return;
+        }
+        *last_change = change;
+        self.ingest_clipboard_image();
+    }
+
+    fn ingest_clipboard_image(&self) {
+        let Some((bytes, width, height)) = spark_core::ocr::read_macos_clipboard_png() else {
+            return;
+        };
+        let source = self.clipboard_source_name();
+        let store = Arc::clone(self.engine.clipboard());
+        match record_new_clipboard_image(&store, &bytes, width, height, source.as_deref()) {
+            Ok(Some((id, path))) => {
+                let cancel = self.scope.token().child_token();
+                let store = Arc::clone(&store);
+                self.scope.spawn(async move {
+                    match spark_core::ocr::recognize_text_async(path, cancel).await {
+                        Ok(text) if !text.trim().is_empty() => {
+                            if let Err(err) = store.update_ocr_text(id, &text) {
+                                eprintln!("spark: clipboard ocr: {err}");
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(err) => eprintln!("spark: clipboard ocr: {err}"),
+                    }
+                });
+            }
+            Ok(None) => {}
+            Err(err) => eprintln!("spark: clipboard image: {err}"),
+        }
+    }
+
+    fn clipboard_source_name(&self) -> Option<String> {
+        if let Some(app) = crate::window_focus::external_frontmost_app()
+            && let Some(name) = app.name.filter(|name| !name.is_empty())
+        {
+            return Some(name);
+        }
+        lock_mutex(&self.clipboard_source_app).clone()
+    }
+
+    async fn execute_file_buffer(
+        &self,
+        query: &str,
+        item_id: &str,
+        action_id: &str,
+        payload: &str,
+    ) -> ActionFeedback {
+        if action_id == "empty" {
+            return ActionFeedback::toast("File buffer is empty");
+        }
+        if action_id == "no_match" {
+            return ActionFeedback::toast("No buffered files match");
+        }
+        let outcome = match dispatch_buffer_action(&self.file_buffer, action_id, payload) {
+            Ok(outcome) => outcome,
+            Err(err) => return ActionFeedback::toast(format!("Buffer action failed: {err}")),
+        };
+        if let Some(text) = outcome.copy_text.as_deref()
+            && let Err(err) = self.copy_text_inner(text)
+        {
+            return ActionFeedback::toast(format!("Copy failed: {err}"));
+        }
+        self.engine.record_activation(query, item_id);
+        let toast = outcome.toast.unwrap_or_default();
+        if parse_buffer_query(query).is_some() {
+            let generation = self.begin_search();
+            let search = self.finish_buffer_search(generation, query);
+            ActionFeedback {
+                toast,
+                refresh: true,
+                search,
+            }
+        } else {
+            ActionFeedback::toast(toast)
+        }
+    }
+
+    fn lookup(&self, id: &str) -> Option<(String, SearchItem)> {
+        let latest = lock_mutex(&self.latest);
+        let item = latest.items.iter().find(|item| item.id == id)?.clone();
+        Some((latest.query.clone(), item))
+    }
+
+    async fn perform_activation(&self, id: &str) -> ActionFeedback {
+        let Some((query, item)) = self.lookup(id) else {
+            return ActionFeedback::toast("That result is no longer available");
+        };
+        let item_id = item.id.clone();
+        match item.primary_action {
+            ItemAction::OpenUrl { url } => {
+                self.finish_external(&query, &item_id, self.open_url(&url), "Opened")
+            }
+            ItemAction::OpenPath { path } => {
+                self.finish_external(&query, &item_id, self.open_path(&path), "Opened")
+            }
+            ItemAction::RevealInFinder { path } => self.finish_external(
+                &query,
+                &item_id,
+                self.reveal_path_inner(&path),
+                "Revealed in Finder",
+            ),
+            ItemAction::CopyText { text } => self.finish_copy(&query, &item_id, &text, "Copied"),
+            ItemAction::CopyPath { path } => {
+                self.finish_copy(&query, &item_id, &path, &format!("Copied path: {path}"))
+            }
+            ItemAction::PasteText { text } => self.paste_text(&query, &item_id, &text).await,
+            ItemAction::CompleteQuery { query: next } => self.complete_query(next).await,
+            ItemAction::RunSystemCommand { command_id } => {
+                match execute_system_command(&command_id) {
+                    Ok(toast) => {
+                        self.engine.record_activation(&query, &item_id);
+                        hide_launcher();
+                        ActionFeedback::toast(toast)
+                    }
+                    Err(err) => ActionFeedback::toast(format!("Command failed: {err}")),
+                }
+            }
+            ItemAction::ExecutePlugin {
+                plugin_id,
+                action_id,
+                payload,
+            } => {
+                if plugin_id == file_buffer::FILE_BUFFER_PLUGIN_ID {
+                    self.execute_file_buffer(&query, &item_id, &action_id, &payload)
+                        .await
+                } else {
+                    self.execute_plugin(&query, &item_id, &plugin_id, &action_id, &payload)
+                        .await
+                }
+            }
+        }
+    }
+
+    fn finish_external(
+        &self,
+        query: &str,
+        item_id: &str,
+        result: anyhow::Result<()>,
+        toast: &str,
+    ) -> ActionFeedback {
+        match result {
+            Ok(()) => {
+                self.engine.record_activation(query, item_id);
+                hide_launcher();
+                ActionFeedback::toast(toast)
+            }
+            Err(err) => ActionFeedback::toast(format!("{toast} failed: {err}")),
+        }
+    }
+
+    fn finish_copy(&self, query: &str, item_id: &str, text: &str, toast: &str) -> ActionFeedback {
+        match self.copy_text_inner(text) {
+            Ok(()) => {
+                self.engine.record_activation(query, item_id);
+                ActionFeedback::toast(toast)
+            }
+            Err(err) => ActionFeedback::toast(format!("Copy failed: {err}")),
+        }
+    }
+
+    async fn paste_text(&self, query: &str, item_id: &str, text: &str) -> ActionFeedback {
+        if let Err(err) = self.copy_text_inner(text) {
+            return ActionFeedback::toast(format!("Paste failed: {err}"));
+        }
+        self.engine.record_activation(query, item_id);
+        hide_launcher();
+        #[cfg(target_os = "macos")]
+        {
+            tokio::time::sleep(Duration::from_millis(160)).await;
+            let _ = std::process::Command::new("/usr/bin/osascript")
+                .arg("-e")
+                .arg("tell application \"System Events\" to keystroke \"v\" using command down")
+                .status();
+            ActionFeedback::toast("Pasted")
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            ActionFeedback::toast("Copied to clipboard")
+        }
+    }
+
+    async fn complete_query(&self, next: String) -> ActionFeedback {
+        let generation = self.begin_search();
+        let search = self.search_snapshot(generation, &next).await;
+        ActionFeedback {
+            toast: String::new(),
+            refresh: true,
+            search,
+        }
+    }
+
+    async fn execute_plugin(
+        &self,
+        query: &str,
+        item_id: &str,
+        plugin_id: &str,
+        action_id: &str,
+        payload: &str,
+    ) -> ActionFeedback {
+        match self
+            .engine
+            .execute_plugin_action(plugin_id, action_id, payload)
+            .await
+        {
+            Ok(outcome) => {
+                if let Some(text) = outcome.copy_text.as_deref()
+                    && let Err(err) = self.copy_text_inner(text)
+                {
+                    return ActionFeedback::toast(format!("Copy failed: {err}"));
+                }
+                if let Some(url) = outcome.open_url.as_deref()
+                    && let Err(err) = self.open_url(url)
+                {
+                    return ActionFeedback::toast(format!("Open failed: {err}"));
+                }
+                self.engine.record_activation(query, item_id);
+                if outcome.close_launcher {
+                    hide_launcher();
+                }
+                if let Some(next) = outcome.replace_query {
+                    let mut feedback = self.complete_query(next).await;
+                    if let Some(toast) = outcome.toast {
+                        feedback.toast = toast;
+                    }
+                    return feedback;
+                }
+                ActionFeedback::toast(outcome.toast.unwrap_or_default())
+            }
+            Err(err) => ActionFeedback::toast(format!("Plugin action failed: {err}")),
+        }
+    }
+
+    fn open_url(&self, url: &str) -> anyhow::Result<()> {
+        let opener = lock_mutex(&self.opener);
+        opener.open_url(url)?;
+        Ok(())
+    }
+
+    fn open_path(&self, path: &str) -> anyhow::Result<()> {
+        let opener = lock_mutex(&self.opener);
+        opener.open_path(Path::new(path))?;
+        Ok(())
+    }
+
+    fn reveal_path_inner(&self, path: &str) -> anyhow::Result<()> {
+        let opener = lock_mutex(&self.opener);
+        opener.reveal_path(Path::new(path))?;
+        Ok(())
+    }
+
+    fn copy_text_inner(&self, text: &str) -> anyhow::Result<()> {
+        {
+            let guard = lock_mutex(&self.clipboard_io);
+            let Some(clipboard) = guard.as_ref() else {
+                anyhow::bail!("clipboard is unavailable");
+            };
+            clipboard.write_text(text)?;
+        }
+        if self.hub.is_core_enabled("clipboard") {
+            let _ = self.engine.clipboard().record(text, Some("Spark"));
+        }
+        Ok(())
+    }
+
+    fn read_os_clipboard(&self) -> anyhow::Result<String> {
+        let clipboard = lock_mutex(&self.clipboard_io);
+        let Some(clipboard) = clipboard.as_ref() else {
+            anyhow::bail!("clipboard is unavailable");
+        };
+        Ok(clipboard.read_text()?)
+    }
+
+    fn hotkey_view(&self) -> HotkeyView {
+        self.with_hotkeys(|manager| view_from_status(manager.inspect_status()))
+    }
+
+    fn with_hotkeys<T>(&self, operation: impl FnOnce(&mut HotkeySetupManager) -> T) -> T {
+        let mut manager = lock_mutex(&self.hotkeys);
+        operation(&mut manager)
+    }
+}
+
+impl Drop for SparkRuntime {
+    fn drop(&mut self) {
+        self.scope.cancel();
+    }
+}
+
+enum PendingSummon {
+    Trigger(String),
+    Context(tokio::task::JoinHandle<SummonContext>),
+    Finder(tokio::task::JoinHandle<Option<crate::finder_selection::FinderLocation>>),
+    Empty,
+}
+
+impl PendingSummon {
+    fn abort(self) {
+        match self {
+            Self::Context(handle) => handle.abort(),
+            Self::Finder(handle) => handle.abort(),
+            Self::Trigger(_) | Self::Empty => {}
+        }
+    }
+}
+
+enum ResolvedSummon {
+    Trigger(String),
+    Context(SummonContext),
+    Directory {
+        query: String,
+        select_path: Option<String>,
+    },
+    Empty,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlainSummonPlan {
+    Finder,
+    Context,
+    Empty,
+}
+
+fn plan_plain_summon(
+    bundle_id: Option<&str>,
+    name: Option<&str>,
+    files_enabled: bool,
+) -> PlainSummonPlan {
+    if crate::window_focus::is_finder_frontmost(bundle_id, name) {
+        if files_enabled {
+            PlainSummonPlan::Finder
+        } else {
+            PlainSummonPlan::Empty
+        }
+    } else {
+        PlainSummonPlan::Context
+    }
+}
+
+fn remember_external_frontmost(
+    runtime: &SparkRuntime,
+    app: Option<&crate::window_focus::FrontmostApp>,
+) {
+    let Some(app) = app else {
+        runtime.hub.set_menu_bar_target(None, None);
+        runtime.hub.set_window_manager_target(None);
+        return;
+    };
+    if let Some(name) = app.name.clone().filter(|name| !name.is_empty()) {
+        *lock_mutex(&runtime.clipboard_source_app) = Some(name);
+    }
+    runtime
+        .hub
+        .set_menu_bar_target(Some(app.pid), app.name.clone());
+    runtime.hub.set_window_manager_target(Some(app.pid));
+}
+
+fn queue_plain_summon_with(
+    runtime: &SparkRuntime,
+    bundle_id: Option<&str>,
+    name: Option<&str>,
+    files_enabled: bool,
+) {
+    let pending = match plan_plain_summon(bundle_id, name, files_enabled) {
+        PlainSummonPlan::Finder => PendingSummon::Finder(spawn_finder_probe(&runtime.tokio)),
+        PlainSummonPlan::Context => PendingSummon::Context(spawn_context_probe(&runtime.tokio)),
+        PlainSummonPlan::Empty => PendingSummon::Empty,
+    };
+    replace_pending(runtime, pending);
+}
+
+fn spawn_finder_probe(
+    runtime: &tokio::runtime::Runtime,
+) -> tokio::task::JoinHandle<Option<crate::finder_selection::FinderLocation>> {
+    runtime.spawn(crate::finder_selection::query_finder_selection())
+}
+
+fn spawn_context_probe(
+    runtime: &tokio::runtime::Runtime,
+) -> tokio::task::JoinHandle<SummonContext> {
+    runtime.spawn(detect_summon_context())
+}
+
+fn replace_pending(runtime: &SparkRuntime, next: PendingSummon) {
+    if let Some(previous) = lock_mutex(&runtime.pending_summon).replace(next) {
+        previous.abort();
+    }
+}
+
+fn emit_summon_refresh() {
+    let Some(handle) = APP_HANDLE.get() else {
+        return;
+    };
+    let _ = handle.emit_plugin_event("spark-host", "refresh-summon", "");
+}
+
+async fn resolve_pending(pending: Option<PendingSummon>) -> ResolvedSummon {
+    match pending {
+        Some(PendingSummon::Trigger(trigger)) => ResolvedSummon::Trigger(trigger),
+        Some(PendingSummon::Context(handle)) => {
+            ResolvedSummon::Context(handle.await.unwrap_or_default())
+        }
+        Some(PendingSummon::Finder(handle)) => match handle.await.unwrap_or(None) {
+            Some(location) => ResolvedSummon::Directory {
+                query: directory_browse_query(&location.directory),
+                select_path: location
+                    .select_path
+                    .map(|path| path.to_string_lossy().into_owned()),
+            },
+            None => ResolvedSummon::Empty,
+        },
+        Some(PendingSummon::Empty) | None => ResolvedSummon::Empty,
+    }
+}
+
+fn expand_browse_path(raw: &str) -> PathBuf {
+    if raw == "~" || raw == "~/" {
+        return dirs::home_dir().unwrap_or_else(|| PathBuf::from("~"));
+    }
+    if let Some(rest) = raw.strip_prefix("~/")
+        && let Some(home) = dirs::home_dir()
+    {
+        return home.join(rest);
+    }
+    PathBuf::from(raw)
+}
+
+/// Directory a `/` or `~` browse is listing, when that directory exists on disk.
+fn resolved_grep_directory(query: &str) -> Option<PathBuf> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() || !spark_core::files::is_path_browse_query(trimmed) {
+        return None;
+    }
+    let expanded = expand_browse_path(trimmed);
+    if trimmed == "~"
+        || trimmed == "~/"
+        || trimmed == "/"
+        || trimmed.ends_with('/')
+        || expanded.is_dir()
+    {
+        return expanded.is_dir().then_some(expanded);
+    }
+    let parent = expanded.parent()?;
+    parent.is_dir().then(|| parent.to_path_buf())
+}
+
+fn pin_grep_root(hub: &PluginHub, query: &str) {
+    if let Some(dir) = resolved_grep_directory(query) {
+        hub.set_grep_root(Some(dir));
+    }
+}
+
+fn directory_browse_query(path: &Path) -> String {
+    let shortened = spark_core::files::shorten_home_path(&path.to_string_lossy());
+    if shortened == "/" {
+        return "/".to_string();
+    }
+    if shortened == "~" {
+        return "~/".to_string();
+    }
+    if shortened.ends_with('/') {
+        shortened
+    } else {
+        format!("{shortened}/")
+    }
+}
+
+#[cfg(test)]
+fn isolate_test_runtime_dirs() {
+    use std::sync::Once;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let root = std::env::temp_dir().join(format!("spark-test-runtime-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(root.join("config"));
+        let _ = std::fs::create_dir_all(root.join("data"));
+        unsafe {
+            std::env::set_var("SPARK_CONFIG_DIR", root.join("config"));
+            std::env::set_var("SPARK_DATA_DIR", root.join("data"));
+        }
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn launcher_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+pub(crate) fn stage_plain_summon_for_test() {
+    let runtime = install();
+    replace_pending(&runtime, PendingSummon::Empty);
+}
+
+#[cfg(test)]
+pub(crate) fn stage_explicit_summon_for_test(trigger: &str) {
+    let runtime = install();
+    replace_pending(&runtime, PendingSummon::Trigger(trigger.to_string()));
+}
+
+fn lock_mutex<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().expect("spark mutex poisoned")
+}
+
+fn view_from_status(status: SpotlightConflictStatus) -> HotkeyView {
+    let wants_cmd_space = status.active_hotkey.eq_ignore_ascii_case("Cmd+Space");
+    HotkeyView {
+        spotlight_conflict: status.input_source_conflict
+            || (wants_cmd_space && status.macos_spotlight_enabled),
+        spotlight_disabled_by_spark: status.spotlight_disabled_by_spark,
+        hotkey_guidance: status.guidance,
+        show_onboarding: status.needs_onboarding,
+        active_hotkey: status.active_hotkey,
+    }
+}
+
+fn trigger_fields(badge: Option<TriggerBadge>) -> (String, String, String, String) {
+    match badge {
+        Some(badge) => {
+            let kind = resolve_ui_trigger_kind(&badge);
+            let label = ui_trigger_label(&kind, badge.label);
+            let placeholder = if badge.placeholder.is_empty() {
+                default_placeholder()
+            } else {
+                badge.placeholder
+            };
+            (kind, label, badge.keyword, placeholder)
+        }
+        None => (
+            "none".to_string(),
+            String::new(),
+            String::new(),
+            default_placeholder(),
+        ),
+    }
+}
+
+fn resolve_ui_trigger_kind(badge: &TriggerBadge) -> String {
+    let kw = badge.keyword.to_ascii_lowercase();
+    match kw.as_str() {
+        "gpt" | "ai" | "claude" | "grok" | "gemini" | "pplx" => "ai".to_string(),
+        "em" => "emoji".to_string(),
+        "dev" => "devtools".to_string(),
+        "tr" => "translate".to_string(),
+        "bm" => "bookmarks".to_string(),
+        "bw" => "bitwarden".to_string(),
+        "ts" => "tailscale".to_string(),
+        "kill" => "kill".to_string(),
+        "snip" => "snippets".to_string(),
+        "bh" => "history".to_string(),
+        "code" => "code".to_string(),
+        "sys" => "system".to_string(),
+        "case" => "case".to_string(),
+        "color" => "color".to_string(),
+        "rg" => "rg".to_string(),
+        "gh" => "github".to_string(),
+        "ql" => "quicklink".to_string(),
+        "win" => "windows".to_string(),
+        "menu" => "menu".to_string(),
+        "wm" => "window".to_string(),
+        "buf" => "buffer".to_string(),
+        _ => badge.kind.as_str().to_string(),
+    }
+}
+
+fn ui_trigger_label(kind: &str, fallback: String) -> String {
+    match kind {
+        "quicklink" => "Quicklink".to_string(),
+        "windows" => "Windows".to_string(),
+        "menu" => "Menu Bar".to_string(),
+        "window" => "Window".to_string(),
+        "buffer" => "Buffer".to_string(),
+        _ => fallback,
+    }
+}
+
+fn default_placeholder() -> String {
+    "Search apps, files, math, or gg · ddg · gpt · gh · cb · /".to_string()
+}
+
+fn action_type(action: &ItemAction) -> &'static str {
+    match action {
+        ItemAction::OpenUrl { .. } => "open_url",
+        ItemAction::OpenPath { .. } => "open_path",
+        ItemAction::RevealInFinder { .. } => "reveal",
+        ItemAction::CopyText { .. } => "copy_text",
+        ItemAction::CopyPath { .. } => "copy_path",
+        ItemAction::PasteText { .. } => "paste_text",
+        ItemAction::CompleteQuery { .. } => "complete_query",
+        ItemAction::RunSystemCommand { .. } => "run_system",
+        ItemAction::ExecutePlugin { .. } => "execute_plugin",
+    }
+}
+
+fn action_is_reveal(action: &ItemAction) -> bool {
+    matches!(action, ItemAction::RevealInFinder { .. })
+}
+
+fn action_is_copy_path(action: &ItemAction) -> bool {
+    matches!(action, ItemAction::CopyPath { .. })
+}
+
+fn map_item(item: SearchItem) -> SnapshotItem {
+    let kind = item.kind.as_str().to_string();
+    let icon_key = if item.icon_key.is_empty() {
+        kind.clone()
+    } else {
+        item.icon_key
+    };
+    let path = item.path.unwrap_or_default();
+    let icon_path = if kind == "app" || path.to_ascii_lowercase().ends_with(".app") {
+        crate::app_icons::cached_app_icon(&path)
+    } else {
+        String::new()
+    };
+    let can_reveal = action_is_reveal(&item.primary_action)
+        || item
+            .secondary_actions
+            .iter()
+            .any(|action| action_is_reveal(&action.action));
+    let can_copy_path = action_is_copy_path(&item.primary_action)
+        || item
+            .secondary_actions
+            .iter()
+            .any(|action| action_is_copy_path(&action.action));
+    SnapshotItem {
+        id: item.id,
+        title: item.title,
+        subtitle: item.subtitle,
+        kind,
+        icon_key,
+        icon_path,
+        badge: item.badge.unwrap_or_default(),
+        path,
+        preview_text: item.preview_text.unwrap_or_default(),
+        autocomplete: item.autocomplete.unwrap_or_default(),
+        primary_action: action_type(&item.primary_action).to_string(),
+        can_reveal,
+        can_copy_path,
+    }
+}
+
+fn map_browser_source(card: spark_plugins_builtin::BrowserSourceCard) -> BrowserSourceCard {
+    BrowserSourceCard {
+        id: card.id,
+        name: card.name,
+        enabled: card.enabled,
+    }
+}
+
+fn map_snippet(entry: spark_plugins_builtin::SnippetEntry) -> SnippetCard {
+    SnippetCard {
+        id: entry.id,
+        name: entry.name,
+        keywords: entry.keywords,
+        body: entry.body,
+    }
+}
+
+fn map_hotkey_card(binding: &PluginHotkeyBinding) -> PluginHotkeyCard {
+    PluginHotkeyCard {
+        plugin_id: binding.plugin_id.clone(),
+        label: binding.label.clone(),
+        trigger: binding.trigger.clone(),
+        shortcut: binding.shortcut.clone(),
+        enabled: binding.enabled,
+    }
+}
+
+fn github_plugin_id(host: &WasmPluginHost) -> String {
+    host.loaded_manifests()
+        .into_iter()
+        .find(|manifest| {
+            manifest.trigger.eq_ignore_ascii_case("gh")
+                || manifest.id.to_ascii_lowercase().contains("github")
+                || manifest.name.to_ascii_lowercase().contains("github")
+        })
+        .map(|manifest| manifest.id)
+        .unwrap_or_else(|| "github".to_string())
+}
+
+fn spark_config_dir() -> PathBuf {
+    if let Ok(override_dir) = std::env::var("SPARK_CONFIG_DIR")
+        && !override_dir.trim().is_empty()
+    {
+        return PathBuf::from(override_dir);
+    }
+    dirs::config_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("spark")
+}
+
+fn spark_data_dir() -> PathBuf {
+    if let Ok(override_dir) = std::env::var("SPARK_DATA_DIR")
+        && !override_dir.trim().is_empty()
+    {
+        return PathBuf::from(override_dir);
+    }
+    dirs::data_dir()
+        .unwrap_or_else(spark_config_dir)
+        .join("spark")
+}
+
+pub fn plugin_directories() -> Vec<PathBuf> {
+    let home_plugins = dirs::home_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join(".config")
+        .join("spark")
+        .join("plugins");
+    let app_support_plugins = spark_data_dir().join("plugins");
+    let config_plugins = spark_config_dir().join("plugins");
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut directories = vec![
+        home_plugins,
+        config_plugins,
+        app_support_plugins,
+        manifest_dir.join("plugins"),
+    ];
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(exe_dir) = exe.parent()
+    {
+        directories.push(exe_dir.join("plugins"));
+        if let Some(contents_dir) = exe_dir.parent() {
+            directories.push(contents_dir.join("Resources").join("plugins"));
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    directories.retain(|directory| {
+        if !directory.is_dir() && !directory.starts_with(&manifest_dir) {
+            let _ = std::fs::create_dir_all(directory);
+        }
+        if !directory.is_dir() {
+            return false;
+        }
+        let key = std::fs::canonicalize(directory)
+            .unwrap_or_else(|_| directory.clone())
+            .to_string_lossy()
+            .to_string();
+        seen.insert(key)
+    });
+    directories
+}
+
+
+struct BufferQuery<'a> {
+    keyword: &'a str,
+    filter: &'a str,
+}
+
+fn parse_buffer_query(query: &str) -> Option<BufferQuery<'_>> {
+    let trimmed = query.trim_start();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (head, rest) = trimmed
+        .split_once(char::is_whitespace)
+        .unwrap_or((trimmed, ""));
+    if !head.eq_ignore_ascii_case("buf") {
+        return None;
+    }
+    Some(BufferQuery {
+        keyword: head,
+        filter: rest.trim(),
+    })
+}
+
+fn buffer_toggle_toast(change: BufferToggle) -> String {
+    match change {
+        BufferToggle::Added(count) => format!("Added to buffer ({count} files)"),
+        BufferToggle::Removed(count) => format!("Removed from buffer ({count} files)"),
+        BufferToggle::Full(count) => format!("Buffer full ({count} files)"),
+    }
+}
+
+fn buffer_result_items(buffer: &FileBuffer, filter: &str, vscode: bool) -> Vec<SearchItem> {
+    buffer.prune_missing();
+    if buffer.is_empty() {
+        return vec![buffer_notice_item(
+            "empty",
+            "File buffer is empty",
+            "Select a file or folder and press Cmd+Shift+B",
+        )];
+    }
+    let mut items = buffer.batch_items(None, vscode);
+    let filter = filter.trim();
+    if !filter.is_empty() {
+        let needle = filter.to_ascii_lowercase();
+        items.retain(|item| {
+            item.title.to_ascii_lowercase().contains(&needle)
+                || item.subtitle.to_ascii_lowercase().contains(&needle)
+        });
+        if items.is_empty() {
+            return vec![buffer_notice_item("no_match", "No buffered files match", filter)];
+        }
+    }
+    items
+}
+
+fn buffer_notice_item(action_id: &str, title: &str, subtitle: &str) -> SearchItem {
+    SearchItem {
+        id: format!("{}:{action_id}", file_buffer::FILE_BUFFER_PLUGIN_ID),
+        title: title.to_string(),
+        subtitle: subtitle.to_string(),
+        kind: ItemKind::Plugin,
+        icon_key: "folder".to_string(),
+        path: None,
+        preview_text: Some(subtitle.to_string()),
+        badge: Some("Buffer".to_string()),
+        autocomplete: None,
+        score: 0,
+        primary_action: ItemAction::ExecutePlugin {
+            plugin_id: file_buffer::FILE_BUFFER_PLUGIN_ID.to_string(),
+            action_id: action_id.to_string(),
+            payload: String::new(),
+        },
+        secondary_actions: Vec::new(),
+    }
+}
+
+fn vscode_available() -> bool {
+    [
+        "/Applications/Visual Studio Code.app",
+        "/Applications/Visual Studio Code - Insiders.app",
+    ]
+    .iter()
+    .any(|path| Path::new(path).is_dir())
+}
+
+fn dispatch_buffer_action(
+    buffer: &Mutex<FileBuffer>,
+    action_id: &str,
+    payload: &str,
+) -> anyhow::Result<file_buffer::BatchOutcome> {
+    let action = file_buffer::parse_batch_action(action_id, payload)?;
+    let guard = lock_mutex(buffer);
+    guard.prune_missing();
+    let paths = guard.paths();
+    let outcome = file_buffer::execute_batch_action(&paths, action)?;
+    if outcome.should_clear_buffer {
+        guard.clear();
+    }
+    Ok(outcome)
+}
+
+fn record_new_clipboard_image(
+    store: &ClipboardStore,
+    png_bytes: &[u8],
+    width: u32,
+    height: u32,
+    source_app: Option<&str>,
+) -> anyhow::Result<Option<(i64, PathBuf)>> {
+    let before = store.count()?;
+    let Some(id) = store.record_image(png_bytes, width, height, source_app, None)? else {
+        return Ok(None);
+    };
+    if store.count()? <= before {
+        return Ok(None);
+    }
+    let needle = format!("clipboard:{id}");
+    let path = store
+        .search("", 1_000)?
+        .into_iter()
+        .find(|item| item.id == needle)
+        .and_then(|item| item.path)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    Ok(path.map(|path| (id, path)))
+}
+
+fn pasteboard_image_changed(previous: Option<isize>, current: Option<isize>) -> bool {
+    match current {
+        Some(next) => previous != Some(next),
+        None => false,
+    }
+}
+
+fn pasteboard_change_count() -> Option<isize> {
+    #[cfg(target_os = "macos")]
+    {
+        return macos_pasteboard::change_count();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos_pasteboard {
+    use std::ffi::{c_char, c_void};
+
+    #[link(name = "objc", kind = "dylib")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *const c_void;
+        fn objc_msgSend();
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+    }
+
+    #[link(name = "System", kind = "dylib")]
+    unsafe extern "C" {
+        fn pthread_main_np() -> i32;
+        #[cfg_attr(test, allow(dead_code))]
+        static _dispatch_main_q: c_void;
+        #[cfg_attr(test, allow(dead_code))]
+        fn dispatch_sync_f(
+            queue: *mut c_void,
+            context: *mut c_void,
+            work: unsafe extern "C" fn(*mut c_void),
+        );
+    }
+
+    pub(super) fn change_count() -> Option<isize> {
+        unsafe {
+            if pthread_main_np() != 0 {
+                return read_change_count();
+            }
+        }
+        #[cfg(test)]
+        {
+            None
+        }
+        #[cfg(not(test))]
+        unsafe {
+            let mut slot: Option<isize> = None;
+            let queue = std::ptr::addr_of!(_dispatch_main_q).cast_mut().cast();
+            dispatch_sync_f(
+                queue,
+                (&mut slot as *mut Option<isize>).cast(),
+                on_main,
+            );
+            slot
+        }
+    }
+
+    #[cfg(not(test))]
+    unsafe extern "C" fn on_main(context: *mut c_void) {
+        if context.is_null() {
+            return;
+        }
+        unsafe {
+            let slot = &mut *context.cast::<Option<isize>>();
+            *slot = read_change_count();
+        }
+    }
+
+    fn read_change_count() -> Option<isize> {
+        unsafe {
+            let pool = objc_autoreleasePoolPush();
+            let count = read_change_count_in_pool();
+            if !pool.is_null() {
+                objc_autoreleasePoolPop(pool);
+            }
+            count
+        }
+    }
+
+    unsafe fn read_change_count_in_pool() -> Option<isize> {
+        unsafe {
+            let class = objc_getClass(c"NSPasteboard".as_ptr());
+            if class.is_null() {
+                return None;
+            }
+            let pasteboard = send0(class, sel(c"generalPasteboard"));
+            if pasteboard.is_null() {
+                return None;
+            }
+            Some(send0_isize(pasteboard, sel(c"changeCount")))
+        }
+    }
+
+    fn sel(name: &std::ffi::CStr) -> *const c_void {
+        unsafe { sel_registerName(name.as_ptr()) }
+    }
+
+    unsafe fn send0(recv: *mut c_void, selector: *const c_void) -> *mut c_void {
+        unsafe {
+            type Msg = unsafe extern "C" fn(*mut c_void, *const c_void) -> *mut c_void;
+            let msg: Msg = std::mem::transmute(objc_msgSend as *const ());
+            msg(recv, selector)
+        }
+    }
+
+    unsafe fn send0_isize(recv: *mut c_void, selector: *const c_void) -> isize {
+        unsafe {
+            type Msg = unsafe extern "C" fn(*mut c_void, *const c_void) -> isize;
+            let msg: Msg = std::mem::transmute(objc_msgSend as *const ());
+            msg(recv, selector)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spark_core::{ItemKind, NamedAction};
+
+    fn item(
+        kind: ItemKind,
+        primary: ItemAction,
+        secondary: Vec<NamedAction>,
+        path: Option<&str>,
+    ) -> SearchItem {
+        SearchItem {
+            id: "id".to_string(),
+            title: "Title".to_string(),
+            subtitle: "Subtitle".to_string(),
+            kind,
+            icon_key: kind.as_str().to_string(),
+            path: path.map(str::to_string),
+            preview_text: None,
+            badge: None,
+            autocomplete: None,
+            score: 1,
+            primary_action: primary,
+            secondary_actions: secondary,
+        }
+    }
+
+    #[test]
+    fn map_item_keeps_primary_action_and_path_secondaries() {
+        let file = map_item(item(
+            ItemKind::File,
+            ItemAction::OpenPath {
+                path: "/tmp/notes.txt".to_string(),
+            },
+            vec![
+                NamedAction {
+                    id: "reveal".to_string(),
+                    label: "Reveal in Finder".to_string(),
+                    shortcut_hint: "Cmd+R".to_string(),
+                    action: ItemAction::RevealInFinder {
+                        path: "/tmp/notes.txt".to_string(),
+                    },
+                },
+                NamedAction {
+                    id: "copy".to_string(),
+                    label: "Copy Path".to_string(),
+                    shortcut_hint: "Cmd+Shift+C".to_string(),
+                    action: ItemAction::CopyPath {
+                        path: "/tmp/notes.txt".to_string(),
+                    },
+                },
+            ],
+            Some("/tmp/notes.txt"),
+        ));
+        assert_eq!(file.kind, "file");
+        assert_eq!(file.primary_action, "open_path");
+        assert!(file.can_reveal);
+        assert!(file.can_copy_path);
+
+        let calc = map_item(item(
+            ItemKind::Calculator,
+            ItemAction::CopyText {
+                text: "4".to_string(),
+            },
+            Vec::new(),
+            None,
+        ));
+        assert_eq!(calc.primary_action, "copy_text");
+        assert!(!calc.can_reveal);
+        assert!(!calc.can_copy_path);
+
+        let trigger = map_item(item(
+            ItemKind::Plugin,
+            ItemAction::CompleteQuery {
+                query: "gh ".to_string(),
+            },
+            Vec::new(),
+            None,
+        ));
+        assert_eq!(trigger.primary_action, "complete_query");
+    }
+
+    #[test]
+    fn browser_history_keyword_uses_the_history_pill() {
+        let badge = TriggerBadge {
+            kind: spark_core::TriggerKind::Plugin,
+            keyword: "bh".to_string(),
+            label: "Browser History".to_string(),
+            icon_key: "globe".to_string(),
+            accent_hex: "#64D2FF".to_string(),
+            placeholder: "Search browser history".to_string(),
+        };
+        assert_eq!(resolve_ui_trigger_kind(&badge), "history");
+    }
+
+    #[test]
+    fn case_color_and_grep_keywords_use_their_own_pills() {
+        for (keyword, kind) in [
+            ("case", "case"),
+            ("color", "color"),
+            ("rg", "rg"),
+            ("RG", "rg"),
+        ] {
+            let badge = TriggerBadge {
+                kind: spark_core::TriggerKind::Plugin,
+                keyword: keyword.to_string(),
+                label: keyword.to_string(),
+                icon_key: "plugin".to_string(),
+                accent_hex: "#000000".to_string(),
+                placeholder: String::new(),
+            };
+            assert_eq!(resolve_ui_trigger_kind(&badge), kind);
+        }
+    }
+
+    fn assert_same_dir(actual: &Path, expected: &Path) {
+        let actual = std::fs::canonicalize(actual).unwrap_or_else(|_| actual.to_path_buf());
+        let expected = std::fs::canonicalize(expected).unwrap_or_else(|_| expected.to_path_buf());
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn resolved_grep_directory_follows_real_browse_targets() {
+        let root = std::env::temp_dir().join(format!(
+            "spark-grep-resolve-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("nested")).unwrap();
+        let note = root.join("nested").join("note.txt");
+        std::fs::write(&note, b"hi").unwrap();
+
+        let nested = resolved_grep_directory(&directory_browse_query(&root.join("nested")))
+            .expect("directory browse");
+        assert_same_dir(&nested, &root.join("nested"));
+
+        let file = resolved_grep_directory(&note.to_string_lossy()).expect("file parent");
+        assert_same_dir(&file, &root.join("nested"));
+        assert!(resolved_grep_directory("rg notes").is_none());
+        assert!(resolved_grep_directory("notes").is_none());
+        assert!(resolved_grep_directory("/this/spark/grep/root/does/not/exist/").is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn browsing_a_directory_updates_live_grep_root() {
+        let _guard = launcher_test_guard();
+        let runtime = install();
+        let root = std::env::temp_dir().join(format!(
+            "spark-grep-pin-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("marker.txt"), b"spark-marker").unwrap();
+        let snapshot = runtime
+            .tokio
+            .block_on(search_async(directory_browse_query(&root)));
+        assert!(!snapshot.stale);
+        assert_same_dir(&runtime.hub.grep_root(), &root);
+        let pinned = runtime.hub.grep_root();
+
+        let notes = runtime.tokio.block_on(search_async("notes".to_string()));
+        assert!(!notes.stale);
+        assert_eq!(runtime.hub.grep_root(), pinned);
+
+        let grep = runtime
+            .tokio
+            .block_on(search_async("rg spark-marker".to_string()));
+        assert!(!grep.stale);
+        assert_eq!(runtime.hub.grep_root(), pinned);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plain_summon_plan_prefers_finder_only_when_files_are_enabled() {
+        assert_eq!(
+            plan_plain_summon(Some("com.apple.finder"), None, true),
+            PlainSummonPlan::Finder
+        );
+        assert_eq!(
+            plan_plain_summon(None, Some("Finder"), true),
+            PlainSummonPlan::Finder
+        );
+        assert_eq!(
+            plan_plain_summon(Some("com.apple.finder"), Some("Finder"), false),
+            PlainSummonPlan::Empty
+        );
+        assert_eq!(
+            plan_plain_summon(Some("com.apple.Safari"), Some("Safari"), true),
+            PlainSummonPlan::Context
+        );
+    }
+
+    #[test]
+    fn directory_browse_query_keeps_a_trailing_slash() {
+        assert_eq!(directory_browse_query(Path::new("/")), "/");
+        assert_eq!(directory_browse_query(Path::new("/tmp/docs")), "/tmp/docs/");
+        let home = dirs::home_dir().expect("home");
+        assert_eq!(directory_browse_query(&home), "~/");
+        let nested = home.join("Documents");
+        let query = directory_browse_query(&nested);
+        assert!(query.starts_with("~/"));
+        assert!(query.ends_with('/'));
+    }
+
+    #[test]
+    fn explicit_trigger_overrides_a_queued_finder_probe() {
+        let _guard = launcher_test_guard();
+        let runtime = install();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let handle = runtime.tokio.spawn(async move {
+            let _ = rx.await;
+            Some(crate::finder_selection::FinderLocation {
+                directory: PathBuf::from("/tmp"),
+                select_path: Some(PathBuf::from("/tmp/notes.txt")),
+            })
+        });
+        replace_pending(&runtime, PendingSummon::Finder(handle));
+        summon_with_trigger("cb ");
+        let snapshot = runtime.tokio.block_on(async {
+            tokio::time::timeout(Duration::from_secs(8), take_pending_summon_async())
+                .await
+                .expect("explicit trigger must not wait on Finder")
+        });
+        assert!(!snapshot.stale);
+        assert_eq!(snapshot.query, "cb ");
+        assert!(snapshot.select_path.is_none());
+        let _ = tx.send(());
+    }
+
+    #[test]
+    fn disabled_files_summon_falls_back_to_the_empty_state() {
+        let _guard = launcher_test_guard();
+        let runtime = install();
+        queue_plain_summon_with(&runtime, Some("com.apple.finder"), Some("Finder"), false);
+        let snapshot = runtime.tokio.block_on(take_pending_summon_async());
+        assert!(!snapshot.stale);
+        assert!(
+            snapshot.query.is_empty(),
+            "files off must not browse Finder"
+        );
+        assert!(snapshot.select_path.is_none());
+        assert_ne!(snapshot.trigger_kind, "files");
+    }
+
+    #[test]
+    fn typing_during_the_probe_keeps_the_typed_query() {
+        let _guard = launcher_test_guard();
+        let runtime = install();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let handle = runtime
+            .tokio
+            .spawn(async move { rx.await.unwrap_or_default() });
+        replace_pending(&runtime, PendingSummon::Context(handle));
+        let summon = take_pending_summon_async();
+        let typed = search_async("notes".to_string());
+        let _ = tx.send(SummonContext::default());
+        let (summon, typed) = runtime
+            .tokio
+            .block_on(async { tokio::join!(summon, typed) });
+        assert!(
+            summon.stale,
+            "a probe that loses the race must not paint over typing"
+        );
+        assert!(!typed.stale);
+        assert_eq!(typed.query, "notes");
+    }
+
+    #[test]
+    fn finder_directory_browse_pins_the_selected_file() {
+        let _guard = launcher_test_guard();
+        let runtime = install();
+        let was_files = runtime.engine.is_core_plugin_enabled("files");
+        runtime.engine.set_core_plugin_enabled("files", true);
+        let root = std::env::temp_dir().join(format!(
+            "spark-finder-browse-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir(root.join("zeta")).unwrap();
+        let env = root.join(".env");
+        std::fs::write(&env, b"secret").unwrap();
+        std::fs::write(root.join(".other"), b"no").unwrap();
+        for index in 0..20 {
+            std::fs::write(root.join(format!("file-{index:02}.txt")), b"x").unwrap();
+        }
+        let directory = root.clone();
+        let select = env.clone();
+        let handle = runtime.tokio.spawn(async move {
+            Some(crate::finder_selection::FinderLocation {
+                directory,
+                select_path: Some(select),
+            })
+        });
+        replace_pending(&runtime, PendingSummon::Finder(handle));
+        let snapshot = runtime.tokio.block_on(take_pending_summon_async());
+        assert_same_dir(&runtime.hub.grep_root(), &root);
+        runtime.engine.set_core_plugin_enabled("files", was_files);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(!snapshot.stale);
+        assert!(snapshot.query.ends_with('/'));
+        assert_eq!(snapshot.trigger_kind, "files");
+        assert!(snapshot.items.iter().any(|item| item.title == ".env"));
+        assert!(snapshot.items.iter().all(|item| item.title != ".other"));
+        let select_path = snapshot.select_path.expect("selected file");
+        assert!(spark_core::files::equivalent_paths(
+            &select_path,
+            env.to_str().unwrap()
+        ));
+    }
+
+    #[test]
+    fn pasteboard_change_count_gates_image_reads() {
+        assert!(!pasteboard_image_changed(Some(3), Some(3)));
+        assert!(pasteboard_image_changed(Some(3), Some(4)));
+        assert!(pasteboard_image_changed(None, Some(1)));
+        assert!(!pasteboard_image_changed(Some(1), None));
+        assert!(pasteboard_change_count().is_none() || cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn new_clipboard_images_keep_path_preview_and_actions() {
+        let store = ClipboardStore::open_in_memory().expect("memory clipboard");
+        let first = record_new_clipboard_image(&store, b"png-one", 12, 8, Some("Notes"))
+            .expect("record");
+        let (id, path) = first.expect("new image");
+        assert!(path.extension().is_some_and(|ext| ext == "png"));
+        let duplicate = record_new_clipboard_image(&store, b"png-one", 12, 8, Some("Notes"))
+            .expect("duplicate");
+        assert!(duplicate.is_none());
+        let blocked =
+            record_new_clipboard_image(&store, b"png-secret", 4, 4, Some("1Password")).expect("pm");
+        assert!(blocked.is_none());
+
+        let image = store
+            .search("", 10)
+            .expect("search")
+            .into_iter()
+            .find(|item| item.id == format!("clipboard:{id}"))
+            .expect("image row");
+        assert_eq!(image.icon_key, "clipboard");
+        assert_eq!(image.path.as_deref(), Some(path.to_str().unwrap()));
+        let mapped = map_item(image);
+        assert_eq!(mapped.icon_key, "clipboard");
+        assert_eq!(mapped.path, path.to_string_lossy());
+        assert!(mapped.preview_text.contains('×'));
+        assert_eq!(mapped.primary_action, "open_path");
+        assert!(mapped.can_reveal);
+
+        store.update_ocr_text(id, "Hello Spark").expect("ocr");
+        let image = store
+            .search("Hello", 10)
+            .expect("ocr search")
+            .into_iter()
+            .next()
+            .expect("ocr row");
+        let mapped = map_item(image);
+        assert!(mapped.preview_text.contains("Hello Spark"));
+        assert_eq!(mapped.primary_action, "paste_text");
+        assert!(mapped.can_reveal);
+        assert_eq!(mapped.icon_key, "clipboard");
+    }
+
+    #[test]
+    fn file_buffer_search_toggle_and_batch_execution() {
+        let _guard = launcher_test_guard();
+        let runtime = install();
+        lock_mutex(&runtime.file_buffer).clear();
+
+        let empty = runtime.tokio.block_on(search_async("buf".to_string()));
+        assert!(!empty.stale);
+        assert_eq!(empty.trigger_kind, "buffer");
+        assert_eq!(empty.trigger_label, "Buffer");
+        assert_eq!(empty.buffer_count, 0);
+        assert!(empty.items.iter().any(|item| item.id == "file-buffer:empty"));
+
+        let spaced = runtime.tokio.block_on(search_async("buf ".to_string()));
+        assert_eq!(spaced.trigger_keyword, "buf");
+        assert!(spaced.items.iter().any(|item| item.id == "file-buffer:empty"));
+
+        let root = std::env::temp_dir().join(format!(
+            "spark-buffer-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let notes = root.join("notes.txt");
+        let other = root.join("other.txt");
+        std::fs::write(&notes, b"hello").unwrap();
+        std::fs::write(&other, b"x").unwrap();
+
+        let (toast, count) = toggle_buffered_path(notes.to_str().unwrap());
+        assert_eq!(toast, "Added to buffer (1 files)");
+        assert_eq!(count, 1);
+        let (toast, count) = toggle_buffered_path(other.to_str().unwrap());
+        assert_eq!(toast, "Added to buffer (2 files)");
+        assert_eq!(count, 2);
+        let (toast, count) = toggle_buffered_path(notes.to_str().unwrap());
+        assert_eq!(toast, "Removed from buffer (1 files)");
+        assert_eq!(count, 1);
+        toggle_buffered_path(notes.to_str().unwrap());
+
+        let missing = root.join("gone.txt");
+        std::fs::write(&missing, b"z").unwrap();
+        toggle_buffered_path(missing.to_str().unwrap());
+        std::fs::remove_file(&missing).unwrap();
+
+        let listed = runtime
+            .tokio
+            .block_on(search_async("buf notes".to_string()));
+        assert_eq!(listed.buffer_count, 2);
+        assert!(listed.items.iter().any(|item| item.title.contains("Copy")));
+        assert!(listed.items.iter().all(|item| item.subtitle.contains("notes.txt")));
+        assert!(listed.items.iter().all(|item| item.id != "file-buffer:empty"));
+
+        let copy = listed
+            .items
+            .iter()
+            .find(|item| item.id == "file-buffer:copy_absolute_paths")
+            .expect("copy action");
+        let feedback = runtime
+            .tokio
+            .block_on(activate_async(copy.id.clone()));
+        assert!(
+            feedback.toast.starts_with("Copied"),
+            "copy toast was {}",
+            feedback.toast
+        );
+
+        let cleared = dispatch_buffer_action(&runtime.file_buffer, "clear_buffer", "")
+            .expect("clear");
+        assert!(cleared.should_clear_buffer);
+        assert!(cleared.toast.unwrap().contains("Cleared"));
+        assert_eq!(lock_mutex(&runtime.file_buffer).len(), 0);
+        let after = runtime.tokio.block_on(search_async("BUF ".to_string()));
+        assert_eq!(after.trigger_kind, "buffer");
+        assert_eq!(after.buffer_count, 0);
+        assert!(after.items.iter().any(|item| item.id == "file-buffer:empty"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn new_trigger_keywords_use_distinct_pills() {
+        for (keyword, kind, label) in [
+            ("ql", "quicklink", "Quicklink"),
+            ("win", "windows", "Windows"),
+            ("menu", "menu", "Menu Bar"),
+            ("wm", "window", "Window"),
+            ("buf", "buffer", "Buffer"),
+        ] {
+            let badge = TriggerBadge {
+                kind: spark_core::TriggerKind::Plugin,
+                keyword: keyword.to_string(),
+                label: "Plugin Name".to_string(),
+                icon_key: "plugin".to_string(),
+                accent_hex: "#000000".to_string(),
+                placeholder: "placeholder".to_string(),
+            };
+            assert_eq!(resolve_ui_trigger_kind(&badge), kind);
+            let (resolved, resolved_label, resolved_keyword, _) = trigger_fields(Some(badge));
+            assert_eq!(resolved, kind);
+            assert_eq!(resolved_label, label);
+            assert_eq!(resolved_keyword, keyword);
+        }
+    }
+}

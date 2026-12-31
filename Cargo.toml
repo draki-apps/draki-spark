@@ -1,0 +1,90 @@
+[workspace]
+resolver = "2"
+members = [
+    ".",
+    "crates/spark-core",
+    "crates/spark-plugin-host",
+    "crates/spark-plugins-builtin",
+]
+exclude = [
+    "plugins/spark-plugin-github",
+    "plugins/spark-plugin-ai",
+    "plugins/spark-plugin-emoji",
+    "plugins/spark-plugin-devtools",
+    "plugins/spark-plugin-translate",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+repository = "https://github.com/draki-apps/spark"
+
+[workspace.dependencies]
+anyhow = "1"
+dirs = "6"
+nucleo-matcher = "0.3"
+numbat = "1.24"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "process"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+toml = "0.8"
+url = "2"
+wasmtime = { version = "52", default-features = false, features = ["async", "runtime", "cranelift", "component-model", "parallel-compilation", "cache", "std"] }
+wasmtime-wasi = { version = "52", default-features = false, features = ["p2"] }
+
+# Draki framework dependencies tracked directly from Git for rapid iteration
+gpui = "=0.3.0"
+gpui-component = { version = "1.1", features = ["syntect"] }
+draki-contract = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
+draki-ops = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
+draki-runtime = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
+draki-gpui-core = { git = "https://github.com/draki-apps/draki.git", branch = "main", features = ["motion"] }
+draki-plugin-clipboard = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
+draki-plugin-global-hotkey = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
+draki-plugin-opener = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
+draki-plugin-single-instance = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
+draki-plugin-tray = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
+
+spark-core = { path = "crates/spark-core" }
+spark-plugin-host = { path = "crates/spark-plugin-host" }
+spark-plugins-builtin = { path = "crates/spark-plugins-builtin" }
+
+[package]
+name = "spark"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Fast, minimalist Spotlight-class desktop launcher built with Draki & GPUI"
+
+[features]
+default = []
+devtools = ["draki-gpui-core/devtools-capture"]
+
+[dependencies]
+anyhow.workspace = true
+dirs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+gpui.workspace = true
+gpui-component.workspace = true
+draki-contract.workspace = true
+draki-ops.workspace = true
+draki-runtime.workspace = true
+draki-gpui-core.workspace = true
+draki-plugin-clipboard.workspace = true
+draki-plugin-global-hotkey.workspace = true
+draki-plugin-opener.workspace = true
+draki-plugin-single-instance.workspace = true
+draki-plugin-tray.workspace = true
+spark-core.workspace = true
+spark-plugin-host.workspace = true
+spark-plugins-builtin.workspace = true
+raw-window-handle = "0.6.2"

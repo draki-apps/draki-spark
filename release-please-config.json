@@ -1,0 +1,80 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "include-v-in-tag": true,
+  "bump-minor-pre-major": true,
+  "bump-patch-for-minor-pre-major": true,
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "include-component-in-tag": false,
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        {
+          "type": "toml",
+          "path": "Cargo.toml",
+          "jsonpath": "$.workspace.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "crates/spark-plugins-builtin/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "json",
+          "path": "package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-github/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-github/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-ai/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-ai/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-emoji/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-emoji/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-devtools/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-devtools/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-translate/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-translate/spark-plugin.toml",
+          "jsonpath": "$.version"
+        }
+      ]
+    }
+  }
+}

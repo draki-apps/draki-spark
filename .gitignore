@@ -1,0 +1,17 @@
+/target
+/node_modules
+/src/generated
+/app/**/.draki
+/plugins/**/target
+/dist
+/release
+tests/bdd/.tmp
+tests/bdd/.ruff_cache
+tests/bdd/ci-artifacts
+**/__pycache__/
+*.pyc
+.DS_Store
+*.log
+*.db
+*.db-shm
+*.db-wal

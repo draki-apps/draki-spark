@@ -1,0 +1,22 @@
+[tools]
+"github:draki-apps/draki" = { version = "0.2.0", platforms = { macos-arm64 = { asset_pattern = "draki-cli-aarch64-apple-darwin.tar.gz" }, linux-x64 = { asset_pattern = "draki-cli-x86_64-unknown-linux-gnu.tar.gz" }, windows-x64 = { asset_pattern = "draki-cli-x86_64-pc-windows-msvc.zip" } } }
+
+[tasks.build-wasm-plugins]
+description = "Compile all bundled data-only WASM plugins (wasm32-wasip2)"
+run = """
+for plugin in spark-plugin-github spark-plugin-ai spark-plugin-emoji spark-plugin-devtools spark-plugin-translate; do
+  cargo build --manifest-path "plugins/${plugin}/Cargo.toml" --target wasm32-wasip2 --release
+done
+"""
+
+[tasks.codegen]
+description = "Compile TSX views into native GPUI Rust via draki-cli"
+run = "node scripts/patch-draki-image-handle.mjs && draki build --codegen-only"
+
+[tasks.check]
+description = "Run codegen, tests, and clippy across the workspace"
+run = "node scripts/patch-draki-image-handle.mjs && draki build --codegen-only && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings"
+
+[tasks.dev]
+description = "Run Draki Spark in watch/dev mode"
+run = "draki dev"

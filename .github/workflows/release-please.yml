@@ -1,0 +1,97 @@
+name: release-please
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Maintain release PR and version tags
+    runs-on: ubuntu-24.04
+    outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
+      tag_name: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      - if: steps.release.outputs.prs_created == 'true'
+        uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: Sync Cargo.lock versions on release PR branches
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          RELEASE_PRS: ${{ steps.release.outputs.prs }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branches_output="$(jq -r '.[].headBranchName' <<<"$RELEASE_PRS")"
+          while IFS= read -r branch; do
+            [ -n "$branch" ] || continue
+            git fetch origin "$branch"
+            git checkout -B "$branch" "origin/$branch"
+            sync_output="$(python3 scripts/sync_cargo_lock_versions.py)"
+            changed=()
+            while IFS= read -r path; do
+              [ -n "$path" ] && changed+=("$path")
+            done <<<"$sync_output"
+            if [ "${#changed[@]}" -gt 0 ]; then
+              git add -- "${changed[@]}"
+              git commit --amend --no-edit
+              git push --force-with-lease origin "HEAD:$branch"
+            fi
+          done <<<"$branches_output"
+
+      - name: Resolve release tag
+        id: tag
+        if: steps.release.outputs.releases_created == 'true'
+        env:
+          TAG_NAME: ${{ steps.release.outputs.tag_name }}
+          PATHS_RELEASED: ${{ steps.release.outputs.paths_released }}
+        run: |
+          set -euo pipefail
+          tag="${TAG_NAME:-}"
+          if [ -z "$tag" ] || [ "$tag" = "null" ]; then
+            tag="$(printf '%s' "${PATHS_RELEASED:-}" | jq -r '
+              if type == "object" then
+                (if has(".") then .["."] else .[] end) as $value |
+                if ($value | type) == "string" then $value
+                elif ($value | type) == "object" then ($value.tag // $value.version // empty)
+                else empty end
+              else empty end
+            ')"
+          fi
+          if [ -z "$tag" ] || [ "$tag" = "null" ]; then
+            echo "::error::release-please created a release but no tag name was found"
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+  publish-release:
+    name: Publish release
+    needs: release-please
+    if: needs.release-please.outputs.releases_created == 'true'
+    uses: ./.github/workflows/publish-release.yml
+    with:
+      release_tag: ${{ needs.release-please.outputs.tag_name }}
+    secrets: inherit

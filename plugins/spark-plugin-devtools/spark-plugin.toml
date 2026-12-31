@@ -1,0 +1,14 @@
+id = "devtools"
+name = "Devtools"
+version = "0.1.0"
+description = "Offline developer utilities for UUID, encoding, hashes, color, time, and JSON"
+entry = "spark_plugin_devtools.wasm"
+trigger = "dev"
+icon_key = "plugin"
+accent_hex = "#06B6D4"
+placeholder = "uuid, b64, sha256, color, ts, json"
+debounce_ms = 0
+
+[permissions]
+allowed_domains = []
+max_memory_mb = 32

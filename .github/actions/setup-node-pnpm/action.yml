@@ -1,0 +1,44 @@
+name: Setup Node.js and pnpm
+description: Install pnpm from packageManager (otherwise pnpm 10/11) and Node.js 24, then install dependencies from the lockfile.
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve pnpm version
+      id: pnpm-version
+      shell: bash
+      run: |
+        set -euo pipefail
+        version=""
+        if [ -f package.json ]; then
+          version="$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@\([^"]*\)".*/\1/p' package.json | head -n 1)"
+        fi
+        if [ -z "$version" ]; then
+          # package.json has no packageManager field; stay on the pnpm 10/11 line.
+          version="11.11.0"
+        fi
+        case "${version%%.*}" in
+          10|11) ;;
+          *)
+            echo "::warning::packageManager selects pnpm ${version}, which is outside the pnpm 10/11 line"
+            ;;
+        esac
+        echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+    - name: Install pnpm
+      uses: pnpm/action-setup@v6.1.0
+      with:
+        version: ${{ steps.pnpm-version.outputs.version }}
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        cache: pnpm
+
+    - name: Install dependencies
+      shell: bash
+      run: |
+        set -euo pipefail
+        pnpm install --frozen-lockfile
+        node scripts/patch-draki-image-handle.mjs

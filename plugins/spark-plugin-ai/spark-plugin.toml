@@ -1,0 +1,15 @@
+id = "ai"
+name = "AI Chat & Models"
+version = "0.1.0"
+description = "Start new AI chat sessions in ChatGPT, Grok, Claude, Gemini, or Perplexity with model selection"
+entry = "spark_plugin_ai.wasm"
+trigger = "gpt"
+aliases = ["ai", "claude", "grok", "gemini", "pplx"]
+icon_key = "sparkle"
+accent_hex = "#10A37F"
+placeholder = "Ask GPT or type @model <prompt> (e.g. @o3, @grok, @claude)..."
+debounce_ms = 0
+
+[permissions]
+allowed_domains = []
+max_memory_mb = 32

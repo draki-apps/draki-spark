@@ -1,0 +1,494 @@
+name: check-bddtest
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      cross_platform:
+        description: Also run the macOS and Windows BDD suite
+        type: boolean
+        required: false
+        default: true
+
+concurrency:
+  group: check-bddtest-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+  DRAKI_BDD_FPS: "15"
+  DRAKI_BDD_TIMEOUT: "30"
+  DRAKI_BDD_ARTIFACTS_DIR: tests/bdd/ci-artifacts
+  DRAKI_DEVTOOLS: "1"
+  DRAKI_DEVTOOLS_RECORD: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check-bdd-shards:
+    name: check-bdd-shards
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: python -m pip install --upgrade pip && python -m pip install "ruff>=0.9" "PyYAML>=6"
+
+      - name: Check BDD shards
+        run: python3 scripts/check-bdd-shards.py
+
+      - name: Ruff
+        run: ruff check tests/bdd
+
+  build-bdd-host:
+    name: build devtools host
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libgtk-3-dev libssl-dev libclang-dev \
+            libpipewire-0.3-dev libspa-0.2-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev \
+            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libwayland-dev libvulkan-dev libasound2-dev
+
+      - name: Setup Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Setup Spark toolchain
+        uses: ./.github/actions/setup-spark-toolchain
+        with:
+          components: rustfmt,clippy
+          targets: wasm32-wasip2
+          cache-key: bdd-host
+
+      - name: Build WASM plugins
+        run: just build-wasm
+
+      - name: Stage WASM plugins
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p dist/wasm-plugins
+          for name in github ai emoji devtools translate; do
+            plugin_dir="plugins/spark-plugin-${name}"
+            found=""
+            for dir in \
+              "${plugin_dir}/target/wasm32-wasip2/release" \
+              "target/wasm32-wasip2/release"
+            do
+              [ -d "$dir" ] || continue
+              for wasm in "$dir/spark_plugin_${name}.wasm" "$dir/libspark_plugin_${name}.wasm"; do
+                if [ -s "$wasm" ]; then
+                  found="$wasm"
+                  break
+                fi
+              done
+              if [ -n "$found" ]; then
+                break
+              fi
+            done
+            if [ -z "$found" ]; then
+              echo "::error::missing wasm artifact for spark-plugin-${name}"
+              exit 1
+            fi
+            dest="dist/wasm-plugins/spark-plugin-${name}"
+            mkdir -p "$dest"
+            cp "$found" "${dest}/$(basename "$found")"
+          done
+
+      - name: Build devtools host
+        run: |
+          set -euo pipefail
+          draki build --codegen-only --devtools
+          # src/bin/spark_bdd.rs is the cargo target; also stage spark-bdd for the harness.
+          cargo build --features devtools --bin spark --bin spark_bdd
+          test -x target/debug/spark
+          test -x target/debug/spark_bdd
+          cp target/debug/spark_bdd target/debug/spark-bdd
+          mkdir -p dist/bdd-host
+          cp target/debug/spark target/debug/spark_bdd target/debug/spark-bdd dist/bdd-host/
+
+      - name: Upload WASM plugins
+        uses: actions/upload-artifact@v7
+        with:
+          name: bdd-wasm-plugins
+          path: dist/wasm-plugins
+          if-no-files-found: error
+
+      - name: Upload devtools host
+        uses: actions/upload-artifact@v7
+        with:
+          name: bdd-linux-host
+          path: dist/bdd-host
+          if-no-files-found: error
+
+  bddtest-shard:
+    name: bddtest (${{ matrix.shard }})
+    needs: build-bdd-host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - core_search
+          - files_and_clipboard
+          - plugins_and_wasm
+          - context_and_hotkeys
+          - gui_launcher
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Linux display, input, notification, and Vulkan dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libclang-dev libpipewire-0.3-dev libspa-0.2-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-res0-dev \
+            libxcb-shape0-dev libxcb-shm0-dev libxcb-xfixes0-dev \
+            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libwayland-dev libvulkan-dev libvulkan1 libasound2-dev \
+            libdbus-1-dev libgl1 libglx-mesa0 mesa-vulkan-drivers vulkan-tools \
+            xvfb openbox xdotool x11-utils xclip wmctrl dbus-x11 dunst ffmpeg \
+            fonts-dejavu-core fonts-liberation fonts-noto-core
+          fc-cache -f
+
+      - name: Setup Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Setup Spark toolchain
+        uses: ./.github/actions/setup-spark-toolchain
+        with:
+          components: rustfmt,clippy
+          targets: wasm32-wasip2
+          cache-key: bdd-shard
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Python BDD dependencies
+        run: python -m pip install --upgrade pip && python -m pip install "behave>=1.2.6" "requests>=2.32" "Pillow>=10.0" "ruff>=0.9"
+
+      - name: Download WASM plugins
+        uses: actions/download-artifact@v7
+        with:
+          name: bdd-wasm-plugins
+          path: dist/wasm-plugins
+
+      - name: Download devtools host
+        uses: actions/download-artifact@v7
+        with:
+          name: bdd-linux-host
+          path: dist/bdd-host
+
+      - name: Install prebuilt plugins and host
+        run: |
+          set -euo pipefail
+          for name in github ai emoji devtools translate; do
+            wasm="$(find dist -type f \( -name "spark_plugin_${name}.wasm" -o -name "libspark_plugin_${name}.wasm" \) ! -path '*/build/*' | head -n 1)"
+            if [ -z "$wasm" ]; then
+              echo "::error::missing downloaded wasm for spark-plugin-${name}"
+              exit 1
+            fi
+            dest="plugins/spark-plugin-${name}/target/wasm32-wasip2/release"
+            mkdir -p "$dest" target/wasm32-wasip2/release
+            cp "$wasm" "$dest/"
+            cp "$wasm" target/wasm32-wasip2/release/
+          done
+          spark="$(find dist/bdd-host -type f -name spark | head -n 1)"
+          bdd="$(find dist/bdd-host -type f -name spark_bdd | head -n 1)"
+          alias="$(find dist/bdd-host -type f -name spark-bdd | head -n 1)"
+          if [ -z "$spark" ] || [ -z "$bdd" ]; then
+            echo "::error::devtools host binaries were not downloaded"
+            exit 1
+          fi
+          mkdir -p target/debug
+          cp "$spark" "$bdd" target/debug/
+          if [ -n "$alias" ]; then
+            cp "$alias" target/debug/spark-bdd
+          else
+            cp "$bdd" target/debug/spark-bdd
+          fi
+          chmod +x target/debug/spark target/debug/spark_bdd target/debug/spark-bdd
+
+      - name: BDD shard under Xvfb
+        id: bdd
+        run: |
+          set -euo pipefail
+          export DISPLAY="${DISPLAY:-:99}"
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/draki-runtime}"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export WINIT_UNIX_BACKEND="${WINIT_UNIX_BACKEND:-x11}"
+          lvp_icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n 1 || true)"
+          if [ -n "$lvp_icd" ]; then
+            export VK_ICD_FILENAMES="$lvp_icd"
+            export VK_DRIVER_FILES="$lvp_icd"
+          fi
+          mkdir -p "$XDG_RUNTIME_DIR" /tmp/.X11-unix "$DRAKI_BDD_ARTIFACTS_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          Xvfb "$DISPLAY" -screen 0 "${DRAKI_BDD_SCREEN:-1360x900x24}" -dpi 96 -ac -nolisten tcp >/tmp/xvfb.log 2>&1 &
+          xvfb_pid=$!
+          for _ in $(seq 1 100); do
+            if [ -S "/tmp/.X11-unix/X${DISPLAY#:}" ]; then
+              break
+            fi
+            if ! kill -0 "$xvfb_pid" 2>/dev/null; then
+              cat /tmp/xvfb.log >&2
+              exit 1
+            fi
+            sleep 0.1
+          done
+          eval "$(dbus-launch --sh-syntax)"
+          dunst >/tmp/dunst.log 2>&1 &
+          openbox >/tmp/openbox.log 2>&1 &
+          sleep 0.5
+          set +e
+          just bdd-shard "${{ matrix.shard }}"
+          rc=$?
+          set -e
+          if [ -f tests/bdd/scripts/ci_summary.py ]; then
+            python3 tests/bdd/scripts/ci_summary.py "${DRAKI_BDD_ARTIFACTS_DIR}/results.json" "linux-${{ matrix.shard }}" || true
+          fi
+          exit "$rc"
+
+      - name: Upload BDD videos and review dashboard
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bdd-videos-linux-${{ matrix.shard }}
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
+          path: |
+            tests/bdd/ci-artifacts/videos
+            tests/bdd/ci-artifacts/review.html
+            tests/bdd/ci-artifacts/results.json
+            tests/bdd/ci-artifacts/logs
+            tests/bdd/ci-artifacts/failure_*.png
+
+      - name: Upload failure DevTools traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bdd-traces-linux-${{ matrix.shard }}
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 7
+          path: tests/bdd/ci-artifacts/traces
+
+  bddtest-daily:
+    name: bddtest daily (${{ matrix.label }})
+    # bddtest-daily runs when: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cross_platform)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            label: macos
+          - os: windows-2022
+            label: windows
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Ensure ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            brew install ffmpeg
+          fi
+          ffmpeg -version
+
+      - name: Ensure ffmpeg and desktop resolution (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            "$env:ChocolateyInstall\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
+          }
+          ffmpeg -version
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class DisplayHelper {
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            public struct DEVMODE {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+              public short dmSpecVersion; public short dmDriverVersion; public short dmSize;
+              public short dmDriverExtra; public int dmFields;
+              public int dmPositionX; public int dmPositionY; public int dmDisplayOrientation; public int dmDisplayFixedOutput;
+              public short dmColor; public short dmDuplex; public short dmYResolution; public short dmTTOption; public short dmCollate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+              public short dmLogPixels; public int dmBitsPerPel; public int dmPelsWidth; public int dmPelsHeight;
+              public int dmDisplayFlags; public int dmDisplayFrequency;
+              public int dmICMMethod; public int dmICMIntent; public int dmMediaType; public int dmDitherType;
+              public int dmReserved1; public int dmReserved2; public int dmPanningWidth; public int dmPanningHeight;
+            }
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+            public static extern bool EnumDisplaySettingsW(string dev, int mode, ref DEVMODE dm);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+            public static extern int ChangeDisplaySettingsW(ref DEVMODE dm, int flags);
+            public static void EnsureResolution(int minW, int minH) {
+              DEVMODE cur = new DEVMODE();
+              cur.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+              if (EnumDisplaySettingsW(null, -1, ref cur)) {
+                Console.WriteLine("Current display: " + cur.dmPelsWidth + "x" + cur.dmPelsHeight);
+                if (cur.dmPelsWidth >= minW && cur.dmPelsHeight >= minH) return;
+              }
+              DEVMODE best = new DEVMODE();
+              bool found = false;
+              int i = 0;
+              while (true) {
+                DEVMODE m = new DEVMODE();
+                m.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+                if (!EnumDisplaySettingsW(null, i++, ref m)) break;
+                if (m.dmPelsWidth >= minW && m.dmPelsHeight >= minH && m.dmBitsPerPel == 32) {
+                  if (!found || (m.dmPelsWidth * m.dmPelsHeight < best.dmPelsWidth * best.dmPelsHeight)) {
+                    best = m; found = true;
+                  }
+                }
+              }
+              if (found) {
+                int rc = ChangeDisplaySettingsW(ref best, 0);
+                Console.WriteLine("Switched display to " + best.dmPelsWidth + "x" + best.dmPelsHeight + " (rc=" + rc + ")");
+              } else {
+                Console.WriteLine("No display mode >= " + minW + "x" + minH + " found");
+              }
+            }
+          }
+          "@
+          [DisplayHelper]::EnsureResolution(1360, 900)
+
+      - name: Setup Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Setup Spark toolchain
+        uses: ./.github/actions/setup-spark-toolchain
+        with:
+          components: rustfmt,clippy
+          targets: wasm32-wasip2
+          cache-key: bdd-daily-${{ matrix.label }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Ensure python3 is on PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v python3 >/dev/null 2>&1; then
+            python_bin="$(command -v python)"
+            bindir="$(dirname "$python_bin")"
+            cp "$python_bin" "$bindir/python3.exe" 2>/dev/null || cp "$python_bin" "$bindir/python3"
+          fi
+          python3 --version
+
+      - name: Install Python BDD dependencies
+        run: python -m pip install --upgrade pip && python -m pip install "behave>=1.2.6" "requests>=2.32" "Pillow>=10.0" "ruff>=0.9"
+
+      - name: Build WASM plugins and devtools host
+        run: |
+          set -euo pipefail
+          just build-wasm
+          draki build --codegen-only --devtools
+          cargo build --features devtools --bin spark --bin spark_bdd
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            test -f target/debug/spark.exe
+            test -f target/debug/spark_bdd.exe
+            cp target/debug/spark_bdd.exe target/debug/spark-bdd.exe
+          else
+            test -x target/debug/spark
+            test -x target/debug/spark_bdd
+            cp target/debug/spark_bdd target/debug/spark-bdd
+          fi
+
+      - name: BDD suite
+        run: |
+          set -euo pipefail
+          set +e
+          just test-bdd --native --skip-codegen --skip-build
+          rc=$?
+          set -e
+          if [ -f tests/bdd/scripts/ci_summary.py ]; then
+            python3 tests/bdd/scripts/ci_summary.py "${DRAKI_BDD_ARTIFACTS_DIR}/results.json" "${{ matrix.label }}" || true
+          fi
+          exit "$rc"
+
+      - name: Upload BDD videos and review dashboard
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bdd-videos-${{ matrix.label }}
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
+          path: |
+            tests/bdd/ci-artifacts/videos
+            tests/bdd/ci-artifacts/review.html
+            tests/bdd/ci-artifacts/results.json
+            tests/bdd/ci-artifacts/logs
+            tests/bdd/ci-artifacts/failure_*.png
+
+      - name: Upload failure DevTools traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bdd-traces-${{ matrix.label }}
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 7
+          path: tests/bdd/ci-artifacts/traces
+
+  bddtest:
+    name: bddtest
+    runs-on: ubuntu-24.04
+    needs: [check-bdd-shards, bddtest-shard, bddtest-daily]
+    if: ${{ always() }}
+    steps:
+      - name: BDD shards passed
+        run: |
+          set -euo pipefail
+          test "${{ needs.check-bdd-shards.result }}" = "success"
+          test "${{ needs.bddtest-shard.result }}" = "success"
+          daily="${{ needs.bddtest-daily.result }}"
+          if [ "$daily" != "success" ] && [ "$daily" != "skipped" ]; then
+            echo "::error::bddtest-daily result is ${daily}"
+            exit 1
+          fi
+          echo "check-bdd-shards=success"
+          echo "bddtest-shard=success"
+          echo "bddtest-daily=${daily}"

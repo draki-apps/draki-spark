@@ -1,0 +1,29 @@
+{
+  "engine": "gpui",
+  "appDir": "./app",
+  "outDir": "./src/generated",
+  "defaultTheme": "system",
+  "window": {
+    "title": "Spark",
+    "width": 780,
+    "height": 540,
+    "minWidth": 640,
+    "minHeight": 88,
+    "decorations": false,
+    "resizable": false,
+    "alwaysOnTop": true,
+    "transparentTitlebar": true,
+    "blurredBackground": true
+  },
+  "bundle": {
+    "productName": "Spark",
+    "identifier": "dev.draki.spark",
+    "description": "Fast, minimalist Spotlight-class desktop launcher built with Draki & GPUI",
+    "category": "Productivity",
+    "macos": {
+      "infoPlist": {
+        "LSUIElement": "1"
+      }
+    }
+  }
+}

@@ -1,0 +1,53 @@
+name: Setup Spark toolchain
+description: Install the Rust toolchain from rust-toolchain.toml, cache crates, trust mise.toml to install the draki CLI, and install just.
+
+inputs:
+  components:
+    description: Rust components to install (defaults to rustfmt and clippy).
+    required: false
+    default: ""
+  targets:
+    description: Rust targets to install (defaults to wasm32-wasip2).
+    required: false
+    default: ""
+  cache-key:
+    description: Extra Swatinem/rust-cache key.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: "1.100.1"
+        components: ${{ inputs.components != '' && inputs.components || 'rustfmt,clippy' }}
+        targets: ${{ inputs.targets != '' && inputs.targets || 'wasm32-wasip2' }}
+
+    - name: Cache Rust
+      uses: Swatinem/rust-cache@v2
+      with:
+        key: ${{ inputs.cache-key }}
+
+    - name: Install mise
+      uses: jdx/mise-action@v5
+      with:
+        install: false
+        cache: true
+        cache_save_post: true
+        github_token: ${{ github.token }}
+
+    - name: Trust mise.toml and install draki
+      shell: bash
+      run: |
+        set -euo pipefail
+        mise trust mise.toml
+        mise install
+        command -v draki
+        draki --version
+
+    - name: Install just
+      uses: taiki-e/install-action@v2.91.10
+      with:
+        tool: just

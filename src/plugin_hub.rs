@@ -1,0 +1,606 @@
+//! Unified plugin registry combining core toggles, built-in OS/CLI plugins, and WASM plugins.
+//!
+//! Every capability can be turned on or off independently and persists in `<config_dir>/plugins_state.json`.
+//! Disabled plugins are omitted from trigger discovery and never execute I/O or Wasm code.
+
+use std::collections::{BTreeMap, HashSet};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use anyhow::Context;
+use spark_core::{
+    AsyncClose, AsyncPluginProvider, PluginActionOutcome, PluginTriggerMeta, QueryContext,
+    SearchItem, SparkEngine,
+};
+use spark_plugin_host::{PluginManifest, WasmPluginHost};
+use spark_plugins_builtin::{
+    BrowserSourceCard, BuiltinPluginRegistry, QuicklinkEntry, SnippetEntry,
+};
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+
+const STATE_FILE: &str = "plugins_state.json";
+
+#[derive(Debug, Clone)]
+pub struct PluginCard {
+    pub id: String,
+    pub name: String,
+    pub trigger: String,
+    pub description: String,
+    pub domains: String,
+    pub category: String,
+    pub enabled: bool,
+}
+
+struct CoreCapability {
+    id: &'static str,
+    name: &'static str,
+    trigger: &'static str,
+    description: &'static str,
+}
+
+const CORE_CAPABILITIES: &[CoreCapability] = &[
+    CoreCapability {
+        id: "web-search",
+        name: "Web Search",
+        trigger: "gg / ddg",
+        description: "Instant Google, DuckDuckGo, GitHub, Wikipedia, and YouTube web triggers",
+    },
+    CoreCapability {
+        id: "calculator",
+        name: "Calculator & Units",
+        trigger: "=",
+        description: "Inline math, currency, unit conversions, and programmer bases via Numbat",
+    },
+    CoreCapability {
+        id: "clipboard",
+        name: "Clipboard History",
+        trigger: "cb",
+        description: "Searchable local SQLite clipboard history with password-manager exclusion",
+    },
+    CoreCapability {
+        id: "files",
+        name: "File Search",
+        trigger: "f / ~",
+        description: "Spotlight and filesystem search with live directory browsing",
+    },
+];
+
+pub struct PluginHub {
+    config_dir: PathBuf,
+    builtins: Arc<BuiltinPluginRegistry>,
+    wasm: Option<Arc<WasmPluginHost>>,
+    core_and_wasm_state: Mutex<BTreeMap<String, bool>>,
+}
+
+impl PluginHub {
+    pub fn new(config_dir: PathBuf, wasm: Option<Arc<WasmPluginHost>>) -> Self {
+        let builtins = Arc::new(BuiltinPluginRegistry::new(config_dir.clone()));
+        let persisted = read_state_map(&config_dir.join(STATE_FILE));
+        let mut core_and_wasm = BTreeMap::new();
+
+        for cap in CORE_CAPABILITIES {
+            let enabled = persisted.get(cap.id).copied().unwrap_or(true);
+            core_and_wasm.insert(cap.id.to_string(), enabled);
+        }
+        if let Some(host) = &wasm {
+            for manifest in host.loaded_manifests() {
+                let enabled = persisted.get(&manifest.id).copied().unwrap_or(true);
+                core_and_wasm.insert(manifest.id.clone(), enabled);
+                host.set_enabled(&manifest.id, enabled);
+            }
+        }
+
+        Self {
+            config_dir,
+            builtins,
+            wasm,
+            core_and_wasm_state: Mutex::new(core_and_wasm),
+        }
+    }
+
+    pub fn apply_core_states(&self, engine: &SparkEngine) {
+        let state = lock(&self.core_and_wasm_state);
+        for cap in CORE_CAPABILITIES {
+            let enabled = state.get(cap.id).copied().unwrap_or(true);
+            engine.set_core_plugin_enabled(cap.id, enabled);
+        }
+    }
+
+    pub fn wasm_host(&self) -> Option<&Arc<WasmPluginHost>> {
+        self.wasm.as_ref()
+    }
+
+    pub fn is_core_enabled(&self, id: &str) -> bool {
+        lock(&self.core_and_wasm_state)
+            .get(id)
+            .copied()
+            .unwrap_or(true)
+    }
+
+    pub fn set_enabled(
+        &self,
+        id: &str,
+        enabled: bool,
+        engine: Option<&SparkEngine>,
+    ) -> anyhow::Result<()> {
+        if CORE_CAPABILITIES.iter().any(|cap| cap.id == id) {
+            {
+                let mut state = lock(&self.core_and_wasm_state);
+                state.insert(id.to_string(), enabled);
+                persist_state_entry(&self.config_dir.join(STATE_FILE), id, enabled)?;
+            }
+            if let Some(engine) = engine {
+                engine.set_core_plugin_enabled(id, enabled);
+            }
+            return Ok(());
+        }
+
+        if self
+            .builtins
+            .list_plugins()
+            .iter()
+            .any(|plugin| plugin.id == id)
+        {
+            return self.builtins.set_enabled(id, enabled);
+        }
+
+        if let Some(host) = &self.wasm
+            && host
+                .loaded_manifests()
+                .iter()
+                .any(|manifest| manifest.id == id)
+        {
+            {
+                let mut state = lock(&self.core_and_wasm_state);
+                state.insert(id.to_string(), enabled);
+                persist_state_entry(&self.config_dir.join(STATE_FILE), id, enabled)?;
+            }
+            host.set_enabled(id, enabled);
+            return Ok(());
+        }
+
+        anyhow::bail!("unknown plugin `{id}`")
+    }
+
+    pub fn list_cards(&self) -> Vec<PluginCard> {
+        let mut cards = Vec::new();
+        let state = lock(&self.core_and_wasm_state).clone();
+
+        for cap in CORE_CAPABILITIES {
+            cards.push(PluginCard {
+                id: cap.id.to_string(),
+                name: cap.name.to_string(),
+                trigger: cap.trigger.to_string(),
+                description: cap.description.to_string(),
+                domains: "local".to_string(),
+                category: "core".to_string(),
+                enabled: state.get(cap.id).copied().unwrap_or(true),
+            });
+        }
+
+        if let Some(host) = &self.wasm {
+            for manifest in host.loaded_manifests() {
+                let enabled = state
+                    .get(&manifest.id)
+                    .copied()
+                    .unwrap_or_else(|| host.is_enabled(&manifest.id));
+                cards.push(wasm_card(manifest, enabled));
+            }
+        }
+
+        for builtin in self.builtins.list_plugins() {
+            cards.push(PluginCard {
+                id: builtin.id,
+                name: builtin.name,
+                trigger: builtin.trigger,
+                description: builtin.description,
+                domains: "local / cli".to_string(),
+                category: builtin.category,
+                enabled: builtin.enabled,
+            });
+        }
+
+        cards
+    }
+
+    pub fn list_browser_sources(&self) -> Vec<BrowserSourceCard> {
+        self.builtins.list_browser_sources()
+    }
+
+    pub fn set_browser_source_enabled(
+        &self,
+        id: &str,
+        enabled: bool,
+    ) -> anyhow::Result<Vec<BrowserSourceCard>> {
+        self.builtins.set_browser_source_enabled(id, enabled)
+    }
+
+    /// Remember the directory Live Grep (`rg`) should search. `None` clears the override.
+    pub fn set_grep_root(&self, root: Option<PathBuf>) {
+        self.builtins.set_grep_root(root);
+    }
+
+    /// The Live Grep root, or the working directory / home directory when unset.
+    pub fn grep_root(&self) -> PathBuf {
+        self.builtins.grep_root()
+    }
+
+    pub fn snippets_file_path(&self) -> PathBuf {
+        self.builtins.snippets_file_path()
+    }
+
+    pub fn list_snippets(&self) -> Vec<SnippetEntry> {
+        self.builtins.list_snippets()
+    }
+
+    pub fn upsert_snippet(
+        &self,
+        id: Option<String>,
+        name: String,
+        keywords: Vec<String>,
+        body: String,
+    ) -> anyhow::Result<Vec<SnippetEntry>> {
+        self.builtins.upsert_snippet(id, name, keywords, body)
+    }
+
+    pub fn delete_snippet(&self, id: &str) -> anyhow::Result<Vec<SnippetEntry>> {
+        self.builtins.delete_snippet(id)
+    }
+
+    pub fn quicklinks_file_path(&self) -> PathBuf {
+        self.builtins.quicklinks_file_path()
+    }
+
+    pub fn list_quicklinks(&self) -> Vec<QuicklinkEntry> {
+        self.builtins.list_quicklinks()
+    }
+
+    pub fn upsert_quicklink(
+        &self,
+        id: Option<String>,
+        name: String,
+        keyword: String,
+        url_template: String,
+    ) -> anyhow::Result<Vec<QuicklinkEntry>> {
+        self.builtins
+            .upsert_quicklink(id, name, keyword, url_template)
+    }
+
+    pub fn delete_quicklink(&self, id: &str) -> anyhow::Result<Vec<QuicklinkEntry>> {
+        self.builtins.delete_quicklink(id)
+    }
+
+    pub fn set_menu_bar_target(&self, pid: Option<i32>, app_name: Option<String>) {
+        self.builtins.set_menu_bar_target(pid, app_name);
+    }
+
+    pub fn set_window_manager_target(&self, pid: Option<i32>) {
+        self.builtins.set_window_manager_target(pid);
+    }
+
+    fn owns_builtin(&self, plugin_id: &str) -> bool {
+        self.builtins
+            .list_plugins()
+            .iter()
+            .any(|plugin| plugin.id.eq_ignore_ascii_case(plugin_id))
+    }
+}
+
+impl AsyncPluginProvider for PluginHub {
+    fn static_triggers(&self) -> Vec<PluginTriggerMeta> {
+        let mut triggers = Vec::new();
+        let mut seen = HashSet::new();
+
+        if let Some(host) = &self.wasm {
+            for meta in host.static_triggers() {
+                if seen.insert(meta.trigger.to_ascii_lowercase()) {
+                    triggers.push(meta);
+                }
+            }
+        }
+
+        for meta in self.builtins.static_triggers() {
+            if seen.insert(meta.trigger.to_ascii_lowercase()) {
+                triggers.push(meta);
+            }
+        }
+
+        triggers
+    }
+
+    fn query<'a>(
+        &'a self,
+        ctx: QueryContext,
+        cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Vec<SearchItem>> + Send + 'a>> {
+        Box::pin(async move {
+            if cancel.is_cancelled() {
+                return Vec::new();
+            }
+
+            let mut tasks = JoinSet::new();
+            let builtins = Arc::clone(&self.builtins);
+            let builtin_ctx = ctx.clone();
+            let builtin_cancel = cancel.clone();
+            tasks.spawn(async move {
+                tokio::select! {
+                    biased;
+                    _ = builtin_cancel.cancelled() => Vec::new(),
+                    items = builtins.query(builtin_ctx, builtin_cancel.clone()) => items,
+                }
+            });
+
+            if let Some(wasm) = &self.wasm {
+                let wasm = Arc::clone(wasm);
+                let wasm_ctx = ctx.clone();
+                let wasm_cancel = cancel.clone();
+                tasks.spawn(async move {
+                    tokio::select! {
+                        biased;
+                        _ = wasm_cancel.cancelled() => Vec::new(),
+                        items = wasm.query(wasm_ctx, wasm_cancel.clone()) => items,
+                    }
+                });
+            }
+
+            let mut items = Vec::new();
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => {
+                        tasks.abort_all();
+                        return Vec::new();
+                    }
+                    joined = tasks.join_next() => {
+                        match joined {
+                            Some(Ok(batch)) => items.extend(batch),
+                            Some(Err(_)) => {}
+                            None => break,
+                        }
+                    }
+                }
+            }
+            items
+        })
+    }
+
+    fn execute<'a>(
+        &'a self,
+        plugin_id: &'a str,
+        action_id: &'a str,
+        payload: &'a str,
+        cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<PluginActionOutcome>> + Send + 'a>> {
+        let plugin_id = plugin_id.to_string();
+        let action_id = action_id.to_string();
+        let payload = payload.to_string();
+        Box::pin(async move {
+            if cancel.is_cancelled() {
+                anyhow::bail!("cancelled");
+            }
+            if self.owns_builtin(&plugin_id) {
+                return self
+                    .builtins
+                    .execute(&plugin_id, &action_id, &payload, cancel)
+                    .await;
+            }
+            if let Some(wasm) = &self.wasm {
+                return wasm.execute(&plugin_id, &action_id, &payload, cancel).await;
+            }
+            anyhow::bail!("unknown plugin `{plugin_id}`")
+        })
+    }
+}
+
+impl AsyncClose for PluginHub {
+    fn close(&self) -> impl Future<Output = ()> + Send {
+        let wasm = self.wasm.clone();
+        async move {
+            if let Some(host) = wasm {
+                host.close().await;
+            }
+        }
+    }
+}
+
+fn wasm_card(manifest: PluginManifest, enabled: bool) -> PluginCard {
+    let domains = if manifest.permissions.allowed_domains.is_empty() {
+        "wasm · offline".to_string()
+    } else {
+        format!("wasm · {}", manifest.permissions.allowed_domains.join(", "))
+    };
+    PluginCard {
+        id: manifest.id,
+        name: manifest.name,
+        trigger: manifest.trigger,
+        description: manifest.description,
+        domains,
+        category: "wasm".to_string(),
+        enabled,
+    }
+}
+
+fn read_state_map(path: &Path) -> BTreeMap<String, bool> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return BTreeMap::new();
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return BTreeMap::new();
+    };
+    let Some(map) = value.as_object() else {
+        return BTreeMap::new();
+    };
+    map.iter()
+        .filter_map(|(key, val)| val.as_bool().map(|flag| (key.clone(), flag)))
+        .collect()
+}
+
+fn persist_state_entry(path: &Path, id: &str, enabled: bool) -> anyhow::Result<()> {
+    let mut merged: BTreeMap<String, serde_json::Value> = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    merged.insert(id.to_string(), serde_json::Value::Bool(enabled));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let bytes = serde_json::to_vec_pretty(&merged).context("encode plugin toggles")?;
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| STATE_FILE.to_string());
+    let tmp = path.with_file_name(format!("{file_name}.tmp"));
+    std::fs::write(&tmp, &bytes).with_context(|| format!("write {}", tmp.display()))?;
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err).with_context(|| format!("rename {}", path.display()));
+    }
+    Ok(())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().expect("plugin hub mutex poisoned")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_sources_and_snippets_round_trip() {
+        let dir = std::env::temp_dir().join(format!(
+            "spark-settings-hub-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp config dir");
+        let hub = PluginHub::new(dir.clone(), None);
+        let sources = hub.list_browser_sources();
+        assert_eq!(sources.len(), 7);
+        assert!(sources.iter().all(|source| source.enabled));
+
+        let updated = hub
+            .set_browser_source_enabled("edge", false)
+            .expect("disable edge");
+        assert!(
+            updated
+                .iter()
+                .any(|source| source.id == "edge" && !source.enabled)
+        );
+        assert!(
+            hub.list_browser_sources()
+                .iter()
+                .any(|source| source.id == "edge" && !source.enabled)
+        );
+        assert!(
+            hub.set_browser_source_enabled("opera", false)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown browser source")
+        );
+
+        assert!(hub.snippets_file_path().ends_with("snippets.json"));
+        let created = hub
+            .upsert_snippet(
+                None,
+                "Daily Standup".to_string(),
+                vec!["standup".to_string(), " daily ".to_string()],
+                "Date: {date}".to_string(),
+            )
+            .expect("create snippet");
+        let saved = created
+            .iter()
+            .find(|snippet| snippet.name == "Daily Standup")
+            .expect("new snippet");
+        assert!(saved.keywords.iter().any(|keyword| keyword == "standup"));
+        assert!(hub.snippets_file_path().is_file());
+
+        let edited = hub
+            .upsert_snippet(
+                Some(saved.id.clone()),
+                "Daily Standup".to_string(),
+                vec!["standup".to_string()],
+                "Date: {date}\n- Today:".to_string(),
+            )
+            .expect("edit snippet");
+        assert!(
+            edited
+                .iter()
+                .any(|snippet| { snippet.id == saved.id && snippet.body.contains("Today") })
+        );
+
+        let deleted = hub.delete_snippet(&saved.id).expect("delete snippet");
+        assert!(deleted.iter().all(|snippet| snippet.id != saved.id));
+        assert!(
+            hub.list_snippets()
+                .iter()
+                .all(|snippet| snippet.id != saved.id)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn grep_root_is_forwarded_to_live_grep() {
+        let dir = std::env::temp_dir().join(format!(
+            "spark-hub-grep-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp config dir");
+        let hub = PluginHub::new(dir.join("config"), None);
+        let root = dir.join("project");
+        std::fs::create_dir_all(&root).expect("grep root");
+        hub.set_grep_root(Some(root.clone()));
+        assert_eq!(hub.grep_root(), root);
+        hub.set_grep_root(None);
+        assert_ne!(hub.grep_root(), root);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quicklinks_and_frontmost_targets_are_forwarded() {
+        let dir = std::env::temp_dir().join(format!(
+            "spark-hub-ql-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp config dir");
+        let hub = PluginHub::new(dir.join("config"), None);
+        assert!(hub.quicklinks_file_path().ends_with("quicklinks.json"));
+        assert!(hub.list_quicklinks().is_empty());
+        let created = hub
+            .upsert_quicklink(
+                None,
+                "Crates".to_string(),
+                "crates".to_string(),
+                "https://crates.io/search?q={query}".to_string(),
+            )
+            .expect("create quicklink");
+        assert_eq!(created.len(), 1);
+        assert_eq!(created[0].keyword, "crates");
+        assert_eq!(hub.list_quicklinks().len(), 1);
+        let deleted = hub.delete_quicklink(&created[0].id).expect("delete");
+        assert!(deleted.is_empty());
+        hub.set_menu_bar_target(Some(42), Some("Safari".to_string()));
+        hub.set_window_manager_target(Some(42));
+        hub.set_menu_bar_target(None, None);
+        hub.set_window_manager_target(Some(0));
+        hub.set_window_manager_target(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

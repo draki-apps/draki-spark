@@ -1,0 +1,14 @@
+id = "github"
+name = "GitHub"
+version = "0.1.0"
+description = "Search GitHub repositories, issues, and pull requests"
+entry = "spark_plugin_github.wasm"
+trigger = "gh"
+icon_key = "github"
+accent_hex = "#24292F"
+placeholder = "Search GitHub repos or type issue:<query>..."
+debounce_ms = 180
+
+[permissions]
+allowed_domains = ["api.github.com"]
+max_memory_mb = 64
