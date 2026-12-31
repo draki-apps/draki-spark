@@ -29,6 +29,7 @@ use crate::runtime_bridge;
 const SUMMON_FOCUS_GUARD: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 pub enum FocusDecision {
     Ignore,
     Hide,
@@ -38,6 +39,7 @@ pub enum FocusDecision {
 pub struct FocusHideController {
     enabled: bool,
     /// True after the panel has actually been key since the last hide.
+    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
     latched: bool,
     hidden: bool,
     guard_until: Option<Instant>,
@@ -65,6 +67,7 @@ impl FocusHideController {
         self.guard_until = Some(at + SUMMON_FOCUS_GUARD);
     }
 
+    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
     pub fn on_activation(&mut self, focused: bool, at: Instant) -> FocusDecision {
         if !self.enabled {
             return FocusDecision::Ignore;
@@ -97,20 +100,31 @@ pub fn set_auto_hide_enabled(enabled: bool) {
 }
 
 /// `NSWindowCollectionBehavior` (`NSUInteger`).
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 const CAN_JOIN_ALL_SPACES: usize = 1 << 0;
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 const MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 const MANAGED: usize = 1 << 2;
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 const TRANSIENT: usize = 1 << 3;
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 const STATIONARY: usize = 1 << 4;
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 const PARTICIPATES_IN_CYCLE: usize = 1 << 5;
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 const IGNORES_CYCLE: usize = 1 << 6;
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 const FULL_SCREEN_PRIMARY: usize = 1 << 7;
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 const FULL_SCREEN_NONE: usize = 1 << 9;
 
 /// Pairs AppKit treats as mutually exclusive. Leaving any of these set next to
 /// the switcher-exclusion bits makes `setCollectionBehavior:` raise
 /// `NSInvalidArgumentException`.
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 const CONFLICTING_COLLECTION_BEHAVIOR: usize = MOVE_TO_ACTIVE_SPACE
     | MANAGED
     | STATIONARY
@@ -118,6 +132,7 @@ const CONFLICTING_COLLECTION_BEHAVIOR: usize = MOVE_TO_ACTIVE_SPACE
     | FULL_SCREEN_PRIMARY
     | FULL_SCREEN_NONE;
 
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 const SWITCHER_EXCLUDED_COLLECTION_BEHAVIOR: usize =
     CAN_JOIN_ALL_SPACES | TRANSIENT | IGNORES_CYCLE | FULL_SCREEN_AUXILIARY;
 
@@ -134,12 +149,14 @@ pub fn set_exclude_from_switcher(enabled: bool) {
     *switcher_exclusion() = enabled;
 }
 
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 pub fn exclude_from_switcher_enabled() -> bool {
     *switcher_exclusion()
 }
 
 /// Keep join-all-spaces and fullscreen-auxiliary, add transient + ignores-cycle,
 /// and clear the mutually exclusive bits those flags conflict with.
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 pub fn collection_behavior_excluding_switcher(current: usize) -> usize {
     (current & !CONFLICTING_COLLECTION_BEHAVIOR) | SWITCHER_EXCLUDED_COLLECTION_BEHAVIOR
 }
@@ -148,6 +165,7 @@ pub fn note_launcher_shown() {
     controller().note_summon(Instant::now());
 }
 
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 pub fn on_window_activation(focused: bool) {
     on_window_activation_with_key_class(focused, current_key_window_class());
 }
@@ -171,6 +189,7 @@ pub fn suppress_auto_hide_for(duration: Duration) {
     *deadline = Some(next);
 }
 
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 fn auto_hide_suppressed(at: Instant) -> bool {
     auto_hide_deadline().is_some_and(|until| at < until)
 }
@@ -189,6 +208,7 @@ fn prepare_latched_window_for_test() {
     focus.guard_until = Some(Instant::now() - Duration::from_millis(5));
 }
 
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 fn on_window_activation_with_key_class(focused: bool, key_class: Option<String>) {
     if !focused && blur_while_quick_look(key_class.as_deref()) {
         note_quick_look_opened();
@@ -203,6 +223,7 @@ fn on_window_activation_with_key_class(focused: bool, key_class: Option<String>)
     }
 }
 
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 fn current_key_window_class() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
@@ -214,6 +235,7 @@ fn current_key_window_class() -> Option<String> {
     }
 }
 
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 fn blur_while_quick_look(key_class: Option<&str>) -> bool {
     key_class.is_some_and(is_quick_look_panel_class)
 }
@@ -359,13 +381,17 @@ pub fn is_finder_frontmost(bundle_id: Option<&str>, name: Option<&str>) -> bool 
 /// Subscribe the primary panel to OS key-window changes. Headless handles and
 /// non-macOS targets are ignored.
 pub fn watch_window(window: &draki_runtime::WindowHandleRef<'_>) {
-    if window.window_id() != draki_runtime::PRIMARY_WINDOW_LABEL {
-        return;
-    }
     #[cfg(target_os = "macos")]
     {
+        if window.window_id() != draki_runtime::PRIMARY_WINDOW_LABEL {
+            return;
+        }
         let exclude_from_switcher = exclude_from_switcher_enabled();
         macos::install(window, exclude_from_switcher);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
     }
 }
 

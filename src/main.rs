@@ -79,6 +79,11 @@ fn main() {
     window_focus::set_exclude_from_switcher(!disable_os_integrations);
 
     let builder = App::builder().app_name("Spark").app_id("dev.draki.spark");
+    // GPUI's X11 backend sets `override_redirect = true` for `WindowKind::PopUp`
+    // (which `always_on_top(true)` selects), preventing X11 window managers from
+    // focusing the window for keyboard input.
+    #[cfg(target_os = "linux")]
+    let builder = builder.always_on_top(false);
     runtime_bridge::install_app_handle(builder.handle());
 
     let mut builder = builder

@@ -228,7 +228,11 @@ function logoPill(tone: string, icon: unknown, label: StrInput) {
     <Container data-testid="spark-trigger-pill" class={tone}>
       <Row class="gap-1.5 items-center">
         {icon}
-        <Text style={{ fontFamily: geist }} class={PILL_TEXT}>
+        <Text
+          data-testid="spark-trigger-pill-label"
+          style={{ fontFamily: geist }}
+          class={PILL_TEXT}
+        >
           {label}
         </Text>
       </Row>
@@ -880,6 +884,7 @@ function resultRow(
       )}
       <Column class="gap-0 overflow-hidden">
         <Text
+          data-testid="spark-result-title"
           style={{ fontFamily: geist }}
           data-active={model.selected_index.eq(idx)}
           class={titleClass}

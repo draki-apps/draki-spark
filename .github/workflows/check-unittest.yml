@@ -107,7 +107,8 @@ jobs:
             libpipewire-0.3-dev libspa-0.2-dev \
             libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev \
             libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libfontconfig1-dev libwayland-dev libvulkan-dev libasound2-dev
+            libfontconfig1-dev libwayland-dev libvulkan-dev libasound2-dev \
+            ripgrep
 
       - name: Setup Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
@@ -170,7 +171,8 @@ jobs:
             libpipewire-0.3-dev libspa-0.2-dev \
             libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev \
             libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libfontconfig1-dev libwayland-dev libvulkan-dev libasound2-dev
+            libfontconfig1-dev libwayland-dev libvulkan-dev libasound2-dev \
+            ripgrep
 
       - name: Setup Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm

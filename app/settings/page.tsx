@@ -156,6 +156,7 @@ export default function SettingsPage() {
                     {i18n.t('settings.product')}
                   </Text>
                   <Text
+                    data-testid="spark-settings-title"
                     style={{ fontFamily: geist }}
                     class="text-[11px] text-[#586065] dark:text-[#9b9d9f]"
                   >
@@ -842,6 +843,67 @@ export default function SettingsPage() {
                     </Text>
                   </Button>
                 </Row>
+                <Container class="w-full rounded-xl overflow-hidden bg-white/82 dark:bg-white/5 border border-[#151618]/8 dark:border-white/10">
+                  {model.plugins
+                    .filter(plugin => pluginMatches(plugin.category))
+                    .isEmpty()
+                    .branch(
+                      <Container class="w-full px-3.5 py-3">
+                        <Text style={{ fontFamily: geist }} class={HINT}>
+                          {tx('No plugins in this group', '这个分组里没有插件')}
+                        </Text>
+                      </Container>,
+                      <Column class="w-full">
+                        {model.plugins
+                          .filter(plugin => pluginMatches(plugin.category))
+                          .each(
+                            plugin => (
+                              <Container class="w-full px-3.5 py-2 border-t border-[#151618]/8 dark:border-white/8">
+                                <Row class="w-full gap-2 items-center">
+                                  <Column class="gap-0.5">
+                                    <Row class="gap-2 items-center">
+                                      <Text
+                                        data-testid="spark-plugin-name"
+                                        style={{ fontFamily: geist }}
+                                        class={TITLE}
+                                      >
+                                        {plugin.name}
+                                      </Text>
+                                      <Text
+                                        style={{ fontFamily: geistMono }}
+                                        class={HINT}
+                                      >
+                                        {plugin.trigger}
+                                      </Text>
+                                    </Row>
+                                    <Text
+                                      style={{ fontFamily: geist }}
+                                      class={HINT}
+                                    >
+                                      {plugin.description}
+                                    </Text>
+                                    <Text
+                                      style={{ fontFamily: geistMono }}
+                                      class={HINT}
+                                    >
+                                      {plugin.domains}
+                                    </Text>
+                                  </Column>
+                                  <Spacer />
+                                  {onOffToggle(
+                                    plugin.enabled,
+                                    actions.togglePlugin(plugin.id),
+                                    'spark-plugin-enabled',
+                                    'spark-plugin-disabled',
+                                  )}
+                                </Row>
+                              </Container>
+                            ),
+                            { key: plugin => plugin.id },
+                          )}
+                      </Column>,
+                    )}
+                </Container>
                 <Container class={CARD}>
                   <Column class="w-full gap-2">
                     <Text style={{ fontFamily: geist }} class={TITLE}>
@@ -924,66 +986,6 @@ export default function SettingsPage() {
                       </KitButton>
                     </Row>
                   </Column>
-                </Container>
-                <Container class="w-full rounded-xl overflow-hidden bg-white/82 dark:bg-white/5 border border-[#151618]/8 dark:border-white/10">
-                  {model.plugins
-                    .filter(plugin => pluginMatches(plugin.category))
-                    .isEmpty()
-                    .branch(
-                      <Container class="w-full px-3.5 py-3">
-                        <Text style={{ fontFamily: geist }} class={HINT}>
-                          {tx('No plugins in this group', '这个分组里没有插件')}
-                        </Text>
-                      </Container>,
-                      <Column class="w-full">
-                        {model.plugins
-                          .filter(plugin => pluginMatches(plugin.category))
-                          .each(
-                            plugin => (
-                              <Container class="w-full px-3.5 py-2 border-t border-[#151618]/8 dark:border-white/8">
-                                <Row class="w-full gap-2 items-center">
-                                  <Column class="gap-0.5">
-                                    <Row class="gap-2 items-center">
-                                      <Text
-                                        style={{ fontFamily: geist }}
-                                        class={TITLE}
-                                      >
-                                        {plugin.name}
-                                      </Text>
-                                      <Text
-                                        style={{ fontFamily: geistMono }}
-                                        class={HINT}
-                                      >
-                                        {plugin.trigger}
-                                      </Text>
-                                    </Row>
-                                    <Text
-                                      style={{ fontFamily: geist }}
-                                      class={HINT}
-                                    >
-                                      {plugin.description}
-                                    </Text>
-                                    <Text
-                                      style={{ fontFamily: geistMono }}
-                                      class={HINT}
-                                    >
-                                      {plugin.domains}
-                                    </Text>
-                                  </Column>
-                                  <Spacer />
-                                  {onOffToggle(
-                                    plugin.enabled,
-                                    actions.togglePlugin(plugin.id),
-                                    'spark-plugin-enabled',
-                                    'spark-plugin-disabled',
-                                  )}
-                                </Row>
-                              </Container>
-                            ),
-                            { key: plugin => plugin.id },
-                          )}
-                      </Column>,
-                    )}
                 </Container>
               </Show>
 
