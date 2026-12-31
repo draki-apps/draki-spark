@@ -6,8 +6,11 @@ license.workspace = true
 description = "GUI-free domain engine for Draki Spark: search, calculator, apps, files, clipboard, Spotlight hotkey setup, and WebDAV config sync"
 
 [dependencies]
+ab_glyph.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
+flate2.workspace = true
+image.workspace = true
 nucleo-matcher.workspace = true
 numbat.workspace = true
 reqwest.workspace = true
@@ -18,6 +21,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }
 tokio-util.workspace = true
 toml.workspace = true
+ttf-parser.workspace = true
 url.workspace = true
 
 [dev-dependencies]
