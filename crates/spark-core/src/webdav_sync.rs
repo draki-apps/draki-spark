@@ -44,6 +44,7 @@ pub const SYNCABLE_CONFIG_FILES: &[&str] = &[
     "quicklinks.json",
     "web_search.json",
     "preferences.json",
+    "totp_vault.enc.json",
 ];
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -385,7 +386,8 @@ pub fn apply_snapshot_to_local(
             .get(name)
             .context("validated snapshot file disappeared")?;
         let bytes = encode_pretty(value).with_context(|| format!("encode {name}"))?;
-        atomic_write(&config_dir.join(name), &bytes, false)
+        let private = name.ends_with(".enc.json");
+        atomic_write(&config_dir.join(name), &bytes, private)
             .with_context(|| format!("write {name}"))?;
     }
     Ok(names)
@@ -1183,6 +1185,7 @@ mod tests {
                 "quicklinks.json",
                 "web_search.json",
                 "preferences.json",
+                "totp_vault.enc.json",
             ]
         );
         assert!(!SYNCABLE_CONFIG_FILES.contains(&WEBDAV_CONFIG_FILE));
