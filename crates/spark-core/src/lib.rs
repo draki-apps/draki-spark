@@ -6,6 +6,7 @@ pub mod clipboard;
 pub mod context_rank;
 pub mod engine;
 pub mod file_buffer;
+mod file_preview;
 pub mod files;
 pub mod hotkey_setup;
 pub mod model;
@@ -23,7 +24,7 @@ pub use context_rank::{
 pub use engine::SparkEngine;
 pub use files::{
     FilePreview, PreviewDirEntry, clear_search_cache, detect_language, preview_path,
-    preview_path_async,
+    preview_path_async, preview_path_page, preview_path_page_async,
 };
 pub use hotkey_setup::{HotkeySetupManager, HotkeyStrategy, SpotlightConflictStatus};
 pub use model::{

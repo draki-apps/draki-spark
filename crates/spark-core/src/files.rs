@@ -46,7 +46,7 @@ pub struct PreviewDirEntry {
 }
 
 /// Bounded preview payload for a file (with syntax-highlight Markdown) or directory listing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct FilePreview {
     pub path: String,
     pub name: String,
@@ -56,6 +56,22 @@ pub struct FilePreview {
     pub markdown: String,
     pub entries: Vec<PreviewDirEntry>,
     pub truncated: bool,
+    /// Original raster path, or a cached PNG thumbnail for GPUI.
+    #[serde(default)]
+    pub image_path: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    /// 1-based PDF page. `0` for every other preview kind.
+    #[serde(default)]
+    pub page: u32,
+    /// PDF page count. `0` for every other preview kind.
+    #[serde(default)]
+    pub page_count: u32,
+    /// Video or audio duration in milliseconds. `0` when unknown.
+    #[serde(default)]
+    pub duration_ms: u64,
 }
 
 /// Maps a file's name or extension to a syntax-highlighter language identifier.
@@ -114,8 +130,17 @@ pub fn detect_language(path: &Path) -> &'static str {
     }
 }
 
-/// Computes a bounded preview for `path` (folder listing or syntax-highlighted file content).
+/// Computes a bounded preview for `path` (folder listing, rich preview, or text).
+///
+/// PDF previews use page 1. See [`preview_path_page`].
 pub fn preview_path(path: &Path) -> FilePreview {
+    preview_path_page(path, 1)
+}
+
+/// Like [`preview_path`], selecting a 1-based PDF page.
+///
+/// Non-PDF files ignore `page`. Values outside `1..=page_count` are clamped.
+pub fn preview_path_page(path: &Path, page: u32) -> FilePreview {
     let display_path = path.to_string_lossy().into_owned();
     let name = path
         .file_name()
@@ -135,6 +160,7 @@ pub fn preview_path(path: &Path) -> FilePreview {
                 markdown: String::new(),
                 entries: Vec::new(),
                 truncated: false,
+                ..Default::default()
             };
         }
     };
@@ -143,15 +169,37 @@ pub fn preview_path(path: &Path) -> FilePreview {
         return preview_directory(path, display_path, name);
     }
 
+    if let Some(preview) = crate::file_preview::preview_rich(
+        path,
+        display_path.clone(),
+        name.clone(),
+        metadata.len(),
+        page,
+    ) {
+        return preview;
+    }
+
     preview_file(path, display_path, name, metadata.len())
 }
 
 /// Async cancellable wrapper around [`preview_path`] that keeps file I/O off the UI thread.
 pub async fn preview_path_async(path: PathBuf, cancel: CancellationToken) -> Option<FilePreview> {
+    preview_path_page_async(path, 1, cancel).await
+}
+
+/// Async cancellable wrapper around [`preview_path_page`].
+///
+/// Cancellation is checked before the blocking read starts. An in-flight preview on the
+/// blocking pool is not aborted, but a cancelled token returns `None` instead of waiting.
+pub async fn preview_path_page_async(
+    path: PathBuf,
+    page: u32,
+    cancel: CancellationToken,
+) -> Option<FilePreview> {
     if cancel.is_cancelled() {
         return None;
     }
-    let task = tokio::task::spawn_blocking(move || preview_path(&path));
+    let task = tokio::task::spawn_blocking(move || preview_path_page(&path, page));
     tokio::select! {
         biased;
         _ = cancel.cancelled() => None,
@@ -172,6 +220,7 @@ fn preview_directory(path: &Path, display_path: String, name: String) -> FilePre
                 markdown: String::new(),
                 entries: Vec::new(),
                 truncated: false,
+                ..Default::default()
             };
         }
     };
@@ -231,6 +280,7 @@ fn preview_directory(path: &Path, display_path: String, name: String) -> FilePre
         markdown: String::new(),
         entries: all_entries,
         truncated,
+        ..Default::default()
     }
 }
 
@@ -247,6 +297,7 @@ fn preview_file(path: &Path, display_path: String, name: String, total_bytes: u6
                 markdown: String::new(),
                 entries: Vec::new(),
                 truncated: false,
+                ..Default::default()
             };
         }
     };
@@ -263,6 +314,7 @@ fn preview_file(path: &Path, display_path: String, name: String, total_bytes: u6
             markdown: String::new(),
             entries: Vec::new(),
             truncated: false,
+            ..Default::default()
         };
     }
 
@@ -287,6 +339,7 @@ fn preview_file(path: &Path, display_path: String, name: String, total_bytes: u6
             markdown: String::new(),
             entries: Vec::new(),
             truncated: false,
+            ..Default::default()
         };
     }
 
@@ -314,6 +367,7 @@ fn preview_file(path: &Path, display_path: String, name: String, total_bytes: u6
             markdown: snippet,
             entries: Vec::new(),
             truncated,
+            ..Default::default()
         };
     }
 
@@ -336,6 +390,7 @@ fn preview_file(path: &Path, display_path: String, name: String, total_bytes: u6
         markdown,
         entries: Vec::new(),
         truncated,
+        ..Default::default()
     }
 }
 
@@ -355,7 +410,7 @@ fn safe_code_fence(text: &str) -> String {
     "`".repeat(max_run + 1)
 }
 
-fn format_byte_size(bytes: u64) -> String {
+pub(crate) fn format_byte_size(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = 1024 * 1024;
     const GB: u64 = 1024 * 1024 * 1024;
@@ -1069,9 +1124,10 @@ fn walk_blocking(
 
 #[cfg(test)]
 fn cancel_walk_if_testing(visited: usize, cancel: &CancellationToken) {
-    if visited >= CANCEL_WALK_AFTER_VISITS.load(std::sync::atomic::Ordering::Relaxed) {
-        cancel.cancel();
+    if !(visited >= CANCEL_WALK_AFTER_VISITS.load(std::sync::atomic::Ordering::Relaxed)) {
+        return;
     }
+    cancel.cancel();
 }
 
 fn should_descend(name: &str) -> bool {
@@ -1363,9 +1419,10 @@ fn install_snapshot(snapshot: Arc<PinyinSnapshot>, replace_other_roots: bool) {
         None => true,
         Some(existing) => existing.root == snapshot.root || replace_other_roots,
     };
-    if replace {
-        state.snapshot = Some(snapshot);
+    if !(replace) {
+        return;
     }
+    state.snapshot = Some(snapshot);
 }
 
 fn kick_pinyin_refresh(root: PathBuf) {
@@ -1395,9 +1452,10 @@ fn kick_pinyin_refresh(root: PathBuf) {
             }
             state.refreshing = false;
         });
-    if spawned.is_err() {
-        lock_pinyin_index().refreshing = false;
+    if !(spawned.is_err()) {
+        return;
     }
+    lock_pinyin_index().refreshing = false;
 }
 
 fn build_snapshot(
