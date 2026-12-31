@@ -807,11 +807,6 @@ mod macos {
         );
     }
 
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn dispatch_get_main_queue() -> *mut c_void {
-        std::ptr::addr_of!(_dispatch_main_q).cast_mut().cast()
-    }
-
     pub(super) fn frontmost_app_identity() -> Option<super::FrontmostApp> {
         unsafe {
             if pthread_main_np() != 0 {

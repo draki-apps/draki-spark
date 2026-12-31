@@ -32,6 +32,8 @@ use search_debounce::{commit_after_debounce, debounce_delay_for_query, supersede
 const SEARCH_LIMIT: usize = 16;
 const CLIPBOARD_POLL_FAST: Duration = Duration::from_millis(400);
 const CLIPBOARD_POLL_IDLE: Duration = Duration::from_millis(1200);
+const CLIPBOARD_IMAGE_FALLBACK: Duration = Duration::from_secs(2);
+const BROWSER_TAB_PROBE_TIMEOUT: Duration = Duration::from_millis(350);
 
 type OsClipboard = ClipboardPlugin<SystemClipboard, DummyClipboardListener>;
 type BoxedFuture<T> = Pin<Box<dyn std::future::Future<Output = T> + Send>>;
@@ -312,6 +314,8 @@ pub struct SparkRuntime {
     plugin_hotkeys: Mutex<PluginHotkeyStore>,
     summon_ctx: Mutex<SummonContext>,
     pending_summon: Mutex<Option<PendingSummon>>,
+    pending_browser: Mutex<Option<PendingBrowserProbe>>,
+    browser_probe_epoch: AtomicU64,
     scope: TaskScope,
     latest: Mutex<LatestSearch>,
     preview_cancel: Mutex<Option<CancellationToken>>,
@@ -397,11 +401,15 @@ pub fn toggle_launcher() {
 
 /// Shows Spark and probes whether the user's previous focus was inside a text field (<= 80ms),
 /// updating the UI lazily to promote Clipboard History / Snippets when applicable.
+///
+/// A supported browser also starts an active-tab probe. That probe runs beside the text-field
+/// probe and is applied before the summon search snapshot.
 pub fn summon_launcher() {
     let runtime = install();
     let front = crate::window_focus::external_frontmost_app();
     remember_external_frontmost(&runtime, front.as_ref());
     let app_ref = frontmost_app_ref(front.as_ref());
+    queue_browser_context(&runtime, front.as_ref());
     queue_plain_summon(&runtime, &app_ref, runtime.hub.is_core_enabled("files"));
     show_launcher();
     emit_summon_refresh();
@@ -409,12 +417,13 @@ pub fn summon_launcher() {
 
 /// Shows Spark and jumps directly into a plugin trigger (e.g. `Alt+Cmd+V` / `Ctrl+Shift+V` -> `cb `).
 ///
-/// An explicit trigger is recorded only. It does not probe the frontmost app and always
-/// wins over a directory browse that was queued earlier.
+/// An explicit trigger wins over a directory browse that was queued earlier. The frontmost app
+/// is still captured so a supported browser can seed its active tab before search.
 pub fn summon_with_trigger(trigger: &str) {
     let runtime = install();
     let front = crate::window_focus::external_frontmost_app();
     remember_external_frontmost(&runtime, front.as_ref());
+    queue_browser_context(&runtime, front.as_ref());
     replace_pending(&runtime, PendingSummon::Trigger(trigger.to_string()));
     show_launcher();
     emit_summon_refresh();
@@ -448,6 +457,7 @@ pub fn discard_pending_summon() {
     if let Some(pending) = lock_mutex(&runtime.pending_summon).take() {
         pending.abort();
     }
+    invalidate_browser_probe(&runtime);
 }
 
 /// Drains any pending global-hotkey summon trigger (such as `cb `), frontmost-app context,
@@ -463,8 +473,13 @@ pub fn take_pending_summon_async() -> SearchFuture {
         let runtime_handle = Arc::clone(&runtime);
         let joined = runtime.tokio.spawn(async move {
             let pending = lock_mutex(&runtime_handle.pending_summon).take();
-            let resolved = resolve_pending(pending).await;
+            let browser = lock_mutex(&runtime_handle.pending_browser).take();
+            // The text-field probe (<= 80ms) and the browser-tab probe were both started at
+            // summon. Join them so a browser summon stays instant and neither waits on the other.
+            let (resolved, browser) =
+                tokio::join!(resolve_pending(pending), resolve_browser_probe(browser),);
             let _flight = runtime_handle.search_flight.lock().await;
+            apply_browser_probe(&runtime_handle, browser);
             if !runtime_handle.is_latest_generation(generation) {
                 return SearchSnapshot::stale();
             }
@@ -862,6 +877,20 @@ pub fn delete_snippet(id: &str) -> anyhow::Result<Vec<SnippetCard>> {
         .collect())
 }
 
+/// VS Code, Cursor, Windsurf, and Neovim snippet directories for the next Settings wave.
+#[allow(dead_code)]
+pub fn discover_vscode_snippet_sources() -> Vec<spark_plugins_builtin::SnippetImportSource> {
+    install().hub.discover_vscode_snippet_sources()
+}
+
+/// Import a VS Code-compatible snippet file or directory into Spark.
+#[allow(dead_code)]
+pub fn import_vscode_snippets(
+    path: &Path,
+) -> anyhow::Result<spark_plugins_builtin::SnippetImportReport> {
+    install().hub.import_vscode_snippets(path)
+}
+
 pub fn open_snippets_file() -> anyhow::Result<()> {
     let runtime = install();
     let path = runtime.hub.snippets_file_path();
@@ -1002,6 +1031,8 @@ impl SparkRuntime {
             plugin_hotkeys: Mutex::new(PluginHotkeyStore::load_or_default(&config_dir)),
             summon_ctx: Mutex::new(SummonContext::default()),
             pending_summon: Mutex::new(None),
+            pending_browser: Mutex::new(None),
+            browser_probe_epoch: AtomicU64::new(0),
             scope: TaskScope::new(),
             latest: Mutex::new(LatestSearch {
                 generation: 0,
@@ -1034,6 +1065,7 @@ impl SparkRuntime {
         let mut last = self.read_os_clipboard().unwrap_or_default();
         let mut quiet_polls = 0u32;
         let mut last_change = pasteboard_change_count();
+        let mut last_image_at = std::time::Instant::now();
         loop {
             let delay = if quiet_polls >= 10 {
                 CLIPBOARD_POLL_IDLE
@@ -1045,7 +1077,7 @@ impl SparkRuntime {
                 quiet_polls = quiet_polls.saturating_add(1);
                 continue;
             }
-            self.poll_clipboard_image(&mut last_change);
+            self.poll_clipboard_image(&mut last_change, &mut last_image_at);
             let Ok(text) = self.read_os_clipboard() else {
                 quiet_polls = quiet_polls.saturating_add(1);
                 continue;
@@ -1185,17 +1217,22 @@ impl SparkRuntime {
         }
     }
 
-    fn poll_clipboard_image(&self, last_change: &mut Option<isize>) {
+    fn poll_clipboard_image(
+        &self,
+        last_change: &mut Option<isize>,
+        last_image_at: &mut std::time::Instant,
+    ) {
         let change = pasteboard_change_count();
-        if !pasteboard_image_changed(*last_change, change) {
+        if !clipboard_image_due(*last_change, change, last_image_at.elapsed()) {
             return;
         }
         *last_change = change;
+        *last_image_at = std::time::Instant::now();
         self.ingest_clipboard_image();
     }
 
     fn ingest_clipboard_image(&self) {
-        let Some((bytes, width, height)) = spark_core::ocr::read_macos_clipboard_png() else {
+        let Some((bytes, width, height)) = spark_core::ocr::read_clipboard_png() else {
             return;
         };
         let source = self.clipboard_source_name();
@@ -1505,6 +1542,31 @@ enum PendingSummon {
     Empty,
 }
 
+struct PendingBrowserProbe {
+    epoch: u64,
+    bundle_id: Option<String>,
+    cancel: CancellationToken,
+    handle: tokio::task::JoinHandle<Option<spark_plugins_builtin::ActiveBrowserTab>>,
+}
+
+impl PendingBrowserProbe {
+    fn abort(self) {
+        self.cancel.cancel();
+        self.handle.abort();
+    }
+}
+
+struct ResolvedBrowserProbe {
+    epoch: u64,
+    bundle_id: Option<String>,
+    tab: Option<spark_plugins_builtin::ActiveBrowserTab>,
+}
+
+struct BrowserSummonTarget {
+    bundle_id: Option<String>,
+    app_name: Option<String>,
+}
+
 impl PendingSummon {
     fn abort(self) {
         match self {
@@ -1605,6 +1667,8 @@ fn remember_external_frontmost(
 }
 
 fn queue_plain_summon(runtime: &SparkRuntime, app: &FrontmostAppRef, files_enabled: bool) {
+    // Finder, terminals, and editors keep the active-context probe. Every other app, including
+    // browsers, keeps the 80ms text-field probe. The browser-tab probe is queued separately.
     let pending = match plan_plain_summon(app, files_enabled) {
         PlainSummonPlan::ActiveContext => {
             PendingSummon::ActiveContext(spawn_active_context_probe(&runtime.tokio, app.clone()))
@@ -1613,6 +1677,102 @@ fn queue_plain_summon(runtime: &SparkRuntime, app: &FrontmostAppRef, files_enabl
         PlainSummonPlan::Empty => PendingSummon::Empty,
     };
     replace_pending(runtime, pending);
+}
+
+fn browser_summon_target(
+    app: Option<&crate::window_focus::FrontmostApp>,
+) -> Option<BrowserSummonTarget> {
+    let app = app?;
+    let bundle_id = app.bundle_id.clone();
+    let app_name = app.name.clone();
+    spark_plugins_builtin::is_supported_browser(bundle_id.as_deref(), app_name.as_deref())
+        .then_some(BrowserSummonTarget {
+            bundle_id,
+            app_name,
+        })
+}
+
+/// Supported browsers start a bounded active-tab read. Anything else drops the previous tab
+/// immediately so a Finder, terminal, or editor summon cannot keep a stale URL.
+fn queue_browser_context(runtime: &SparkRuntime, app: Option<&crate::window_focus::FrontmostApp>) {
+    let epoch = runtime.browser_probe_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Some(previous) = lock_mutex(&runtime.pending_browser).take() {
+        previous.abort();
+    }
+    let Some(target) = browser_summon_target(app) else {
+        runtime.hub.set_active_browser_context(None, None);
+        return;
+    };
+    // Drop any previous page before the probe returns. The summon search waits for the fresh tab.
+    runtime
+        .hub
+        .set_active_browser_context(target.bundle_id.clone(), None);
+    let bundle_id = target.bundle_id.clone();
+    let app_name = target.app_name.clone();
+    let cancel = CancellationToken::new();
+    let task_cancel = cancel.clone();
+    let handle = runtime.tokio.spawn(async move {
+        let mut probe = tokio::task::spawn_blocking(move || {
+            spark_plugins_builtin::probe_active_tab_for_app(
+                bundle_id.as_deref(),
+                app_name.as_deref(),
+            )
+        });
+        tokio::select! {
+            biased;
+            _ = task_cancel.cancelled() => {
+                probe.abort();
+                None
+            }
+            _ = tokio::time::sleep(BROWSER_TAB_PROBE_TIMEOUT) => {
+                probe.abort();
+                None
+            }
+            joined = &mut probe => joined.unwrap_or(None),
+        }
+    });
+    *lock_mutex(&runtime.pending_browser) = Some(PendingBrowserProbe {
+        epoch,
+        bundle_id: target.bundle_id,
+        cancel,
+        handle,
+    });
+}
+
+fn invalidate_browser_probe(runtime: &SparkRuntime) {
+    let _ = runtime.browser_probe_epoch.fetch_add(1, Ordering::SeqCst);
+    if let Some(probe) = lock_mutex(&runtime.pending_browser).take() {
+        probe.abort();
+    }
+}
+
+async fn resolve_browser_probe(probe: Option<PendingBrowserProbe>) -> Option<ResolvedBrowserProbe> {
+    let probe = probe?;
+    let PendingBrowserProbe {
+        epoch,
+        bundle_id,
+        cancel,
+        handle,
+    } = probe;
+    drop(cancel);
+    let tab = handle.await.unwrap_or(None);
+    Some(ResolvedBrowserProbe {
+        epoch,
+        bundle_id,
+        tab,
+    })
+}
+
+fn apply_browser_probe(runtime: &SparkRuntime, probe: Option<ResolvedBrowserProbe>) {
+    let Some(probe) = probe else {
+        return;
+    };
+    if runtime.browser_probe_epoch.load(Ordering::SeqCst) != probe.epoch {
+        return;
+    }
+    runtime
+        .hub
+        .set_active_browser_context(probe.bundle_id, probe.tab);
 }
 
 fn spawn_active_context_probe(
@@ -1782,28 +1942,59 @@ fn presented_trigger(query: &str, badge: Option<TriggerBadge>) -> (String, Strin
 }
 
 fn bare_keyword_trigger(query: &str) -> Option<(String, String, String, String)> {
-    let keyword = query.trim_start().split_whitespace().next()?;
-    match keyword.to_ascii_lowercase().as_str() {
-        "b64" | "hash" => Some((
-            "hash".to_string(),
-            "Hash".to_string(),
-            keyword.to_string(),
-            "Text, file path, checksum, or Base64".to_string(),
-        )),
-        "zip" => Some((
-            "archive".to_string(),
-            "Archive".to_string(),
-            keyword.to_string(),
-            "Compress the selection, or extract a .zip".to_string(),
-        )),
-        "top" => Some((
-            "top".to_string(),
-            "Processes".to_string(),
-            keyword.to_string(),
-            "Filter processes, or type cpu / mem".to_string(),
-        )),
-        _ => None,
+    let keyword = query.split_whitespace().next()?;
+    let kind = ui_kind_for_keyword(&keyword.to_ascii_lowercase())?;
+    let label = ui_trigger_label(&kind, String::new());
+    let placeholder = keyword_placeholder(&kind);
+    Some((kind, label, keyword.to_string(), placeholder))
+}
+
+fn ui_kind_for_keyword(keyword: &str) -> Option<String> {
+    let kind = match keyword {
+        "b64" | "hash" => "hash",
+        "zip" => "archive",
+        "top" => "top",
+        "port" => "port",
+        "tab" => "tabs",
+        "qr" => "qr",
+        "dk" => "docker",
+        "k8s" => "k8s",
+        "ssh" => "ssh",
+        "crate" => "crates",
+        "npm" => "npm",
+        "clip" => "clip",
+        "otp" => "otp",
+        "jwt" => "jwt",
+        "img" => "image",
+        "pdf" => "pdf",
+        "ocr" => "ocr",
+        _ => return None,
+    };
+    Some(kind.to_string())
+}
+
+fn keyword_placeholder(kind: &str) -> String {
+    match kind {
+        "hash" => "Text, file path, checksum, or Base64",
+        "archive" => "Compress the selection, or extract a .zip",
+        "top" => "Filter processes, or type cpu / mem",
+        "port" => "Filter by port number (e.g. 3000) or process name",
+        "tabs" => "Search open browser tabs by title or URL",
+        "qr" => "Enter URL or text (empty uses active browser tab URL)",
+        "docker" => "Containers, or `img <name>` to search & run images",
+        "k8s" => "Pods, `ctx` contexts, `ns` namespaces, or `pf` port-forward",
+        "ssh" => "Search SSH hosts by alias, IP, or user",
+        "crates" => "Search crates.io (or empty to check Cargo.toml updates)",
+        "npm" => "Search npm packages (or empty to check package.json updates)",
+        "clip" => "Clean URL or clip active tab as Markdown",
+        "otp" => "Search 2FA codes, otp add <uri>, pw 24, or key ed25519",
+        "jwt" => "Paste a JWT (eyJ...) or select a .pem/.crt/.cer file",
+        "image" => "Scan document, convert PNG/JPG/WebP, strip EXIF, or merge to PDF",
+        "pdf" => "Merge selected PDFs, extract text/OCR, or export pages as PNG",
+        "ocr" => "Capture screen OCR, scan QR code from screen/clipboard/image",
+        _ => return default_placeholder(),
     }
+    .to_string()
 }
 
 fn trigger_fields(badge: Option<TriggerBadge>) -> (String, String, String, String) {
@@ -1854,6 +2045,20 @@ fn resolve_ui_trigger_kind(badge: &TriggerBadge) -> String {
         "hash" | "b64" => "hash".to_string(),
         "zip" => "archive".to_string(),
         "top" => "top".to_string(),
+        "port" => "port".to_string(),
+        "tab" => "tabs".to_string(),
+        "qr" => "qr".to_string(),
+        "dk" => "docker".to_string(),
+        "k8s" => "k8s".to_string(),
+        "ssh" => "ssh".to_string(),
+        "crate" => "crates".to_string(),
+        "npm" => "npm".to_string(),
+        "clip" => "clip".to_string(),
+        "otp" => "otp".to_string(),
+        "jwt" => "jwt".to_string(),
+        "img" => "image".to_string(),
+        "pdf" => "pdf".to_string(),
+        "ocr" => "ocr".to_string(),
         _ => badge.kind.as_str().to_string(),
     }
 }
@@ -1868,6 +2073,20 @@ fn ui_trigger_label(kind: &str, fallback: String) -> String {
         "hash" => "Hash".to_string(),
         "archive" => "Archive".to_string(),
         "top" => "Processes".to_string(),
+        "port" => "Ports".to_string(),
+        "tabs" => "Tabs".to_string(),
+        "qr" => "QR Code".to_string(),
+        "docker" => "Docker".to_string(),
+        "k8s" => "Kubernetes".to_string(),
+        "ssh" => "SSH".to_string(),
+        "crates" => "Crates".to_string(),
+        "npm" => "npm".to_string(),
+        "clip" => "Clipper".to_string(),
+        "otp" => "2FA / Secrets".to_string(),
+        "jwt" => "JWT / Cert".to_string(),
+        "image" => "Image & Scan".to_string(),
+        "pdf" => "PDF".to_string(),
+        "ocr" => "OCR & QR".to_string(),
         _ => fallback,
     }
 }
@@ -2209,6 +2428,20 @@ fn pasteboard_image_changed(previous: Option<isize>, current: Option<isize>) -> 
         Some(next) => previous != Some(next),
         None => false,
     }
+}
+
+/// macOS reads images only when the pasteboard change count moves. Linux and Windows have no
+/// change count, so the watcher polls on a calm cadence and `ClipboardStore::record_image`
+/// drops duplicate PNG bytes by SHA-256.
+fn clipboard_image_due(
+    previous: Option<isize>,
+    current: Option<isize>,
+    since_last: Duration,
+) -> bool {
+    if pasteboard_image_changed(previous, current) {
+        return true;
+    }
+    !cfg!(target_os = "macos") && since_last >= CLIPBOARD_IMAGE_FALLBACK
 }
 
 fn pasteboard_change_count() -> Option<isize> {
@@ -2554,6 +2787,30 @@ mod tests {
         }
         assert_eq!(plan_plain_summon(&safari, true), PlainSummonPlan::Context);
         assert_eq!(plan_plain_summon(&safari, false), PlainSummonPlan::Context);
+        assert!(spark_plugins_builtin::is_supported_browser(
+            safari.bundle_id.as_deref(),
+            safari.name.as_deref(),
+        ));
+        assert!(!spark_plugins_builtin::is_supported_browser(
+            finder.bundle_id.as_deref(),
+            finder.name.as_deref(),
+        ));
+        assert!(
+            browser_summon_target(Some(&crate::window_focus::FrontmostApp {
+                pid: 17,
+                bundle_id: safari.bundle_id.clone(),
+                name: safari.name.clone(),
+            }))
+            .is_some()
+        );
+        assert!(
+            browser_summon_target(Some(&crate::window_focus::FrontmostApp {
+                pid: 11,
+                bundle_id: finder.bundle_id.clone(),
+                name: finder.name.clone(),
+            }))
+            .is_none()
+        );
 
         let spark_pid = std::process::id() as i32;
         let spark = crate::window_focus::FrontmostApp {
@@ -2765,6 +3022,23 @@ mod tests {
         assert!(pasteboard_image_changed(None, Some(1)));
         assert!(!pasteboard_image_changed(Some(1), None));
         assert!(pasteboard_change_count().is_none() || cfg!(target_os = "macos"));
+        assert!(clipboard_image_due(Some(3), Some(4), Duration::ZERO));
+        assert!(!clipboard_image_due(
+            Some(3),
+            Some(3),
+            Duration::from_secs(3)
+        ));
+        assert!(!clipboard_image_due(Some(1), None, Duration::from_secs(3)));
+        if cfg!(target_os = "macos") {
+            assert!(!clipboard_image_due(None, None, CLIPBOARD_IMAGE_FALLBACK));
+        } else {
+            assert!(!clipboard_image_due(
+                None,
+                None,
+                CLIPBOARD_IMAGE_FALLBACK - Duration::from_millis(1)
+            ));
+            assert!(clipboard_image_due(None, None, CLIPBOARD_IMAGE_FALLBACK));
+        }
     }
 
     #[test]
@@ -2970,6 +3244,97 @@ mod tests {
         let (kind, label, _, _) = presented_trigger("top cpu", None);
         assert_eq!(kind, "top");
         assert_eq!(label, "Processes");
+    }
+
+    #[test]
+    fn builtin_provider_triggers_use_distinct_pills() {
+        for (keyword, kind, label) in [
+            ("port", "port", "Ports"),
+            ("tab", "tabs", "Tabs"),
+            ("qr", "qr", "QR Code"),
+            ("dk", "docker", "Docker"),
+            ("k8s", "k8s", "Kubernetes"),
+            ("ssh", "ssh", "SSH"),
+            ("crate", "crates", "Crates"),
+            ("npm", "npm", "npm"),
+            ("clip", "clip", "Clipper"),
+            ("otp", "otp", "2FA / Secrets"),
+            ("jwt", "jwt", "JWT / Cert"),
+            ("img", "image", "Image & Scan"),
+            ("pdf", "pdf", "PDF"),
+            ("ocr", "ocr", "OCR & QR"),
+        ] {
+            let badge = TriggerBadge {
+                kind: spark_core::TriggerKind::Plugin,
+                keyword: keyword.to_string(),
+                label: "Plugin Name".to_string(),
+                icon_key: "plugin".to_string(),
+                accent_hex: "#000000".to_string(),
+                placeholder: "placeholder".to_string(),
+            };
+            let (resolved, resolved_label, resolved_keyword, placeholder) =
+                trigger_fields(Some(badge));
+            assert_eq!(resolved, kind, "{keyword}");
+            assert_eq!(resolved_label, label, "{keyword}");
+            assert_eq!(resolved_keyword, keyword);
+            assert_eq!(placeholder, "placeholder");
+            let (bare_kind, bare_label, bare_keyword, bare_placeholder) =
+                presented_trigger(&format!("{keyword} sample"), None);
+            assert_eq!(bare_kind, kind, "{keyword}");
+            assert_eq!(bare_label, label, "{keyword}");
+            assert_eq!(bare_keyword, keyword);
+            assert!(!bare_placeholder.is_empty(), "{keyword}");
+        }
+        assert!(presented_trigger("hello", None).0 == "none");
+    }
+
+    #[test]
+    fn non_browser_summon_clears_stale_browser_context() {
+        use spark_core::{AsyncPluginProvider, QueryContext};
+
+        use tokio_util::sync::CancellationToken;
+
+        let _guard = launcher_test_guard();
+        let runtime = install();
+        let hub = std::sync::Arc::clone(&runtime.hub);
+        hub.set_active_browser_context(
+            Some("com.apple.Safari".to_string()),
+            Some(spark_plugins_builtin::ActiveBrowserTab {
+                browser_id: "safari".to_string(),
+                browser_name: "Safari".to_string(),
+                bundle_id: "com.apple.Safari".to_string(),
+                title: "Spark Tab".to_string(),
+                url: "https://example.com/spark-tab".to_string(),
+            }),
+        );
+        let finder = crate::window_focus::FrontmostApp {
+            pid: 4,
+            bundle_id: Some("com.apple.finder".to_string()),
+            name: Some("Finder".to_string()),
+        };
+        queue_browser_context(&runtime, Some(&finder));
+        assert!(lock_mutex(&runtime.pending_browser).is_none());
+        let items = runtime.tokio.block_on(async move {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                AsyncPluginProvider::query(
+                    hub.as_ref(),
+                    QueryContext {
+                        generation: 1,
+                        raw_query: "clip ".to_string(),
+                        trigger: Some("clip".to_string()),
+                        terms: String::new(),
+                        limit: 8,
+                    },
+                    CancellationToken::new(),
+                ),
+            )
+            .await
+            .expect("clip query")
+        });
+        assert!(items.iter().any(|item| item.id == "web-clipper:hint"));
+        assert!(items.iter().all(|item| item.id != "web-clipper:clean-url"));
+        queue_browser_context(&runtime, None);
     }
 
     #[test]

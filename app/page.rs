@@ -496,6 +496,90 @@ fn preview_trigger(query: &str) -> (&str, &str, &str, &str) {
             keyword,
             "Filter processes, or type cpu / mem",
         ),
+        "port" => (
+            "port",
+            "Ports",
+            keyword,
+            "Filter by port number (e.g. 3000) or process name",
+        ),
+        "tab" => (
+            "tabs",
+            "Tabs",
+            keyword,
+            "Search open browser tabs by title or URL",
+        ),
+        "qr" => (
+            "qr",
+            "QR Code",
+            keyword,
+            "Enter URL or text (empty uses active browser tab URL)",
+        ),
+        "dk" => (
+            "docker",
+            "Docker",
+            keyword,
+            "Containers, or `img <name>` to search & run images",
+        ),
+        "k8s" => (
+            "k8s",
+            "Kubernetes",
+            keyword,
+            "Pods, `ctx` contexts, `ns` namespaces, or `pf` port-forward",
+        ),
+        "ssh" => (
+            "ssh",
+            "SSH",
+            keyword,
+            "Search SSH hosts by alias, IP, or user",
+        ),
+        "crate" => (
+            "crates",
+            "Crates",
+            keyword,
+            "Search crates.io (or empty to check Cargo.toml updates)",
+        ),
+        "npm" => (
+            "npm",
+            "npm",
+            keyword,
+            "Search npm packages (or empty to check package.json updates)",
+        ),
+        "clip" => (
+            "clip",
+            "Clipper",
+            keyword,
+            "Clean URL or clip active tab as Markdown",
+        ),
+        "otp" => (
+            "otp",
+            "2FA / Secrets",
+            keyword,
+            "Search 2FA codes, otp add <uri>, pw 24, or key ed25519",
+        ),
+        "jwt" => (
+            "jwt",
+            "JWT / Cert",
+            keyword,
+            "Paste a JWT (eyJ...) or select a .pem/.crt/.cer file",
+        ),
+        "img" => (
+            "image",
+            "Image & Scan",
+            keyword,
+            "Scan document, convert PNG/JPG/WebP, strip EXIF, or merge to PDF",
+        ),
+        "pdf" => (
+            "pdf",
+            "PDF",
+            keyword,
+            "Merge selected PDFs, extract text/OCR, or export pages as PNG",
+        ),
+        "ocr" => (
+            "ocr",
+            "OCR & QR",
+            keyword,
+            "Capture screen OCR, scan QR code from screen/clipboard/image",
+        ),
         "f" if trimmed.split_whitespace().nth(1).is_some() => {
             ("files", "Files", keyword, "Search files")
         }
@@ -3860,6 +3944,32 @@ mod tests {
         assert_eq!(label, "Processes");
         assert_eq!(keyword, "top");
         assert!(placeholder.to_ascii_lowercase().contains("process"));
+    }
+
+    #[test]
+    fn builtin_provider_triggers_have_their_own_pills() {
+        for (query, kind, label) in [
+            ("port 3000", "port", "Ports"),
+            ("tab docs", "tabs", "Tabs"),
+            ("qr", "qr", "QR Code"),
+            ("dk ps", "docker", "Docker"),
+            ("k8s pods", "k8s", "Kubernetes"),
+            ("ssh web", "ssh", "SSH"),
+            ("crate tokio", "crates", "Crates"),
+            ("npm react", "npm", "npm"),
+            ("clip", "clip", "Clipper"),
+            ("otp github", "otp", "2FA / Secrets"),
+            ("jwt eyJ", "jwt", "JWT / Cert"),
+            ("img scan", "image", "Image & Scan"),
+            ("pdf merge", "pdf", "PDF"),
+            ("ocr screen", "ocr", "OCR & QR"),
+        ] {
+            let (resolved, resolved_label, keyword, placeholder) = preview_trigger(query);
+            assert_eq!(resolved, kind, "{query}");
+            assert_eq!(resolved_label, label, "{query}");
+            assert_eq!(keyword, query.split_whitespace().next().unwrap());
+            assert!(!placeholder.is_empty(), "{query}");
+        }
     }
 
     #[test]

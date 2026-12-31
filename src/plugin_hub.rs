@@ -16,7 +16,8 @@ use spark_core::{
 };
 use spark_plugin_host::{PluginManifest, WasmPluginHost};
 use spark_plugins_builtin::{
-    BrowserSourceCard, BuiltinPluginRegistry, QuicklinkEntry, SnippetEntry,
+    ActiveBrowserTab, BrowserSourceCard, BuiltinPluginRegistry, QuicklinkEntry, SnippetEntry,
+    SnippetImportReport, SnippetImportSource,
 };
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -274,6 +275,28 @@ impl PluginHub {
 
     pub fn delete_snippet(&self, id: &str) -> anyhow::Result<Vec<SnippetEntry>> {
         self.builtins.delete_snippet(id)
+    }
+
+    /// Fan the frontmost browser and its active tab into tab, QR, clip, and vault plugins.
+    pub fn set_active_browser_context(
+        &self,
+        bundle_id: Option<String>,
+        active_tab: Option<ActiveBrowserTab>,
+    ) {
+        self.builtins
+            .set_active_browser_context(bundle_id, active_tab);
+    }
+
+    /// VS Code, Cursor, Windsurf, and Neovim snippet directories.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn discover_vscode_snippet_sources(&self) -> Vec<SnippetImportSource> {
+        self.builtins.discover_vscode_snippet_sources()
+    }
+
+    /// Import a VS Code-compatible snippet file or directory into Spark.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn import_vscode_snippets(&self, path: &Path) -> anyhow::Result<SnippetImportReport> {
+        self.builtins.import_vscode_snippets(path)
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -664,6 +687,97 @@ mod tests {
         assert!(hub.get_snippet("missing-snippet").is_none());
         hub.set_active_context(None, Vec::new());
         assert_eq!(hub.active_context_for_test(), (None, Vec::new()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn active_browser_context_and_vscode_imports_are_forwarded() {
+        use spark_core::{AsyncPluginProvider, QueryContext};
+        use spark_plugins_builtin::ActiveBrowserTab;
+        use tokio_util::sync::CancellationToken;
+
+        let dir = std::env::temp_dir().join(format!(
+            "spark-hub-browser-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("config")).expect("temp config dir");
+        let hub = PluginHub::new(dir.join("config"), None);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("hub test runtime");
+        let clip_query = QueryContext {
+            generation: 1,
+            raw_query: "clip ".to_string(),
+            trigger: Some("clip".to_string()),
+            terms: String::new(),
+            limit: 8,
+        };
+        let query = |context: QueryContext| {
+            runtime.block_on(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    AsyncPluginProvider::query(&hub, context, CancellationToken::new()),
+                )
+                .await
+                .expect("clip query")
+            })
+        };
+        let before = query(clip_query.clone());
+        assert!(
+            before.iter().any(|item| item.id == "web-clipper:hint"),
+            "empty browser context should ask for a tab"
+        );
+        assert!(before.iter().all(|item| item.id != "web-clipper:clean-url"));
+
+        let url = "https://example.com/spark-tab";
+        hub.set_active_browser_context(
+            Some("com.apple.Safari".to_string()),
+            Some(ActiveBrowserTab {
+                browser_id: "safari".to_string(),
+                browser_name: "Safari".to_string(),
+                bundle_id: "com.apple.Safari".to_string(),
+                title: "Spark Tab".to_string(),
+                url: url.to_string(),
+            }),
+        );
+        let active = query(clip_query.clone());
+        assert!(
+            active
+                .iter()
+                .any(|item| { item.id == "web-clipper:clean-url" && item.subtitle == url }),
+            "active tab should be forwarded to the clipper"
+        );
+
+        hub.set_active_browser_context(None, None);
+        let cleared = query(clip_query);
+        assert!(cleared.iter().any(|item| item.id == "web-clipper:hint"));
+        assert!(
+            cleared
+                .iter()
+                .all(|item| item.id != "web-clipper:clean-url")
+        );
+
+        let source = dir.join("vscode");
+        std::fs::create_dir_all(source.join("lang")).expect("snippet dir");
+        std::fs::write(
+            source.join("lang").join("rust.json"),
+            "{\n  \"Fn\": {\n    \"prefix\": \"fn\",\n    \"body\": \"fn ${1:name}() {\\n    $0\\n}\"\n  }\n}\n",
+        )
+        .expect("snippet file");
+        let report = hub
+            .import_vscode_snippets(&source)
+            .expect("import snippets");
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.updated, 0);
+        let snippet = hub.get_snippet("vscode:rust:fn").expect("imported snippet");
+        assert!(snippet.body.contains("${1:name}"));
+        let _sources = hub.discover_vscode_snippet_sources();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

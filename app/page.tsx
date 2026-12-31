@@ -48,14 +48,17 @@ import {
   ArrowRightIcon,
   ArrowSquareOutIcon,
   BookmarkSimpleIcon,
+  BrowserIcon,
   CalculatorIcon,
   CaretRightIcon,
+  CertificateIcon,
   CheckCircleIcon,
   ClipboardTextIcon,
   ClockCounterClockwiseIcon,
   CodeIcon,
   CommandIcon,
   CpuIcon,
+  CubeIcon,
   FileAudioIcon,
   FileCodeIcon,
   FileDocIcon,
@@ -72,6 +75,8 @@ import {
   FolderOpenIcon,
   GearSixIcon,
   GlobeIcon,
+  HexagonIcon,
+  ImageIcon,
   KeyboardIcon,
   KeyIcon,
   LightningIcon,
@@ -80,10 +85,14 @@ import {
   MagnifyingGlassIcon,
   MonitorIcon,
   MoonIcon,
+  PackageIcon,
   PaletteIcon,
   PencilSimpleIcon,
   PlugIcon,
+  PlugsConnectedIcon,
   PowerIcon,
+  QrCodeIcon,
+  ScanIcon,
   ShieldCheckIcon,
   SlidersHorizontalIcon,
   SmileyIcon,
@@ -186,6 +195,34 @@ const ARCHIVE_PILL =
   'px-2.5 py-1 rounded-full bg-[#F59E0B]/16 border border-[#F59E0B]/32 shadow-xs';
 const TOP_PILL =
   'px-2.5 py-1 rounded-full bg-[#FF453A]/16 border border-[#FF453A]/32 shadow-xs';
+const PORT_PILL =
+  'px-2.5 py-1 rounded-full bg-[#EF4444]/16 border border-[#EF4444]/32 shadow-xs';
+const TABS_PILL =
+  'px-2.5 py-1 rounded-full bg-[#3B82F6]/16 border border-[#3B82F6]/32 shadow-xs';
+const QR_PILL =
+  'px-2.5 py-1 rounded-full bg-[#10B981]/16 border border-[#10B981]/32 shadow-xs';
+const DOCKER_PILL =
+  'px-2.5 py-1 rounded-full bg-[#0EA5E9]/16 border border-[#0EA5E9]/32 shadow-xs';
+const K8S_PILL =
+  'px-2.5 py-1 rounded-full bg-[#326CE5]/16 border border-[#326CE5]/32 shadow-xs';
+const SSH_PILL =
+  'px-2.5 py-1 rounded-full bg-[#14B8A6]/16 border border-[#14B8A6]/32 shadow-xs';
+const CRATES_PILL =
+  'px-2.5 py-1 rounded-full bg-[#DEA584]/18 border border-[#DEA584]/36 shadow-xs';
+const NPM_PILL =
+  'px-2.5 py-1 rounded-full bg-[#CB3837]/16 border border-[#CB3837]/32 shadow-xs';
+const CLIPPER_PILL =
+  'px-2.5 py-1 rounded-full bg-[#10B981]/16 border border-[#10B981]/32 shadow-xs';
+const OTP_PILL =
+  'px-2.5 py-1 rounded-full bg-[#10B981]/16 border border-[#10B981]/32 shadow-xs';
+const JWT_PILL =
+  'px-2.5 py-1 rounded-full bg-[#8B5CF6]/16 border border-[#8B5CF6]/32 shadow-xs';
+const IMAGE_PILL =
+  'px-2.5 py-1 rounded-full bg-[#EC4899]/16 border border-[#EC4899]/32 shadow-xs';
+const PDF_PILL =
+  'px-2.5 py-1 rounded-full bg-[#EF4444]/16 border border-[#EF4444]/32 shadow-xs';
+const OCR_PILL =
+  'px-2.5 py-1 rounded-full bg-[#06B6D4]/16 border border-[#06B6D4]/32 shadow-xs';
 
 const NAV_ITEM =
   'w-full px-2.5 py-1.5 rounded-lg bg-transparent data-[active]:bg-[#d8e2ff] dark:data-[active]:bg-[#1e89fd]/22';
@@ -503,149 +540,142 @@ function resultIcon(key: StrExpr) {
                           weight="fill"
                           className="size-[22px] text-[#10A37F]"
                         />,
-                        key
-                          .eq('globe')
-                          .or(key.eq('network'))
-                          .branch(
-                            <GlobeIcon
+                        key.eq('globe').branch(
+                          <GlobeIcon
+                            weight="fill"
+                            className="size-[22px] text-[#4F46E5] dark:text-[#818CF8]"
+                          />,
+                          key.eq('bookmark').branch(
+                            <BookmarkSimpleIcon
                               weight="fill"
-                              className="size-[22px] text-[#4F46E5] dark:text-[#818CF8]"
+                              className="size-[22px] text-[#005cd4] dark:text-[#66b1ff]"
                             />,
-                            key.eq('bookmark').branch(
-                              <BookmarkSimpleIcon
-                                weight="fill"
-                                className="size-[22px] text-[#005cd4] dark:text-[#66b1ff]"
-                              />,
-                              key
-                                .eq('shield')
-                                .or(key.eq('key'))
-                                .branch(
-                                  <ShieldCheckIcon
+                            key
+                              .eq('shield')
+                              .or(key.eq('key'))
+                              .branch(
+                                <ShieldCheckIcon
+                                  weight="fill"
+                                  className="size-[22px] text-[#175DDC] dark:text-[#60A5FA]"
+                                />,
+                                key.eq('snippet').branch(
+                                  <TextAaIcon
                                     weight="fill"
-                                    className="size-[22px] text-[#175DDC] dark:text-[#60A5FA]"
+                                    className="size-[22px] text-[#6d5efc] dark:text-[#a78bfa]"
                                   />,
-                                  key.eq('snippet').branch(
-                                    <TextAaIcon
+                                  key.eq('code').branch(
+                                    <CodeIcon
                                       weight="fill"
-                                      className="size-[22px] text-[#6d5efc] dark:text-[#a78bfa]"
+                                      className="size-[22px] text-[#0891B2] dark:text-[#22D3EE]"
                                     />,
-                                    key.eq('code').branch(
-                                      <CodeIcon
-                                        weight="fill"
-                                        className="size-[22px] text-[#0891B2] dark:text-[#22D3EE]"
-                                      />,
-                                      key
-                                        .eq('cpu')
-                                        .or(key.eq('process'))
-                                        .branch(
-                                          <CpuIcon
+                                    key
+                                      .eq('cpu')
+                                      .or(key.eq('process'))
+                                      .branch(
+                                        <CpuIcon
+                                          weight="fill"
+                                          className="size-[22px] text-[#c81e2a] dark:text-[#ff7b7f]"
+                                        />,
+                                        key.eq('lock').branch(
+                                          <LockIcon
                                             weight="fill"
-                                            className="size-[22px] text-[#c81e2a] dark:text-[#ff7b7f]"
+                                            className={`size-[22px] ${MUTED_ICON}`}
                                           />,
-                                          key.eq('lock').branch(
-                                            <LockIcon
-                                              weight="fill"
-                                              className={`size-[22px] ${MUTED_ICON}`}
-                                            />,
-                                            key
-                                              .eq('sleep')
-                                              .or(key.eq('theme'))
-                                              .branch(
-                                                <MoonIcon
+                                          key
+                                            .eq('sleep')
+                                            .or(key.eq('theme'))
+                                            .branch(
+                                              <MoonIcon
+                                                weight="fill"
+                                                className="size-[22px] text-[#6d5efc] dark:text-[#a78bfa]"
+                                              />,
+                                              key.eq('display').branch(
+                                                <MonitorIcon
                                                   weight="fill"
-                                                  className="size-[22px] text-[#6d5efc] dark:text-[#a78bfa]"
+                                                  className={`size-[22px] ${MUTED_ICON}`}
                                                 />,
-                                                key.eq('display').branch(
-                                                  <MonitorIcon
+                                                key.eq('trash').branch(
+                                                  <TrashIcon
                                                     weight="fill"
-                                                    className={`size-[22px] ${MUTED_ICON}`}
+                                                    className="size-[22px] text-[#c81e2a] dark:text-[#ff7b7f]"
                                                   />,
-                                                  key.eq('trash').branch(
-                                                    <TrashIcon
-                                                      weight="fill"
-                                                      className="size-[22px] text-[#c81e2a] dark:text-[#ff7b7f]"
-                                                    />,
-                                                    key
-                                                      .eq('restart')
-                                                      .or(key.eq('refresh'))
-                                                      .branch(
-                                                        <ArrowClockwiseIcon
+                                                  key
+                                                    .eq('restart')
+                                                    .or(key.eq('refresh'))
+                                                    .branch(
+                                                      <ArrowClockwiseIcon
+                                                        weight="fill"
+                                                        className="size-[22px] text-[#005cd4] dark:text-[#66b1ff]"
+                                                      />,
+                                                      key.eq('power').branch(
+                                                        <PowerIcon
                                                           weight="fill"
-                                                          className="size-[22px] text-[#005cd4] dark:text-[#66b1ff]"
+                                                          className="size-[22px] text-[#c81e2a] dark:text-[#ff7b7f]"
                                                         />,
-                                                        key.eq('power').branch(
-                                                          <PowerIcon
-                                                            weight="fill"
-                                                            className="size-[22px] text-[#c81e2a] dark:text-[#ff7b7f]"
-                                                          />,
-                                                          key
-                                                            .eq('search')
-                                                            .or(key.eq('web'))
-                                                            .branch(
-                                                              <MagnifyingGlassIcon
-                                                                weight="fill"
-                                                                className="size-[22px] text-[#005cd4] dark:text-[#66b1ff]"
-                                                              />,
-                                                              key
-                                                                .eq('system')
-                                                                .branch(
-                                                                  <CommandIcon
-                                                                    weight="fill"
-                                                                    className={`size-[22px] ${MUTED_ICON}`}
-                                                                  />,
-                                                                  key
-                                                                    .eq(
-                                                                      'plugin',
-                                                                    )
-                                                                    .branch(
-                                                                      <PlugIcon
-                                                                        weight="fill"
-                                                                        className="size-[22px] text-[#6d5efc] dark:text-[#a78bfa]"
-                                                                      />,
-                                                                      key
-                                                                        .eq(
-                                                                          'app',
-                                                                        )
-                                                                        .branch(
-                                                                          <AppStoreLogoIcon
-                                                                            weight="fill"
-                                                                            className="size-[22px] text-[#0A84FF] dark:text-[#64D2FF]"
-                                                                          />,
-                                                                          key
-                                                                            .eq(
-                                                                              'setting',
-                                                                            )
-                                                                            .or(
-                                                                              key.eq(
-                                                                                'settings',
-                                                                              ),
-                                                                            )
-                                                                            .branch(
-                                                                              <GearSixIcon
-                                                                                weight="fill"
-                                                                                className={`size-[22px] ${MUTED_ICON}`}
-                                                                              />,
-                                                                              <AppWindowIcon
-                                                                                weight="fill"
-                                                                                className={`size-[22px] ${MUTED_ICON}`}
-                                                                              />,
+                                                        key
+                                                          .eq('search')
+                                                          .or(key.eq('web'))
+                                                          .branch(
+                                                            <MagnifyingGlassIcon
+                                                              weight="fill"
+                                                              className="size-[22px] text-[#005cd4] dark:text-[#66b1ff]"
+                                                            />,
+                                                            key
+                                                              .eq('system')
+                                                              .branch(
+                                                                <CommandIcon
+                                                                  weight="fill"
+                                                                  className={`size-[22px] ${MUTED_ICON}`}
+                                                                />,
+                                                                key
+                                                                  .eq('plugin')
+                                                                  .branch(
+                                                                    <PlugIcon
+                                                                      weight="fill"
+                                                                      className="size-[22px] text-[#6d5efc] dark:text-[#a78bfa]"
+                                                                    />,
+                                                                    key
+                                                                      .eq('app')
+                                                                      .branch(
+                                                                        <AppStoreLogoIcon
+                                                                          weight="fill"
+                                                                          className="size-[22px] text-[#0A84FF] dark:text-[#64D2FF]"
+                                                                        />,
+                                                                        key
+                                                                          .eq(
+                                                                            'setting',
+                                                                          )
+                                                                          .or(
+                                                                            key.eq(
+                                                                              'settings',
                                                                             ),
-                                                                        ),
-                                                                    ),
-                                                                ),
-                                                            ),
-                                                        ),
+                                                                          )
+                                                                          .branch(
+                                                                            <GearSixIcon
+                                                                              weight="fill"
+                                                                              className={`size-[22px] ${MUTED_ICON}`}
+                                                                            />,
+                                                                            <AppWindowIcon
+                                                                              weight="fill"
+                                                                              className={`size-[22px] ${MUTED_ICON}`}
+                                                                            />,
+                                                                          ),
+                                                                      ),
+                                                                  ),
+                                                              ),
+                                                          ),
                                                       ),
-                                                  ),
+                                                    ),
                                                 ),
                                               ),
-                                          ),
+                                            ),
                                         ),
-                                    ),
+                                      ),
                                   ),
                                 ),
-                            ),
+                              ),
                           ),
+                        ),
                       ),
                   ),
                 ),
@@ -666,15 +696,61 @@ function resultGlyph(
   iconCategory: StrExpr,
   swatch: StrExpr,
 ) {
-  const glyph = iconKey
-    .eq('palette')
-    .branch(
-      <PaletteIcon weight="duotone" className="size-[22px] text-[#EC4899]" />,
-      iconKey
-        .eq('file')
-        .or(iconKey.eq('folder'))
-        .branch(fileTypeIcon(iconCategory, 'size-[22px]'), resultIcon(iconKey)),
-    );
+  const glyph = iconKey.eq('palette').branch(
+    <PaletteIcon weight="duotone" className="size-[22px] text-[#EC4899]" />,
+    iconKey.eq('qrcode').branch(
+      <QrCodeIcon weight="duotone" className="size-[22px] text-[#10B981]" />,
+      iconKey.eq('image').branch(
+        <ImageIcon weight="duotone" className="size-[22px] text-[#EC4899]" />,
+        iconKey.eq('archive').branch(
+          <FileZipIcon
+            weight="duotone"
+            className="size-[22px] text-[#F59E0B]"
+          />,
+          iconKey
+            .eq('container')
+            .or(iconKey.eq('docker'))
+            .branch(
+              <CubeIcon
+                weight="duotone"
+                className="size-[22px] text-[#0EA5E9]"
+              />,
+              iconKey
+                .eq('kubernetes')
+                .branch(
+                  <HexagonIcon
+                    weight="duotone"
+                    className="size-[22px] text-[#326CE5]"
+                  />,
+                  iconKey
+                    .eq('network')
+                    .branch(
+                      <PlugsConnectedIcon
+                        weight="duotone"
+                        className="size-[22px] text-[#EF4444]"
+                      />,
+                      iconKey
+                        .eq('package')
+                        .branch(
+                          <PackageIcon
+                            weight="duotone"
+                            className="size-[22px] text-[#DEA584]"
+                          />,
+                          iconKey
+                            .eq('file')
+                            .or(iconKey.eq('folder'))
+                            .branch(
+                              fileTypeIcon(iconCategory, 'size-[22px]'),
+                              resultIcon(iconKey),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+      ),
+    ),
+  );
   const iconTile = iconPath
     .isEmpty()
     .not()
@@ -1179,6 +1255,20 @@ export default function SparkPage() {
     .or(model.trigger_kind.eq('hash'))
     .or(model.trigger_kind.eq('archive'))
     .or(model.trigger_kind.eq('top'))
+    .or(model.trigger_kind.eq('port'))
+    .or(model.trigger_kind.eq('tabs'))
+    .or(model.trigger_kind.eq('qr'))
+    .or(model.trigger_kind.eq('docker'))
+    .or(model.trigger_kind.eq('k8s'))
+    .or(model.trigger_kind.eq('ssh'))
+    .or(model.trigger_kind.eq('crates'))
+    .or(model.trigger_kind.eq('npm'))
+    .or(model.trigger_kind.eq('clip'))
+    .or(model.trigger_kind.eq('otp'))
+    .or(model.trigger_kind.eq('jwt'))
+    .or(model.trigger_kind.eq('image'))
+    .or(model.trigger_kind.eq('pdf'))
+    .or(model.trigger_kind.eq('ocr'))
     .or(model.trigger_kind.eq('plugin'));
 
   return (
@@ -1457,6 +1547,118 @@ export default function SparkPage() {
                         TOP_PILL,
                         <CpuIcon className="size-3.5 text-[#FF453A]" />,
                         'Processes',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('port'),
+                      logoPill(
+                        PORT_PILL,
+                        <PlugsConnectedIcon className="size-3.5 text-[#EF4444]" />,
+                        'Ports',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('tabs'),
+                      logoPill(
+                        TABS_PILL,
+                        <BrowserIcon className="size-3.5 text-[#3B82F6]" />,
+                        'Tabs',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('qr'),
+                      logoPill(
+                        QR_PILL,
+                        <QrCodeIcon className="size-3.5 text-[#10B981]" />,
+                        'QR Code',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('docker'),
+                      logoPill(
+                        DOCKER_PILL,
+                        <CubeIcon className="size-3.5 text-[#0EA5E9]" />,
+                        'Docker',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('k8s'),
+                      logoPill(
+                        K8S_PILL,
+                        <HexagonIcon className="size-3.5 text-[#326CE5]" />,
+                        'Kubernetes',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('ssh'),
+                      logoPill(
+                        SSH_PILL,
+                        <TerminalWindowIcon className="size-3.5 text-[#14B8A6]" />,
+                        'SSH',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('crates'),
+                      logoPill(
+                        CRATES_PILL,
+                        <PackageIcon className="size-3.5 text-[#C2410C] dark:text-[#DEA584]" />,
+                        'Crates',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('npm'),
+                      logoPill(
+                        NPM_PILL,
+                        <PackageIcon className="size-3.5 text-[#CB3837]" />,
+                        'npm',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('clip'),
+                      logoPill(
+                        CLIPPER_PILL,
+                        <GlobeIcon className="size-3.5 text-[#10B981]" />,
+                        'Clipper',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('otp'),
+                      logoPill(
+                        OTP_PILL,
+                        <KeyIcon className="size-3.5 text-[#10B981]" />,
+                        '2FA / Secrets',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('jwt'),
+                      logoPill(
+                        JWT_PILL,
+                        <CertificateIcon className="size-3.5 text-[#8B5CF6]" />,
+                        'JWT / Cert',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('image'),
+                      logoPill(
+                        IMAGE_PILL,
+                        <ImageIcon className="size-3.5 text-[#EC4899]" />,
+                        'Image & Scan',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('pdf'),
+                      logoPill(
+                        PDF_PILL,
+                        <FilePdfIcon className="size-3.5 text-[#EF4444]" />,
+                        'PDF',
+                      ),
+                    )}
+                    {springPill(
+                      model.trigger_kind.eq('ocr'),
+                      logoPill(
+                        OCR_PILL,
+                        <ScanIcon className="size-3.5 text-[#06B6D4]" />,
+                        'OCR & QR',
                       ),
                     )}
                     {springPill(
