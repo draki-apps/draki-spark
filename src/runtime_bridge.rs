@@ -40,6 +40,33 @@ pub type SearchFuture = BoxedFuture<SearchSnapshot>;
 pub type BootstrapFuture = BoxedFuture<BootstrapSnapshot>;
 pub type ActionFuture = BoxedFuture<ActionFeedback>;
 pub type PreviewFuture = BoxedFuture<PreviewSnapshot>;
+pub type LeapFuture = BoxedFuture<LeapOutcome>;
+
+/// Result of a Normal-mode Leap action. One future type so preview, search, and
+/// activation can share a single shortcut binding.
+#[derive(Debug, Clone)]
+pub enum LeapOutcome {
+    Idle,
+    Search(SearchSnapshot),
+    Preview(PreviewSnapshot),
+    Action(ActionFeedback),
+}
+
+pub fn leap_idle() -> LeapFuture {
+    Box::pin(async { LeapOutcome::Idle })
+}
+
+pub fn leap_search(future: SearchFuture) -> LeapFuture {
+    Box::pin(async move { LeapOutcome::Search(future.await) })
+}
+
+pub fn leap_preview(future: PreviewFuture) -> LeapFuture {
+    Box::pin(async move { LeapOutcome::Preview(future.await) })
+}
+
+pub fn leap_action(future: ActionFuture) -> LeapFuture {
+    Box::pin(async move { LeapOutcome::Action(future.await) })
+}
 
 static RUNTIME: OnceLock<Arc<SparkRuntime>> = OnceLock::new();
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
@@ -603,6 +630,93 @@ pub fn reveal_path(path: &str) -> anyhow::Result<()> {
 
 pub fn copy_text(text: &str) -> anyhow::Result<()> {
     install().copy_text_inner(text)
+}
+
+/// Fields needed to yank a result without consulting the open preview pane.
+pub struct YankSource<'a> {
+    pub kind: &'a str,
+    pub title: &'a str,
+    pub subtitle: &'a str,
+    pub path: &'a str,
+    pub preview_text: &'a str,
+    pub badge: &'a str,
+    pub icon_key: &'a str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YankedValue {
+    pub text: String,
+    pub toast: String,
+}
+
+fn yank_nonempty(value: &str) -> Option<&str> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+/// Smart yank of the selected item's primary value.
+///
+/// File, folder, and app rows yield a path. Web rows yield a URL. Calculator rows
+/// yield the result. Clipboard and snippet rows yield text. Anything else falls
+/// back through preview text, path, subtitle, then title. The open preview path
+/// is intentionally not an input.
+pub fn yank_selected_value(item: &YankSource<'_>) -> Option<YankedValue> {
+    let kind = item.kind;
+    let snippet = item.badge.eq_ignore_ascii_case("snippet")
+        || item.icon_key.eq_ignore_ascii_case("snippet")
+        || kind.eq_ignore_ascii_case("snippet");
+    let (text, toast) = if matches!(kind, "file" | "folder" | "directory" | "app") {
+        (
+            yank_nonempty(item.path)
+                .or_else(|| yank_nonempty(item.preview_text))
+                .or_else(|| yank_nonempty(item.subtitle))
+                .or_else(|| yank_nonempty(item.title))?,
+            "Copied path",
+        )
+    } else if kind == "web" {
+        (
+            yank_nonempty(item.subtitle)
+                .or_else(|| yank_nonempty(item.path))
+                .or_else(|| yank_nonempty(item.preview_text))
+                .or_else(|| yank_nonempty(item.title))?,
+            "Copied URL",
+        )
+    } else if kind == "calc" {
+        (
+            yank_nonempty(item.title)
+                .or_else(|| yank_nonempty(item.preview_text))
+                .or_else(|| yank_nonempty(item.subtitle))?,
+            "Copied result",
+        )
+    } else if kind == "clipboard" || snippet {
+        (
+            yank_nonempty(item.preview_text)
+                .or_else(|| yank_nonempty(item.subtitle))
+                .or_else(|| yank_nonempty(item.title))?,
+            "Copied text",
+        )
+    } else {
+        let text = yank_nonempty(item.preview_text)
+            .or_else(|| yank_nonempty(item.path))
+            .or_else(|| yank_nonempty(item.subtitle))
+            .or_else(|| yank_nonempty(item.title))?;
+        let toast = if yank_nonempty(item.path).is_some_and(|path| path == text) {
+            "Copied path"
+        } else if text.contains("://") {
+            "Copied URL"
+        } else {
+            "Copied text"
+        };
+        (text, toast)
+    };
+    Some(YankedValue {
+        text: text.to_string(),
+        toast: toast.to_string(),
+    })
 }
 
 pub fn toggle_plugin(id: &str, enabled: bool) -> anyhow::Result<Vec<PluginCard>> {
@@ -1656,6 +1770,42 @@ fn github_plugin_id(host: &WasmPluginHost) -> String {
         .unwrap_or_else(|| "github".to_string())
 }
 
+const PREFERENCES_FILE: &str = "preferences.json";
+
+/// `vim_mode` in `<config_dir>/preferences.json`. Missing file or key defaults to on.
+pub fn load_vim_mode() -> bool {
+    #[cfg(test)]
+    isolate_test_runtime_dirs();
+    let path = spark_config_dir().join(PREFERENCES_FILE);
+    let Ok(bytes) = std::fs::read(&path) else {
+        return true;
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return true;
+    };
+    value
+        .get("vim_mode")
+        .and_then(|flag| flag.as_bool())
+        .unwrap_or(true)
+}
+
+pub fn save_vim_mode(enabled: bool) -> anyhow::Result<()> {
+    #[cfg(test)]
+    isolate_test_runtime_dirs();
+    let dir = spark_config_dir();
+    std::fs::create_dir_all(&dir).context("create spark config dir")?;
+    let path = dir.join(PREFERENCES_FILE);
+    let mut value = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .filter(|value| value.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    value["vim_mode"] = serde_json::Value::Bool(enabled);
+    let bytes = serde_json::to_vec_pretty(&value).context("encode preferences.json")?;
+    std::fs::write(&path, bytes).context("write preferences.json")?;
+    Ok(())
+}
+
 fn spark_config_dir() -> PathBuf {
     if let Ok(override_dir) = std::env::var("SPARK_CONFIG_DIR")
         && !override_dir.trim().is_empty()
@@ -2468,5 +2618,88 @@ mod tests {
             assert_eq!(resolved_label, label);
             assert_eq!(resolved_keyword, keyword);
         }
+    }
+
+    #[test]
+    fn vim_mode_preference_defaults_on_and_roundtrips_without_dropping_keys() {
+        let _guard = launcher_test_guard();
+        let path = spark_config_dir().join("preferences.json");
+        let _ = std::fs::remove_file(&path);
+        assert!(load_vim_mode());
+        std::fs::create_dir_all(spark_config_dir()).unwrap();
+        std::fs::write(&path, br#"{"theme":"dark"}"#).unwrap();
+        assert!(load_vim_mode());
+        save_vim_mode(false).unwrap();
+        assert!(!load_vim_mode());
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["theme"], "dark");
+        assert_eq!(saved["vim_mode"], false);
+        save_vim_mode(true).unwrap();
+        assert!(load_vim_mode());
+    }
+
+    #[test]
+    fn yank_selected_value_picks_path_url_result_or_text() {
+        let file = yank_selected_value(&YankSource {
+            kind: "file",
+            title: "notes",
+            subtitle: "txt",
+            path: "/tmp/notes.txt",
+            preview_text: "ignore preview path",
+            badge: "",
+            icon_key: "file",
+        })
+        .unwrap();
+        assert_eq!(file.text, "/tmp/notes.txt");
+        assert_eq!(file.toast, "Copied path");
+        let web = yank_selected_value(&YankSource {
+            kind: "web",
+            title: "Search",
+            subtitle: "https://example.com/?q=rust",
+            path: "",
+            preview_text: "",
+            badge: "",
+            icon_key: "web",
+        })
+        .unwrap();
+        assert_eq!(web.toast, "Copied URL");
+        assert!(web.text.contains("example.com"));
+        let calc = yank_selected_value(&YankSource {
+            kind: "calc",
+            title: "4",
+            subtitle: "2+2 = 4",
+            path: "",
+            preview_text: "",
+            badge: "",
+            icon_key: "calc",
+        })
+        .unwrap();
+        assert_eq!(calc.text, "4");
+        assert_eq!(calc.toast, "Copied result");
+        let clip = yank_selected_value(&YankSource {
+            kind: "clipboard",
+            title: "Hello",
+            subtitle: "Clipboard",
+            path: "/tmp/should-not-win.png",
+            preview_text: "Hello Spark",
+            badge: "",
+            icon_key: "clipboard",
+        })
+        .unwrap();
+        assert_eq!(clip.text, "Hello Spark");
+        assert_eq!(clip.toast, "Copied text");
+        let snippet = yank_selected_value(&YankSource {
+            kind: "plugin",
+            title: "Sig",
+            subtitle: "short",
+            path: "",
+            preview_text: "full snippet body",
+            badge: "Snippet",
+            icon_key: "snippet",
+        })
+        .unwrap();
+        assert_eq!(snippet.text, "full snippet body");
+        assert_eq!(snippet.toast, "Copied text");
     }
 }

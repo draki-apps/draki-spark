@@ -9,11 +9,13 @@ use std::cell::{Cell, RefCell};
 use gpui::{ScrollHandle, point, px};
 
 const RESULTS_SCROLL_ID: &str = "spark-results";
+const PREVIEW_SCROLL_ID: &str = "spark-preview-body";
 /// A sliver still on screen counts as visible so a row clipped by the edge is not treated as gone.
 const VISIBLE_EPSILON_PX: f32 = 1.0;
 
 thread_local! {
     static RESULTS_SCROLL: RefCell<Option<ScrollHandle>> = const { RefCell::new(None) };
+    static PREVIEW_SCROLL: RefCell<Option<ScrollHandle>> = const { RefCell::new(None) };
     static PENDING_FOLLOW: Cell<Option<ResultsFollow>> = const { Cell::new(None) };
 }
 
@@ -30,6 +32,8 @@ pub fn observe(id: &str, handle: ScrollHandle) {
             apply_follow(&handle, pending);
         }
         RESULTS_SCROLL.with(|slot| *slot.borrow_mut() = Some(handle));
+    } else if id == PREVIEW_SCROLL_ID {
+        PREVIEW_SCROLL.with(|slot| *slot.borrow_mut() = Some(handle));
     }
 }
 
@@ -211,6 +215,88 @@ fn first_visible(geom: &ViewportGeom) -> Option<usize> {
     geom.rows.iter().position(|row| row_in_view(*row, geom))
 }
 
+/// First results row that still intersects the viewport. `0` before the list is measured.
+pub fn first_visible_index() -> usize {
+    current_geom()
+        .and_then(|geom| first_visible(&geom))
+        .unwrap_or(0)
+}
+
+pub fn results_geom_ready() -> bool {
+    current_geom().is_some()
+}
+
+/// GPUI's scroll offset is `0` at the top and grows negative. `max_offset_y` is the
+/// positive extent from [`gpui::ScrollHandle::max_offset`], so the legal range is
+/// `-max_offset_y..=0`.
+pub fn clamp_scroll_offset(offset_y: f32, max_offset_y: f32) -> f32 {
+    offset_y.clamp(-max_offset_y.abs(), 0.0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageScrollPlan {
+    pub offset_y: f32,
+    pub visible_first: usize,
+    pub selected: usize,
+}
+
+/// Page (`fraction = 1`) or half-page (`fraction = 0.5`) scroll.
+/// Positive `direction` moves down (offset becomes more negative).
+pub fn plan_page_scroll(
+    geom: &ViewportGeom,
+    max_offset_y: f32,
+    direction: i32,
+    fraction: f32,
+) -> PageScrollPlan {
+    let viewport = (geom.viewport_bottom - geom.viewport_top).max(0.0);
+    let magnitude = viewport * fraction.max(0.0);
+    let delta = if direction < 0 { magnitude } else { -magnitude };
+    let offset_y = clamp_scroll_offset(geom.offset_y + delta, max_offset_y);
+    let mut shifted = geom.clone();
+    shifted.offset_y = offset_y;
+    let visible_first = first_visible(&shifted).unwrap_or(0);
+    PageScrollPlan {
+        offset_y,
+        visible_first,
+        selected: visible_first,
+    }
+}
+
+pub fn plan_preview_scroll(offset_y: f32, max_offset_y: f32, delta_px: f32) -> f32 {
+    clamp_scroll_offset(offset_y - delta_px, max_offset_y)
+}
+
+/// Applies a page/half-page scroll to `spark-results` when the list has been measured.
+pub fn apply_results_page(direction: i32, fraction: f32) -> Option<PageScrollPlan> {
+    let geom = current_geom()?;
+    let max_offset_y = RESULTS_SCROLL.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|handle| f32::from(handle.max_offset().y))
+            .unwrap_or(0.0)
+    });
+    let plan = plan_page_scroll(&geom, max_offset_y, direction, fraction);
+    with_handle(|handle| {
+        handle.set_offset(point(handle.offset().x, px(plan.offset_y)));
+    });
+    Some(plan)
+}
+
+/// Scrolls `spark-preview-body` by `delta_px` (positive moves the content down).
+pub fn scroll_preview_by(delta_px: f32) {
+    PREVIEW_SCROLL.with(|slot| {
+        let Some(handle) = slot.borrow().clone() else {
+            return;
+        };
+        let next = plan_preview_scroll(
+            f32::from(handle.offset().y),
+            f32::from(handle.max_offset().y),
+            delta_px,
+        );
+        handle.set_offset(point(handle.offset().x, px(next)));
+    });
+}
+
 fn step_index(selected: usize, len: usize, direction: i32) -> usize {
     if direction > 0 {
         (selected + 1).min(len - 1)
@@ -361,5 +447,63 @@ mod tests {
         follow_results(ResultsFollow::Keep);
         assert_eq!(PENDING_FOLLOW.with(|slot| slot.get()), None);
         RESULTS_SCROLL.with(|slot| *slot.borrow_mut() = None);
+    }
+
+    #[test]
+    fn page_and_half_page_scroll_clamps_inside_the_negative_offset_range() {
+        let spans: Vec<(f32, f32)> = (0..20)
+            .map(|index| {
+                let top = index as f32 * 40.0;
+                (top, top + 40.0)
+            })
+            .collect();
+        let geom = ViewportGeom {
+            offset_y: 0.0,
+            viewport_top: 0.0,
+            viewport_bottom: 200.0,
+            rows: rows(&spans),
+        };
+        let max_offset_y = 600.0;
+        let down = plan_page_scroll(&geom, max_offset_y, 1, 1.0);
+        assert_eq!(down.offset_y, -200.0);
+        assert_eq!(down.visible_first, 5);
+        assert_eq!(down.selected, down.visible_first);
+        let half = plan_page_scroll(&geom, max_offset_y, 1, 0.5);
+        assert_eq!(half.offset_y, -100.0);
+        assert!(half.visible_first > 0 && half.visible_first < down.visible_first);
+        let up = plan_page_scroll(&geom, max_offset_y, -1, 1.0);
+        assert_eq!(up.offset_y, 0.0);
+        assert_eq!(up.visible_first, 0);
+        let mut near_bottom = geom.clone();
+        near_bottom.offset_y = -550.0;
+        let clamped = plan_page_scroll(&near_bottom, max_offset_y, 1, 1.0);
+        assert_eq!(clamped.offset_y, -600.0);
+        let back = plan_page_scroll(&near_bottom, max_offset_y, -1, 0.5);
+        assert_eq!(back.offset_y, -450.0);
+    }
+
+    #[test]
+    fn preview_scroll_clamps_to_the_same_offset_range() {
+        assert_eq!(plan_preview_scroll(0.0, 200.0, 64.0), -64.0);
+        assert_eq!(plan_preview_scroll(-180.0, 200.0, 64.0), -200.0);
+        assert_eq!(plan_preview_scroll(-20.0, 200.0, -64.0), 0.0);
+        assert_eq!(plan_preview_scroll(-40.0, 0.0, 64.0), 0.0);
+        scroll_preview_by(64.0);
+        assert_eq!(first_visible_index(), 0);
+        assert!(!results_geom_ready());
+    }
+
+    #[test]
+    fn preview_observe_does_not_consume_a_pending_results_follow() {
+        clear_results_follow();
+        RESULTS_SCROLL.with(|slot| *slot.borrow_mut() = None);
+        follow_results(ResultsFollow::Reveal(3));
+        observe(PREVIEW_SCROLL_ID, ScrollHandle::new());
+        assert_eq!(
+            PENDING_FOLLOW.with(|slot| slot.get()),
+            Some(ResultsFollow::Reveal(3))
+        );
+        observe(RESULTS_SCROLL_ID, ScrollHandle::new());
+        assert_eq!(PENDING_FOLLOW.with(|slot| slot.get()), None);
     }
 }

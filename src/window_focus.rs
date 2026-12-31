@@ -85,8 +85,7 @@ impl FocusHideController {
 }
 
 fn controller() -> std::sync::MutexGuard<'static, FocusHideController> {
-    static CONTROLLER: Mutex<FocusHideController> =
-        Mutex::new(FocusHideController::new(true));
+    static CONTROLLER: Mutex<FocusHideController> = Mutex::new(FocusHideController::new(true));
     CONTROLLER
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

@@ -70,6 +70,23 @@ pub struct BrowserSourceDisplay {
     pub enabled: bool,
 }
 
+/// One Normal-mode footer slot. Letters stay aligned with `activate_leap_action`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LeapActionDisplay {
+    pub letter: String,
+    pub label: String,
+    pub hint: String,
+    pub test_id: String,
+    pub action: String,
+}
+
+/// A jump-list location: the query plus the selected result id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JumpEntry {
+    pub query: String,
+    pub selected_id: String,
+}
+
 /// Saved snippet shown in Settings, including the editor refill text and a one-line preview.
 #[derive(Debug, Clone, Default)]
 pub struct SnippetDisplay {
@@ -137,6 +154,20 @@ pub struct State {
     pub snippet_keywords: String,
     pub snippet_body: String,
     pub buffer_count: usize,
+    /// Vim / Leap mode. Persisted in `<config_dir>/preferences.json`; defaults on.
+    pub vim_mode: bool,
+    /// `true` in Normal / Leap mode. Every fresh summon starts in Insert (`false`).
+    pub vim_normal: bool,
+    pub show_cheatsheet: bool,
+    /// First result row currently in the viewport. Leap badges `1`–`9` are relative to this.
+    pub visible_first_index: usize,
+    pub leap_actions: Vec<LeapActionDisplay>,
+    pub jump_list: Vec<JumpEntry>,
+    /// Index of the current jump-list entry. Forward entries live after the cursor.
+    pub jump_cursor: usize,
+    pub pending_jump_id: String,
+    pub jump_nav: bool,
+    pub summon_jump_armed: bool,
 }
 
 impl Default for State {
@@ -193,11 +224,25 @@ impl Default for State {
             snippet_keywords: String::new(),
             snippet_body: String::new(),
             buffer_count: 0,
+            vim_mode: true,
+            vim_normal: false,
+            show_cheatsheet: false,
+            visible_first_index: 0,
+            leap_actions: Vec::new(),
+            jump_list: Vec::new(),
+            jump_cursor: 0,
+            pending_jump_id: String::new(),
+            jump_nav: false,
+            summon_jump_armed: false,
         }
     }
 }
 
 const ROOT_PLACEHOLDER: &str = "Search apps, files, math, or gg · ddg · gpt · gh · cb · /";
+const LEAP_LETTERS: [&str; 5] = ["A", "S", "D", "F", "G"];
+const JUMP_LIMIT: usize = 32;
+const FULL_PAGE_ROWS: usize = 8;
+const HALF_PAGE_ROWS: usize = 4;
 
 struct QueryChrome {
     input: String,
@@ -789,6 +834,7 @@ impl State {
         self.hotkey_guidance = snapshot.hotkey_guidance;
         self.show_onboarding = snapshot.show_onboarding;
         self.github_token_saved = snapshot.github_token_saved;
+        self.vim_mode = crate::runtime_bridge::load_vim_mode();
         self.plugins = map_plugins(snapshot.plugins);
         self.plugin_hotkeys = map_hotkeys(snapshot.plugin_hotkeys);
         self.browser_sources = map_browser_sources(snapshot.browser_sources);
@@ -806,15 +852,19 @@ impl State {
 
     #[draki(then = "apply_search_results")]
     pub fn refresh_summon(&mut self) -> crate::runtime_bridge::SearchFuture {
+        self.vim_normal = false;
+        self.show_cheatsheet = false;
         let explicit = crate::runtime_bridge::pending_summon_is_explicit();
         if (self.show_settings || self.show_onboarding) && !explicit {
             crate::runtime_bridge::discard_pending_summon();
+            self.summon_jump_armed = false;
             return crate::runtime_bridge::stale_search();
         }
         if explicit {
             self.show_settings = false;
             self.show_onboarding = false;
         }
+        self.summon_jump_armed = true;
         self.searching = true;
         crate::runtime_bridge::take_pending_summon_async()
     }
@@ -875,6 +925,9 @@ impl State {
                 placeholder.to_string(),
             )
         };
+        if kind != self.trigger_kind {
+            self.remember_current();
+        }
         self.apply_resolved_chrome(&next, &kind, &label, &keyword, &placeholder);
         if self.trigger_kind != "files" {
             self.preview_open = false;
@@ -963,6 +1016,7 @@ impl State {
         if geom.is_some() {
             crate::results_scroll::reveal_index(next);
         }
+        self.capture_visible_origin();
         self.maybe_load_selected_preview(false)
     }
 
@@ -997,6 +1051,7 @@ impl State {
         } else {
             format!("{shortened}/")
         };
+        self.remember_current();
         self.preview_open = true;
         self.set_query(next)
     }
@@ -1027,18 +1082,23 @@ impl State {
             } else {
                 trimmed.to_string()
             };
+            self.remember_current();
             self.preview_open = true;
             return self.set_query(next);
         }
         if let Some(index) = self.items.iter().position(|item| {
             !item.path.is_empty() && spark_core::files::equivalent_paths(&item.path, trimmed)
         }) {
-            self.selected_index = index;
-            self.sync_selection();
+            if index != self.selected_index {
+                self.remember_current();
+                self.selected_index = index;
+                self.sync_selection();
+            }
             self.preview_open = true;
             self.sync_nav_flags();
             return crate::runtime_bridge::stale_search();
         }
+        self.remember_current();
         self.preview_open = true;
         self.set_query(trimmed.to_string())
     }
@@ -1074,6 +1134,7 @@ impl State {
         if !item.path.is_empty() {
             if matches!(item.kind.as_str(), "folder" | "directory") && !item.autocomplete.is_empty()
             {
+                self.remember_current();
                 self.preview_open = true;
                 return self.set_query(item.autocomplete);
             }
@@ -1082,6 +1143,7 @@ impl State {
         if item.autocomplete.is_empty() || item.autocomplete == self.query {
             return crate::runtime_bridge::stale_search();
         }
+        self.remember_current();
         self.set_query(item.autocomplete)
     }
 
@@ -1094,6 +1156,7 @@ impl State {
         if self.trigger_kind == "files"
             && let Some(parent) = parent_browse_query(&self.query)
         {
+            self.remember_current();
             return self.set_query(parent);
         }
         if self.preview_open && self.trigger_kind != "files" {
@@ -1103,6 +1166,7 @@ impl State {
         if self.trigger_kind == "none" {
             return crate::runtime_bridge::stale_search();
         }
+        self.remember_current();
         self.clear_preview();
         self.set_query(String::new())
     }
@@ -1184,21 +1248,232 @@ impl State {
 
     #[draki(then = "apply_search_results")]
     pub fn handle_escape(&mut self) -> crate::runtime_bridge::SearchFuture {
+        if self.show_cheatsheet {
+            self.show_cheatsheet = false;
+            return crate::runtime_bridge::stale_search();
+        }
         if self.show_settings || self.show_onboarding {
             self.show_settings = false;
             self.show_onboarding = false;
             return crate::runtime_bridge::stale_search();
         }
-        if self.preview_open && self.trigger_kind != "files" {
-            self.clear_preview();
+        if self.vim_mode && !self.vim_normal {
+            self.vim_normal = true;
+            self.capture_visible_origin();
             return crate::runtime_bridge::stale_search();
         }
-        if !self.query.is_empty() {
-            self.clear_preview();
-            return self.set_query(String::new());
-        }
+        self.vim_normal = false;
+        self.show_cheatsheet = false;
         crate::runtime_bridge::hide_launcher();
         crate::runtime_bridge::stale_search()
+    }
+
+    pub fn enter_insert(&mut self) {
+        self.vim_normal = false;
+        self.show_cheatsheet = false;
+    }
+
+    pub fn toggle_cheatsheet(&mut self) {
+        if !self.vim_mode {
+            return;
+        }
+        if !self.vim_normal && !self.show_cheatsheet {
+            return;
+        }
+        self.show_cheatsheet = !self.show_cheatsheet;
+    }
+
+    pub fn toggle_vim_mode(&mut self) {
+        self.vim_mode = !self.vim_mode;
+        self.vim_normal = false;
+        self.show_cheatsheet = false;
+        if let Err(err) = crate::runtime_bridge::save_vim_mode(self.vim_mode) {
+            self.status_toast = format!("Could not save Vim mode: {err}");
+        }
+    }
+
+    #[draki(then = "apply_preview")]
+    pub fn jump_visible_digit(&mut self, digit: usize) -> crate::runtime_bridge::PreviewFuture {
+        if !(1..=9).contains(&digit) {
+            return crate::runtime_bridge::stale_preview();
+        }
+        let index = self.visible_first_index.saturating_add(digit - 1);
+        self.jump_to_index(index, true)
+    }
+
+    #[draki(then = "apply_preview")]
+    pub fn jump_first(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        let future = self.jump_to_index(0, true);
+        self.recompute_visible_edge(0);
+        future
+    }
+
+    #[draki(then = "apply_preview")]
+    pub fn jump_last(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        if self.items.is_empty() {
+            return crate::runtime_bridge::stale_preview();
+        }
+        let index = self.items.len() - 1;
+        let future = self.jump_to_index(index, true);
+        self.recompute_visible_edge(index);
+        future
+    }
+
+    #[draki(then = "apply_search_results")]
+    pub fn jump_back(&mut self) -> crate::runtime_bridge::SearchFuture {
+        let here = self.current_jump_entry();
+        let anchored = self.jump_list.get(self.jump_cursor) != Some(&here);
+        let had_history = !self.jump_list.is_empty();
+        if anchored {
+            self.anchor_current();
+            if !had_history {
+                return crate::runtime_bridge::stale_search();
+            }
+        }
+        if self.jump_cursor == 0 || self.jump_list.is_empty() {
+            return crate::runtime_bridge::stale_search();
+        }
+        self.jump_cursor -= 1;
+        let entry = self.jump_list[self.jump_cursor].clone();
+        self.restore_jump(entry)
+    }
+
+    #[draki(then = "apply_search_results")]
+    pub fn jump_forward(&mut self) -> crate::runtime_bridge::SearchFuture {
+        if self.jump_cursor + 1 >= self.jump_list.len() {
+            return crate::runtime_bridge::stale_search();
+        }
+        self.jump_cursor += 1;
+        let entry = self.jump_list[self.jump_cursor].clone();
+        self.restore_jump(entry)
+    }
+
+    #[draki(then = "apply_leap")]
+    pub fn activate_leap_action(&mut self, slot: usize) -> crate::runtime_bridge::LeapFuture {
+        let action = self
+            .leap_actions
+            .get(slot)
+            .map(|item| item.action.clone())
+            .unwrap_or_default();
+        match action.as_str() {
+            "activate" => {
+                let Some(item) = self.items.get(self.selected_index) else {
+                    return crate::runtime_bridge::leap_idle();
+                };
+                let id = item.id.clone();
+                self.status_toast = "Working…".to_string();
+                let future = crate::runtime_bridge::activate_async(id);
+                crate::runtime_bridge::leap_action(future)
+            }
+            "reveal" => {
+                self.reveal_selected_in_finder();
+                crate::runtime_bridge::leap_idle()
+            }
+            "copy_path" => {
+                self.copy_selected_path();
+                crate::runtime_bridge::leap_idle()
+            }
+            "preview" => crate::runtime_bridge::leap_preview(self.preview_selected()),
+            "drill" => crate::runtime_bridge::leap_search(self.drill_into_selected()),
+            "step_back" => crate::runtime_bridge::leap_search(self.collapse_preview_or_parent()),
+            "settings" => {
+                self.toggle_settings();
+                crate::runtime_bridge::leap_idle()
+            }
+            _ => crate::runtime_bridge::leap_idle(),
+        }
+    }
+
+    #[draki(then = "apply_preview")]
+    pub fn apply_leap(
+        &mut self,
+        outcome: crate::runtime_bridge::LeapOutcome,
+    ) -> crate::runtime_bridge::PreviewFuture {
+        match outcome {
+            crate::runtime_bridge::LeapOutcome::Idle => crate::runtime_bridge::stale_preview(),
+            crate::runtime_bridge::LeapOutcome::Search(snapshot) => {
+                self.apply_search_snapshot(snapshot);
+                self.maybe_load_selected_preview(false)
+            }
+            crate::runtime_bridge::LeapOutcome::Preview(snapshot) => {
+                self.apply_preview(snapshot);
+                crate::runtime_bridge::stale_preview()
+            }
+            crate::runtime_bridge::LeapOutcome::Action(feedback) => {
+                self.apply_action_feedback(feedback);
+                self.maybe_load_selected_preview(false)
+            }
+        }
+    }
+
+    #[draki(then = "apply_leap")]
+    pub fn expand_preview_or_drill(&mut self) -> crate::runtime_bridge::LeapFuture {
+        if self.can_preview_right {
+            let future = self.preview_selected();
+            return Box::pin(
+                async move { crate::runtime_bridge::LeapOutcome::Preview(future.await) },
+            );
+        }
+        if self.can_drill_right {
+            let future = self.drill_into_selected();
+            return Box::pin(
+                async move { crate::runtime_bridge::LeapOutcome::Search(future.await) },
+            );
+        }
+        crate::runtime_bridge::leap_idle()
+    }
+
+    #[draki(then = "apply_search_results")]
+    pub fn collapse_preview_or_parent(&mut self) -> crate::runtime_bridge::SearchFuture {
+        self.step_back()
+    }
+
+    #[draki(then = "apply_preview")]
+    pub fn toggle_preview_pane(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        if self.preview_open {
+            self.clear_preview();
+            return crate::runtime_bridge::stale_preview();
+        }
+        self.preview_selected()
+    }
+
+    pub fn yank_selected(&mut self) {
+        let Some(yanked) = self.selected_yank() else {
+            self.status_toast = "Nothing to copy".to_string();
+            return;
+        };
+        match crate::runtime_bridge::copy_text(&yanked.text) {
+            Ok(()) => self.status_toast = yanked.toast,
+            Err(err) => self.status_toast = format!("Copy failed: {err}"),
+        }
+    }
+
+    #[draki(then = "apply_preview")]
+    pub fn page_down(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        self.scroll_results_page(1, 1.0)
+    }
+
+    #[draki(then = "apply_preview")]
+    pub fn page_up(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        self.scroll_results_page(-1, 1.0)
+    }
+
+    #[draki(then = "apply_preview")]
+    pub fn half_page_down(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        self.scroll_results_page(1, 0.5)
+    }
+
+    #[draki(then = "apply_preview")]
+    pub fn half_page_up(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        self.scroll_results_page(-1, 0.5)
+    }
+
+    pub fn scroll_preview_down(&mut self) {
+        crate::results_scroll::scroll_preview_by(64.0);
+    }
+
+    pub fn scroll_preview_up(&mut self) {
+        crate::results_scroll::scroll_preview_by(-64.0);
     }
 
     #[draki(then = "apply_search_results")]
@@ -1466,11 +1741,18 @@ impl State {
 
     fn apply_search_snapshot(&mut self, snapshot: crate::runtime_bridge::SearchSnapshot) {
         if snapshot.stale {
+            self.summon_jump_armed = false;
+            if self.jump_nav {
+                self.jump_nav = false;
+                self.pending_jump_id.clear();
+            }
             if self.query.is_empty() {
                 self.searching = false;
             }
             return;
         }
+        let previous_jump = self.current_jump_entry();
+        let previous_query = self.query.clone();
         let previous_ids: Vec<String> = self.items.iter().map(|item| item.id.clone()).collect();
         let previous_index = self.selected_index;
         let previous_id = previous_ids.get(previous_index).cloned();
@@ -1491,6 +1773,12 @@ impl State {
             self.selected_index = index;
         } else {
             self.selected_index = preserved_index.unwrap_or(0);
+        }
+        if !self.pending_jump_id.is_empty() {
+            let id = std::mem::take(&mut self.pending_jump_id);
+            if let Some(index) = self.items.iter().position(|item| item.id == id) {
+                self.selected_index = index;
+            }
         }
         self.status_toast = snapshot.status_hint;
         self.buffer_count = snapshot.buffer_count;
@@ -1517,6 +1805,16 @@ impl State {
             self.clear_preview();
         }
         self.sync_nav_flags();
+        if self.summon_jump_armed {
+            self.summon_jump_armed = false;
+            if !self.jump_nav
+                && (self.query != previous_query || self.current_jump_entry() != previous_jump)
+            {
+                self.push_past_location(previous_jump);
+            }
+        }
+        self.jump_nav = false;
+        self.capture_visible_origin();
     }
 
     fn maybe_load_selected_preview(&mut self, force: bool) -> crate::runtime_bridge::PreviewFuture {
@@ -1672,6 +1970,291 @@ impl State {
         self.can_step_left = self.preview_open
             || (self.trigger_kind == "files" && parent_browse_query(&self.query).is_some())
             || (self.query_input.is_empty() && self.trigger_kind != "none");
+        self.rebuild_leap_actions();
+    }
+
+    fn rebuild_leap_actions(&mut self) {
+        fn push(
+            actions: &mut Vec<LeapActionDisplay>,
+            action: &str,
+            label: String,
+            hint: &str,
+            test_id: &str,
+        ) {
+            if actions.len() >= LEAP_LETTERS.len() || label.is_empty() {
+                return;
+            }
+            let letter = LEAP_LETTERS[actions.len()].to_string();
+            actions.push(LeapActionDisplay {
+                letter,
+                label,
+                hint: hint.to_string(),
+                test_id: test_id.to_string(),
+                action: action.to_string(),
+            });
+        }
+        let mut actions = Vec::new();
+        if !self.selected_primary_label.is_empty() {
+            push(
+                &mut actions,
+                "activate",
+                self.selected_primary_label.clone(),
+                "↵",
+                "spark-primary-action",
+            );
+        }
+        if self.selected_can_reveal {
+            push(
+                &mut actions,
+                "reveal",
+                "Reveal".to_string(),
+                "⇧↵",
+                "spark-reveal-btn",
+            );
+        }
+        if self.selected_can_copy_path {
+            push(
+                &mut actions,
+                "copy_path",
+                "Copy Path".to_string(),
+                "⇧⌘C",
+                "spark-copy-path-btn",
+            );
+        }
+        let folder = matches!(self.selected_kind.as_str(), "folder" | "directory");
+        if self.selected_can_preview && self.can_preview_right {
+            push(
+                &mut actions,
+                "preview",
+                "Preview".to_string(),
+                "→",
+                "spark-preview-btn",
+            );
+        } else if self.can_drill_right && !self.selected_path.is_empty() && folder {
+            push(
+                &mut actions,
+                "drill",
+                "Browse".to_string(),
+                "→",
+                "spark-browse-btn",
+            );
+        } else if self.can_drill_right && self.selected_path.is_empty() {
+            push(
+                &mut actions,
+                "drill",
+                "Drill".to_string(),
+                "→",
+                "spark-drill-btn",
+            );
+        }
+        let close_preview = self.selected_can_preview
+            && self.preview_open
+            && !self.can_preview_right
+            && self.trigger_kind != "files"
+            && self.selected_kind == "file";
+        if close_preview {
+            push(
+                &mut actions,
+                "step_back",
+                "Close".to_string(),
+                "←",
+                "spark-close-preview-btn",
+            );
+        }
+        if self.selected_primary_label.is_empty() {
+            push(
+                &mut actions,
+                "settings",
+                "Settings".to_string(),
+                "⌘,",
+                "spark-status-settings",
+            );
+        }
+        self.leap_actions = actions;
+    }
+
+    fn capture_visible_origin(&mut self) {
+        if !(crate::results_scroll::results_geom_ready()) {
+            return;
+        }
+        self.visible_first_index = crate::results_scroll::first_visible_index();
+    }
+
+    fn recompute_visible_edge(&mut self, index: usize) {
+        let len = self.items.len();
+        if len == 0 {
+            self.visible_first_index = 0;
+            return;
+        }
+        if crate::results_scroll::results_geom_ready() {
+            self.visible_first_index = crate::results_scroll::first_visible_index().min(len - 1);
+        } else {
+            self.visible_first_index = index.min(len - 1);
+        }
+    }
+
+    fn scroll_results_page(
+        &mut self,
+        direction: i32,
+        fraction: f32,
+    ) -> crate::runtime_bridge::PreviewFuture {
+        let len = self.items.len();
+        if len == 0 {
+            return crate::runtime_bridge::stale_preview();
+        }
+        let next = if let Some(plan) =
+            crate::results_scroll::apply_results_page(direction, fraction)
+        {
+            self.visible_first_index = plan.visible_first.min(len - 1);
+            plan.selected.min(len - 1)
+        } else {
+            let rows = if fraction < 1.0 {
+                HALF_PAGE_ROWS
+            } else {
+                FULL_PAGE_ROWS
+            };
+            let delta = if direction < 0 {
+                -(rows as i32)
+            } else {
+                rows as i32
+            };
+            let index = (self.selected_index as i32 + delta).clamp(0, (len - 1) as i32) as usize;
+            self.visible_first_index = index;
+            index
+        };
+        if next != self.selected_index {
+            self.selected_index = next;
+            self.sync_selection();
+            crate::results_scroll::reveal_index(next);
+        }
+        self.maybe_load_selected_preview(false)
+    }
+
+    fn jump_to_index(
+        &mut self,
+        index: usize,
+        record: bool,
+    ) -> crate::runtime_bridge::PreviewFuture {
+        if index >= self.items.len() {
+            return crate::runtime_bridge::stale_preview();
+        }
+        if record && index != self.selected_index {
+            self.remember_current();
+        }
+        self.selected_index = index;
+        self.sync_selection();
+        crate::results_scroll::reveal_index(index);
+        self.capture_visible_origin();
+        self.maybe_load_selected_preview(false)
+    }
+
+    fn current_jump_entry(&self) -> JumpEntry {
+        JumpEntry {
+            query: self.query.clone(),
+            selected_id: self
+                .items
+                .get(self.selected_index)
+                .map(|item| item.id.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    fn remember_current(&mut self) {
+        if self.jump_nav {
+            return;
+        }
+        let here = self.current_jump_entry();
+        if self.jump_cursor < self.jump_list.len() {
+            self.jump_list.truncate(self.jump_cursor + 1);
+        }
+        if self.jump_list.last() == Some(&here) {
+            self.jump_cursor = self.jump_list.len().saturating_sub(1);
+            return;
+        }
+        self.jump_list.push(here);
+        self.trim_jump_list();
+        self.jump_cursor = self.jump_list.len().saturating_sub(1);
+    }
+
+    fn anchor_current(&mut self) {
+        if self.jump_nav {
+            return;
+        }
+        let here = self.current_jump_entry();
+        if self.jump_list.get(self.jump_cursor) == Some(&here) {
+            return;
+        }
+        if self.jump_cursor < self.jump_list.len() {
+            self.jump_list.truncate(self.jump_cursor + 1);
+        }
+        if self.jump_list.last() != Some(&here) {
+            self.jump_list.push(here);
+            self.trim_jump_list();
+        }
+        self.jump_cursor = self.jump_list.len().saturating_sub(1);
+    }
+
+    fn push_past_location(&mut self, past: JumpEntry) {
+        if self.jump_nav {
+            return;
+        }
+        let here = self.current_jump_entry();
+        if past == here {
+            return;
+        }
+        if self.jump_cursor < self.jump_list.len() {
+            self.jump_list.truncate(self.jump_cursor + 1);
+        }
+        if self.jump_list.last() != Some(&past) {
+            self.jump_list.push(past);
+        }
+        if self.jump_list.last() != Some(&here) {
+            self.jump_list.push(here);
+        }
+        self.trim_jump_list();
+        self.jump_cursor = self.jump_list.len().saturating_sub(1);
+    }
+
+    fn trim_jump_list(&mut self) {
+        if self.jump_list.len() <= JUMP_LIMIT {
+            return;
+        }
+        let drop_count = self.jump_list.len() - JUMP_LIMIT;
+        self.jump_list.drain(0..drop_count);
+        self.jump_cursor = self.jump_cursor.saturating_sub(drop_count);
+    }
+
+    fn restore_jump(&mut self, entry: JumpEntry) -> crate::runtime_bridge::SearchFuture {
+        if entry.query == self.query {
+            self.pending_jump_id.clear();
+            if let Some(index) = self
+                .items
+                .iter()
+                .position(|item| item.id == entry.selected_id)
+            {
+                self.selected_index = index;
+                self.sync_selection();
+                crate::results_scroll::reveal_index(index);
+                self.capture_visible_origin();
+            }
+            return crate::runtime_bridge::stale_search();
+        }
+        self.pending_jump_id = entry.selected_id;
+        self.jump_nav = true;
+        self.set_query(entry.query)
+    }
+
+    fn selected_yank(&self) -> Option<crate::runtime_bridge::YankedValue> {
+        let item = self.items.get(self.selected_index)?;
+        crate::runtime_bridge::yank_selected_value(&crate::runtime_bridge::YankSource {
+            kind: &item.kind,
+            title: &item.title,
+            subtitle: &item.subtitle,
+            path: &item.path,
+            preview_text: &item.preview_text,
+            badge: &item.badge,
+            icon_key: &item.icon_key,
+        })
     }
 
     fn apply_hotkey_view(&mut self, view: crate::runtime_bridge::HotkeyView, toast: String) {
@@ -2422,5 +3005,334 @@ mod tests {
             .find(|source| source.id == "edge")
             .map(|source| !source.enabled);
         assert_eq!(next, Some(true));
+    }
+
+    #[test]
+    fn escape_priority_is_cheatsheet_then_settings_then_normal_then_hide() {
+        let _guard = crate::runtime_bridge::launcher_test_guard();
+        let mut state = State::default();
+        state.show_cheatsheet = true;
+        state.show_settings = true;
+        state.vim_normal = true;
+        state.vim_mode = true;
+        let _ = state.handle_escape();
+        assert!(!state.show_cheatsheet);
+        assert!(state.show_settings);
+        assert!(state.vim_normal);
+
+        let _ = state.handle_escape();
+        assert!(!state.show_settings);
+        assert!(state.vim_normal);
+
+        state.vim_normal = false;
+        state.visible_first_index = 4;
+        let _ = state.handle_escape();
+        assert!(state.vim_normal);
+        assert_eq!(state.visible_first_index, 4);
+
+        let _ = state.handle_escape();
+        assert!(!state.vim_normal);
+        assert!(!crate::runtime_bridge::launcher_is_visible());
+
+        state.vim_mode = false;
+        state.vim_normal = false;
+        state.show_onboarding = true;
+        let _ = state.handle_escape();
+        assert!(!state.show_onboarding);
+        assert!(!state.vim_normal);
+        let _ = state.handle_escape();
+        assert!(!state.vim_normal);
+        assert!(!crate::runtime_bridge::launcher_is_visible());
+    }
+
+    #[test]
+    fn refresh_summon_returns_to_insert_and_closes_the_cheatsheet() {
+        let _guard = crate::runtime_bridge::launcher_test_guard();
+        crate::runtime_bridge::stage_plain_summon_for_test();
+        let mut state = State::default();
+        state.show_settings = true;
+        state.vim_normal = true;
+        state.show_cheatsheet = true;
+        let future = state.refresh_summon();
+        assert!(!state.vim_normal);
+        assert!(!state.show_cheatsheet);
+        assert!(state.show_settings);
+        drop(future);
+    }
+
+    #[test]
+    fn visible_digits_jump_relative_to_the_first_visible_row() {
+        let mut state = numbered_state(12);
+        state.visible_first_index = 2;
+        let _ = state.jump_visible_digit(1);
+        assert_eq!(state.selected_index, 2);
+        let _ = state.jump_visible_digit(9);
+        assert_eq!(state.selected_index, 10);
+        let _ = state.jump_visible_digit(9);
+        assert_eq!(state.selected_index, 10);
+        state.visible_first_index = 8;
+        let _ = state.jump_visible_digit(9);
+        assert_eq!(state.selected_index, 10);
+        assert_eq!(
+            state
+                .leap_actions
+                .first()
+                .map(|action| action.letter.as_str()),
+            Some("A")
+        );
+    }
+
+    #[test]
+    fn leap_letters_dispatch_the_rendered_footer_slots() {
+        let _guard = crate::runtime_bridge::launcher_test_guard();
+        let mut state = State::default();
+        state.apply_search_snapshot(footer_snapshot(vec![footer_item(
+            "notes",
+            "file",
+            "open_path",
+            "/tmp/notes.txt",
+            true,
+            true,
+            "",
+        )]));
+        let slots: Vec<_> = state
+            .leap_actions
+            .iter()
+            .map(|action| {
+                (
+                    action.letter.as_str(),
+                    action.action.as_str(),
+                    action.test_id.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            slots,
+            vec![
+                ("A", "activate", "spark-primary-action"),
+                ("S", "reveal", "spark-reveal-btn"),
+                ("D", "copy_path", "spark-copy-path-btn"),
+                ("F", "preview", "spark-preview-btn"),
+            ]
+        );
+        let preview = state.activate_leap_action(3);
+        assert!(state.preview_open);
+        assert!(state.preview_loading);
+        drop(preview);
+        state.preview_path = state.selected_path.clone();
+        state.sync_nav_flags();
+        let letters: Vec<_> = state
+            .leap_actions
+            .iter()
+            .map(|action| (action.letter.as_str(), action.action.as_str()))
+            .collect();
+        assert_eq!(
+            letters,
+            vec![
+                ("A", "activate"),
+                ("S", "reveal"),
+                ("D", "copy_path"),
+                ("F", "step_back"),
+            ]
+        );
+        assert_eq!(state.leap_actions[3].test_id, "spark-close-preview-btn");
+        let copied = state.activate_leap_action(2);
+        drop(copied);
+        assert!(
+            state.status_toast.contains("Copy") || state.status_toast.contains("Copied"),
+            "toast was {}",
+            state.status_toast
+        );
+        assert_eq!(state.leap_actions[1].action, "reveal");
+        assert_eq!(state.leap_actions[1].test_id, "spark-reveal-btn");
+    }
+
+    #[test]
+    fn vim_navigation_and_jump_list_walk_backward_and_forward() {
+        let mut state = numbered_state(6);
+        let _ = state.jump_visible_digit(1);
+        assert_eq!(state.selected_index, 0);
+        state.visible_first_index = 0;
+        let _ = state.jump_visible_digit(4);
+        assert_eq!(state.selected_index, 3);
+        let _ = state.jump_first();
+        assert_eq!(state.selected_index, 0);
+        let _ = state.jump_last();
+        assert_eq!(state.selected_index, 5);
+        let _ = state.jump_back();
+        assert_eq!(state.selected_index, 0);
+        let _ = state.jump_back();
+        assert_eq!(state.selected_index, 3);
+        let _ = state.jump_forward();
+        assert_eq!(state.selected_index, 0);
+        let _ = state.jump_forward();
+        assert_eq!(state.selected_index, 5);
+        let _ = state.move_down();
+        assert_eq!(state.selected_index, 5);
+        state.selected_index = 2;
+        state.sync_selection();
+        let _ = state.move_down();
+        assert_eq!(state.selected_index, 3);
+        let _ = state.move_up();
+        assert_eq!(state.selected_index, 2);
+    }
+
+    #[test]
+    fn directory_drill_is_a_jump_list_entry() {
+        let _guard = crate::runtime_bridge::launcher_test_guard();
+        let mut state = State::default();
+        state.query = "/tmp/".to_string();
+        state.trigger_kind = "files".to_string();
+        state.apply_search_snapshot({
+            let mut snapshot = footer_snapshot(vec![footer_item(
+                "docs",
+                "folder",
+                "open_path",
+                "/tmp/docs",
+                true,
+                true,
+                "/tmp/docs/",
+            )]);
+            snapshot.query = "/tmp/".to_string();
+            snapshot.trigger_kind = "files".to_string();
+            snapshot.trigger_keyword = "/".to_string();
+            snapshot
+        });
+        let future = state.drill_into_selected();
+        assert_eq!(state.query, "/tmp/docs/");
+        drop(future);
+        let back = state.jump_back();
+        assert_eq!(state.query, "/tmp/");
+        drop(back);
+        let forward = state.jump_forward();
+        assert_eq!(state.query, "/tmp/docs/");
+        drop(forward);
+    }
+
+    #[test]
+    fn yank_uses_the_selected_item_not_the_open_preview_path() {
+        let mut state = State::default();
+        let mut web = footer_item("web", "web", "open_url", "", false, false, "");
+        web.title = "Search".to_string();
+        web.subtitle = "https://example.com/rust".to_string();
+        let mut calc = footer_item("calc", "calc", "copy_text", "", false, false, "4");
+        calc.title = "4".to_string();
+        calc.subtitle = "2+2 = 4".to_string();
+        let mut clip = footer_item(
+            "clip",
+            "clipboard",
+            "paste_text",
+            "/tmp/image.png",
+            false,
+            false,
+            "",
+        );
+        clip.title = "Image".to_string();
+        clip.preview_text = "Hello Spark".to_string();
+        let mut snippet = footer_item("sig", "plugin", "paste_text", "", false, false, "");
+        snippet.badge = "Snippet".to_string();
+        snippet.icon_key = "snippet".to_string();
+        snippet.preview_text = "snippet body".to_string();
+        snippet.title = "Sig".to_string();
+        state.apply_search_snapshot(footer_snapshot(vec![
+            footer_item(
+                "notes",
+                "file",
+                "open_path",
+                "/tmp/notes.txt",
+                true,
+                true,
+                "",
+            ),
+            web,
+            calc,
+            clip,
+            snippet,
+        ]));
+        state.preview_open = true;
+        state.preview_path = "/tmp/OTHER-PREVIEW".to_string();
+        let file = state.selected_yank().unwrap();
+        assert_eq!(file.text, "/tmp/notes.txt");
+        assert_eq!(file.toast, "Copied path");
+        state.selected_index = 1;
+        state.sync_selection();
+        let web = state.selected_yank().unwrap();
+        assert_eq!(web.text, "https://example.com/rust");
+        assert_eq!(web.toast, "Copied URL");
+        state.selected_index = 2;
+        state.sync_selection();
+        let calc = state.selected_yank().unwrap();
+        assert_eq!(calc.text, "4");
+        assert_eq!(calc.toast, "Copied result");
+        state.selected_index = 3;
+        state.sync_selection();
+        let clip = state.selected_yank().unwrap();
+        assert_eq!(clip.text, "Hello Spark");
+        assert_eq!(clip.toast, "Copied text");
+        state.selected_index = 4;
+        state.sync_selection();
+        let snippet = state.selected_yank().unwrap();
+        assert_eq!(snippet.text, "snippet body");
+        assert_eq!(snippet.toast, "Copied text");
+    }
+
+    #[test]
+    fn paging_reanchors_leap_badges_when_geometry_is_absent() {
+        let mut state = numbered_state(20);
+        let _ = state.page_down();
+        assert_eq!(state.selected_index, FULL_PAGE_ROWS);
+        assert_eq!(state.visible_first_index, FULL_PAGE_ROWS);
+        let _ = state.half_page_down();
+        assert_eq!(state.selected_index, FULL_PAGE_ROWS + HALF_PAGE_ROWS);
+        assert_eq!(state.visible_first_index, state.selected_index);
+        let _ = state.page_up();
+        assert_eq!(state.selected_index, HALF_PAGE_ROWS);
+        let _ = state.page_up();
+        assert_eq!(state.selected_index, 0);
+        assert_eq!(state.visible_first_index, 0);
+        let _ = state.jump_last();
+        let _ = state.half_page_up();
+        assert_eq!(state.selected_index, 19 - HALF_PAGE_ROWS);
+    }
+
+    #[test]
+    fn disabling_vim_mode_makes_escape_hide_instead_of_entering_normal() {
+        let _guard = crate::runtime_bridge::launcher_test_guard();
+        let mut state = State::default();
+        state.vim_mode = true;
+        state.toggle_vim_mode();
+        assert!(!state.vim_mode);
+        assert!(!crate::runtime_bridge::load_vim_mode());
+        state.vim_normal = true;
+        state.show_cheatsheet = true;
+        state.toggle_vim_mode();
+        assert!(state.vim_mode);
+        assert!(!state.vim_normal);
+        assert!(!state.show_cheatsheet);
+        state.toggle_vim_mode();
+        assert!(!state.vim_mode);
+        let _ = state.handle_escape();
+        assert!(!state.vim_normal);
+        assert!(!crate::runtime_bridge::launcher_is_visible());
+        state.toggle_vim_mode();
+    }
+
+    fn numbered_state(count: usize) -> State {
+        let items = (0..count)
+            .map(|index| {
+                footer_item(
+                    &format!("item-{index}"),
+                    "plugin",
+                    "execute_plugin",
+                    "",
+                    false,
+                    false,
+                    "",
+                )
+            })
+            .collect();
+        let mut state = State::default();
+        state.apply_search_snapshot(footer_snapshot(items));
+        state
     }
 }
