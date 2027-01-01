@@ -15,7 +15,13 @@ pub struct OsPermissionView {
 }
 
 pub fn list_os_permissions() -> Vec<OsPermissionView> {
-    spark_core::list_os_permissions()
+    refresh_permissions()
+}
+
+pub fn refresh_permissions() -> Vec<OsPermissionView> {
+    spark_core::invalidate_os_permission_cache();
+    let consumers = super::install().hub.os_permission_consumers();
+    spark_core::probe_os_permissions_with_consumers(&consumers)
         .into_iter()
         .map(|card| OsPermissionView {
             id: card.id,

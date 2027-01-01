@@ -117,6 +117,10 @@ pub enum ItemAction {
         action_id: String,
         payload: String,
     },
+    /// Opens the System Settings pane for one OS permission without closing search.
+    RequestOsPermission {
+        permission_id: String,
+    },
 }
 
 /// One labeled option inside an inline [`ItemControl::Choices`] control.

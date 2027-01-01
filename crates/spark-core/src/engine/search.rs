@@ -89,6 +89,21 @@ pub(super) async fn search_with_context(
         });
     }
 
+    if let Some(items) = permission_guidance(engine, context.trigger.as_deref()) {
+        let zh = crate::preferences::is_zh_display_locale();
+        let count = items.len();
+        return QueryResponse {
+            generation,
+            trigger_badge: badge,
+            items,
+            status_hint: if zh {
+                format!("{count} 项需要系统权限")
+            } else {
+                format!("{count} permissions required")
+            },
+        };
+    }
+
     let mut items = Vec::new();
     let mut tasks = JoinSet::new();
     match route {
@@ -261,6 +276,41 @@ pub(super) async fn search_with_context(
         }
     }
     response
+}
+
+fn permission_guidance(engine: &SparkEngine, trigger: Option<&str>) -> Option<Vec<SearchItem>> {
+    let trigger = trigger?;
+    let (plugin_id, plugin_name, required) = engine.plugins.required_os_permissions(trigger)?;
+    let missing = missing_permissions(engine, &required);
+    if missing.is_empty() {
+        return None;
+    }
+    let zh = crate::preferences::is_zh_display_locale();
+    Some(
+        missing
+            .iter()
+            .map(|perm| {
+                crate::permissions::permission_guidance_item(&plugin_id, &plugin_name, perm, zh)
+            })
+            .collect(),
+    )
+}
+
+fn missing_permissions(
+    engine: &SparkEngine,
+    required: &[String],
+) -> Vec<crate::permissions::OsPermissionStatus> {
+    #[cfg(test)]
+    if let Some(statuses) = engine
+        .test_os_statuses
+        .lock()
+        .expect("spark-engine permission probe poisoned")
+        .clone()
+    {
+        return crate::permissions::missing_from_statuses(required, &statuses);
+    }
+    let _ = engine;
+    crate::permissions::missing_required_os_permissions(required)
 }
 
 struct FinishSearch<'a> {

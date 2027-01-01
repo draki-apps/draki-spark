@@ -119,11 +119,11 @@ impl PluginHub {
         self.wasm.as_ref()
     }
 
-    /// Preview providers from enabled WASM plugins plus the built-in defaults.
-    pub fn preview_registry(&self) -> spark_core::PreviewRegistry {
+    /// Cached preview providers from enabled WASM plugins plus the built-in defaults.
+    pub fn preview_registry(&self) -> Arc<spark_core::PreviewRegistry> {
         match &self.wasm {
-            Some(host) => host.build_preview_registry(),
-            None => spark_core::PreviewRegistry::with_builtin_defaults(),
+            Some(host) => host.preview_registry(),
+            None => Arc::new(spark_core::PreviewRegistry::with_builtin_defaults()),
         }
     }
 

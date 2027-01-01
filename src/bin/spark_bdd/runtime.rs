@@ -171,6 +171,10 @@ impl AsyncPluginProvider for PluginRuntime {
         })
     }
 
+    fn required_os_permissions(&self, trigger: &str) -> Option<(String, String, Vec<String>)> {
+        self.wasm.required_os_permissions(trigger)
+    }
+
     fn execute<'a>(
         &'a self,
         plugin_id: &'a str,

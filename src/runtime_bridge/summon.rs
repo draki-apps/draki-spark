@@ -293,6 +293,7 @@ pub(in crate::runtime_bridge) fn replace_pending(runtime: &SparkRuntime, next: P
     }
 }
 pub(in crate::runtime_bridge) fn emit_summon_refresh() {
+    spark_core::invalidate_os_permission_cache();
     if let Some(handle) = APP_HANDLE.get() {
         let _ = handle.emit_plugin_event("spark-host", "refresh-summon", "");
     }

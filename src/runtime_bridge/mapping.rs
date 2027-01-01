@@ -51,6 +51,58 @@ pub(in crate::runtime_bridge) fn action_type(action: &ItemAction) -> &'static st
         ItemAction::CompleteQuery { .. } => "complete_query",
         ItemAction::RunSystemCommand { .. } => "run_system",
         ItemAction::ExecutePlugin { .. } => "execute_plugin",
+        ItemAction::RequestOsPermission { .. } => "request_os_permission",
+    }
+}
+
+/// Toast and launcher behavior for [`ItemAction::RequestOsPermission`].
+pub(in crate::runtime_bridge) struct PermissionRequestPlan {
+    pub(in crate::runtime_bridge) close_launcher: bool,
+    pub(in crate::runtime_bridge) refresh_results: bool,
+    pub(in crate::runtime_bridge) toast: String,
+}
+
+pub(in crate::runtime_bridge) fn plan_os_permission_request(
+    permission_id: &str,
+    opened: Result<(), String>,
+    zh: bool,
+) -> PermissionRequestPlan {
+    match opened {
+        Ok(()) => PermissionRequestPlan {
+            close_launcher: false,
+            refresh_results: true,
+            toast: permission_opened_toast(permission_id, zh),
+        },
+        Err(err) => PermissionRequestPlan {
+            close_launcher: false,
+            refresh_results: false,
+            toast: if zh {
+                format!("无法打开权限设置：{err}")
+            } else {
+                format!("Could not open System Settings: {err}")
+            },
+        },
+    }
+}
+
+pub(in crate::runtime_bridge) fn permission_opened_toast(permission_id: &str, zh: bool) -> String {
+    let (en, zh_label) = match permission_id.trim().to_ascii_lowercase().as_str() {
+        "accessibility" => ("Accessibility", "辅助功能"),
+        "automation" => ("Automation", "自动化"),
+        "full_disk_access" => ("Full Disk Access", "完全磁盘访问权限"),
+        "screen_recording" => ("Screen Recording", "屏幕录制"),
+        other => {
+            return if zh {
+                format!("已打开「{other}」权限设置")
+            } else {
+                format!("Opened System Settings for {other}")
+            };
+        }
+    };
+    if zh {
+        format!("已打开「{zh_label}」权限设置")
+    } else {
+        format!("Opened System Settings for {en}")
     }
 }
 pub(in crate::runtime_bridge) fn copy_toast(

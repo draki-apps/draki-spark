@@ -261,7 +261,33 @@ impl SparkRuntime {
                         .await
                 }
             }
+            ItemAction::RequestOsPermission { permission_id } => {
+                self.request_os_permission(query, permission_id).await
+            }
         }
+    }
+}
+impl SparkRuntime {
+    pub(in crate::runtime_bridge) async fn request_os_permission(
+        &self,
+        query: &str,
+        permission_id: &str,
+    ) -> ActionFeedback {
+        let zh = spark_core::is_zh_display_locale();
+        let opened = spark_core::request_os_permission(permission_id)
+            .map(|_| ())
+            .map_err(|err| err.to_string());
+        spark_core::invalidate_os_permission_cache();
+        let plan = plan_os_permission_request(permission_id, opened, zh);
+        if plan.close_launcher {
+            hide_launcher();
+        }
+        if !plan.refresh_results {
+            return ActionFeedback::toast(plan.toast);
+        }
+        let generation = self.begin_search();
+        let search = self.search_snapshot(generation, query).await;
+        ActionFeedback::refreshed(plan.toast, search)
     }
 }
 impl SparkRuntime {

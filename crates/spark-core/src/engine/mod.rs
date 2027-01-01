@@ -11,6 +11,8 @@ mod test_support;
 #[cfg(test)]
 mod tests_lifecycle;
 #[cfg(test)]
+mod tests_permissions;
+#[cfg(test)]
 mod tests_query;
 
 use std::collections::HashMap;
@@ -30,6 +32,8 @@ use crate::model::{
     AsyncClose, AsyncPluginProvider, PluginActionOutcome, PluginTriggerMeta, QueryContext,
     QueryResponse, SearchItem, TaskScope, TriggerBadge,
 };
+#[cfg(test)]
+use crate::permissions::OsPermissionStatus;
 use crate::web_search::WebSearchRegistry;
 
 use providers::write_apps;
@@ -54,6 +58,9 @@ pub struct SparkEngine {
     latches: Mutex<HashMap<String, String>>,
     generation: AtomicU64,
     active_cancel: Mutex<Option<CancellationToken>>,
+    /// Injected permission cards for deterministic pre-flight tests. `None` uses the live probe.
+    #[cfg(test)]
+    test_os_statuses: Mutex<Option<Vec<OsPermissionStatus>>>,
 }
 
 impl SparkEngine {
@@ -85,6 +92,8 @@ impl SparkEngine {
             latches: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
             active_cancel: Mutex::new(None),
+            #[cfg(test)]
+            test_os_statuses: Mutex::new(None),
         }
     }
 

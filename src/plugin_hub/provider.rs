@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::*;
 
@@ -38,6 +38,10 @@ impl AsyncPluginProvider for PluginHub {
         })
     }
 
+    fn required_os_permissions(&self, trigger: &str) -> Option<(String, String, Vec<String>)> {
+        self.wasm.as_ref()?.required_os_permissions(trigger)
+    }
+
     fn execute<'a>(
         &'a self,
         plugin_id: &'a str,
@@ -57,6 +61,15 @@ impl AsyncPluginProvider for PluginHub {
             };
             wasm.execute(&plugin_id, &action_id, &payload, cancel).await
         })
+    }
+}
+
+impl PluginHub {
+    pub fn os_permission_consumers(&self) -> HashMap<String, Vec<String>> {
+        self.wasm
+            .as_ref()
+            .map(|host| host.os_permission_consumers())
+            .unwrap_or_default()
     }
 }
 

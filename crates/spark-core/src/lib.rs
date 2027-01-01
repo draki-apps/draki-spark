@@ -39,7 +39,9 @@ pub use model::{
     SearchItem, TaskScope, TriggerBadge, TriggerKind,
 };
 pub use permissions::{
-    OsPermissionCard, OsPermissionStatus, list_os_permissions, request_os_permission,
+    OsPermissionCard, OsPermissionStatus, PermissionState, invalidate_os_permission_cache,
+    list_os_permissions, missing_from_statuses, missing_required_os_permissions,
+    permission_guidance_item, probe_os_permissions_with_consumers, request_os_permission,
 };
 pub use preferences::{
     AppPreferences, detect_system_locale, is_zh_display_locale, normalize_locale,

@@ -145,3 +145,29 @@ fn activate_control_reads_latest_and_refresh_results_keeps_the_query() {
     assert_eq!(replaced.search.query, "cb ");
     assert!(replaced.refresh);
 }
+
+#[test]
+fn request_os_permission_plans_refresh_without_closing() {
+    let action = ItemAction::RequestOsPermission {
+        permission_id: "accessibility".to_string(),
+    };
+    assert_eq!(action_type(&action), "request_os_permission");
+    let mapped = map_item(item(ItemKind::SystemCommand, action, Vec::new(), None));
+    assert_eq!(mapped.primary_action, "request_os_permission");
+    assert_eq!(
+        permission_opened_toast("accessibility", false),
+        "Opened System Settings for Accessibility"
+    );
+    assert_eq!(
+        permission_opened_toast("accessibility", true),
+        "已打开「辅助功能」权限设置"
+    );
+    let opened = plan_os_permission_request("accessibility", Ok(()), false);
+    assert!(!opened.close_launcher);
+    assert!(opened.refresh_results);
+    assert_eq!(opened.toast, "Opened System Settings for Accessibility");
+    let failed = plan_os_permission_request("accessibility", Err("busy".to_string()), true);
+    assert!(!failed.close_launcher);
+    assert!(!failed.refresh_results);
+    assert!(failed.toast.contains("无法打开权限设置"));
+}

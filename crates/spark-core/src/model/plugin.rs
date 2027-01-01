@@ -52,6 +52,13 @@ pub trait AsyncPluginProvider: Send + Sync {
         payload: &'a str,
         cancel: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<PluginActionOutcome>> + Send + 'a>>;
+
+    /// OS permissions required before this trigger may wake plugins.
+    ///
+    /// Returns `(plugin_id, plugin_name, permission_ids)`, or `None` when nothing is required.
+    fn required_os_permissions(&self, _trigger: &str) -> Option<(String, String, Vec<String>)> {
+        None
+    }
 }
 
 /// Null Object implementation of [`AsyncPluginProvider`] for standalone tests or plugin-disabled runs.

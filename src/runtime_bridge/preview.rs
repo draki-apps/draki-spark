@@ -74,7 +74,7 @@ pub(in crate::runtime_bridge) fn load_preview_page_async(path: String, page: u32
             let preview = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => None,
-                preview = spark_preview::preview_path_page_with_registry_async(&registry, path, page, cancel.clone()) => preview,
+                preview = spark_preview::preview_path_page_with_registry_async(registry.as_ref(), path, page, cancel.clone()) => preview,
             };
             if cancel.is_cancelled() || PREVIEW_GEN.load(Ordering::Acquire) != generation {
                 return PreviewSnapshot::stale();

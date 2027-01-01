@@ -13,6 +13,11 @@ use super::setup::{current_os, lock, trigger_matches};
 use super::{EPOCH_INTERVAL, HostInner, PluginEntry, QUERY_TIMEOUT, WasmPluginHost, entry_enabled};
 
 impl WasmPluginHost {
+    /// Manifest-only OS permission requirements for `trigger`. Never wakes Wasm.
+    pub fn required_os_permissions(&self, trigger: &str) -> Option<(String, String, Vec<String>)> {
+        self.required_os_permissions_for_trigger(trigger)
+    }
+
     pub(super) async fn query_plugins(
         &self,
         ctx: QueryContext,
