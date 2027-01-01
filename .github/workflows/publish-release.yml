@@ -340,9 +340,14 @@ jobs:
               echo "::error::makensis is required to build the NSIS installer; refusing to publish a zip-only Windows bundle"
               exit 1
             fi
+            BIN_PATH="target/release/spark.exe"
+          else
+            BIN_PATH="target/release/spark"
           fi
+          test -f "$BIN_PATH"
           DRAKI_UPDATER_FLAT_URLS=1 draki bundle \
             --config draki.release.json \
+            --binary "$BIN_PATH" \
             --bundles "${{ matrix.bundles }}" \
             --no-sign \
             --updater \
