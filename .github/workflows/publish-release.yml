@@ -196,7 +196,7 @@ jobs:
 
   build-release-binaries:
     name: Release binaries (${{ matrix.platform }})
-    needs: ensure-managed-release
+    needs: [ensure-managed-release, build-wasm-plugins]
     strategy:
       fail-fast: false
       matrix:
@@ -204,12 +204,18 @@ jobs:
           - os: ubuntu-24.04
             platform: linux-x86_64
             bundles: deb,rpm,appimage
+            rg_asset: ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz
+            rg_sha256: 54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0
           - os: macos-latest
             platform: macos-aarch64
             bundles: app,dmg
+            rg_asset: ripgrep-16.0.0-aarch64-apple-darwin.tar.gz
+            rg_sha256: 5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1
           - os: windows-latest
             platform: windows-x86_64
             bundles: zip,nsis
+            rg_asset: ripgrep-16.0.0-x86_64-pc-windows-msvc.zip
+            rg_sha256: f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -260,6 +266,63 @@ jobs:
           components: rustfmt,clippy
           cache-key: release-binaries-${{ matrix.platform }}
 
+      - name: Download WASM plugin archive
+        uses: actions/download-artifact@v8
+        with:
+          name: spark-wasm-plugins
+          path: dist/wasm-archive
+
+      - name: Stage bundled ripgrep and WASM plugins
+        run: |
+          set -euo pipefail
+          rm -rf dist/bundle-resources dist/rg-tmp
+          mkdir -p dist/bundle-resources/bin dist/bundle-resources/plugins dist/rg-tmp
+
+          # Extract all 36 WASM plugins so installers work out of the box.
+          archive="$(ls dist/wasm-archive/spark-wasm-plugins-*.tar.gz | head -n 1)"
+          test -s "$archive"
+          tar -xzf "$archive" -C dist/bundle-resources/plugins
+          plugin_count="$(find dist/bundle-resources/plugins -mindepth 2 -maxdepth 2 -name spark-plugin.toml | wc -l | tr -d ' ')"
+          if [ "$plugin_count" -lt 36 ]; then
+            echo "::error::expected at least 36 bundled WASM plugins, got ${plugin_count}"
+            exit 1
+          fi
+
+          # Download pinned official BurntSushi/ripgrep binary (MIT/Unlicense) and verify SHA-256.
+          rg_asset="${{ matrix.rg_asset }}"
+          rg_sha256="${{ matrix.rg_sha256 }}"
+          rg_url="https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/${rg_asset}"
+          curl -fsSL --retry 5 --retry-delay 2 "$rg_url" -o "dist/rg-tmp/${rg_asset}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual_sha="$(sha256sum "dist/rg-tmp/${rg_asset}" | awk '{print $1}')"
+          else
+            actual_sha="$(shasum -a 256 "dist/rg-tmp/${rg_asset}" | awk '{print $1}')"
+          fi
+          if [ "$actual_sha" != "$rg_sha256" ]; then
+            echo "::error::ripgrep SHA-256 mismatch for ${rg_asset}: expected ${rg_sha256}, got ${actual_sha}"
+            exit 1
+          fi
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            unzip -q "dist/rg-tmp/${rg_asset}" -d dist/rg-tmp/extract
+            rg_bin="$(find dist/rg-tmp/extract -type f -name 'rg.exe' | head -n 1)"
+            test -s "$rg_bin"
+            cp "$rg_bin" dist/bundle-resources/bin/rg.exe
+          else
+            tar -xzf "dist/rg-tmp/${rg_asset}" -C dist/rg-tmp
+            rg_bin="$(find dist/rg-tmp -type f -name 'rg' | head -n 1)"
+            test -s "$rg_bin"
+            cp "$rg_bin" dist/bundle-resources/bin/rg
+            chmod 0755 dist/bundle-resources/bin/rg
+          fi
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("draki.json", "utf8"));
+            cfg.bundle = cfg.bundle || {};
+            cfg.bundle.resources = ["dist/bundle-resources/bin", "dist/bundle-resources/plugins"];
+            fs.writeFileSync("draki.release.json", JSON.stringify(cfg, null, 2) + "\n");
+          '
+          ls -la dist/bundle-resources/bin
+
       - name: Codegen
         run: draki build --codegen-only
 
@@ -278,11 +341,12 @@ jobs:
             fi
           fi
           DRAKI_UPDATER_FLAT_URLS=1 draki bundle \
-            --config draki.json \
+            --config draki.release.json \
             --bundles "${{ matrix.bundles }}" \
             --no-sign \
             --updater \
             --out-dir "$OUT_DIR"
+          rm -f draki.release.json
           test -f "$OUT_DIR/update-manifest.json"
           ls -laR "$OUT_DIR"
 

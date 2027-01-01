@@ -132,6 +132,9 @@ fn is_allowlisted(policy: &ExecPolicy, program: &str) -> bool {
 
 fn resolve_program(policy: &ExecPolicy, program: &str) -> anyhow::Result<PathBuf> {
     let mut dirs = policy.extra_dirs.clone();
+    if let Ok(exe) = std::env::current_exe() {
+        dirs.extend(bundled_bin_dirs_for_exe(&exe));
+    }
     if let Some(path) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&path));
     }
@@ -144,6 +147,20 @@ fn resolve_program(policy: &ExecPolicy, program: &str) -> anyhow::Result<PathBuf
         }
     }
     anyhow::bail!("command not found: {program}")
+}
+
+/// Candidate sidecar binary directories relative to the running Spark executable.
+pub(crate) fn bundled_bin_dirs_for_exe(exe: &Path) -> Vec<PathBuf> {
+    let Some(exe_dir) = exe.parent() else {
+        return Vec::new();
+    };
+    let mut dirs = vec![exe_dir.join("bin")];
+    if let Some(parent) = exe_dir.parent() {
+        dirs.push(parent.join("Resources").join("bin"));
+        dirs.push(parent.join("share").join("spark").join("bin"));
+    }
+    dirs.push(exe_dir.to_path_buf());
+    dirs
 }
 
 fn basename_matches(path: &Path, program: &str) -> bool {

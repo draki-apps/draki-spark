@@ -6,32 +6,31 @@ use crate::{ExecPolicy, ExecRequest, MAX_TIMEOUT_MS, exec_command, spawn_detache
 
 #[test]
 fn rejects_empty_shell_and_path_separators() {
-    let policy = ExecPolicy::new(["echo"]);
+    let policy = ExecPolicy::new(["echo", "../echo", "/bin/echo"]);
     let cancel = CancellationToken::new();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
-    for program in [
-        "",
-        "sh",
-        "bash",
-        "../echo",
-        "/bin/echo",
-        "echo/../sh",
-        "pwsh",
-    ] {
+    let cases = [
+        ("", "empty"),
+        ("echo\0bad", "NUL"),
+        ("../echo", "bare command"),
+        ("/bin/echo", "bare command"),
+        ("echo/../sh", "bare command"),
+        ("sh", "not allowlisted"),
+        ("bash", "not allowlisted"),
+        ("pwsh", "not allowlisted"),
+    ];
+    for (program, expected) in cases {
         let req = ExecRequest::new(program);
         let err = runtime
             .block_on(exec_command(&policy, &req, &cancel))
             .unwrap_err();
         let text = err.to_string();
         assert!(
-            text.contains("bare command")
-                || text.contains("not allowlisted")
-                || text.contains("empty")
-                || text.contains("NUL"),
-            "{program}: {text}"
+            text.contains(expected),
+            "{program}: expected `{expected}`, got `{text}`"
         );
     }
 }
@@ -42,6 +41,22 @@ fn timeout_is_hard_capped() {
     assert_eq!(capped, Duration::from_millis(MAX_TIMEOUT_MS));
     let defaulted = crate::run::timeout_is_capped(None);
     assert_eq!(defaulted, Duration::from_secs(15));
+}
+
+#[test]
+fn bundled_bin_dirs_cover_macos_linux_and_windows_layouts() {
+    let dirs = crate::policy::bundled_bin_dirs_for_exe(std::path::Path::new(
+        "/Applications/Spark.app/Contents/MacOS/spark",
+    ));
+    assert_eq!(
+        dirs,
+        vec![
+            std::path::PathBuf::from("/Applications/Spark.app/Contents/MacOS/bin"),
+            std::path::PathBuf::from("/Applications/Spark.app/Contents/Resources/bin"),
+            std::path::PathBuf::from("/Applications/Spark.app/Contents/share/spark/bin"),
+            std::path::PathBuf::from("/Applications/Spark.app/Contents/MacOS"),
+        ]
+    );
 }
 
 #[cfg(unix)]
@@ -151,9 +166,21 @@ async fn truncates_runaway_output_and_detaches_true() {
     assert!(output.truncated, "{output:?}");
     assert!(output.stdout.len() <= 128);
 
-    spawn_detached(&policy, &ExecRequest::new("true"), &cancel)
-        .await
-        .unwrap();
+    let dir = tempfile_dir();
+    let marker = dir.path().join("detached.ok");
+    let touch_policy = ExecPolicy::new(["touch"]);
+    spawn_detached(
+        &touch_policy,
+        &ExecRequest::new("touch").arg(marker.to_str().unwrap()),
+        &cancel,
+    )
+    .await
+    .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while !marker.exists() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(marker.exists(), "detached process did not create marker");
     let err = spawn_detached(&ExecPolicy::new(["true"]), &ExecRequest::new("sh"), &cancel)
         .await
         .unwrap_err();

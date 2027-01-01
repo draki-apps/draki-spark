@@ -256,6 +256,7 @@ pub fn plugin_directories() -> Vec<PathBuf> {
         directories.push(exe_dir.join("plugins"));
         if let Some(contents_dir) = exe_dir.parent() {
             directories.push(contents_dir.join("Resources").join("plugins"));
+            directories.push(contents_dir.join("share").join("spark").join("plugins"));
         }
     }
     let mut seen = std::collections::BTreeSet::new();
