@@ -1,23 +1,30 @@
-"""Drives the compiled Draki Spark GPUI window through DevTools and OS input."""
+"""Drives the compiled Draki Spark GPUI window through DevTools (backwards-compatible)."""
 
 from __future__ import annotations
 
-import os
 import shutil
-import signal
-import socket
 import subprocess
-import sys
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from spark_bdd import config
 from spark_bdd.devtools_client import DevToolsClient, LiveNode
+from spark_bdd.drivers._process import (
+    RecordingMetrics,
+    X11FallbackRecorder,
+    build_spark_env,
+    export_devtools_recording,
+    free_port,
+    spawn_spark_process,
+    terminate_process,
+    wait_for_devtools_health,
+)
 from spark_bdd.platform_backend import PlatformBackend, WindowGeometry, create_platform_backend
 
 _ACTIVE: list[GuiLauncherDriver] = []
+
+__all__ = ["GuiLauncherDriver", "RecordingMetrics", "cleanup_registered_launchers"]
 
 
 def cleanup_registered_launchers() -> None:
@@ -27,22 +34,6 @@ def cleanup_registered_launchers() -> None:
         except Exception:
             pass
     _ACTIVE.clear()
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
-@dataclass
-class RecordingMetrics:
-    frame_count: int = 0
-    click_count: int = 0
-    event_count: int = 0
-    duration_ms: int = 0
-    video_path: Path | None = None
-    trace_path: Path | None = None
 
 
 class GuiLauncherDriver:
@@ -67,50 +58,24 @@ class GuiLauncherDriver:
         self.window: WindowGeometry | None = None
         self._proc: subprocess.Popen[bytes] | None = None
         self._log_handle: Any = None
-        self._ffmpeg: subprocess.Popen[bytes] | None = None
-        self._ffmpeg_path: Path | None = None
+        self._x11_recorder = X11FallbackRecorder()
 
     @property
     def is_running(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
     def launch(self, *, timeout: float = config.UI_TIMEOUT) -> None:
-        if not self.binary.is_file():
-            raise FileNotFoundError(f"spark binary not found at {self.binary}. Compile it before GUI scenarios.")
-        self.port = _free_port()
-        export_dir = config.ensure_private_artifacts_dir(config.ARTIFACTS_DIR)
-        env = dict(os.environ)
-        env.update(
-            {
-                "DRAKI_DEVTOOLS": "1",
-                "DRAKI_DEVTOOLS_PORT": str(self.port),
-                "DRAKI_DEVTOOLS_RECORD": "1",
-                "DRAKI_DEVTOOLS_RECORD_FPS": str(config.RECORD_FPS),
-                "DRAKI_DEVTOOLS_OVERLAY": "1",
-                "DRAKI_DEVTOOLS_EXPORT_DIR": str(export_dir),
-                "SPARK_CONFIG_DIR": str(self.config_dir),
-                "SPARK_DATA_DIR": str(self.data_dir),
-            }
-        )
-        if self.log_path is not None:
-            self.log_path.parent.mkdir(parents=True, exist_ok=True)
-            self._log_handle = self.log_path.open("wb")
-            output: Any = self._log_handle
-        else:
-            output = subprocess.DEVNULL
-        popen_kwargs: dict[str, Any] = {
-            "env": env,
-            "stdout": output,
-            "stderr": subprocess.STDOUT,
-        }
-        if sys.platform == "win32":
-            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        else:
-            popen_kwargs["start_new_session"] = True
-        self._proc = subprocess.Popen([str(self.binary)], **popen_kwargs)
+        self.port = free_port()
+        env = build_spark_env(port=self.port, config_dir=self.config_dir, data_dir=self.data_dir)
+        self._proc, self._log_handle = spawn_spark_process(self.binary, env=env, log_path=self.log_path)
         _ACTIVE.append(self)
         self.client = DevToolsClient(f"http://127.0.0.1:{self.port}")
-        self._wait_for_health(timeout=timeout)
+        wait_for_devtools_health(
+            self.client,
+            port=self.port,
+            timeout=timeout,
+            ensure_alive=self._ensure_alive,
+        )
         assert self._proc is not None
         self.window = self.platform.wait_for_window(
             pid=self._proc.pid,
@@ -119,7 +84,7 @@ class GuiLauncherDriver:
             client=self.client,
         )
         self.wait_for_node("spark-shell", timeout=timeout)
-        self._start_ffmpeg()
+        self._x11_recorder.start(self.port)
 
     def wait_until_ready(self) -> None:
         self.wait_for_node("spark-shell")
@@ -175,13 +140,7 @@ class GuiLauncherDriver:
         window = self._refresh_window(window_label)
         self.platform.focus_window(window.wid)
         x_pos, y_pos = node.center
-        self.platform.click(
-            x_pos,
-            y_pos,
-            win=window,
-            client=self.client,
-            window_label=window_label,
-        )
+        self.platform.click(x_pos, y_pos, win=window, client=self.client, window_label=window_label)
         time.sleep(0.15)
         return node
 
@@ -289,42 +248,21 @@ class GuiLauncherDriver:
         raise AssertionError(f"data-testid={test_id!r} stayed visible for {timeout:.1f}s")
 
     def export_recording(self, *, video_path: Path, trace_path: Path) -> RecordingMetrics:
-        metrics = RecordingMetrics()
-        if self.client is not None and self.is_running:
-            time.sleep(0.35)
-            try:
-                snapshot = self.client.command({"type": "record_stop"})
-                recorder = snapshot.get("recorder", {})
-                metrics.frame_count = int(recorder.get("frame_count", 0))
-                metrics.click_count = int(recorder.get("click_count", 0))
-                metrics.event_count = int(recorder.get("event_count", 0))
-                metrics.duration_ms = int(recorder.get("duration_ms", 0))
-            except Exception as exc:
-                print(f"[spark-bdd] record_stop warning: {exc}")
-            trace_path.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                self.client.export_recording(fmt="trace", path=trace_path, draw_cursor=True)
-                if trace_path.is_file() and trace_path.stat().st_size > 0:
-                    metrics.trace_path = trace_path
-            except Exception as exc:
-                print(f"[spark-bdd] trace export warning: {exc}")
-            if metrics.frame_count > 0:
-                video_path.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    self.client.export_recording(fmt="mp4", path=video_path, draw_cursor=True)
-                    if video_path.is_file() and video_path.stat().st_size > 0:
-                        metrics.video_path = video_path
-                except Exception as exc:
-                    print(f"[spark-bdd] mp4 export warning: {exc}")
+        metrics = export_devtools_recording(
+            self.client,
+            is_running=self.is_running,
+            video_path=video_path,
+            trace_path=trace_path,
+        )
         if metrics.video_path is None:
-            grabbed = self._finish_ffmpeg()
+            grabbed = self._x11_recorder.finish()
             if grabbed is not None and grabbed.is_file() and grabbed.stat().st_size > 0:
                 video_path.parent.mkdir(parents=True, exist_ok=True)
                 if grabbed.resolve() != video_path.resolve():
                     shutil.move(str(grabbed), video_path)
                 metrics.video_path = video_path
         else:
-            self._finish_ffmpeg(discard=True)
+            self._x11_recorder.finish(discard=True)
         return metrics
 
     def save_screenshot(self, path: Path) -> Path | None:
@@ -342,26 +280,14 @@ class GuiLauncherDriver:
     def stop(self) -> None:
         if self in _ACTIVE:
             _ACTIVE.remove(self)
-        self._finish_ffmpeg(discard=True)
+        self._x11_recorder.finish(discard=True)
         if self.client is not None:
             try:
                 self.client.close()
             except Exception:
                 pass
             self.client = None
-        if self._proc is not None and self._proc.poll() is None:
-            if sys.platform == "win32":
-                self._proc.terminate()
-            else:
-                os.killpg(self._proc.pid, signal.SIGTERM)
-            try:
-                self._proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                if sys.platform == "win32":
-                    self._proc.kill()
-                else:
-                    os.killpg(self._proc.pid, signal.SIGKILL)
-                self._proc.wait(timeout=3)
+        terminate_process(self._proc)
         self._proc = None
         if self._log_handle is not None:
             self._log_handle.close()
@@ -374,22 +300,12 @@ class GuiLauncherDriver:
         window = self._refresh_window(window_label)
         self.platform.focus_window(window.wid)
         x_pos, y_pos = button.center
-        self.platform.click(
-            x_pos,
-            y_pos,
-            win=window,
-            client=self.client,
-            window_label=window_label,
-        )
+        self.platform.click(x_pos, y_pos, win=window, client=self.client, window_label=window_label)
         deadline = time.monotonic() + config.UI_TIMEOUT
         while time.monotonic() < deadline:
-            refreshed_anchor = self.wait_for_text(name)
+            refreshed = self.wait_for_text(name)
             try:
-                self._nearest_plugin_toggle(
-                    expected,
-                    y_pos=refreshed_anchor.y,
-                    min_x=refreshed_anchor.x,
-                )
+                self._nearest_plugin_toggle(expected, y_pos=refreshed.y, min_x=refreshed.x)
                 return
             except AssertionError:
                 time.sleep(config.POLL_INTERVAL)
@@ -417,33 +333,11 @@ class GuiLauncherDriver:
         matches.sort(key=lambda node: abs(node.y - y_pos))
         return matches[0]
 
-    def _nearest_text(
-        self,
-        text: str,
-        *,
-        y_pos: float,
-        min_x: float,
-        max_dy: float = 28.0,
-    ) -> LiveNode:
-        matches = [
-            node
-            for node in self.nodes()
-            if node.text == text and node.is_visible and node.x >= min_x - 4 and abs(node.y - y_pos) <= max_dy
-        ]
-        if not matches:
-            raise AssertionError(f"no visible {text!r} control within ±{max_dy:.0f}px of y={y_pos:.0f}")
-        matches.sort(key=lambda node: abs(node.y - y_pos))
-        return matches[0]
-
     def _refresh_window(self, window_label: str | None = None) -> WindowGeometry:
         if self._proc is None:
             raise AssertionError("launcher is not running")
         title_hint = "Spark Settings" if window_label == "settings" else "Spark"
-        geometry = self.platform.find_window(
-            pid=self._proc.pid,
-            title_hint=title_hint,
-            client=self.client,
-        )
+        geometry = self.platform.find_window(pid=self._proc.pid, title_hint=title_hint, client=self.client)
         if geometry is not None:
             self.window = geometry
         if self.window is None:
@@ -454,74 +348,3 @@ class GuiLauncherDriver:
         if self._proc is not None and self._proc.poll() is not None:
             tail = self.read_logs()[-2000:]
             raise AssertionError(f"spark exited with code {self._proc.returncode}.\n{tail}")
-
-    def _wait_for_health(self, *, timeout: float) -> None:
-        if self.client is None:
-            raise AssertionError("DevTools client was not created")
-        deadline = time.monotonic() + timeout
-        last_error: Exception | None = None
-        while time.monotonic() < deadline:
-            self._ensure_alive()
-            try:
-                payload = self.client.health()
-                if payload.get("ok") is True:
-                    return
-            except Exception as exc:
-                last_error = exc
-            time.sleep(0.1)
-        raise AssertionError(f"DevTools health on port {self.port} was not ready: {last_error}")
-
-    def _start_ffmpeg(self) -> None:
-        if not sys.platform.startswith("linux") or not os.environ.get("DISPLAY"):
-            return
-        if shutil.which("ffmpeg") is None:
-            return
-        path = config.ARTIFACTS_DIR / "videos" / f"x11grab-{self.port}.mp4"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        display = os.environ.get("DISPLAY", ":99")
-        command = [
-            "ffmpeg",
-            "-y",
-            "-loglevel",
-            "error",
-            "-f",
-            "x11grab",
-            "-framerate",
-            str(config.RECORD_FPS),
-            "-video_size",
-            "1360x900",
-            "-i",
-            display,
-            "-pix_fmt",
-            "yuv420p",
-            str(path),
-        ]
-        self._ffmpeg = subprocess.Popen(
-            command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        self._ffmpeg_path = path
-
-    def _finish_ffmpeg(self, *, discard: bool = False) -> Path | None:
-        proc = self._ffmpeg
-        path = self._ffmpeg_path
-        self._ffmpeg = None
-        self._ffmpeg_path = None
-        if proc is not None and proc.poll() is None:
-            if proc.stdin is not None:
-                try:
-                    proc.stdin.write(b"q")
-                    proc.stdin.close()
-                except Exception:
-                    proc.send_signal(signal.SIGINT)
-            try:
-                proc.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=3)
-        if discard and path is not None and path.exists():
-            path.unlink()
-            return None
-        return path

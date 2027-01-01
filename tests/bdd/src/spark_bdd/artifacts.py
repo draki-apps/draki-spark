@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -69,6 +70,17 @@ class ScenarioArtifacts:
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
+    def route_video(self, source: Path, *, passed: bool) -> Path:
+        """Move `source` into `videos/success/<slug>.mp4` or `videos/failed/<slug>.mp4`."""
+        opposite = FAILED_SUBDIR if passed else SUCCESS_SUBDIR
+        stale = self.root / VIDEOS_DIR / opposite / f"{self.slug}.mp4"
+        if stale.exists():
+            stale.unlink()
+        destination = self.video_path(passed=passed)
+        if source.resolve() != destination.resolve():
+            shutil.move(str(source), destination)
+        return destination
+
     def drop_previous(self) -> None:
         for folder, suffix in ((VIDEOS_DIR, ".mp4"), (TRACES_DIR, ".draki-trace.json")):
             for sub in (SUCCESS_SUBDIR, FAILED_SUBDIR):
@@ -106,37 +118,51 @@ def generate_review_html(artifacts_root: Path) -> Path:
     total = len(rows)
     passed = sum(1 for row in rows if row.get("passed"))
     failed = total - passed
-    cards: list[str] = []
-    for row in sorted(rows, key=lambda item: (str(item.get("feature")), str(item.get("scenario")))):
-        badge = (
-            '<span class="badge pass">PASS</span>' if row.get("passed") else '<span class="badge fail">FAIL</span>'
-        )
-        video = row.get("video_rel")
-        media = (
-            f'<video controls preload="metadata" playsinline src="{html.escape(str(video))}"></video>'
-            if video
-            else '<div class="no-video">No video captured</div>'
-        )
-        links: list[str] = []
-        for key, label in (("trace_rel", "Trace"), ("screenshot_rel", "Failure PNG"), ("log_rel", "App log")):
-            target = row.get(key)
-            if target:
-                links.append(f'<a href="{html.escape(str(target))}">{label}</a>')
-        error = str(row.get("error") or "")
-        error_block = f'<pre class="err">{html.escape(error)}</pre>' if error else ""
-        meta = (
-            f"{float(row.get('duration_s') or 0):.1f}s · "
-            f"{int(row.get('frame_count') or 0)} frames · "
-            f"{html.escape(str(row.get('platform') or ''))}"
-        )
-        cards.append(
-            '<section class="card">'
-            f'<div class="card-hdr"><span class="feat">{html.escape(str(row.get("feature")))}</span>'
-            f"<h2>{html.escape(str(row.get('scenario')))}</h2>{badge}</div>"
-            f'{media}<p class="meta">{meta}</p>'
-            f'<p class="links">{" · ".join(links)}</p>{error_block}</section>'
-        )
-    document = f"""<!doctype html>
+    cards = [_render_card(row) for row in sorted(rows, key=_row_sort_key)]
+    body = "".join(cards) or '<p class="meta">No scenario recordings yet.</p>'
+    document = _REVIEW_TEMPLATE.format(total=total, passed=passed, failed=failed, body=body)
+    destination = artifacts_root / REVIEW_HTML
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(document, encoding="utf-8")
+    return destination
+
+
+def _row_sort_key(item: dict[str, object]) -> tuple[str, str]:
+    return (str(item.get("feature")), str(item.get("scenario")))
+
+
+def _render_card(row: dict[str, object]) -> str:
+    badge = '<span class="badge pass">PASS</span>' if row.get("passed") else '<span class="badge fail">FAIL</span>'
+    video = row.get("video_rel")
+    if video:
+        src = html.escape(str(video))
+        media = f'<video controls preload="metadata" playsinline src="{src}"></video>'
+    else:
+        media = '<div class="no-video">No video captured</div>'
+    links: list[str] = []
+    for key, label in (("trace_rel", "Trace"), ("screenshot_rel", "Failure PNG"), ("log_rel", "App log")):
+        target = row.get(key)
+        if target:
+            links.append(f'<a href="{html.escape(str(target))}">{label}</a>')
+    error = str(row.get("error") or "")
+    error_block = f'<pre class="err">{html.escape(error)}</pre>' if error else ""
+    meta = (
+        f"{float(row.get('duration_s') or 0):.1f}s · "
+        f"{int(row.get('frame_count') or 0)} frames · "
+        f"{html.escape(str(row.get('platform') or ''))}"
+    )
+    feat = html.escape(str(row.get("feature")))
+    scen = html.escape(str(row.get("scenario")))
+    return (
+        '<section class="card">'
+        f'<div class="card-hdr"><span class="feat">{feat}</span>'
+        f"<h2>{scen}</h2>{badge}</div>"
+        f'{media}<p class="meta">{meta}</p>'
+        f'<p class="links">{" · ".join(links)}</p>{error_block}</section>'
+    )
+
+
+_REVIEW_TEMPLATE = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -152,13 +178,15 @@ def generate_review_html(artifacts_root: Path) -> Path:
   .summary {{ color: #94a3b8; font-size: 14px; }}
   .summary strong.ok {{ color: #34d399; }}
   .summary strong.bad {{ color: #f87171; }}
-  .card {{ background: #111827; border: 1px solid #1f2937; border-radius: 14px; padding: 18px; margin-bottom: 20px; }}
+  .card {{ background: #111827; border: 1px solid #1f2937; border-radius: 14px; padding: 18px;
+           margin-bottom: 20px; }}
   .card-hdr {{ margin-bottom: 12px; }}
   .feat {{ font-size: 12px; color: #38bdf8; font-family: ui-monospace, monospace; }}
   .badge {{ float: right; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }}
   .badge.pass {{ background: rgba(16, 185, 129, 0.2); color: #34d399; }}
   .badge.fail {{ background: rgba(239, 68, 68, 0.2); color: #f87171; }}
-  video {{ width: 100%; max-width: 960px; border-radius: 8px; background: #000; border: 1px solid #334155; }}
+  video {{ width: 100%; max-width: 960px; border-radius: 8px; background: #000;
+           border: 1px solid #334155; }}
   .no-video {{ height: 140px; display: flex; align-items: center; justify-content: center;
                background: #020617; border-radius: 8px; color: #64748b; }}
   .meta, .links {{ font-size: 12px; color: #94a3b8; }}
@@ -170,13 +198,10 @@ def generate_review_html(artifacts_root: Path) -> Path:
 <body>
 <header>
   <h1>Draki Spark BDD Review</h1>
-  <p class="summary">Runs: <strong>{total}</strong> · <strong class="ok">{passed} passed</strong> · <strong class="bad">{failed} failed</strong></p>
+  <p class="summary">Runs: <strong>{total}</strong> · <strong class="ok">{passed} passed</strong>
+  · <strong class="bad">{failed} failed</strong></p>
 </header>
-{"".join(cards) or '<p class="meta">No scenario recordings yet.</p>'}
+{body}
 </body>
 </html>
 """
-    destination = artifacts_root / REVIEW_HTML
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(document, encoding="utf-8")
-    return destination

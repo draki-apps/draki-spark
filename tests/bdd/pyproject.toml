@@ -26,8 +26,6 @@ extend-exclude = [".venv", ".tmp", "**/__pycache__"]
 select = ["E", "F", "I", "B", "UP", "W"]
 
 [tool.ruff.lint.per-file-ignores]
-"src/spark_bdd/artifacts.py" = ["E501"]
-"src/spark_bdd/platform_backend.py" = ["E501"]
 "features/environment.py" = ["E402"]
 
 [tool.ruff.format]
