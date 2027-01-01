@@ -3,14 +3,19 @@ use spark_plugin_guest::{
     action_exec,
 };
 
-use super::controls::Control;
+use super::controls::{Control, HostOs};
 use super::run::Snapshot;
 
-pub(crate) fn build(controls: &[Control], snap: &Snapshot, limit: u32) -> Vec<ResultItem> {
+pub(crate) fn build_for_os(
+    os: HostOs,
+    controls: &[Control],
+    snap: &Snapshot,
+    limit: u32,
+) -> Vec<ResultItem> {
     let mut items: Vec<ResultItem> = controls
         .iter()
         .copied()
-        .map(|control| item(control, snap))
+        .map(|control| item(os, control, snap))
         .collect();
     items.sort_by(|left, right| {
         left.title
@@ -23,12 +28,12 @@ pub(crate) fn build(controls: &[Control], snap: &Snapshot, limit: u32) -> Vec<Re
     items
 }
 
-fn item(control: Control, snap: &Snapshot) -> ResultItem {
+fn item(os: HostOs, control: Control, snap: &Snapshot) -> ResultItem {
     match control {
         Control::DarkMode => toggle(
             control,
             snap.dark,
-            if snap.auto {
+            if snap.auto && matches!(os, HostOs::Macos) {
                 "Auto"
             } else if snap.dark {
                 "On"
@@ -37,24 +42,21 @@ fn item(control: Control, snap: &Snapshot) -> ResultItem {
             },
             if snap.dark { "off" } else { "on" },
         ),
-        Control::Appearance => choices(
-            control,
-            if snap.auto {
-                "auto"
-            } else if snap.dark {
-                "dark"
+        Control::Appearance => {
+            let options: &[(&str, &str)] = if matches!(os, HostOs::Windows) {
+                &[("light", "Light"), ("dark", "Dark")]
             } else {
-                "light"
-            },
-            if snap.auto {
-                "Auto"
+                &[("light", "Light"), ("dark", "Dark"), ("auto", "Auto")]
+            };
+            let (selected, label) = if snap.auto && !matches!(os, HostOs::Windows) {
+                ("auto", "Auto")
             } else if snap.dark {
-                "Dark"
+                ("dark", "Dark")
             } else {
-                "Light"
-            },
-            &[("light", "Light"), ("dark", "Dark"), ("auto", "Auto")],
-        ),
+                ("light", "Light")
+            };
+            choices(control, selected, label, options)
+        }
         Control::Wifi => toggle(
             control,
             snap.wifi_on && snap.wifi_device.is_some(),

@@ -9,7 +9,7 @@ accent_hex = "#0A84FF"
 placeholder = "Search system settings"
 debounce_ms = 20
 global = true
-enabled_on = ["macos"]
+enabled_on = ["macos", "linux", "windows"]
 
 [permissions]
 capabilities = ["context:read", "exec"]
@@ -21,6 +21,15 @@ allowed_commands = [
   "caffeinate",
   "pmset",
   "open",
+  "gsettings",
+  "nmcli",
+  "wpctl",
+  "pactl",
+  "systemd-inhibit",
+  "pkill",
+  "reg",
+  "powershell",
+  "netsh",
 ]
 max_memory_mb = 32
 [global_match]

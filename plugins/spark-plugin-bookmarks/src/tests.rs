@@ -206,3 +206,101 @@ fn linux_profile_roots_are_used() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].title, "Linux");
 }
+
+#[test]
+fn discovers_windows_and_linux_gnome_browser_roots() {
+    use super::load::{HostOs, chromium_roots, detect_os, firefox_roots};
+
+    assert_eq!(detect_os("Windows"), HostOs::Windows);
+    assert_eq!(detect_os("linux"), HostOs::Linux);
+    assert_eq!(detect_os("macos"), HostOs::Macos);
+
+    let win_cr = chromium_roots(HostOs::Windows, r"C:\Accounts\alice");
+    for (id, expected) in [
+        (
+            "chrome",
+            r"C:\Accounts\alice\AppData\Local\Google\Chrome\User Data",
+        ),
+        (
+            "edge",
+            r"C:\Accounts\alice\AppData\Local\Microsoft\Edge\User Data",
+        ),
+        (
+            "brave",
+            r"C:\Accounts\alice\AppData\Local\BraveSoftware\Brave-Browser\User Data",
+        ),
+        (
+            "vivaldi",
+            r"C:\Accounts\alice\AppData\Local\Vivaldi\User Data",
+        ),
+    ] {
+        assert!(
+            win_cr
+                .iter()
+                .any(|(cand, _, p)| *cand == id && p == expected),
+            "missing {id}: {expected}"
+        );
+    }
+    assert_eq!(
+        firefox_roots(HostOs::Windows, r"C:\Accounts\alice"),
+        vec![r"C:\Accounts\alice\AppData\Roaming\Mozilla\Firefox\Profiles".to_owned()]
+    );
+
+    let linux_cr = chromium_roots(HostOs::Linux, "/srv/acct/alice");
+    for (id, expected) in [
+        ("chrome", "/srv/acct/alice/.config/google-chrome"),
+        ("chromium", "/srv/acct/alice/.config/chromium"),
+        (
+            "brave",
+            "/srv/acct/alice/.config/BraveSoftware/Brave-Browser",
+        ),
+    ] {
+        assert!(
+            linux_cr
+                .iter()
+                .any(|(cand, _, p)| *cand == id && p == expected),
+            "missing {id}: {expected}"
+        );
+    }
+    let linux_fx = firefox_roots(HostOs::Linux, "/srv/acct/alice");
+    assert!(linux_fx.contains(&"/srv/acct/alice/.mozilla/firefox".to_owned()));
+    assert!(linux_fx.contains(&"/srv/acct/alice/snap/firefox/common/.mozilla/firefox".to_owned()));
+    assert!(
+        linux_fx
+            .contains(&"/srv/acct/alice/.var/app/org.mozilla.firefox/.mozilla/firefox".to_owned())
+    );
+
+    let mut win_host = sample();
+    win_host.os = "windows".into();
+    win_host.home = Some(r"C:\Accounts\alice".into());
+    win_host.sources = Ok(r#"{"edge":true,"firefox":true}"#.into());
+    let edge_dir = r"C:\Accounts\alice\AppData\Local\Microsoft\Edge\User Data";
+    let edge_prof = r"C:\Accounts\alice\AppData\Local\Microsoft\Edge\User Data\Default";
+    win_host
+        .dirs
+        .insert(edge_dir.into(), vec![dir("Default", edge_prof)]);
+    win_host.files.insert(
+        format!(r"{edge_prof}\Bookmarks"),
+        br#"{"roots":{"bookmark_bar":{"type":"url","name":"EdgeDocs","url":"https://edge.example"}}}"#.to_vec(),
+    );
+    let fx_dir = r"C:\Accounts\alice\AppData\Roaming\Mozilla\Firefox\Profiles";
+    let fx_prof = r"C:\Accounts\alice\AppData\Roaming\Mozilla\Firefox\Profiles\win.default";
+    win_host
+        .dirs
+        .insert(fx_dir.into(), vec![dir("win.default", fx_prof)]);
+    win_host.sql.insert(
+        format!(r"{fx_prof}\places.sqlite"),
+        Ok(r#"[["WinFx","https://winfx.example","Toolbar"]]"#.into()),
+    );
+    let win_items = query_with(&win_host, query("")).unwrap();
+    assert!(
+        win_items
+            .iter()
+            .any(|i| i.title == "EdgeDocs" && i.badge.as_deref() == Some("Edge"))
+    );
+    assert!(
+        win_items
+            .iter()
+            .any(|i| i.title == "WinFx" && i.badge.as_deref() == Some("Firefox"))
+    );
+}

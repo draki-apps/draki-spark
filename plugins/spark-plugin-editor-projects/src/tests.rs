@@ -109,3 +109,176 @@ fn storage_json_and_jetbrains_and_zed_become_open_actions() {
     assert!(projects.is_empty());
     let _ = PathBuf::from(alpha);
 }
+
+#[test]
+fn discovers_windows_and_linux_editor_workspaces_and_jetbrains_xml() {
+    use super::guest::{HostOs, detect_os, jetbrains_base_dir, vscode_family_roots, zed_db_paths};
+    use super::parse::{parse_jetbrains_with_home, resolve};
+    use spark_plugin_guest::FsDirEntry;
+
+    assert_eq!(detect_os("windows"), HostOs::Windows);
+    assert_eq!(detect_os("linux"), HostOs::Linux);
+    assert_eq!(detect_os("macos"), HostOs::Macos);
+
+    let win_roots = vscode_family_roots(HostOs::Windows, r"C:\Accounts\ada");
+    assert_eq!(win_roots[0].0, r"C:\Accounts\ada\AppData\Roaming\Code");
+    assert_eq!(win_roots[1].0, r"C:\Accounts\ada\AppData\Roaming\Cursor");
+    assert_eq!(win_roots[2].0, r"C:\Accounts\ada\AppData\Roaming\Windsurf");
+    assert_eq!(
+        zed_db_paths(HostOs::Windows, r"C:\Accounts\ada"),
+        vec![r"C:\Accounts\ada\AppData\Local\Zed\db\0-stable\db.sqlite".to_owned()]
+    );
+    assert_eq!(
+        jetbrains_base_dir(HostOs::Windows, r"C:\Accounts\ada"),
+        r"C:\Accounts\ada\AppData\Roaming\JetBrains"
+    );
+
+    let linux_roots = vscode_family_roots(HostOs::Linux, "/srv/acct/ada");
+    assert_eq!(linux_roots[0].0, "/srv/acct/ada/.config/Code");
+    assert_eq!(linux_roots[1].0, "/srv/acct/ada/.config/Cursor");
+    assert_eq!(linux_roots[2].0, "/srv/acct/ada/.config/Windsurf");
+    assert_eq!(
+        zed_db_paths(HostOs::Linux, "/srv/acct/ada"),
+        vec!["/srv/acct/ada/.local/share/zed/db/0-stable/db.sqlite".to_owned()]
+    );
+    assert_eq!(
+        jetbrains_base_dir(HostOs::Linux, "/srv/acct/ada"),
+        "/srv/acct/ada/.config/JetBrains"
+    );
+
+    assert_eq!(
+        resolve("file:///C%3A/work/spark-win"),
+        Some(PathBuf::from("C:/work/spark-win"))
+    );
+
+    let jb_xml = r#"
+<application>
+  <component name="RecentProjectsManager">
+    <option name="additionalInfo">
+      <map>
+        <entry key="$USER_HOME$/repos/rustrover-app">
+          <value><RecentProjectMetaInfo /></value>
+        </entry>
+      </map>
+    </option>
+  </component>
+</application>
+"#;
+    assert_eq!(
+        parse_jetbrains_with_home(jb_xml, Some("/srv/acct/ada")),
+        vec!["/srv/acct/ada/repos/rustrover-app".to_owned()]
+    );
+
+    struct CrossHost {
+        os: String,
+        home: String,
+        dir_entries: HashMap<String, Vec<FsDirEntry>>,
+        files: HashMap<String, Vec<u8>>,
+        existing_dirs: Vec<String>,
+        zed_dbs: HashMap<String, String>,
+    }
+    impl HostApi for CrossHost {
+        fn get_context(&self) -> Result<ActiveContext, String> {
+            Ok(ActiveContext {
+                os: self.os.clone(),
+                active_dir: None,
+                selected_files: Vec::new(),
+                frontmost_app: None,
+                frontmost_bundle_id: None,
+                frontmost_pid: None,
+                browser_app: None,
+                browser_url: None,
+                browser_title: None,
+                config_dir: "/cfg".into(),
+                cache_dir: "/cache".into(),
+                home_dir: Some(self.home.clone()),
+                desktop_dir: None,
+            })
+        }
+        fn fs_list_dir(&self, path: &str) -> Result<Vec<FsDirEntry>, String> {
+            self.dir_entries
+                .get(path)
+                .cloned()
+                .ok_or_else(|| "no dir".into())
+        }
+        fn fs_read_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
+            self.files
+                .get(path)
+                .cloned()
+                .ok_or_else(|| "no file".into())
+        }
+        fn fs_stat(&self, path: &str) -> Result<FsStat, String> {
+            let exists = self.existing_dirs.iter().any(|d| d == path);
+            Ok(FsStat {
+                exists,
+                is_dir: exists,
+                is_file: false,
+                size: 0,
+                modified_ms: 0,
+            })
+        }
+        fn fs_sqlite_query(&self, db: &str, _sql: &str, _params: &str) -> Result<String, String> {
+            self.zed_dbs.get(db).cloned().ok_or_else(|| "no db".into())
+        }
+    }
+
+    let jb_dir = r"C:\Accounts\ada\AppData\Roaming\JetBrains";
+    let rr_dir = r"C:\Accounts\ada\AppData\Roaming\JetBrains\RustRover2024.3";
+    let win_host = CrossHost {
+        os: "windows".into(),
+        home: r"C:\Accounts\ada".into(),
+        dir_entries: HashMap::from([(
+            jb_dir.into(),
+            vec![FsDirEntry {
+                name: "RustRover2024.3".into(),
+                path: rr_dir.into(),
+                is_dir: true,
+                size: 0,
+            }],
+        )]),
+        files: HashMap::from([
+            (
+                r"C:\Accounts\ada\AppData\Roaming\Cursor\User\globalStorage\storage.json".into(),
+                br#"{"folders":[{"folderUri":"file:///C%3A/work/cursor-win"}]}"#.to_vec(),
+            ),
+            (
+                format!(r"{rr_dir}\options\recentProjects.xml"),
+                jb_xml.as_bytes().to_vec(),
+            ),
+        ]),
+        existing_dirs: vec![
+            "C:/work/cursor-win".into(),
+            r"C:\work\zed-win".into(),
+            r"C:\Accounts\ada\repos\rustrover-app".into(),
+        ],
+        zed_dbs: HashMap::from([(
+            r"C:\Accounts\ada\AppData\Local\Zed\db\0-stable\db.sqlite".into(),
+            r#"[[ "[\"C:\\\\work\\\\zed-win\"]" ]]"#.into(),
+        )]),
+    };
+    let items = super::guest::query_with(
+        &win_host,
+        &QueryInput {
+            raw_query: "proj".into(),
+            trigger: Some("proj".into()),
+            terms: String::new(),
+            limit: 10,
+        },
+    )
+    .unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|i| i.title == "cursor-win" && i.badge.as_deref() == Some("Cursor"))
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| i.title == "zed-win" && i.badge.as_deref() == Some("Zed"))
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| i.title == "rustrover-app" && i.badge.as_deref() == Some("JetBrains"))
+    );
+}

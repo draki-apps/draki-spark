@@ -1,7 +1,7 @@
 id = "bookmarks"
 name = "Bookmarks"
 version = "0.3.1"
-description = "Search Chrome, Arc, Brave, Edge, Vivaldi, and Firefox bookmarks"
+description = "Search Chrome, Chromium, Arc, Brave, Edge, Vivaldi, and Firefox bookmarks"
 entry = "spark_plugin_bookmarks.wasm"
 trigger = "bm"
 icon_key = "bookmark"
@@ -15,8 +15,15 @@ capabilities = ["context:read", "fs:read", "browser:read"]
 allowed_paths = [
   "~/Library/Application Support",
   "~/Library/Safari",
+  "$LOCALAPPDATA",
+  "$APPDATA",
+  "~/AppData/Local",
+  "~/AppData/Roaming",
   "~/.config",
   "~/.mozilla",
+  "~/snap/firefox/common/.mozilla",
+  "~/snap/chromium/common",
+  "~/.var/app",
 ]
 max_memory_mb = 64
 [global_match]

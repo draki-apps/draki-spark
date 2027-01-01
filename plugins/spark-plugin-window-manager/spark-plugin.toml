@@ -9,7 +9,7 @@ accent_hex = "#0A84FF"
 placeholder = "Left half, right half, center, maximize, next display..."
 debounce_ms = 0
 global = true
-enabled_on = ["macos"]
+enabled_on = ["macos", "windows", "linux"]
 
 [permissions]
 capabilities = ["context:read", "ax:read", "ax:control"]

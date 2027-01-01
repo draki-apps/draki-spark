@@ -17,9 +17,13 @@ allowed_commands = [
   "kubectl",
   "osascript",
   "open",
+  "ptyxis",
+  "kgx",
   "gnome-terminal",
   "xterm",
   "wt",
+  "powershell",
+  "pwsh",
   "cmd",
 ]
 max_memory_mb = 64

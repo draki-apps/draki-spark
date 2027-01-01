@@ -49,7 +49,7 @@ pub(crate) fn system_summary_item(
     stats: &HostStats,
 ) -> ResultItem {
     let input = SummaryInput {
-        cpu_percent: total_cpu(rows),
+        cpu_percent: stats.cpu_percent.unwrap_or_else(|| total_cpu(rows)),
         load: stats.load,
         memory_bytes: summary_memory(rows, stats),
         sort,

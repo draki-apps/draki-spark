@@ -239,3 +239,106 @@ fn parse_labeled_count(line: &str) -> Option<(String, u64)> {
     }
     Some((name, digits.parse().ok()?))
 }
+
+pub(crate) fn parse_proc_meminfo(text: &str) -> Option<u64> {
+    let mut total_kb = None;
+    let mut avail_kb = None;
+    let mut free_kb = 0_u64;
+    let mut buffers_kb = 0_u64;
+    let mut cached_kb = 0_u64;
+    let mut sreclaim_kb = 0_u64;
+    let mut shmem_kb = 0_u64;
+
+    for line in text.lines() {
+        let Some((label, rest)) = line.split_once(':') else {
+            continue;
+        };
+        let Some(value) = rest
+            .split_whitespace()
+            .next()
+            .and_then(|num| num.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        match label.trim() {
+            "MemTotal" => total_kb = Some(value),
+            "MemAvailable" => avail_kb = Some(value),
+            "MemFree" => free_kb = value,
+            "Buffers" => buffers_kb = value,
+            "Cached" => cached_kb = value,
+            "SReclaimable" => sreclaim_kb = value,
+            "Shmem" => shmem_kb = value,
+            _ => {}
+        }
+    }
+
+    let total = total_kb?;
+    let available = avail_kb.unwrap_or_else(|| {
+        free_kb
+            .saturating_add(buffers_kb)
+            .saturating_add(cached_kb)
+            .saturating_add(sreclaim_kb)
+            .saturating_sub(shmem_kb)
+    });
+    Some(total.saturating_sub(available).saturating_mul(1024))
+}
+
+pub(crate) fn parse_proc_loadavg(text: &str) -> Option<[f64; 3]> {
+    let mut tokens = text.split_whitespace();
+    let one = tokens.next()?.parse::<f64>().ok()?;
+    let five = tokens.next()?.parse::<f64>().ok()?;
+    let fifteen = tokens.next()?.parse::<f64>().ok()?;
+    Some([one, five, fifteen])
+}
+
+pub(crate) fn parse_uptime_loadavg(text: &str) -> Option<[f64; 3]> {
+    let lower = text.to_ascii_lowercase();
+    let idx = lower
+        .find("load average:")
+        .or_else(|| lower.find("load averages:"))?;
+    let tail = text[idx..].split_once(':')?.1;
+    parse_loadavg(tail)
+}
+
+pub(crate) fn parse_windows_host_stats(text: &str) -> (Option<u64>, Option<f64>) {
+    let mut total_kb: Option<u64> = None;
+    let mut free_kb: Option<u64> = None;
+    let mut cpu_samples: Vec<f64> = Vec::new();
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let Some((key, raw_val)) = trimmed.split_once('=').or_else(|| trimmed.split_once(':'))
+        else {
+            continue;
+        };
+        let key = key.trim().trim_matches('"').to_ascii_lowercase();
+        let val = raw_val
+            .trim()
+            .trim_end_matches(',')
+            .trim_matches('"')
+            .trim();
+        match key.as_str() {
+            "totalvisiblememorysize" => total_kb = val.parse::<u64>().ok(),
+            "freephysicalmemory" => free_kb = val.parse::<u64>().ok(),
+            "loadpercentage" => {
+                if let Ok(pct) = val.parse::<f64>() {
+                    cpu_samples.push(pct.clamp(0.0, 100.0));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let used_bytes = match (total_kb, free_kb) {
+        (Some(total), Some(free)) if total > 0 => {
+            Some(total.saturating_sub(free).saturating_mul(1024))
+        }
+        _ => None,
+    };
+    let cpu_pct = if cpu_samples.is_empty() {
+        None
+    } else {
+        Some(cpu_samples.iter().sum::<f64>() / cpu_samples.len() as f64)
+    };
+    (used_bytes, cpu_pct)
+}

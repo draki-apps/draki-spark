@@ -1,4 +1,4 @@
-//! Terminal launchers built as argv. AppleScript only quotes a validated shell line.
+//! Terminal launchers built as argv. AppleScript and PowerShell only quote validated tokens.
 
 use spark_plugin_guest::{ExecRequest, HostApi};
 
@@ -6,11 +6,20 @@ use crate::host_exec::request;
 use crate::model::{HostOs, MacTerminal};
 
 const TERMINAL_TIMEOUT_MS: u64 = 8_000;
+const GNOME_TERMINALS: &[&str] = &["ptyxis", "kgx", "gnome-terminal"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Launch {
     pub program: String,
     pub args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WindowsTerminal {
+    Wt,
+    Pwsh,
+    PowerShell,
+    Cmd,
 }
 
 pub(crate) fn launch_for_host(
@@ -24,7 +33,7 @@ pub(crate) fn launch_for_host(
     match os {
         HostOs::Macos => macos_terminal_command(MacTerminal::TerminalApp, cli_argv),
         HostOs::Linux => Ok(linux_terminal_command(&linux_terminal(host), cli_argv)),
-        HostOs::Windows => Ok(windows_terminal_command(find_wt(host), cli_argv)),
+        HostOs::Windows => windows_launch_command(windows_terminal(host), cli_argv),
     }
 }
 
@@ -50,11 +59,12 @@ pub(crate) fn macos_terminal_command(
 }
 
 pub(crate) fn linux_terminal_command(program: &str, cli_argv: &[String]) -> Launch {
+    let bare = normalize_program_name(program);
     let mut args = Vec::with_capacity(cli_argv.len() + 1);
-    args.push(linux_command_flag(program).to_owned());
+    args.push(linux_command_flag(&bare).to_owned());
     args.extend(cli_argv.iter().cloned());
     Launch {
-        program: program.to_owned(),
+        program: bare,
         args,
     }
 }
@@ -74,16 +84,74 @@ pub(crate) fn windows_terminal_command(use_wt: bool, cli_argv: &[String]) -> Lau
     }
 }
 
-fn linux_terminal(host: &impl HostApi) -> String {
-    if program_available(host, "gnome-terminal") {
-        "gnome-terminal".to_owned()
-    } else {
-        "xterm".to_owned()
+pub(crate) fn windows_launch_command(
+    terminal: WindowsTerminal,
+    cli_argv: &[String],
+) -> Result<Launch, String> {
+    match terminal {
+        WindowsTerminal::Wt => Ok(windows_terminal_command(true, cli_argv)),
+        WindowsTerminal::Pwsh => powershell_launch("pwsh", cli_argv),
+        WindowsTerminal::PowerShell => powershell_launch("powershell", cli_argv),
+        WindowsTerminal::Cmd => Ok(windows_terminal_command(false, cli_argv)),
     }
 }
 
-fn find_wt(host: &impl HostApi) -> bool {
-    program_available(host, "wt")
+fn powershell_launch(program: &str, cli_argv: &[String]) -> Result<Launch, String> {
+    validate_argv(cli_argv)?;
+    let joined = cli_argv
+        .iter()
+        .map(|arg| powershell_single_quote(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
+    Ok(Launch {
+        program: program.to_owned(),
+        args: vec![
+            "-NoExit".to_owned(),
+            "-Command".to_owned(),
+            format!("& {joined}"),
+        ],
+    })
+}
+
+fn linux_terminal(host: &impl HostApi) -> String {
+    if let Ok(ctx) = host.get_context()
+        && let Some(app) = ctx.frontmost_app.as_deref()
+        && let Some(hinted) = gnome_terminal_from_hint(app)
+        && program_available(host, hinted)
+    {
+        return hinted.to_owned();
+    }
+    for candidate in GNOME_TERMINALS {
+        if program_available(host, candidate) {
+            return (*candidate).to_owned();
+        }
+    }
+    "xterm".to_owned()
+}
+
+fn gnome_terminal_from_hint(hint: &str) -> Option<&'static str> {
+    let lower = hint.trim().to_ascii_lowercase();
+    if lower.contains("ptyxis") {
+        Some("ptyxis")
+    } else if lower.contains("kgx") || lower.contains("console") {
+        Some("kgx")
+    } else if lower.contains("gnome-terminal") || lower.contains("gnome terminal") {
+        Some("gnome-terminal")
+    } else {
+        None
+    }
+}
+
+fn windows_terminal(host: &impl HostApi) -> WindowsTerminal {
+    if windows_program_available(host, "wt") {
+        WindowsTerminal::Wt
+    } else if windows_program_available(host, "pwsh") {
+        WindowsTerminal::Pwsh
+    } else if windows_program_available(host, "powershell") {
+        WindowsTerminal::PowerShell
+    } else {
+        WindowsTerminal::Cmd
+    }
 }
 
 fn program_available(host: &impl HostApi, program: &str) -> bool {
@@ -95,7 +163,16 @@ fn program_available(host: &impl HostApi, program: &str) -> bool {
     .is_ok_and(|response| response.exit_code == 0)
 }
 
-pub(crate) fn shell_join(args: &[String]) -> Result<String, String> {
+fn windows_program_available(host: &impl HostApi, program: &str) -> bool {
+    host.exec_command(&request(
+        "cmd",
+        vec!["/C".to_owned(), "where".to_owned(), program.to_owned()],
+        TERMINAL_TIMEOUT_MS,
+    ))
+    .is_ok_and(|response| response.exit_code == 0)
+}
+
+fn validate_argv(args: &[String]) -> Result<(), String> {
     if args.is_empty()
         || args.iter().any(|arg| {
             arg.is_empty()
@@ -106,6 +183,11 @@ pub(crate) fn shell_join(args: &[String]) -> Result<String, String> {
     {
         return Err("refusing to launch a terminal command with unsafe arguments".to_owned());
     }
+    Ok(())
+}
+
+pub(crate) fn shell_join(args: &[String]) -> Result<String, String> {
+    validate_argv(args)?;
     Ok(args
         .iter()
         .map(|arg| shell_single_quote(arg))
@@ -126,6 +208,10 @@ pub(crate) fn shell_single_quote(arg: &str) -> String {
     quoted
 }
 
+pub(crate) fn powershell_single_quote(arg: &str) -> String {
+    format!("'{}'", arg.replace('\'', "''"))
+}
+
 pub(crate) fn applescript_string(value: &str) -> String {
     let mut escaped = String::from("\"");
     for ch in value.chars() {
@@ -140,10 +226,18 @@ pub(crate) fn applescript_string(value: &str) -> String {
     escaped
 }
 
-fn linux_command_flag(program: &str) -> &'static str {
+fn normalize_program_name(program: &str) -> String {
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    let name = name.strip_suffix(".exe").unwrap_or(name);
-    if name == "gnome-terminal" { "--" } else { "-e" }
+    let lower = name.to_ascii_lowercase();
+    lower.strip_suffix(".exe").unwrap_or(&lower).to_owned()
+}
+
+fn linux_command_flag(program: &str) -> &'static str {
+    if matches!(program, "gnome-terminal" | "kgx" | "ptyxis") {
+        "--"
+    } else {
+        "-e"
+    }
 }
 
 fn exec_request(launch: &Launch) -> ExecRequest {

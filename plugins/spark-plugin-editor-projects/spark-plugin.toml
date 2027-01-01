@@ -12,7 +12,15 @@ global = true
 
 [permissions]
 capabilities = ["context:read", "fs:read"]
-allowed_paths = ["~/Library/Application Support", "~/.config", "~/.local/share"]
+allowed_paths = [
+  "~/Library/Application Support",
+  "$LOCALAPPDATA",
+  "$APPDATA",
+  "~/AppData/Local",
+  "~/AppData/Roaming",
+  "~/.config",
+  "~/.local/share",
+]
 max_memory_mb = 64
 [global_match]
 min_chars = 2

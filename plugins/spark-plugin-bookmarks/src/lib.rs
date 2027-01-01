@@ -20,7 +20,8 @@ impl SparkGuestPlugin for BookmarksPlugin {
             id: "bookmarks".into(),
             name: "Bookmarks".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            description: "Search Chrome, Arc, Brave, Edge, Vivaldi, and Firefox bookmarks".into(),
+            description:
+                "Search Chrome, Chromium, Arc, Brave, Edge, Vivaldi, and Firefox bookmarks".into(),
             default_trigger: "bm".into(),
             icon_key: "bookmark".into(),
             accent_hex: "#FF9F0A".into(),

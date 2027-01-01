@@ -150,3 +150,72 @@ Host web-1.internal\n\
     assert!(matches_global_query("连接服务器"));
     assert!(!matches_global_query("ssh prod"));
 }
+
+#[test]
+fn supports_gnome_kgx_ptyxis_and_windows_wt_powershell() {
+    for (hint, expected) in [
+        ("kgx", "kgx"),
+        ("GNOME Console", "kgx"),
+        ("ptyxis", "ptyxis"),
+        ("Ptyxis", "ptyxis"),
+        ("gnome-terminal", "gnome-terminal"),
+    ] {
+        let cmd = connect_command("web-1.internal", "linux", hint);
+        assert_eq!(cmd.program, expected, "hint={hint}");
+        assert_eq!(cmd.args, ["--", "ssh", "web-1.internal"]);
+    }
+
+    let wt = connect_command("web-1.internal", "windows", "wt.exe");
+    assert_eq!(wt.program, "wt");
+    assert_eq!(wt.args, ["ssh", "web-1.internal"]);
+
+    let ps = connect_command("web-1.internal", "windows", "powershell.exe");
+    assert_eq!(ps.program, "powershell");
+    assert_eq!(ps.args, ["-NoExit", "-Command", "& 'ssh' 'web-1.internal'"]);
+
+    use spark_plugin_guest::{ExecRequest, ExecResponse, HostApi};
+    use std::cell::RefCell;
+
+    struct WinSshHost {
+        found: &'static str,
+        probes: RefCell<Vec<(String, Vec<String>)>>,
+        spawned: RefCell<Vec<(String, Vec<String>)>>,
+    }
+    impl HostApi for WinSshHost {
+        fn exec_command(&self, req: &ExecRequest) -> Result<ExecResponse, String> {
+            self.probes
+                .borrow_mut()
+                .push((req.program.clone(), req.args.clone()));
+            let ok = req.program == "cmd"
+                && req.args.len() == 3
+                && req.args[0] == "/C"
+                && req.args[1] == "where"
+                && req.args[2] == self.found;
+            Ok(ExecResponse {
+                exit_code: if ok { 0 } else { 1 },
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        }
+        fn spawn_detached(&self, req: &ExecRequest) -> Result<(), String> {
+            self.spawned
+                .borrow_mut()
+                .push((req.program.clone(), req.args.clone()));
+            Ok(())
+        }
+    }
+
+    let win_host = WinSshHost {
+        found: "powershell",
+        probes: RefCell::new(Vec::new()),
+        spawned: RefCell::new(Vec::new()),
+    };
+    crate::launch::connect(&win_host, "web-1.internal", "windows", "").unwrap();
+    let probes = win_host.probes.borrow();
+    assert_eq!(probes.len(), 3);
+    assert_eq!(probes[0].0, "cmd");
+    assert_eq!(probes[0].1, ["/C", "where", "wt"]);
+    assert_eq!(probes[1].1, ["/C", "where", "pwsh"]);
+    assert_eq!(probes[2].1, ["/C", "where", "powershell"]);
+    assert_eq!(win_host.spawned.borrow()[0].0, "powershell");
+}

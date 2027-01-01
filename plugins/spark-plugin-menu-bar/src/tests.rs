@@ -88,7 +88,7 @@ fn manifest_requires_the_menu_trigger() {
     let info = super::MenuBarPlugin::info();
     assert!(manifest.contains("id = \"menu-bar\""));
     assert!(manifest.contains("global = false"));
-    assert!(manifest.contains("enabled_on = [\"macos\"]"));
+    assert!(manifest.contains("enabled_on = [\"macos\", \"windows\"]"));
     assert_eq!(info.default_trigger, "menu");
     assert!(query_with(&host(), q(None, "new")).unwrap().is_empty());
 }

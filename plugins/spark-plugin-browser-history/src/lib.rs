@@ -20,8 +20,9 @@ impl SparkGuestPlugin for HistoryPlugin {
             id: "browser-history".into(),
             name: "Browser History".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            description: "Search Chrome, Arc, Brave, Edge, Vivaldi, Safari, and Firefox history"
-                .into(),
+            description:
+                "Search Chrome, Chromium, Arc, Brave, Edge, Vivaldi, Safari, and Firefox history"
+                    .into(),
             default_trigger: "hist".into(),
             icon_key: "globe".into(),
             accent_hex: "#64D2FF".into(),

@@ -67,3 +67,72 @@ fn port_zero_is_rejected() {
     assert!(err.contains("invalid"), "{err}");
     assert!(host.spawned.lock().expect("spawned").is_empty());
 }
+
+#[test]
+fn gnome_and_windows_terminal_builders_support_kgx_ptyxis_wt_and_powershell() {
+    use crate::actions::terminal::{HostOs, terminal_shell_command};
+
+    let argv = owned(&["kubectl", "logs", "-f", "nginx"]);
+    for term in ["kgx", "ptyxis", "gnome-terminal"] {
+        let cmd = terminal_shell_command(HostOs::Linux, Some(term), false, false, &argv);
+        assert_eq!(cmd.program, term);
+        assert_eq!(cmd.args, owned(&["--", "kubectl", "logs", "-f", "nginx"]));
+    }
+    let wt = terminal_shell_command(HostOs::Windows, Some("wt.exe"), false, false, &argv);
+    assert_eq!(wt.program, "wt");
+    assert_eq!(
+        wt.args,
+        owned(&["-w", "0", "new-tab", "--", "kubectl", "logs", "-f", "nginx"])
+    );
+    let ps = terminal_shell_command(HostOs::Windows, Some("powershell.exe"), false, false, &argv);
+    assert_eq!(ps.program, "powershell");
+    assert_eq!(ps.args[0], "-NoExit");
+    assert_eq!(ps.args[1], "-Command");
+    assert_eq!(ps.args[2], "& 'kubectl' 'logs' '-f' 'nginx'");
+}
+
+#[test]
+fn windows_terminal_probe_uses_cmd_where_instead_of_version_flag() {
+    use crate::actions::terminal::terminal_launch_for_host;
+    use spark_plugin_guest::{ExecRequest, ExecResponse, HostApi};
+    use std::cell::RefCell;
+
+    struct WinProbeHost {
+        found: &'static str,
+        calls: RefCell<Vec<(String, Vec<String>)>>,
+    }
+    impl HostApi for WinProbeHost {
+        fn exec_command(&self, req: &ExecRequest) -> Result<ExecResponse, String> {
+            self.calls
+                .borrow_mut()
+                .push((req.program.clone(), req.args.clone()));
+            let ok = req.program == "cmd"
+                && req.args.len() == 3
+                && req.args[0] == "/C"
+                && req.args[1] == "where"
+                && req.args[2] == self.found;
+            Ok(ExecResponse {
+                exit_code: if ok { 0 } else { 1 },
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        }
+    }
+
+    let argv = owned(&["kubectl", "logs", "-f", "nginx"]);
+    let host = WinProbeHost {
+        found: "powershell",
+        calls: RefCell::new(Vec::new()),
+    };
+    let cmd = terminal_launch_for_host(&host, "windows", None, &argv);
+    assert_eq!(cmd.program, "powershell");
+    let calls = host.calls.borrow();
+    assert_eq!(
+        *calls,
+        vec![
+            ("cmd".to_owned(), owned(&["/C", "where", "wt"])),
+            ("cmd".to_owned(), owned(&["/C", "where", "pwsh"])),
+            ("cmd".to_owned(), owned(&["/C", "where", "powershell"])),
+        ]
+    );
+}

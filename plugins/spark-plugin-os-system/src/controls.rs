@@ -1,4 +1,20 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum HostOs {
+    Macos,
+    Linux,
+    Windows,
+}
+
+pub(crate) fn detect_os(raw: &str) -> Option<HostOs> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "macos" | "darwin" | "mac" => Some(HostOs::Macos),
+        "linux" => Some(HostOs::Linux),
+        "windows" | "win32" | "win" => Some(HostOs::Windows),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Control {
     DarkMode,
     Appearance,
@@ -27,6 +43,34 @@ impl Control {
         Self::DesktopIcons,
         Self::KeepAwake,
     ];
+
+    pub(crate) fn supported_on(self, os: HostOs) -> bool {
+        match os {
+            HostOs::Macos => true,
+            HostOs::Linux => matches!(
+                self,
+                Self::DarkMode
+                    | Self::Appearance
+                    | Self::Wifi
+                    | Self::Mute
+                    | Self::Volume
+                    | Self::HiddenFiles
+                    | Self::KeepAwake
+            ),
+            HostOs::Windows => matches!(
+                self,
+                Self::DarkMode
+                    | Self::Appearance
+                    | Self::Wifi
+                    | Self::Mute
+                    | Self::Volume
+                    | Self::HiddenFiles
+                    | Self::FileExtensions
+                    | Self::DesktopIcons
+                    | Self::KeepAwake
+            ),
+        }
+    }
 
     pub(crate) fn id(self) -> &'static str {
         match self {
@@ -115,10 +159,11 @@ const KEYWORDS: &[(Control, &str)] = &[
     (Control::KeepAwake, "保持唤醒"),
 ];
 
-pub(crate) fn relevant(query: &str, triggered: bool) -> Vec<Control> {
+pub(crate) fn relevant_for_os(os: HostOs, query: &str, triggered: bool) -> Vec<Control> {
     let folded = query.trim().to_ascii_lowercase();
     let matched: Vec<Control> = Control::ALL
         .into_iter()
+        .filter(|control| control.supported_on(os))
         .filter(|control| {
             KEYWORDS
                 .iter()
@@ -129,7 +174,10 @@ pub(crate) fn relevant(query: &str, triggered: bool) -> Vec<Control> {
         return matched;
     }
     if triggered && query.trim().is_empty() {
-        return Control::ALL.to_vec();
+        return Control::ALL
+            .into_iter()
+            .filter(|control| control.supported_on(os))
+            .collect();
     }
     Vec::new()
 }

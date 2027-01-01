@@ -20,6 +20,8 @@ allowed_commands = [
   "sysctl",
   "vm_stat",
   "uptime",
+  "cat",
+  "powershell",
 ]
 max_memory_mb = 64
 [global_match]

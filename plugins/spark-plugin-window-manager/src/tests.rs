@@ -69,7 +69,7 @@ fn manifest_lists_the_requested_presets() {
     let info = super::WindowManagerPlugin::info();
     assert!(manifest.contains(&format!("id = \"{}\"", info.id)));
     assert!(manifest.contains("trigger = \"wm\""));
-    assert!(manifest.contains("enabled_on = [\"macos\"]"));
+    assert!(manifest.contains("enabled_on = [\"macos\", \"windows\", \"linux\"]"));
     assert!(manifest.contains("ax:control"));
     let titles = query_with(&host(), q(Some("wm"), "", 20)).unwrap();
     let joined = titles

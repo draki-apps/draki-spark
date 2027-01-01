@@ -102,23 +102,106 @@ struct JetEntry {
     path: String,
 }
 
+#[cfg(test)]
 pub fn parse_jetbrains(text: &str) -> Vec<String> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
-        return Vec::new();
-    };
-    let mut paths = Vec::new();
-    if let Some(entries) = value.get("recentPaths").and_then(|entry| entry.as_array()) {
-        for entry in entries {
-            if let Ok(parsed) = serde_json::from_value::<JetEntry>(entry.clone()) {
-                if !parsed.path.is_empty() {
-                    paths.push(parsed.path);
+    parse_jetbrains_with_home(text, None)
+}
+
+pub fn parse_jetbrains_with_home(text: &str, home: Option<&str>) -> Vec<String> {
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('{') {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            return Vec::new();
+        };
+        let mut paths = Vec::new();
+        if let Some(entries) = value.get("recentPaths").and_then(|entry| entry.as_array()) {
+            for entry in entries {
+                if let Ok(parsed) = serde_json::from_value::<JetEntry>(entry.clone()) {
+                    if !parsed.path.is_empty() {
+                        paths.push(expand_user_home(&parsed.path, home));
+                    }
+                } else if let Some(path) = entry.as_str() {
+                    paths.push(expand_user_home(path, home));
                 }
-            } else if let Some(path) = entry.as_str() {
-                paths.push(path.to_owned());
+            }
+        }
+        return paths;
+    }
+    parse_jetbrains_xml(trimmed, home)
+}
+
+fn parse_jetbrains_xml(xml: &str, home: Option<&str>) -> Vec<String> {
+    let mut paths = Vec::new();
+    for line in xml.lines() {
+        let line = line.trim();
+        for attr in ["key=\"", "value=\""] {
+            if !(line.starts_with("<entry ") || line.starts_with("<option ")) {
+                continue;
+            }
+            let Some(start) = line.find(attr).map(|idx| idx + attr.len()) else {
+                continue;
+            };
+            let Some(end) = line[start..].find('"') else {
+                continue;
+            };
+            let raw = unescape_xml(&line[start..start + end]);
+            if looks_like_project_path(&raw) {
+                let expanded = expand_user_home(&raw, home);
+                if !paths.contains(&expanded) {
+                    paths.push(expanded);
+                }
             }
         }
     }
     paths
+}
+
+fn looks_like_project_path(raw: &str) -> bool {
+    raw.starts_with("$USER_HOME$/")
+        || raw.starts_with("$USER_HOME$\\")
+        || raw.starts_with('/')
+        || raw.starts_with('~')
+        || is_windows_drive_path(raw)
+}
+
+fn is_windows_drive_path(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+}
+
+fn expand_user_home(raw: &str, home: Option<&str>) -> String {
+    let Some(home) = home.map(str::trim).filter(|h| !h.is_empty()) else {
+        return raw.to_owned();
+    };
+    if let Some(rest) = raw
+        .strip_prefix("$USER_HOME$/")
+        .or_else(|| raw.strip_prefix("$USER_HOME$\\"))
+    {
+        let sep = if home.contains('\\') && !home.contains('/') {
+            '\\'
+        } else {
+            '/'
+        };
+        let home = home.trim_end_matches(['/', '\\']);
+        if sep == '\\' {
+            format!("{home}\\{}", rest.replace('/', "\\"))
+        } else {
+            format!("{home}/{rest}")
+        }
+    } else {
+        raw.to_owned()
+    }
+}
+
+fn unescape_xml(raw: &str) -> String {
+    raw.replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 }
 
 pub fn projects_from_raw(
@@ -142,7 +225,7 @@ pub fn projects_from_raw(
     projects
 }
 
-fn resolve(raw: &str) -> Option<PathBuf> {
+pub fn resolve(raw: &str) -> Option<PathBuf> {
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
@@ -150,12 +233,51 @@ fn resolve(raw: &str) -> Option<PathBuf> {
     if let Ok(url) = url::Url::parse(raw)
         && url.scheme() == "file"
     {
-        return url.to_file_path().ok();
+        let decoded = percent_decode(url.path());
+        if decoded.is_empty() {
+            return None;
+        }
+        let normalized = if let Some(stripped) = decoded.strip_prefix('/')
+            && is_windows_drive_path(stripped)
+        {
+            stripped.to_owned()
+        } else {
+            decoded
+        };
+        return Some(PathBuf::from(normalized));
     }
     if raw.starts_with('/') || raw.starts_with('~') || raw.contains(':') {
         return Some(PathBuf::from(raw));
     }
     None
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if bytes[idx] == b'%'
+            && idx + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[idx + 1]), hex_val(bytes[idx + 2]))
+        {
+            out.push((hi << 4) | lo);
+            idx += 3;
+            continue;
+        }
+        out.push(bytes[idx]);
+        idx += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 pub fn dedup(projects: Vec<Project>) -> Vec<Project> {

@@ -8,11 +8,82 @@ use spark_plugin_guest::{
 };
 
 use super::parse::{
-    EditorKind, Project, collect_storage_paths, dedup, parse_jetbrains, parse_zed_cell,
+    EditorKind, Project, collect_storage_paths, dedup, parse_jetbrains_with_home, parse_zed_cell,
     projects_from_raw,
 };
 
 struct EditorProjects;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HostOs {
+    Macos,
+    Linux,
+    Windows,
+}
+
+pub(crate) fn detect_os(raw: &str) -> HostOs {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "windows" | "win32" | "win" => HostOs::Windows,
+        "linux" => HostOs::Linux,
+        _ => HostOs::Macos,
+    }
+}
+
+pub(crate) fn join_path(base: &str, rel: &str) -> String {
+    let sep = if base.contains('\\') && !base.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    let base = base.trim_end_matches(['/', '\\']);
+    let rel = rel.trim_start_matches(['/', '\\']);
+    if sep == '\\' {
+        format!("{base}\\{}", rel.replace('/', "\\"))
+    } else {
+        format!("{base}/{rel}")
+    }
+}
+
+pub(crate) fn vscode_family_roots(os: HostOs, home: &str) -> Vec<(String, EditorKind)> {
+    let base = match os {
+        HostOs::Macos => "Library/Application Support",
+        HostOs::Linux => ".config",
+        HostOs::Windows => "AppData/Roaming",
+    };
+    vec![
+        (join_path(home, &format!("{base}/Code")), EditorKind::VsCode),
+        (
+            join_path(home, &format!("{base}/Cursor")),
+            EditorKind::Cursor,
+        ),
+        (
+            join_path(home, &format!("{base}/Windsurf")),
+            EditorKind::Windsurf,
+        ),
+    ]
+}
+
+pub(crate) fn zed_db_paths(os: HostOs, home: &str) -> Vec<String> {
+    match os {
+        HostOs::Macos => vec![
+            join_path(
+                home,
+                "Library/Application Support/Zed/db/0-stable/db.sqlite",
+            ),
+            join_path(home, "Library/Application Support/Zed/db/db.sqlite"),
+        ],
+        HostOs::Linux => vec![join_path(home, ".local/share/zed/db/0-stable/db.sqlite")],
+        HostOs::Windows => vec![join_path(home, "AppData/Local/Zed/db/0-stable/db.sqlite")],
+    }
+}
+
+pub(crate) fn jetbrains_base_dir(os: HostOs, home: &str) -> String {
+    match os {
+        HostOs::Macos => join_path(home, "Library/Application Support/JetBrains"),
+        HostOs::Linux => join_path(home, ".config/JetBrains"),
+        HostOs::Windows => join_path(home, "AppData/Roaming/JetBrains"),
+    }
+}
 
 pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultItem>, String> {
     if host.is_canceled() {
@@ -20,26 +91,10 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
     }
     let context = host.get_context()?;
     let home = context.home_dir.clone().unwrap_or_else(|| "~".into());
-    let roots = [
-        (
-            format!("{home}/Library/Application Support/Code"),
-            EditorKind::VsCode,
-        ),
-        (
-            format!("{home}/Library/Application Support/Cursor"),
-            EditorKind::Cursor,
-        ),
-        (
-            format!("{home}/Library/Application Support/Windsurf"),
-            EditorKind::Windsurf,
-        ),
-        (format!("{home}/.config/Code"), EditorKind::VsCode),
-        (format!("{home}/.config/Cursor"), EditorKind::Cursor),
-        (format!("{home}/.config/Windsurf"), EditorKind::Windsurf),
-    ];
+    let os = detect_os(&context.os);
     let mut projects = Vec::new();
-    for (root, editor) in roots {
-        let storage = format!("{root}/User/globalStorage/storage.json");
+    for (root, editor) in vscode_family_roots(os, &home) {
+        let storage = join_path(&root, "User/globalStorage/storage.json");
         if let Ok(bytes) = host.fs_read_bytes(&storage) {
             let text = String::from_utf8_lossy(&bytes);
             projects.extend(projects_from_raw(
@@ -49,45 +104,62 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
             ));
         }
     }
-    let zed = format!("{home}/Library/Application Support/Zed/db/db.sqlite");
-    if let Ok(rows) = host.fs_sqlite_query(&zed, "SELECT paths FROM workspaces", "[]") {
-        projects.extend(projects_from_raw(EditorKind::Zed, &cells(&rows), |path| {
-            dir_exists(host, path)
-        }));
+    for zed_db in zed_db_paths(os, &home) {
+        if let Ok(rows) = host.fs_sqlite_query(&zed_db, "SELECT paths FROM workspaces", "[]") {
+            projects.extend(projects_from_raw(EditorKind::Zed, &cells(&rows), |path| {
+                dir_exists(host, path)
+            }));
+        }
     }
-    let idea = format!(
-        "{home}/Library/Application Support/JetBrains/Idea/options/recentProjects.xml.json"
-    );
-    if let Ok(bytes) = host.fs_read_bytes(&idea) {
-        projects.extend(projects_from_raw(
-            EditorKind::JetBrains,
-            &parse_jetbrains(&String::from_utf8_lossy(&bytes)),
-            |path| dir_exists(host, path),
-        ));
-    }
+    collect_jetbrains(host, os, &home, &mut projects);
+
     let projects = dedup(projects);
     let needle = input.terms.trim().to_ascii_lowercase();
     let mut items = Vec::new();
     for project in projects {
-        let title = project
-            .path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| project.path.display().to_string());
+        let path_str = project.path.display().to_string();
+        let title = project_title(&path_str);
         if !needle.is_empty()
             && !title.to_ascii_lowercase().contains(&needle)
-            && !project
-                .path
-                .display()
-                .to_string()
-                .to_ascii_lowercase()
-                .contains(&needle)
+            && !path_str.to_ascii_lowercase().contains(&needle)
         {
             continue;
         }
         items.push(item(&project, &title));
     }
     Ok(items)
+}
+
+fn collect_jetbrains(host: &impl HostApi, os: HostOs, home: &str, out: &mut Vec<Project>) {
+    let jb_base = jetbrains_base_dir(os, home);
+    let mut candidate_files = Vec::new();
+    if let Ok(entries) = host.fs_list_dir(&jb_base) {
+        for entry in entries {
+            if entry.is_dir {
+                candidate_files.push(join_path(&entry.path, "options/recentProjects.xml"));
+                candidate_files.push(join_path(&entry.path, "options/recentProjects.xml.json"));
+            }
+        }
+    } else {
+        candidate_files.push(join_path(&jb_base, "Idea/options/recentProjects.xml"));
+        candidate_files.push(join_path(&jb_base, "Idea/options/recentProjects.xml.json"));
+    }
+    for file in candidate_files {
+        if let Ok(bytes) = host.fs_read_bytes(&file) {
+            let parsed = parse_jetbrains_with_home(&String::from_utf8_lossy(&bytes), Some(home));
+            out.extend(projects_from_raw(EditorKind::JetBrains, &parsed, |path| {
+                dir_exists(host, path)
+            }));
+        }
+    }
+}
+
+fn project_title(path: &str) -> String {
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or(path)
+        .to_owned()
 }
 
 fn item(project: &Project, title: &str) -> ResultItem {

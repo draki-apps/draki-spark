@@ -55,6 +55,18 @@ impl HostApi for ScriptedHost {
 
     fn exec_command(&self, req: &ExecRequest) -> Result<ExecResponse, String> {
         self.calls.borrow_mut().push(req.clone());
+        if req.program == "cmd"
+            && req.args.len() == 3
+            && req.args[0] == "/C"
+            && req.args[1] == "where"
+        {
+            let ok = self.available.contains(&req.args[2].as_str());
+            return Ok(ExecResponse {
+                exit_code: if ok { 0 } else { 1 },
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            });
+        }
         if req
             .args
             .first()

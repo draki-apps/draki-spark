@@ -77,7 +77,7 @@ impl HostApi for Script {
                 .borrow_mut()
                 .pop()
                 .ok_or_else(|| "no signal scripted".to_owned()),
-            "sysctl" | "vm_stat" | "uptime" => Ok(ExecResponse {
+            "sysctl" | "vm_stat" | "uptime" | "cat" | "powershell" => Ok(ExecResponse {
                 exit_code: 1,
                 stdout: Vec::new(),
                 stderr: b"unavailable".to_vec(),

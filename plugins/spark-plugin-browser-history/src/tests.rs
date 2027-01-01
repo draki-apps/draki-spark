@@ -220,3 +220,83 @@ fn sample(fallback: bool) -> Host {
         hits: std::cell::RefCell::new(HashMap::new()),
     }
 }
+
+#[test]
+fn discovers_windows_and_linux_gnome_history_roots() {
+    use super::load::{HostOs, chromium_roots, detect_os, firefox_roots};
+
+    assert_eq!(detect_os("windows"), HostOs::Windows);
+    assert_eq!(detect_os("Linux"), HostOs::Linux);
+    assert_eq!(detect_os("macos"), HostOs::Macos);
+
+    let win_cr = chromium_roots(HostOs::Windows, r"C:\Accounts\alice");
+    for (id, expected) in [
+        (
+            "chrome",
+            r"C:\Accounts\alice\AppData\Local\Google\Chrome\User Data",
+        ),
+        (
+            "edge",
+            r"C:\Accounts\alice\AppData\Local\Microsoft\Edge\User Data",
+        ),
+        (
+            "brave",
+            r"C:\Accounts\alice\AppData\Local\BraveSoftware\Brave-Browser\User Data",
+        ),
+        (
+            "vivaldi",
+            r"C:\Accounts\alice\AppData\Local\Vivaldi\User Data",
+        ),
+    ] {
+        assert!(
+            win_cr
+                .iter()
+                .any(|(cand, _, p)| *cand == id && p == expected),
+            "missing {id}: {expected}"
+        );
+    }
+    assert_eq!(
+        firefox_roots(HostOs::Windows, r"C:\Accounts\alice"),
+        vec![r"C:\Accounts\alice\AppData\Roaming\Mozilla\Firefox\Profiles".to_owned()]
+    );
+
+    let linux_cr = chromium_roots(HostOs::Linux, "/srv/acct/alice");
+    assert!(
+        linux_cr
+            .iter()
+            .any(|(id, _, p)| *id == "chromium" && p == "/srv/acct/alice/.config/chromium")
+    );
+    let linux_fx = firefox_roots(HostOs::Linux, "/srv/acct/alice");
+    assert!(linux_fx.contains(&"/srv/acct/alice/.mozilla/firefox".to_owned()));
+    assert!(linux_fx.contains(&"/srv/acct/alice/snap/firefox/common/.mozilla/firefox".to_owned()));
+    assert!(
+        linux_fx
+            .contains(&"/srv/acct/alice/.var/app/org.mozilla.firefox/.mozilla/firefox".to_owned())
+    );
+
+    let mut win_host = sample(false);
+    win_host.os = "windows".into();
+    win_host.home = Some(r"C:\Accounts\alice".into());
+    win_host.sources = Ok(r#"{"brave":true,"safari":true,"firefox":true}"#.into());
+    let brave_dir = r"C:\Accounts\alice\AppData\Local\BraveSoftware\Brave-Browser\User Data";
+    let brave_prof =
+        r"C:\Accounts\alice\AppData\Local\BraveSoftware\Brave-Browser\User Data\Default";
+    win_host
+        .dirs
+        .insert(brave_dir.into(), vec![dir("Default", brave_prof)]);
+    let stamp = chrome_stamp(1_710_000_000_000_000);
+    win_host.sql.insert(
+        format!(r"{brave_prof}\History"),
+        Sql {
+            fail_first: false,
+            body: format!(r#"[["https://brave.example","Brave Win",5,"{stamp}"]]"#),
+        },
+    );
+    let items = query_with(&win_host, q(Some("hist"), "")).unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|i| i.title == "Brave Win" && i.badge.as_deref() == Some("Brave"))
+    );
+    assert!(!items.iter().any(|i| i.badge.as_deref() == Some("Safari")));
+}

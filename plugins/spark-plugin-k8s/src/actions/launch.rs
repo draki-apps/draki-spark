@@ -1,6 +1,6 @@
 use spark_plugin_guest::{ActionOutcome, ExecRequest, HostApi};
 
-use super::terminal::terminal_launch;
+use super::terminal::terminal_launch_for_host;
 use crate::model::ForwardPayload;
 use crate::parse::{require_forward_target, require_token};
 
@@ -62,7 +62,8 @@ pub(crate) fn launch_terminal(
     argv: &[String],
 ) -> Result<(), String> {
     validate_terminal_argv(argv)?;
-    let command = terminal_launch(os, argv);
+    let hint = host.get_context().ok().and_then(|ctx| ctx.frontmost_app);
+    let command = terminal_launch_for_host(host, os, hint.as_deref(), argv);
     host.spawn_detached(&ExecRequest {
         program: command.program,
         args: command.args,

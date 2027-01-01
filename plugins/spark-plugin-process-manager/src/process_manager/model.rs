@@ -66,6 +66,7 @@ pub(crate) struct SummaryInput {
 pub(crate) struct HostStats {
     pub load: Option<[f64; 3]>,
     pub memory_bytes: Option<u64>,
+    pub cpu_percent: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

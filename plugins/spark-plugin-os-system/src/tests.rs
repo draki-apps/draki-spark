@@ -5,16 +5,16 @@ use spark_plugin_guest::{
     ActiveContext, ExecRequest, ExecResponse, HostApi, ItemControl, QueryInput, SparkGuestPlugin,
 };
 
-use super::run::wifi_device;
+use super::run::{appearance, wifi_device};
 use super::{execute_with, query_with};
 
-struct Host {
-    os: String,
-    canceled: bool,
-    fail: bool,
-    kv: RefCell<HashMap<String, String>>,
-    calls: RefCell<Vec<(String, Vec<String>)>>,
-    replies: HashMap<String, (i32, String)>,
+pub(super) struct Host {
+    pub os: String,
+    pub canceled: bool,
+    pub fail: bool,
+    pub kv: RefCell<HashMap<String, String>>,
+    pub calls: RefCell<Vec<(String, Vec<String>)>>,
+    pub replies: HashMap<String, (i32, String)>,
 }
 
 impl HostApi for Host {
@@ -75,7 +75,7 @@ impl HostApi for Host {
     }
 }
 
-fn host() -> Host {
+pub(super) fn host() -> Host {
     let mut replies = HashMap::new();
     replies.insert(
         "defaults read -g AppleInterfaceStyle".into(),
@@ -127,7 +127,7 @@ fn host() -> Host {
     }
 }
 
-fn q(trigger: Option<&str>, terms: &str) -> QueryInput {
+pub(super) fn q(trigger: Option<&str>, terms: &str) -> QueryInput {
     QueryInput {
         raw_query: terms.into(),
         trigger: trigger.map(str::to_owned),
@@ -137,12 +137,12 @@ fn q(trigger: Option<&str>, terms: &str) -> QueryInput {
 }
 
 #[test]
-fn manifest_allowlists_every_control_command() {
+fn manifest_allowlists_every_control_command_across_three_platforms() {
     let manifest = include_str!("../spark-plugin.toml");
     let info = super::OsSystemPlugin::info();
     assert!(manifest.contains(&format!("id = \"{}\"", info.id)));
     assert!(manifest.contains("global = true"));
-    assert!(manifest.contains("enabled_on = [\"macos\"]"));
+    assert!(manifest.contains("enabled_on = [\"macos\", \"linux\", \"windows\"]"));
     for command in [
         "osascript",
         "defaults",
@@ -151,18 +151,31 @@ fn manifest_allowlists_every_control_command() {
         "caffeinate",
         "pmset",
         "open",
+        "gsettings",
+        "nmcli",
+        "wpctl",
+        "pactl",
+        "systemd-inhibit",
+        "pkill",
+        "reg",
+        "powershell",
+        "netsh",
     ] {
         assert!(manifest.contains(&format!("\"{command}\"")), "{command}");
     }
+    assert!(!manifest.contains("\"taskkill\""));
 }
 
 #[test]
-fn parses_wifi_and_lists_all_eleven_controls() {
+fn parses_wifi_and_lists_all_eleven_macos_controls() {
     assert_eq!(
         wifi_device("Hardware Port: AirPort\nDevice: en1\n").as_deref(),
         Some("en1")
     );
     assert!(wifi_device("Hardware Port: Ethernet\nDevice: en0\n").is_none());
+    let mac_cmds = appearance(true);
+    assert_eq!(mac_cmds[0].0, "defaults");
+    assert_eq!(mac_cmds[1].0, "osascript");
     let items = query_with(&host(), q(Some("sys"), "")).unwrap();
     assert_eq!(items.len(), 11);
     let dark = items.iter().find(|item| item.title == "Dark Mode").unwrap();
@@ -193,7 +206,7 @@ fn parses_wifi_and_lists_all_eleven_controls() {
 }
 
 #[test]
-fn query_matches_keywords_and_skips_other_platforms() {
+fn query_matches_keywords_and_skips_unknown_platforms() {
     let host = host();
     let items = query_with(&host, q(None, "wifi")).unwrap();
     assert_eq!(items.len(), 1);
@@ -201,9 +214,9 @@ fn query_matches_keywords_and_skips_other_platforms() {
     assert_eq!(items[0].subtitle, "On");
     assert!(query_with(&host, q(Some("win"), "")).unwrap().is_empty());
     assert!(query_with(&host, q(None, "unrelated")).unwrap().is_empty());
-    let mut linux = host;
-    linux.os = "linux".into();
-    assert!(query_with(&linux, q(Some("sys"), "")).unwrap().is_empty());
+    let mut unknown = host;
+    unknown.os = "freebsd".into();
+    assert!(query_with(&unknown, q(Some("sys"), "")).unwrap().is_empty());
 }
 
 #[test]

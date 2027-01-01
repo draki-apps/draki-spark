@@ -6,9 +6,13 @@ const ALLOWED_PROGRAMS: &[&str] = &[
     "ssh",
     "osascript",
     "open",
+    "ptyxis",
+    "kgx",
     "gnome-terminal",
     "xterm",
     "wt",
+    "powershell",
+    "pwsh",
     "cmd",
 ];
 
@@ -45,7 +49,12 @@ pub(crate) fn connect(
     if !is_valid_alias(alias) {
         return Err("invalid ssh alias".to_owned());
     }
-    let launch = connect_command(alias, os, terminal_hint);
+    let resolved_hint = if terminal_hint.trim().is_empty() {
+        probe_terminal_hint(host, os)
+    } else {
+        terminal_hint.to_owned()
+    };
+    let launch = connect_command(alias, os, &resolved_hint);
     if !allowed_program(&launch.program) {
         return Err("ssh terminal program is not allowed".to_owned());
     }
@@ -58,6 +67,52 @@ pub(crate) fn connect(
         timeout_ms: None,
     })?;
     Ok(connecting_outcome(alias))
+}
+
+fn probe_terminal_hint(host: &impl HostApi, os: &str) -> String {
+    match parse_os(os) {
+        OsKind::Macos => String::new(),
+        OsKind::Linux => {
+            for candidate in ["ptyxis", "kgx", "gnome-terminal"] {
+                if linux_program_available(host, candidate) {
+                    return candidate.to_owned();
+                }
+            }
+            String::new()
+        }
+        OsKind::Windows => {
+            for candidate in ["wt", "pwsh", "powershell"] {
+                if windows_program_available(host, candidate) {
+                    return candidate.to_owned();
+                }
+            }
+            String::new()
+        }
+    }
+}
+
+fn linux_program_available(host: &impl HostApi, program: &str) -> bool {
+    host.exec_command(&ExecRequest {
+        program: program.to_owned(),
+        args: vec!["--version".to_owned()],
+        cwd: None,
+        env: Vec::new(),
+        stdin: None,
+        timeout_ms: Some(2_000),
+    })
+    .is_ok_and(|res| res.exit_code == 0)
+}
+
+fn windows_program_available(host: &impl HostApi, program: &str) -> bool {
+    host.exec_command(&ExecRequest {
+        program: "cmd".to_owned(),
+        args: vec!["/C".to_owned(), "where".to_owned(), program.to_owned()],
+        cwd: None,
+        env: Vec::new(),
+        stdin: None,
+        timeout_ms: Some(2_000),
+    })
+    .is_ok_and(|res| res.exit_code == 0)
 }
 
 pub(crate) fn connect_command(alias: &str, os: &str, terminal_hint: &str) -> Launch {
@@ -81,7 +136,10 @@ fn macos_launch(alias: &str, hint: &str) -> Launch {
 
 fn linux_launch(alias: &str, hint: &str) -> Launch {
     let program = linux_program(hint);
-    if program_name(&program).contains("gnome-terminal") {
+    if matches!(
+        program_name(&program).as_str(),
+        "gnome-terminal" | "kgx" | "ptyxis"
+    ) {
         launch(&program, ["--", "ssh", alias])
     } else {
         launch(&program, ["-e", "ssh", alias])
@@ -93,7 +151,12 @@ fn linux_program(hint: &str) -> String {
     if is_direct_program(trimmed) && allowed_program(trimmed) {
         return program_name(trimmed);
     }
-    if hint_names_gnome(trimmed) {
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("ptyxis") {
+        "ptyxis".to_owned()
+    } else if lower.contains("kgx") || lower.contains("console") {
+        "kgx".to_owned()
+    } else if lower.contains("gnome") {
         "gnome-terminal".to_owned()
     } else {
         "xterm".to_owned()
@@ -101,17 +164,25 @@ fn linux_program(hint: &str) -> String {
 }
 
 fn windows_launch(alias: &str, hint: &str) -> Launch {
-    if hint.to_ascii_lowercase().contains("wt")
-        || hint.to_ascii_lowercase().contains("windows terminal")
-    {
+    let lower = program_name(hint);
+    let full = hint.trim().to_ascii_lowercase();
+    if lower == "wt" || full.contains("wt.exe") || full.contains("windows terminal") {
         launch("wt", ["ssh", alias])
+    } else if lower == "pwsh" || full.contains("pwsh") {
+        launch("pwsh", ["-NoExit", "-Command", &powershell_ssh_cmd(alias)])
+    } else if lower == "powershell" || full.contains("powershell") {
+        launch(
+            "powershell",
+            ["-NoExit", "-Command", &powershell_ssh_cmd(alias)],
+        )
     } else {
         launch("cmd", ["/C", "start", "ssh", alias])
     }
 }
 
-fn hint_names_gnome(hint: &str) -> bool {
-    hint.to_ascii_lowercase().contains("gnome")
+fn powershell_ssh_cmd(alias: &str) -> String {
+    let quoted = alias.replace('\'', "''");
+    format!("& 'ssh' '{quoted}'")
 }
 
 fn is_direct_program(program: &str) -> bool {
@@ -130,11 +201,12 @@ fn is_shell_program(program: &str) -> bool {
 }
 
 fn program_name(program: &str) -> String {
-    program
+    let name = program
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or(program)
-        .to_ascii_lowercase()
+        .to_ascii_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name).to_owned()
 }
 
 fn allowed_program(program: &str) -> bool {
@@ -168,7 +240,7 @@ fn parse_os(os: &str) -> OsKind {
     let os = os.trim().to_ascii_lowercase();
     if os.contains("mac") || os == "darwin" {
         OsKind::Macos
-    } else if os.contains("windows") {
+    } else if os.contains("windows") || os == "win32" {
         OsKind::Windows
     } else {
         OsKind::Linux

@@ -136,3 +136,49 @@ fn mutation_failure_returns_stderr_without_panic() {
     let err = execute_with(&host, "stop", "web").unwrap_err();
     assert!(err.contains("container is not running"), "{err}");
 }
+
+#[test]
+fn launches_gnome_kgx_ptyxis_and_windows_powershell() {
+    use crate::terminal::{WindowsTerminal, linux_terminal_command, windows_launch_command};
+
+    let cli = args(&["docker", "exec", "-it", "web", "sh"]);
+    for term in ["kgx", "ptyxis", "gnome-terminal"] {
+        let cmd = linux_terminal_command(term, &cli);
+        assert_eq!(cmd.program, term);
+        assert_eq!(cmd.args[0], "--");
+        assert_eq!(cmd.args[1..], cli[..]);
+    }
+    let ps = windows_launch_command(WindowsTerminal::PowerShell, &cli).unwrap();
+    assert_eq!(ps.program, "powershell");
+    assert_eq!(ps.args[0], "-NoExit");
+    assert_eq!(ps.args[1], "-Command");
+    assert_eq!(ps.args[2], "& 'docker' 'exec' '-it' 'web' 'sh'");
+
+    let mut kgx_host = ScriptedHost::docker();
+    kgx_host.os = "linux".to_owned();
+    kgx_host.available = &["kgx"];
+    execute_with(&kgx_host, "logs", "web").unwrap();
+    assert_eq!(kgx_host.spawn.borrow()[0].program, "kgx");
+    assert_eq!(kgx_host.spawn.borrow()[0].args[0], "--");
+
+    let mut ps_host = ScriptedHost::docker();
+    ps_host.os = "windows".to_owned();
+    ps_host.available = &["powershell"];
+    execute_with(&ps_host, "logs", "web").unwrap();
+    assert_eq!(ps_host.spawn.borrow()[0].program, "powershell");
+    let win_calls = ps_host.calls.borrow();
+    assert!(
+        win_calls
+            .iter()
+            .any(|c| c.program == "cmd" && c.args == args(&["/C", "where", "wt"]))
+    );
+    assert!(
+        win_calls
+            .iter()
+            .any(|c| c.program == "cmd" && c.args == args(&["/C", "where", "powershell"]))
+    );
+    assert!(!win_calls.iter().any(
+        |c| matches!(c.program.as_str(), "wt" | "pwsh" | "powershell")
+            && c.args == args(&["--version"])
+    ));
+}

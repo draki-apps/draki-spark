@@ -1,8 +1,22 @@
 use spark_plugin_guest::HostApi;
 
+use super::controls::HostOs;
 use super::run::{appearance, bool_restart, cmd, on_off, read, request, run, run_all, wifi_device};
 
-pub(crate) fn apply(
+pub(crate) fn apply_for_os(
+    host: &(impl HostApi + ?Sized),
+    os: HostOs,
+    action_id: &str,
+    payload: &str,
+) -> Result<String, String> {
+    match os {
+        HostOs::Macos => apply_macos(host, action_id, payload),
+        HostOs::Linux => super::linux::apply(host, action_id, payload),
+        HostOs::Windows => super::windows::apply(host, action_id, payload),
+    }
+}
+
+fn apply_macos(
     host: &(impl HostApi + ?Sized),
     action_id: &str,
     payload: &str,

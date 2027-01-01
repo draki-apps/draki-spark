@@ -66,7 +66,7 @@ fn manifest_is_macos_accessibility() {
     let manifest = include_str!("../spark-plugin.toml");
     let info = super::WindowSwitcherPlugin::info();
     assert!(manifest.contains(&format!("id = \"{}\"", info.id)));
-    assert!(manifest.contains("enabled_on = [\"macos\"]"));
+    assert!(manifest.contains("enabled_on = [\"macos\", \"windows\", \"linux\"]"));
     assert!(manifest.contains("ax:control"));
     assert!(manifest.contains("global = true"));
 }

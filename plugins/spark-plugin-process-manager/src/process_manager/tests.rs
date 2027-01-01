@@ -222,13 +222,80 @@ fn windows_tasklist_and_taskkill_force() {
     let calls = host.calls.borrow();
     assert_eq!(calls[0].0, "tasklist");
     assert_eq!(calls[0].1, ["/FO", "CSV", "/NH"]);
-    assert_eq!(calls[1].0, "taskkill");
-    assert_eq!(calls[1].1, ["/F", "/PID", "4321"]);
+    assert!(
+        calls
+            .iter()
+            .any(|(prog, argv)| prog == "taskkill" && argv == &["/F", "/PID", "4321"])
+    );
     assert!(
         windows_plan_signal("stop", 42)
             .expect_err("stop")
             .contains("not supported on Windows")
     );
+}
+
+#[test]
+fn parses_linux_proc_and_windows_host_stats() {
+    use super::model::HostOs;
+    use super::parse::{parse_proc_loadavg, parse_proc_meminfo, parse_windows_host_stats};
+    use super::stats::collect_host_stats;
+    use spark_plugin_guest::{ActiveContext, ExecRequest, ExecResponse, HostApi};
+
+    let meminfo = "\
+MemTotal:       16384000 kB
+MemFree:         2048000 kB
+MemAvailable:    6144000 kB
+Buffers:          512000 kB
+Cached:          3584000 kB
+";
+    assert_eq!(parse_proc_meminfo(meminfo), Some(10_240_000 * 1024));
+    assert_eq!(
+        parse_proc_loadavg("0.42 1.15 0.88 2/815 12345\n"),
+        Some([0.42, 1.15, 0.88])
+    );
+
+    let win_out = "\
+TotalVisibleMemorySize=33554432
+FreePhysicalMemory=16777216
+LoadPercentage=18
+LoadPercentage=26
+";
+    let (win_mem, win_cpu) = parse_windows_host_stats(win_out);
+    assert_eq!(win_mem, Some(16_777_216 * 1024));
+    assert_eq!(win_cpu, Some(22.0));
+
+    struct StatsMock {
+        meminfo: &'static str,
+        loadavg: &'static str,
+        win: &'static str,
+    }
+    impl HostApi for StatsMock {
+        fn get_context(&self) -> Result<ActiveContext, String> {
+            Err("unused".into())
+        }
+        fn exec_command(&self, req: &ExecRequest) -> Result<ExecResponse, String> {
+            let out = match (req.program.as_str(), req.args.first().map(String::as_str)) {
+                ("cat", Some("/proc/meminfo")) => self.meminfo,
+                ("cat", Some("/proc/loadavg")) => self.loadavg,
+                ("powershell", _) => self.win,
+                _ => return Err("unexpected".into()),
+            };
+            Ok(ok_stdout(out))
+        }
+    }
+
+    let mock = StatsMock {
+        meminfo,
+        loadavg: "0.50 0.75 1.00 1/400 999\n",
+        win: win_out,
+    };
+    let linux_stats = collect_host_stats(&mock, HostOs::Linux);
+    assert_eq!(linux_stats.memory_bytes, Some(10_240_000 * 1024));
+    assert_eq!(linux_stats.load, Some([0.50, 0.75, 1.00]));
+
+    let win_stats = collect_host_stats(&mock, HostOs::Windows);
+    assert_eq!(win_stats.memory_bytes, Some(16_777_216 * 1024));
+    assert_eq!(win_stats.cpu_percent, Some(22.0));
 }
 
 #[test]
