@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 # Sign a macOS .app bundle inside-out, rebuild a verified UDZO .dmg via hdiutil,
 # sign the .dmg, optionally notarize + staple (when Apple Developer credentials
-# are configured), and synchronize update-manifest.json checksums.
+# are configured), emit a signed deterministic rsyncable .app.tar.gz + fresh
+# post-sign .blockmap + .sha256, and synchronize update-manifest.json.
 set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
   cat <<'EOF'
-Usage: sign-macos-bundle.sh --out-dir <dir> [--identity <id>] [--keychain <path>] [--volume-name <name>]
+Usage: sign-macos-bundle.sh --out-dir <dir> [--identity <id>] [--keychain <path>] [--volume-name <name>] [--platform <macos-arch>]
 
 Environment variables (optional notarization — used only when a non-ad-hoc identity is active):
-  APPLE_ID            Apple ID email for xcrun notarytool
-  APPLE_TEAM_ID       10-character Apple Developer Team ID
-  APPLE_APP_PASSWORD  App-specific password for xcrun notarytool
+  APPLE_ID                   Apple ID email for xcrun notarytool
+  APPLE_TEAM_ID              10-character Apple Developer Team ID
+  APPLE_APP_PASSWORD         App-specific password for xcrun notarytool
+  DRAKI_SIGNING_PRIVATE_KEY  Optional Ed25519 private key to re-sign update-manifest.json
 EOF
 }
 
@@ -19,6 +23,7 @@ OUT_DIR=""
 IDENTITY="-"
 KEYCHAIN=""
 VOLUME_NAME=""
+PLATFORM=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -36,6 +41,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --volume-name)
       VOLUME_NAME="${2:-}"
+      shift 2
+      ;;
+    --platform)
+      PLATFORM="${2:-}"
       shift 2
       ;;
     -h|--help)
@@ -57,6 +66,14 @@ fi
 
 if [ -z "$IDENTITY" ]; then
   IDENTITY="-"
+fi
+
+if [ -z "$PLATFORM" ]; then
+  case "$(uname -m)" in
+    arm64|aarch64) PLATFORM="macos-aarch64" ;;
+    x86_64) PLATFORM="macos-x86_64" ;;
+    *) PLATFORM="macos-aarch64" ;;
+  esac
 fi
 
 shopt -s nullglob
@@ -109,13 +126,24 @@ codesign_run() {
   done
 }
 
+write_sha256_sidecar() {
+  local file_path="$1"
+  local dir_name base_name
+  dir_name="$(dirname "$file_path")"
+  base_name="$(basename "$file_path")"
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$dir_name" && sha256sum "$base_name" > "${base_name}.sha256")
+  else
+    (cd "$dir_name" && shasum -a 256 "$base_name" > "${base_name}.sha256")
+  fi
+}
+
 # Remove any Finder/AppleDouble junk or stale quarantine attributes before signing.
-find "$APP_PATH" -name '.DS_Store' -delete
+find "$APP_PATH" \( -name '.DS_Store' -o -name '._*' \) -delete
 xattr -cr "$APP_PATH" 2>/dev/null || true
 
 echo "=== Signing ${APP_PATH} (identity: ${IDENTITY}) ==="
 
-# Determine main bundle executable so we sign nested Mach-Os first and the outer .app last.
 MAIN_EXEC_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${APP_PATH}/Contents/Info.plist" 2>/dev/null || true)"
 MAIN_EXEC_PATH=""
 if [ -n "$MAIN_EXEC_NAME" ]; then
@@ -123,10 +151,9 @@ if [ -n "$MAIN_EXEC_NAME" ]; then
 fi
 
 if [ "$IS_ADHOC" -eq 1 ]; then
-  # Valid ad-hoc signing fallback (e.g. PRs / forks without APPLE_CERTIFICATE).
   codesign_run "$APP_PATH" --deep
 else
-  # 1. Sign all nested Mach-O binaries (helpers like Contents/Resources/bin/rg, dylibs, frameworks' binaries) deepest-first.
+  # 1. Sign nested Mach-O binaries deepest-first.
   NESTED_BINS=()
   while IFS= read -r -d '' candidate; do
     if [ -n "$MAIN_EXEC_PATH" ] && [ "$candidate" = "$MAIN_EXEC_PATH" ]; then
@@ -145,7 +172,7 @@ else
     done < <(printf '%s\n' "${NESTED_BINS[@]}" | awk -F/ '{ print NF "\t" $0 }' | sort -rn | cut -f2-)
   fi
 
-  # 2. Sign any nested bundles (.framework, .xpc, .appex, .app) deepest-first.
+  # 2. Sign nested bundles (.framework, .xpc, .appex, .app) deepest-first.
   NESTED_BUNDLES=()
   while IFS= read -r -d '' bundle_dir; do
     NESTED_BUNDLES+=("$bundle_dir")
@@ -159,7 +186,7 @@ else
     done < <(printf '%s\n' "${NESTED_BUNDLES[@]}" | awk -F/ '{ print NF "\t" $0 }' | sort -rn | cut -f2-)
   fi
 
-  # 3. Sign the outer .app bundle (signs main executable, binds Info.plist, seals Resources).
+  # 3. Sign outer .app bundle last.
   echo "Signing outer app bundle: ${APP_PATH}"
   codesign_run "$APP_PATH" --options runtime --timestamp
 fi
@@ -169,15 +196,13 @@ codesign --verify --deep --strict --verbose=4 "$APP_PATH"
 codesign -dvvv "$APP_PATH" 2>&1
 
 echo "=== Rebuilding mountable UDZO .dmg via hdiutil ==="
-# draki-bundler's pure-Rust UDIF writer emits disk images that macOS hdiutil rejects
-# with Error -192; rebuild the DMG natively with hdiutil from the signed .app bundle.
 DMG_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/spark-dmg-stage.XXXXXX")"
 trap 'rm -rf "$DMG_STAGE"' EXIT
 
 ditto "$APP_PATH" "${DMG_STAGE}/${APP_NAME}"
 ln -s /Applications "${DMG_STAGE}/Applications"
 
-# Remove stale pre-repack DMG and stale blockmap.
+# Remove stale pre-repack DMG and stale DMG blockmap.
 rm -f "$DMG_PATH" "${DMG_PATH}.blockmap"
 
 hdiutil_attempt=1
@@ -212,7 +237,6 @@ echo "=== Verifying ${DMG_PATH} ==="
 codesign --verify --deep --strict --verbose=4 "$DMG_PATH"
 codesign -dvvv "$DMG_PATH" 2>&1
 
-# Optional Apple notarization & stapling when Developer ID credentials are configured.
 NOTARIZED=0
 if [ "$IS_ADHOC" -eq 0 ] && [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
   echo "=== Submitting ${DMG_PATH} for Apple notarization ==="
@@ -241,97 +265,34 @@ else
   spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG_PATH" 2>&1 || true
 fi
 
-# Synchronize update-manifest.json with the signed/repacked .dmg and .app digests.
+# Pack signed (and optionally stapled) Spark.app into a deterministic, static-first,
+# rsyncable .app.tar.gz and emit a fresh post-signing .blockmap + .sha256.
+APP_TARGZ="${OUT_DIR}/macos/spark-${PLATFORM}.app.tar.gz"
+APP_BLOCKMAP="${APP_TARGZ}.blockmap"
+rm -f "$APP_TARGZ" "$APP_BLOCKMAP" "${APP_TARGZ}.sha256" "${APP_BLOCKMAP}.sha256"
+
+echo "=== Packing signed rsyncable ${APP_TARGZ} + ${APP_BLOCKMAP} ==="
+if command -v blockmap-gen >/dev/null 2>&1; then
+  blockmap-gen pack-targz --dir "$APP_PATH" --output "$APP_TARGZ"
+  blockmap-gen generate --input "$APP_TARGZ" --output "$APP_BLOCKMAP"
+else
+  python3 "${SCRIPT_DIR}/pack_macos_updater.py" pack \
+    --app "$APP_PATH" \
+    --output "$APP_TARGZ" \
+    --blockmap "$APP_BLOCKMAP"
+fi
+
+write_sha256_sidecar "$APP_TARGZ"
+write_sha256_sidecar "$APP_BLOCKMAP"
+
 MANIFEST_PATH="${OUT_DIR}/update-manifest.json"
 if [ -f "$MANIFEST_PATH" ]; then
-  echo "=== Updating ${MANIFEST_PATH} digests ==="
-  python3 - "$MANIFEST_PATH" "$APP_PATH" "$DMG_PATH" <<'PYEOF'
-import hashlib
-import json
-import os
-import sys
-from pathlib import Path
-
-manifest_path = Path(sys.argv[1])
-app_path = Path(sys.argv[2])
-dmg_path = Path(sys.argv[3])
-
-
-def sha256_file(path: Path) -> tuple[str, int]:
-    h = hashlib.sha256()
-    total = 0
-    with path.open("rb") as f:
-        while True:
-            chunk = f.read(64 * 1024)
-            if not chunk:
-                break
-            h.update(chunk)
-            total += len(chunk)
-    return h.hexdigest(), total
-
-
-def sha256_directory(root: Path) -> tuple[str, int]:
-    entries = []
-
-    def collect(current: Path) -> None:
-        children = sorted(current.iterdir(), key=lambda p: p.name)
-        for child in children:
-            rel = child.relative_to(root).as_posix()
-            if child.is_symlink():
-                target = os.readlink(child).encode("utf-8", errors="surrogateescape")
-                entries.append(("link", rel, target))
-            elif child.is_dir():
-                collect(child)
-            elif child.is_file():
-                entries.append(("file", rel, child))
-
-    collect(root)
-    h = hashlib.sha256()
-    total = 0
-    for kind, rel, payload in entries:
-        h.update(rel.encode("utf-8"))
-        h.update(b"\x00")
-        if kind == "file":
-            file_len = payload.lstat().st_size
-            h.update(b"file\x00")
-            h.update(int(file_len).to_bytes(8, "little"))
-            with payload.open("rb") as f:
-                while True:
-                    chunk = f.read(64 * 1024)
-                    if not chunk:
-                        break
-                    h.update(chunk)
-                    total += len(chunk)
-        else:
-            h.update(b"link\x00")
-            h.update(payload)
-            total += len(payload)
-    return h.hexdigest(), total
-
-
-data = json.loads(manifest_path.read_text(encoding="utf-8"))
-dmg_sha, dmg_size = sha256_file(dmg_path)
-app_sha, app_size = sha256_directory(app_path)
-
-for artifact in data.get("artifacts", []):
-    fmt = artifact.get("format")
-    if fmt == "dmg" and artifact.get("fileName") == dmg_path.name:
-        artifact["sha256"] = dmg_sha
-        artifact["size"] = dmg_size
-        artifact.pop("blockmapFile", None)
-        artifact.pop("blockmapSha256", None)
-    elif fmt == "app" and artifact.get("fileName") == app_path.name:
-        artifact["sha256"] = app_sha
-        artifact["size"] = app_size
-
-for plat_entry in data.get("platforms", {}).values():
-    if plat_entry.get("url", "").endswith(dmg_path.name):
-        plat_entry["sha256"] = dmg_sha
-        plat_entry["size"] = dmg_size
-        plat_entry.pop("blockmap_url", None)
-        plat_entry.pop("blockmap_sha256", None)
-
-manifest_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-print(f"Updated manifest: dmg sha256={dmg_sha} size={dmg_size}, app sha256={app_sha} size={app_size}")
-PYEOF
+  echo "=== Synchronizing ${MANIFEST_PATH} with signed ${APP_TARGZ} ==="
+  python3 "${SCRIPT_DIR}/pack_macos_updater.py" sync-manifest \
+    --manifest "$MANIFEST_PATH" \
+    --app "$APP_PATH" \
+    --dmg "$DMG_PATH" \
+    --targz "$APP_TARGZ" \
+    --blockmap "$APP_BLOCKMAP" \
+    --platform "$PLATFORM"
 fi

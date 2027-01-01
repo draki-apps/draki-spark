@@ -2,21 +2,30 @@
 //!
 //! Manifests, blockmaps, and artifacts are fetched over HTTPS with
 //! [`ReqwestUpdateTransport`]. [`SparkPackageInstaller`] writes the verified
-//! bytes atomically and launches the package with an argument vector, never a
-//! shell. Tests can point the installer at a private directory and set
-//! `dry_run` so the launch plan is recorded instead of executed.
+//! bytes atomically, caches the single latest verified package archive under
+//! `updates/baseline/` for future FastCDC differential updates, and launches or
+//! swaps packages with direct argument vectors — never a shell.
 
+mod baseline;
 mod engine;
+mod fs_util;
 mod http;
+mod macos_bundle;
+mod macos_swap;
 mod package;
 mod state;
 mod transport;
 
 #[allow(unused_imports)]
+pub use baseline::{BaselineCache, BaselineMetadata};
+#[allow(unused_imports)]
 pub use engine::{SparkUpdater, SparkUpdaterSettings};
 #[allow(unused_imports)]
+pub use macos_bundle::validate_macos_app_archive_entries;
+#[allow(unused_imports)]
 pub use package::{
-    LaunchRequest, SparkPackageInstaller, plan_package_launch, sanitize_artifact_filename,
+    LaunchRequest, PackageFormat, SparkPackageInstaller, detect_package_format,
+    plan_package_launch, sanitize_artifact_filename,
 };
 pub use state::SparkUpdateState;
 #[allow(unused_imports)]
@@ -33,3 +42,5 @@ mod tests_part2;
 mod tests_part3;
 #[cfg(test)]
 mod tests_part4;
+#[cfg(test)]
+mod tests_part5;

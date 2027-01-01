@@ -1,39 +1,33 @@
-#![allow(unused_imports)]
-use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use draki_plugin_updater::{
-    AvailableUpdate, ByteRange, InstallSummary, UpdateCheckResult, UpdateInstaller, UpdateListener,
-    UpdateProgress, UpdateTransport, UpdaterConfig, UpdaterEngine, UpdaterError, UpdaterPlugin,
+    UpdateCheckResult, UpdateInstaller, UpdaterConfig, UpdaterEngine, UpdaterError, UpdaterPlugin,
 };
 use draki_runtime::AppHandle;
-use serde::{Deserialize, Serialize};
 use url::Url;
 
-use super::http::*;
-use super::package::*;
-use super::state::*;
-use super::transport::*;
+use super::package::{LaunchRequest, SparkPackageInstaller};
+use super::state::{HubListener, PendingUpdate, SparkUpdateState, UpdateHub, pending_or_check};
+use super::transport::{ReqwestUpdateTransport, current_manifest_platform, default_manifest_url};
 
 /// Configuration for [`SparkUpdater::with_settings`].
 pub struct SparkUpdaterSettings {
     pub manifest_url: String,
+    pub current_version: String,
     pub allow_insecure_http: bool,
     pub installer: SparkPackageInstaller,
     pub baseline: Option<Vec<u8>>,
     pub app_handle: Option<AppHandle>,
     pub verifying_key: Option<[u8; 32]>,
 }
+
 impl SparkUpdaterSettings {
     /// HTTPS-only updater that launches a real installer from the cache directory.
     pub fn production(manifest_url: impl Into<String>) -> Self {
         Self {
             manifest_url: manifest_url.into(),
+            current_version: env!("CARGO_PKG_VERSION").to_owned(),
             allow_insecure_http: false,
             installer: SparkPackageInstaller::system(),
             baseline: None,
@@ -51,6 +45,7 @@ impl SparkUpdaterSettings {
     ) -> Self {
         Self {
             manifest_url: manifest_url.into(),
+            current_version: env!("CARGO_PKG_VERSION").to_owned(),
             allow_insecure_http: true,
             installer: SparkPackageInstaller::dry_run(install_dir),
             baseline,
@@ -58,7 +53,16 @@ impl SparkUpdaterSettings {
             verifying_key: None,
         }
     }
+
+    /// Overrides the running Spark version reported during manifest comparison
+    /// and baseline cache lookup.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn with_current_version(mut self, version: impl Into<String>) -> Self {
+        self.current_version = version.into();
+        self
+    }
 }
+
 /// Spark facade over [`UpdaterEngine`].
 pub struct SparkUpdater {
     engine: Arc<UpdaterEngine>,
@@ -66,6 +70,7 @@ pub struct SparkUpdater {
     #[cfg_attr(not(test), allow(dead_code))]
     installer: Arc<SparkPackageInstaller>,
 }
+
 impl SparkUpdater {
     /// Updater for an explicit manifest URL. The default release URL is
     /// [`default_manifest_url`].
@@ -79,18 +84,25 @@ impl SparkUpdater {
     }
 
     pub fn with_settings(settings: SparkUpdaterSettings) -> Result<Self, UpdaterError> {
-        let mut config = UpdaterConfig::new(env!("CARGO_PKG_VERSION"), &settings.manifest_url)?
-            .with_platform_key(current_manifest_platform())
+        let platform_key = current_manifest_platform().to_owned();
+        let mut config = UpdaterConfig::new(&settings.current_version, &settings.manifest_url)?
+            .with_platform_key(&platform_key)
             .allow_insecure_http(settings.allow_insecure_http);
         if let Some(key) = settings.verifying_key {
             config = config.with_verifying_key(key);
         }
         config.validate()?;
         let transport = ReqwestUpdateTransport::with_https_only(
-            env!("CARGO_PKG_VERSION"),
+            &settings.current_version,
             !settings.allow_insecure_http,
         )?;
-        let hub = Arc::new(UpdateHub::new(settings.app_handle));
+        let baseline_cache = settings.installer.baseline_cache().ok();
+        let hub = Arc::new(UpdateHub::new(
+            settings.app_handle,
+            settings.current_version,
+            platform_key,
+            baseline_cache,
+        ));
         if let Some(baseline) = settings.baseline {
             *lock_mutex(&hub.baseline_override) = Some(baseline);
         }
@@ -147,7 +159,7 @@ impl SparkUpdater {
     }
 
     /// Downloads the newest manifest entry, preferring a differential patch
-    /// against the current executable when a blockmap is published.
+    /// against the cached baseline package when a blockmap is published.
     pub async fn download_and_install_latest(&self) -> SparkUpdateState {
         let engine = Arc::clone(&self.engine);
         let hub = Arc::clone(&self.hub);
@@ -176,6 +188,7 @@ impl SparkUpdater {
         self.snapshot()
     }
 }
+
 #[derive(Debug)]
 pub(in crate::updater) struct RejectedReleaseUrl(pub(in crate::updater) String);
 impl std::fmt::Display for RejectedReleaseUrl {
@@ -184,9 +197,11 @@ impl std::fmt::Display for RejectedReleaseUrl {
     }
 }
 impl std::error::Error for RejectedReleaseUrl {}
+
 pub(in crate::updater) fn compile_time_verifying_key() -> Option<[u8; 32]> {
     option_env!("SPARK_UPDATER_VERIFYING_KEY").and_then(parse_ed25519_verifying_key_hex)
 }
+
 pub(in crate::updater) fn parse_ed25519_verifying_key_hex(hex: &str) -> Option<[u8; 32]> {
     let hex = hex.trim();
     if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -198,12 +213,14 @@ pub(in crate::updater) fn parse_ed25519_verifying_key_hex(hex: &str) -> Option<[
     }
     Some(key)
 }
+
 pub(in crate::updater) fn trusted_release_host(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     host == "github.com"
         || host == "githubusercontent.com"
         || host.ends_with(".githubusercontent.com")
 }
+
 pub(in crate::updater) fn release_url_allowed(
     url: &Url,
     allow_insecure_http: bool,
@@ -228,6 +245,7 @@ pub(in crate::updater) fn release_url_allowed(
         Err(format!("refusing untrusted update host {host}"))
     }
 }
+
 pub(in crate::updater) fn lock_mutex<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()

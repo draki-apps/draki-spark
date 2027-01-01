@@ -1,24 +1,16 @@
-#![allow(unused_imports)]
-use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use draki_plugin_updater::{
-    AvailableUpdate, ByteRange, InstallSummary, UpdateCheckResult, UpdateInstaller, UpdateListener,
-    UpdateProgress, UpdateTransport, UpdaterConfig, UpdaterEngine, UpdaterError, UpdaterPlugin,
+    AvailableUpdate, InstallSummary, UpdateCheckResult, UpdateListener, UpdateProgress,
+    UpdaterEngine, UpdaterError,
 };
 use draki_runtime::AppHandle;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use super::engine::*;
-use super::http::*;
-use super::package::*;
-use super::transport::*;
+use super::baseline::BaselineCache;
+use super::engine::lock_mutex;
+use super::package::progress_percent;
 
 /// Snapshot emitted to the UI whenever an update changes state.
 ///
@@ -39,11 +31,12 @@ pub struct SparkUpdateState {
     pub message: String,
     pub used_differential: bool,
 }
-impl Default for SparkUpdateState {
-    fn default() -> Self {
+
+impl SparkUpdateState {
+    pub(in crate::updater) fn with_current_version(current_version: impl Into<String>) -> Self {
         Self {
             status: "idle".to_owned(),
-            current_version: env!("CARGO_PKG_VERSION").to_owned(),
+            current_version: current_version.into(),
             available_version: String::new(),
             release_notes: String::new(),
             progress_percent: 0,
@@ -54,19 +47,40 @@ impl Default for SparkUpdateState {
         }
     }
 }
+
+impl Default for SparkUpdateState {
+    fn default() -> Self {
+        Self::with_current_version(env!("CARGO_PKG_VERSION"))
+    }
+}
+
 pub(in crate::updater) struct UpdateHub {
     pub(in crate::updater) state: Mutex<SparkUpdateState>,
     pub(in crate::updater) pending: Mutex<Option<AvailableUpdate>>,
     pub(in crate::updater) app_handle: Mutex<Option<AppHandle>>,
     pub(in crate::updater) baseline_override: Mutex<Option<Vec<u8>>>,
+    pub(in crate::updater) baseline_cache: Option<BaselineCache>,
+    pub(in crate::updater) current_version: String,
+    pub(in crate::updater) platform_key: String,
 }
+
 impl UpdateHub {
-    pub(in crate::updater) fn new(app_handle: Option<AppHandle>) -> Self {
+    pub(in crate::updater) fn new(
+        app_handle: Option<AppHandle>,
+        current_version: String,
+        platform_key: String,
+        baseline_cache: Option<BaselineCache>,
+    ) -> Self {
         Self {
-            state: Mutex::new(SparkUpdateState::default()),
+            state: Mutex::new(SparkUpdateState::with_current_version(
+                current_version.clone(),
+            )),
             pending: Mutex::new(None),
             app_handle: Mutex::new(app_handle),
             baseline_override: Mutex::new(None),
+            baseline_cache,
+            current_version,
+            platform_key,
         }
     }
 
@@ -126,24 +140,23 @@ impl UpdateHub {
         });
     }
 
+    /// Returns the cached verified package baseline matching the active Spark
+    /// version and platform, falling back to `None` (full download) when no
+    /// valid baseline archive is cached. Never reads `std::env::current_exe()`.
     pub(in crate::updater) fn baseline_bytes(&self) -> Option<Vec<u8>> {
         if let Some(bytes) = lock_mutex(&self.baseline_override).clone() {
             return Some(bytes);
         }
-        read_executable_baseline()
+        self.baseline_cache
+            .as_ref()?
+            .load_matching(&self.current_version, &self.platform_key)
     }
 }
-pub(in crate::updater) fn read_executable_baseline() -> Option<Vec<u8>> {
-    let path = std::env::current_exe().ok()?;
-    let length = fs::metadata(&path).ok()?.len();
-    if length == 0 || length > draki_plugin_updater::DEFAULT_MAX_ARTIFACT_BYTES {
-        return None;
-    }
-    fs::read(path).ok()
-}
+
 pub(in crate::updater) struct HubListener {
     pub(in crate::updater) hub: Arc<UpdateHub>,
 }
+
 impl UpdateListener for HubListener {
     fn on_checking(&self, endpoint: &Url) {
         let endpoint = endpoint.to_string();
@@ -205,10 +218,12 @@ impl UpdateListener for HubListener {
         });
     }
 }
+
 pub(in crate::updater) enum PendingUpdate {
     Ready(Box<AvailableUpdate>),
     Finished,
 }
+
 pub(in crate::updater) fn pending_or_check(
     engine: &UpdaterEngine,
     hub: &UpdateHub,

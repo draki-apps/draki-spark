@@ -2,22 +2,13 @@ name: publish-release
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
-      release_tag:
-        description: GitHub Release tag to attach assets to (empty uses the current tag ref)
-        type: string
-        required: false
-        default: ""
+      release_tag: { description: "GitHub Release tag to attach assets to (empty uses current tag ref)", type: string, required: false, default: "" }
   workflow_call:
     inputs:
-      release_tag:
-        description: GitHub Release tag to attach assets to
-        type: string
-        required: false
-        default: ""
+      release_tag: { description: "GitHub Release tag to attach assets to", type: string, required: false, default: "" }
 
 permissions:
   contents: write
@@ -36,8 +27,7 @@ env:
   RELEASE_TAG: "${{ inputs.release_tag != '' && inputs.release_tag || (github.ref_type == 'tag' && github.ref_name || '') }}"
 
 defaults:
-  run:
-    shell: bash
+  run: { shell: bash }
 
 jobs:
   ensure-managed-release:
@@ -48,38 +38,21 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-
       - name: Generate release body
         run: |
           set -euo pipefail
-          if [ -z "${RELEASE_TAG}" ]; then
-            echo "::error::RELEASE_TAG is empty. Push a v* tag or pass release_tag."
-            exit 1
-          fi
+          [ -n "${RELEASE_TAG}" ] || { echo "::error::RELEASE_TAG is empty. Push a v* tag or pass release_tag."; exit 1; }
           mkdir -p release
-          sed \
-            -e "s|REPOSITORY|${GITHUB_REPOSITORY}|g" \
-            -e "s|RELEASE_TAG|${RELEASE_TAG}|g" \
-            ./.github/release_template.md > release/body.md
-
+          sed -e "s|REPOSITORY|${GITHUB_REPOSITORY}|g" -e "s|RELEASE_TAG|${RELEASE_TAG}|g" ./.github/release_template.md > release/body.md
       - name: Create or update managed release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          release_flags=(--latest)
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "$RELEASE_TAG" \
-              --notes-file release/body.md \
-              "${release_flags[@]}"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --notes-file release/body.md --latest
           else
-            gh release create "$RELEASE_TAG" \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "$RELEASE_TAG" \
-              --notes-file release/body.md \
-              "${release_flags[@]}"
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --notes-file release/body.md --latest
           fi
 
   build-wasm-plugins:
@@ -91,24 +64,23 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-
       - name: Setup Spark toolchain
         uses: ./.github/actions/setup-spark-toolchain
         with:
           targets: wasm32-wasip2
           cache-key: release-wasm-plugins
-
+      - name: Ensure blockmap-gen
+        run: |
+          set -euo pipefail
+          command -v blockmap-gen >/dev/null 2>&1 || cargo install updater-plus --version 0.7.0 --locked --no-default-features --features cli --bin blockmap-gen
       - name: Compile WASM plugins
         run: just build-wasm
-
       - name: Stage plugin archive
         run: |
           set -euo pipefail
           stage="dist/wasm-plugins-stage"
-          rm -rf "$stage"
-          mkdir -p "$stage"
+          rm -rf "$stage" && mkdir -p "$stage"
           shopt -s nullglob
-          min_plugins=37
           count=0
           names=()
           for plugin_dir in plugins/spark-plugin-*; do
@@ -116,64 +88,38 @@ jobs:
             dir_name="$(basename "$plugin_dir")"
             manifest="${plugin_dir}/spark-plugin.toml"
             if [ ! -f "$manifest" ]; then
-              if [ "$dir_name" = "spark-plugin-guest" ]; then
-                continue
-              fi
-              echo "::error::missing ${manifest}"
-              exit 1
+              [ "$dir_name" = "spark-plugin-guest" ] && continue
+              echo "::error::missing ${manifest}"; exit 1
             fi
             crate_stem="${dir_name//-/_}"
             entry="$(sed -nE 's/^entry[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$manifest")"
             entry="${entry%%$'\n'*}"
-            if [ -z "$entry" ] || [ "$entry" != "${crate_stem}.wasm" ]; then
-              echo "::error::${manifest} entry '${entry}' does not match ${crate_stem}.wasm"
-              exit 1
-            fi
+            [ -n "$entry" ] && [ "$entry" = "${crate_stem}.wasm" ] || { echo "::error::${manifest} entry '${entry}' != ${crate_stem}.wasm"; exit 1; }
             found=""
-            for dir in \
-              "plugins/target/wasm32-wasip2/release" \
-              "${plugin_dir}/target/wasm32-wasip2/release" \
-              "target/wasm32-wasip2/release"
-            do
-              [ -d "$dir" ] || continue
-              wasm="${dir}/${entry}"
-              if [ -s "$wasm" ]; then
-                found="$wasm"
-                break
-              fi
+            for dir in "plugins/target/wasm32-wasip2/release" "${plugin_dir}/target/wasm32-wasip2/release" "target/wasm32-wasip2/release"; do
+              [ -s "${dir}/${entry}" ] && { found="${dir}/${entry}"; break; }
             done
-            if [ -z "$found" ]; then
-              echo "::error::missing wasm artifact ${entry} for ${dir_name}"
-              exit 1
-            fi
-            dest="${stage}/${dir_name}"
-            mkdir -p "$dest"
-            cp "$manifest" "${dest}/spark-plugin.toml"
-            cp "$found" "${dest}/${entry}"
+            [ -n "$found" ] || { echo "::error::missing wasm artifact ${entry} for ${dir_name}"; exit 1; }
+            mkdir -p "${stage}/${dir_name}"
+            cp "$manifest" "${stage}/${dir_name}/spark-plugin.toml"
+            cp "$found" "${stage}/${dir_name}/${entry}"
             names+=("$dir_name")
             count=$((count + 1))
-            printf 'staged %s\n' "${dest}/${entry}"
           done
-          if [ "$count" -lt "$min_plugins" ]; then
-            echo "::error::staged ${count} wasm plugins, expected at least ${min_plugins}"
-            exit 1
-          fi
+          [ "$count" -ge 37 ] || { echo "::error::staged ${count} wasm plugins, expected >=37"; exit 1; }
           tag="${RELEASE_TAG:-dev}"
-          case "$tag" in
-            *[/\\]*)
-              echo "::error::invalid release tag: ${tag}"
-              exit 1
-              ;;
-          esac
+          case "$tag" in *[/\\]*) echo "::error::invalid release tag: ${tag}"; exit 1 ;; esac
           archive="dist/spark-wasm-plugins-${tag}.tar.gz"
-          tar -czf "$archive" -C "$stage" "${names[@]}"
+          if command -v blockmap-gen >/dev/null 2>&1; then
+            blockmap-gen pack-targz --dir "$stage" --output "$archive"
+          else
+            tar -czf "$archive" -C "$stage" "${names[@]}"
+          fi
           if command -v sha256sum >/dev/null 2>&1; then
             (cd dist && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
           else
             (cd dist && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256")
           fi
-          ls -la dist
-
       - name: Upload WASM plugin archive
         uses: actions/upload-artifact@v7
         with:
@@ -182,17 +128,11 @@ jobs:
             dist/spark-wasm-plugins-*.tar.gz
             dist/spark-wasm-plugins-*.tar.gz.sha256
           if-no-files-found: error
-
       - name: Attach WASM plugin archive to GitHub Release
         if: env.RELEASE_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release upload "${RELEASE_TAG}" \
-            dist/spark-wasm-plugins-*.tar.gz \
-            dist/spark-wasm-plugins-*.tar.gz.sha256 \
-            --clobber
+        run: gh release upload "${RELEASE_TAG}" dist/spark-wasm-plugins-*.tar.gz dist/spark-wasm-plugins-*.tar.gz.sha256 --clobber
 
   build-release-binaries:
     name: Release binaries (${{ matrix.platform }})
@@ -222,118 +162,81 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libgtk-3-dev libssl-dev libclang-dev \
-            libpipewire-0.3-dev libspa-0.2-dev \
-            libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev \
-            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libfontconfig1-dev libwayland-dev libvulkan-dev libasound2-dev
-
+            pkg-config libgtk-3-dev libssl-dev libclang-dev libpipewire-0.3-dev libspa-0.2-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev libx11-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libwayland-dev libvulkan-dev libasound2-dev
       - name: Ensure NSIS is on PATH (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          if command -v makensis >/dev/null 2>&1; then
-            exit 0
-          fi
-          if [ -d "/c/Program Files (x86)/NSIS" ]; then
-            echo 'C:\Program Files (x86)\NSIS' >> "$GITHUB_PATH"
-            exit 0
-          fi
-          if ! command -v choco >/dev/null 2>&1; then
-            echo "::error::NSIS (makensis) is required for the nsis bundle and neither makensis nor choco is available"
-            exit 1
-          fi
+          command -v makensis >/dev/null 2>&1 && exit 0
+          [ -d "/c/Program Files (x86)/NSIS" ] && { echo 'C:\Program Files (x86)\NSIS' >> "$GITHUB_PATH"; exit 0; }
+          command -v choco >/dev/null 2>&1 || { echo "::error::NSIS (makensis) is required"; exit 1; }
           choco install nsis -y --no-progress
-          if [ ! -d "/c/Program Files (x86)/NSIS" ]; then
-            echo "::error::NSIS install finished but makensis was not found under Program Files (x86)/NSIS"
-            exit 1
-          fi
+          [ -d "/c/Program Files (x86)/NSIS" ] || { echo "::error::NSIS missing after choco install"; exit 1; }
           echo 'C:\Program Files (x86)\NSIS' >> "$GITHUB_PATH"
-
       - name: Setup Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
-
       - name: Setup Spark toolchain
         uses: ./.github/actions/setup-spark-toolchain
         with:
           components: rustfmt,clippy
           cache-key: release-binaries-${{ matrix.platform }}
-
+      - name: Ensure blockmap-gen
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          command -v blockmap-gen >/dev/null 2>&1 || cargo install updater-plus --version 0.7.0 --locked --no-default-features --features cli --bin blockmap-gen
       - name: Download WASM plugin archive
         uses: actions/download-artifact@v8
         with:
           name: spark-wasm-plugins
           path: dist/wasm-archive
-
       - name: Stage bundled ripgrep and WASM plugins
         run: |
           set -euo pipefail
           rm -rf dist/bundle-resources dist/rg-tmp
           mkdir -p dist/bundle-resources/bin dist/bundle-resources/plugins dist/rg-tmp
-
-          # Extract all 37 WASM plugins so installers work out of the box.
           archive="$(ls dist/wasm-archive/spark-wasm-plugins-*.tar.gz | head -n 1)"
           test -s "$archive"
           tar -xzf "$archive" -C dist/bundle-resources/plugins
           plugin_count="$(find dist/bundle-resources/plugins -mindepth 2 -maxdepth 2 -name spark-plugin.toml | wc -l | tr -d ' ')"
-          if [ "$plugin_count" -lt 37 ]; then
-            echo "::error::expected at least 37 bundled WASM plugins, got ${plugin_count}"
-            exit 1
-          fi
-
-          # Download pinned official BurntSushi/ripgrep binary (MIT/Unlicense) and verify SHA-256.
+          [ "$plugin_count" -ge 37 ] || { echo "::error::expected >=37 bundled WASM plugins, got ${plugin_count}"; exit 1; }
           rg_asset="${{ matrix.rg_asset }}"
           rg_sha256="${{ matrix.rg_sha256 }}"
-          rg_url="https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/${rg_asset}"
-          curl -fsSL --retry 5 --retry-delay 2 "$rg_url" -o "dist/rg-tmp/${rg_asset}"
+          curl -fsSL --retry 5 --retry-delay 2 "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/${rg_asset}" -o "dist/rg-tmp/${rg_asset}"
           if command -v sha256sum >/dev/null 2>&1; then
             actual_sha="$(sha256sum "dist/rg-tmp/${rg_asset}" | awk '{print $1}')"
           else
             actual_sha="$(shasum -a 256 "dist/rg-tmp/${rg_asset}" | awk '{print $1}')"
           fi
-          if [ "$actual_sha" != "$rg_sha256" ]; then
-            echo "::error::ripgrep SHA-256 mismatch for ${rg_asset}: expected ${rg_sha256}, got ${actual_sha}"
-            exit 1
-          fi
+          [ "$actual_sha" = "$rg_sha256" ] || { echo "::error::ripgrep SHA-256 mismatch: expected ${rg_sha256}, got ${actual_sha}"; exit 1; }
           if [ "${RUNNER_OS}" = "Windows" ]; then
             mkdir -p dist/rg-tmp/extract
             powershell.exe -NoProfile -Command "Expand-Archive -Force -Path 'dist/rg-tmp/${rg_asset}' -DestinationPath 'dist/rg-tmp/extract'"
-            rg_bin="$(find dist/rg-tmp/extract -type f -name 'rg.exe' | head -n 1)"
-            test -s "$rg_bin"
-            cp "$rg_bin" dist/bundle-resources/bin/rg.exe
+            cp "$(find dist/rg-tmp/extract -type f -name 'rg.exe' | head -n 1)" dist/bundle-resources/bin/rg.exe
           else
             tar -xzf "dist/rg-tmp/${rg_asset}" -C dist/rg-tmp
-            rg_bin="$(find dist/rg-tmp -type f -name 'rg' | head -n 1)"
-            test -s "$rg_bin"
-            cp "$rg_bin" dist/bundle-resources/bin/rg
+            cp "$(find dist/rg-tmp -type f -name 'rg' | head -n 1)" dist/bundle-resources/bin/rg
             chmod 0755 dist/bundle-resources/bin/rg
           fi
           node -e '
-            const fs = require("fs");
-            const path = require("path");
+            const fs = require("fs"), path = require("path");
             const cfg = JSON.parse(fs.readFileSync("draki.json", "utf8"));
             cfg.bundle = cfg.bundle || {};
-            cfg.bundle.resources = [
-              path.join("dist", "bundle-resources", "bin"),
-              path.join("dist", "bundle-resources", "plugins"),
-            ];
+            cfg.bundle.resources = [path.join("dist", "bundle-resources", "bin"), path.join("dist", "bundle-resources", "plugins")];
             fs.writeFileSync("draki.release.json", JSON.stringify(cfg, null, 2) + "\n");
           '
-          ls -la dist/bundle-resources/bin
-
       - name: Codegen
         run: draki build --codegen-only
-
       - name: Build release binary
         run: cargo build --release -p spark
-
       - name: Import macOS signing certificate
         if: runner.os == 'macOS'
         env:
@@ -347,102 +250,60 @@ jobs:
             echo "MACOS_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
             exit 0
           fi
-          if [ -z "${APPLE_CERTIFICATE_PASSWORD:-}" ]; then
-            echo "::error::APPLE_CERTIFICATE is set but APPLE_CERTIFICATE_PASSWORD is empty"
-            exit 1
-          fi
-
+          [ -n "${APPLE_CERTIFICATE_PASSWORD:-}" ] || { echo "::error::APPLE_CERTIFICATE_PASSWORD is empty"; exit 1; }
           umask 077
           CERT_PATH="${RUNNER_TEMP}/spark-signing-cert.p12"
           KEYCHAIN_PATH="${RUNNER_TEMP}/spark-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 32 | tr -d '\n')"
           echo "::add-mask::${KEYCHAIN_PASSWORD}"
-
           printf '%s' "$APPLE_CERTIFICATE" | tr -d '[:space:]' | base64 --decode > "$CERT_PATH"
-
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" \
-            -P "$APPLE_CERTIFICATE_PASSWORD" \
-            -A -t cert -f pkcs12 \
-            -k "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
           rm -f "$CERT_PATH"
-
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
-
-          # Prepend temporary keychain to user search list while preserving existing keychains.
           existing_kcs=()
           while IFS= read -r line; do
             kc="$(printf '%s' "$line" | sed -E 's/^[[:space:]]*"([^"]+)".*$/\1/')"
             [ -n "$kc" ] && existing_kcs+=("$kc")
           done < <(security list-keychains -d user)
           security list-keychains -d user -s "$KEYCHAIN_PATH" "${existing_kcs[@]}"
-
-          # List all code-signing identities (without -v so self-signed certificates are visible too).
           identities_output="$(security find-identity -p codesigning "$KEYCHAIN_PATH")"
-          echo "$identities_output"
-
-          signing_identity="${APPLE_SIGNING_IDENTITY:-}"
-          if [ -z "$signing_identity" ]; then
-            signing_identity="$(printf '%s\n' "$identities_output" | sed -nE 's/^[[:space:]]*[0-9]+\)[[:space:]]+[0-9A-Fa-f]{40}[[:space:]]+"([^"]+)".*/\1/p' | head -n 1)"
-          fi
-          if [ -z "$signing_identity" ]; then
-            echo "::error::No code signing identity found in imported certificate"
-            exit 1
-          fi
-          if ! grep -Fq "\"${signing_identity}\"" <<<"$identities_output"; then
-            echo "::error::Configured APPLE_SIGNING_IDENTITY (${signing_identity}) not found in temporary keychain"
-            exit 1
-          fi
-
+          signing_identity="${APPLE_SIGNING_IDENTITY:-$(printf '%s\n' "$identities_output" | sed -nE 's/^[[:space:]]*[0-9]+\)[[:space:]]+[0-9A-Fa-f]{40}[[:space:]]+"([^"]+)".*/\1/p' | head -n 1)}"
+          [ -n "$signing_identity" ] || { echo "::error::No code signing identity found"; exit 1; }
+          grep -Fq "\"${signing_identity}\"" <<<"$identities_output" || { echo "::error::Identity ${signing_identity} missing"; exit 1; }
           echo "MACOS_KEYCHAIN_PATH=${KEYCHAIN_PATH}" >> "$GITHUB_ENV"
           echo "MACOS_SIGNING_IDENTITY=${signing_identity}" >> "$GITHUB_ENV"
-
       - name: Bundle installers
         run: |
           set -euo pipefail
           OUT_DIR="dist/bundle-${{ matrix.platform }}"
           mkdir -p "$OUT_DIR"
           if [ "${RUNNER_OS}" = "Windows" ]; then
-            if ! command -v makensis >/dev/null 2>&1; then
-              echo "::error::makensis is required to build the NSIS installer; refusing to publish a zip-only Windows bundle"
-              exit 1
-            fi
+            command -v makensis >/dev/null 2>&1 || { echo "::error::makensis is required for NSIS installer"; exit 1; }
             BIN_PATH="target/release/spark.exe"
           else
             BIN_PATH="target/release/spark"
           fi
           test -f "$BIN_PATH"
           DRAKI_UPDATER_FLAT_URLS=1 draki bundle \
-            --config draki.release.json \
-            --binary "$BIN_PATH" \
-            --bundles "${{ matrix.bundles }}" \
-            --no-sign \
-            --updater \
-            --out-dir "$OUT_DIR"
+            --config draki.release.json --binary "$BIN_PATH" --bundles "${{ matrix.bundles }}" \
+            --no-sign --updater --out-dir "$OUT_DIR"
           rm -f draki.release.json
           test -f "$OUT_DIR/update-manifest.json"
-          ls -laR "$OUT_DIR"
-
-      - name: Sign and verify macOS .app and .dmg
+      - name: Sign and verify macOS .app, .dmg, and rsyncable .app.tar.gz
         if: runner.os == 'macOS'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          DRAKI_SIGNING_PRIVATE_KEY: ${{ secrets.DRAKI_SIGNING_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          OUT_DIR="dist/bundle-${{ matrix.platform }}"
-          sign_args=(
-            --out-dir "$OUT_DIR"
-            --identity "${MACOS_SIGNING_IDENTITY:--}"
-          )
-          if [ -n "${MACOS_KEYCHAIN_PATH:-}" ]; then
-            sign_args+=(--keychain "$MACOS_KEYCHAIN_PATH")
-          fi
+          sign_args=(--out-dir "dist/bundle-${{ matrix.platform }}" --identity "${MACOS_SIGNING_IDENTITY:--}" --platform "${{ matrix.platform }}")
+          [ -n "${MACOS_KEYCHAIN_PATH:-}" ] && sign_args+=(--keychain "$MACOS_KEYCHAIN_PATH")
           bash scripts/sign-macos-bundle.sh "${sign_args[@]}"
-
       - name: Collect distributable bundles
         run: |
           set -euo pipefail
@@ -451,136 +312,59 @@ jobs:
           out_dir="dist/bundle-${platform}"
           upload_dir="dist/upload-${platform}"
           mkdir -p "$upload_dir"
-
           cp_canonical() {
-            local dest_name="$1"
-            shift
-            local candidate
-            for candidate in "$@"; do
-              if [ -f "$candidate" ]; then
-                cp "$candidate" "${upload_dir}/${dest_name}"
-                return 0
-              fi
-            done
+            local dest_name="$1"; shift
+            for candidate in "$@"; do [ -f "$candidate" ] && { cp "$candidate" "${upload_dir}/${dest_name}"; return 0; }; done
             echo "::warning::canonical asset ${dest_name} was not produced"
           }
-
-          bin_name="$(awk '
-            /^\[package\]$/ { in_pkg = 1; next }
-            /^\[/ { in_pkg = 0 }
-            in_pkg && $0 ~ /^name[[:space:]]*=[[:space:]]*"/ {
-              sub(/^name[[:space:]]*=[[:space:]]*"/, "")
-              sub(/".*$/, "")
-              print
-              exit
-            }
-          ' Cargo.toml)"
-          if [ -z "$bin_name" ]; then
-            echo "::error::could not read package name from Cargo.toml"
-            exit 1
-          fi
-          if [ "${RUNNER_OS}" = "Windows" ]; then
-            bin_file="${bin_name}.exe"
-          else
-            bin_file="${bin_name}"
-          fi
+          bin_name="$(awk '/^\[package\]$/{p=1;next}/^\[/{p=0}p&&/^name[[:space:]]*=[[:space:]]*"/{sub(/^name[[:space:]]*=[[:space:]]*"/,"");sub(/".*$/,"");print;exit}' Cargo.toml)"
+          [ -n "$bin_name" ] || { echo "::error::could not read package name from Cargo.toml"; exit 1; }
+          bin_file="${bin_name}$([ "${RUNNER_OS}" = "Windows" ] && printf '.exe' || true)"
           bin_path="target/release/${bin_file}"
-          if [ ! -f "$bin_path" ]; then
-            echo "::error::release binary not found at ${bin_path}"
-            exit 1
-          fi
+          [ -f "$bin_path" ] || { echo "::error::release binary not found at ${bin_path}"; exit 1; }
           stage="dist/bin-stage-${platform}"
-          rm -rf "$stage"
-          mkdir -p "$stage"
-          cp "$bin_path" "$stage/"
+          rm -rf "$stage" && mkdir -p "$stage" && cp "$bin_path" "$stage/"
           if [ "${RUNNER_OS}" = "Windows" ]; then
             tar -a -cf "${upload_dir}/spark-${platform}.zip" -C "$stage" "$bin_file"
+          elif command -v blockmap-gen >/dev/null 2>&1; then
+            blockmap-gen pack-targz --dir "$stage" --output "${upload_dir}/spark-${platform}.tar.gz"
           else
             tar -czf "${upload_dir}/spark-${platform}.tar.gz" -C "$stage" "$bin_file"
           fi
-
           cp "$out_dir/update-manifest.json" "${upload_dir}/update-manifest-${platform}.json"
-
           if [ "${RUNNER_OS}" = "macOS" ]; then
             dmgs=( "$out_dir"/dmg/*.dmg )
-            apps=( "$out_dir"/macos/*.app )
-            if [ "${#dmgs[@]}" -eq 0 ]; then
-              echo "::error::macOS .dmg was not produced under ${out_dir}/dmg"
-              exit 1
-            fi
-            if [ "${#apps[@]}" -eq 0 ]; then
-              echo "::error::macOS .app bundle was not produced under ${out_dir}/macos"
-              exit 1
-            fi
-            cp "${dmgs[@]}" "$upload_dir/"
-            for blockmap in "$out_dir"/dmg/*.blockmap; do
-              cp "$blockmap" "$upload_dir/"
-            done
-            app_name="$(basename "${apps[0]}")"
-            COPYFILE_DISABLE=1 tar -czf "${upload_dir}/spark-${platform}.app.tar.gz" -C "$out_dir/macos" "$app_name"
+            app_targz="${out_dir}/macos/spark-${platform}.app.tar.gz"
+            app_blockmap="${app_targz}.blockmap"
+            [ "${#dmgs[@]}" -gt 0 ] || { echo "::error::macOS .dmg missing under ${out_dir}/dmg"; exit 1; }
+            [ -s "$app_targz" ] && [ -s "$app_blockmap" ] || { echo "::error::signed ${app_targz} or .blockmap missing"; exit 1; }
+            cp "${dmgs[@]}" "$app_targz" "$app_blockmap" "$upload_dir/"
             cp_canonical "spark-${platform}.dmg" "${dmgs[@]}"
           elif [ "${RUNNER_OS}" = "Linux" ]; then
-            debs=( "$out_dir"/deb/*.deb )
-            rpms=( "$out_dir"/rpm/*.rpm )
-            appimages=( "$out_dir"/appimage/*.AppImage )
-            appdirs=( "$out_dir"/appimage/*.AppDir.tar.gz )
-            if [ "${#debs[@]}" -eq 0 ]; then
-              echo "::error::Debian package was not produced under ${out_dir}/deb"
-              exit 1
-            fi
-            if [ "${#rpms[@]}" -eq 0 ]; then
-              echo "::error::RPM package was not produced under ${out_dir}/rpm"
-              exit 1
-            fi
-            if [ "${#appimages[@]}" -eq 0 ] && [ "${#appdirs[@]}" -eq 0 ]; then
-              echo "::error::AppImage (or AppDir.tar.gz fallback) was not produced under ${out_dir}/appimage"
-              exit 1
-            fi
-            cp "${debs[@]}" "$upload_dir/"
-            cp "${rpms[@]}" "$upload_dir/"
+            debs=( "$out_dir"/deb/*.deb ); rpms=( "$out_dir"/rpm/*.rpm )
+            appimages=( "$out_dir"/appimage/*.AppImage ); appdirs=( "$out_dir"/appimage/*.AppDir.tar.gz )
+            [ "${#debs[@]}" -gt 0 ] && [ "${#rpms[@]}" -gt 0 ] || { echo "::error::Linux deb/rpm missing"; exit 1; }
+            [ "${#appimages[@]}" -gt 0 ] || [ "${#appdirs[@]}" -gt 0 ] || { echo "::error::AppImage missing"; exit 1; }
+            cp "${debs[@]}" "${rpms[@]}" "$upload_dir/"
             if [ "${#appimages[@]}" -gt 0 ]; then
-              cp "${appimages[@]}" "$upload_dir/"
-              cp_canonical "spark-${platform}.AppImage" "${appimages[@]}"
+              cp "${appimages[@]}" "$upload_dir/" && cp_canonical "spark-${platform}.AppImage" "${appimages[@]}"
             else
               cp "${appdirs[@]}" "$upload_dir/"
             fi
             cp_canonical "spark-${platform}.deb" "${debs[@]}"
             cp_canonical "spark-${platform}.rpm" "${rpms[@]}"
-            for group in deb rpm appimage; do
-              for blockmap in "$out_dir/$group"/*.blockmap; do
-                cp "$blockmap" "$upload_dir/"
-              done
-            done
+            for group in deb rpm appimage; do for bm in "$out_dir/$group"/*.blockmap; do cp "$bm" "$upload_dir/"; done; done
           else
-            zips=( "$out_dir"/zip/*.zip )
-            setups=( "$out_dir"/nsis/*-setup.exe )
-            if [ "${#zips[@]}" -eq 0 ]; then
-              echo "::error::portable zip was not produced under ${out_dir}/zip"
-              exit 1
-            fi
-            if [ "${#setups[@]}" -eq 0 ]; then
-              echo "::error::NSIS installer was not produced under ${out_dir}/nsis"
-              exit 1
-            fi
-            if [ -f "${upload_dir}/spark-${platform}.zip" ]; then
-              mv "${upload_dir}/spark-${platform}.zip" "${upload_dir}/spark-${platform}-bin.zip"
-            fi
-            cp "${zips[@]}" "$upload_dir/"
-            cp "${setups[@]}" "$upload_dir/"
+            zips=( "$out_dir"/zip/*.zip ); setups=( "$out_dir"/nsis/*-setup.exe )
+            [ "${#zips[@]}" -gt 0 ] && [ "${#setups[@]}" -gt 0 ] || { echo "::error::Windows zip/nsis missing"; exit 1; }
+            [ -f "${upload_dir}/spark-${platform}.zip" ] && mv "${upload_dir}/spark-${platform}.zip" "${upload_dir}/spark-${platform}-bin.zip"
+            cp "${zips[@]}" "${setups[@]}" "$upload_dir/"
             cp_canonical "spark-${platform}.zip" "${zips[@]}"
             cp_canonical "spark-${platform}-setup.exe" "${setups[@]}"
-            for group in zip nsis; do
-              for blockmap in "$out_dir/$group"/*.blockmap; do
-                cp "$blockmap" "$upload_dir/"
-              done
-            done
+            for group in zip nsis; do for bm in "$out_dir/$group"/*.blockmap; do cp "$bm" "$upload_dir/"; done; done
           fi
-
-          files=( "$upload_dir"/* )
-          for file in "${files[@]}"; do
-            case "$file" in
-              *.sha256) continue ;;
-            esac
+          for file in "$upload_dir"/*; do
+            case "$file" in *.sha256) continue ;; esac
             base="$(basename "$file")"
             if command -v sha256sum >/dev/null 2>&1; then
               (cd "$upload_dir" && sha256sum "$base" > "${base}.sha256")
@@ -589,22 +373,17 @@ jobs:
             fi
           done
           ls -la "$upload_dir"
-
       - name: Upload release binary artifact
         uses: actions/upload-artifact@v7
         with:
           name: spark-${{ matrix.platform }}
           path: dist/upload-${{ matrix.platform }}/*
           if-no-files-found: error
-
       - name: Attach release binaries to GitHub Release
         if: env.RELEASE_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release upload "${RELEASE_TAG}" dist/upload-${{ matrix.platform }}/* --clobber
-
+        run: gh release upload "${RELEASE_TAG}" dist/upload-${{ matrix.platform }}/* --clobber
       - name: Clean up temporary macOS keychain
         if: always() && runner.os == 'macOS'
         run: |
