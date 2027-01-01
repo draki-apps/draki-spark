@@ -1,6 +1,6 @@
 id = "docker-manager"
 name = "Docker"
-version = "0.1.1"
+version = "0.2.0"
 description = "Manage containers, images, shell exec, and quick runs"
 entry = "spark_plugin_docker.wasm"
 trigger = "dk"

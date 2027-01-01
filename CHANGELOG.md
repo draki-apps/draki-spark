@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.2.0](https://github.com/draki-apps/spark/compare/v0.1.1...v0.2.0) (2027-01-01)
+
+### Features
+
+- **architecture:** migrate all 36 bundled plugins to sandboxed `wasm32-wasip2`
+  (`draki:spark-plugin@0.2.0`) with capability-gated host crates
+  (`spark-cap-fs`, `spark-cap-exec`, `spark-cap-secrets`, `spark-cap-browser`,
+  `spark-cap-media`, `spark-cap-ax`, `spark-preview`) and retire
+  `spark-plugins-builtin`
+- **launcher:** add single-shell 4-slot surface with `Tab` / `Shift+Tab` mode &
+  directory tool ring, inline Live Grep path pill and instant flag toggles
+  (`Aa`, `\b`, `.*`, `.git`), in-window `⌘K` Action Drawer with full Vim
+  Normal/Insert controls, and auto-opening Live Grep file preview with
+  matched-line highlighting
+- **launcher:** add deterministic priority-tier ranking, data-driven plugin
+  trigger pills, conflict-free Leap badges across results, preview pane,
+  toggles, and footer slots, and preempting global hotkey backend (`Ctrl+Space`
+  / `Cmd+Space`)
+- **permissions:** add OS permission pre-flight guidance cards and Settings ->
+  Permissions panel with macOS privacy status probes and per-OS plugin
+  enablement (`enabled_on`)
+- **settings:** switch Settings to a borderless CSD window, localize the system
+  tray menu and OS command names (`en` / `zh-CN`), and adopt desktop `mimalloc`
+  allocator
+- **release:** bundle pinned `ripgrep 16.0.0` and all 36 WASM plugins into
+  macOS, Linux, and Windows release installers
+
+### Bug Fixes
+
+- **launcher:** eliminate query-bar icon-to-input gap, keep result rows
+  single-line without wrapping, and keep QR previews inside the split preview
+  pane
+- **platform:** gate macOS-only helpers and default OS-restricted plugins
+  cleanly for Linux and Windows builds
+
 ## [0.1.1](https://github.com/draki-apps/spark/compare/v0.1.0...v0.1.1) (2026-12-31)
 
 ### Features

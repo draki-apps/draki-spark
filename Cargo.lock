@@ -7793,7 +7793,7 @@ dependencies = [
 
 [[package]]
 name = "spark"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -7830,7 +7830,7 @@ dependencies = [
 
 [[package]]
 name = "spark-cap-ax"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -7840,7 +7840,7 @@ dependencies = [
 
 [[package]]
 name = "spark-cap-browser"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -7853,7 +7853,7 @@ dependencies = [
 
 [[package]]
 name = "spark-cap-exec"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "tokio",
@@ -7862,7 +7862,7 @@ dependencies = [
 
 [[package]]
 name = "spark-cap-fs"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -7875,7 +7875,7 @@ dependencies = [
 
 [[package]]
 name = "spark-cap-media"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -7888,14 +7888,14 @@ dependencies = [
 
 [[package]]
 name = "spark-cap-secrets"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
 ]
 
 [[package]]
 name = "spark-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -7916,7 +7916,7 @@ dependencies = [
 
 [[package]]
 name = "spark-plugin-host"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -7944,7 +7944,7 @@ dependencies = [
 
 [[package]]
 name = "spark-plugin-sdk"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -7961,7 +7961,7 @@ dependencies = [
 
 [[package]]
 name = "spark-preview"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "dirs",
@@ -7977,7 +7977,7 @@ dependencies = [
 
 [[package]]
 name = "spark-web-preview"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "crown 0.36.1",
  "draki-contract",

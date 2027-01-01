@@ -1,6 +1,6 @@
 id = "hash-tools"
 name = "Hash & Base64"
-version = "0.1.1"
+version = "0.2.0"
 description = "Stream file hashes, verify checksums, and encode Base64"
 entry = "spark_plugin_hash.wasm"
 trigger = "hash"

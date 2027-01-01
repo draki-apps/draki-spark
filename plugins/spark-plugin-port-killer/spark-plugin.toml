@@ -1,6 +1,6 @@
 id = "port-killer"
 name = "Port Killer"
-version = "0.1.1"
+version = "0.2.0"
 description = "Inspect listening network ports and terminate processes"
 entry = "spark_plugin_port_killer.wasm"
 trigger = "port"

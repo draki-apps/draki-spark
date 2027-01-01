@@ -1,6 +1,6 @@
 id = "window-switcher"
 name = "Window Switcher"
-version = "0.1.1"
+version = "0.2.0"
 description = "Jump to any open window by title or app name"
 entry = "spark_plugin_window_switcher.wasm"
 trigger = "win"

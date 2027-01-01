@@ -1,6 +1,6 @@
 id = "browser-history"
 name = "Browser History"
-version = "0.1.1"
+version = "0.2.0"
 description = "Search Chrome, Arc, Brave, Edge, Vivaldi, Safari, and Firefox history"
 entry = "spark_plugin_browser_history.wasm"
 trigger = "hist"

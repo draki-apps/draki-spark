@@ -1,6 +1,6 @@
 id = "ocr-qr"
 name = "OCR & QR"
-version = "0.1.1"
+version = "0.2.0"
 description = "Recognize screen text and route QR codes"
 entry = "spark_plugin_ocr_qr.wasm"
 trigger = "ocr"
