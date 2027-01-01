@@ -73,3 +73,127 @@ fn config_reload_preserves_pin_toast_across_full_lifecycle() {
     assert!(poll_search(state.do_reload_host_config()).stale);
     assert_eq!(state.mark_mode, "set");
 }
+
+#[test]
+fn superseded_resolved_snapshot_does_not_leak_live_grep_flags_into_input() {
+    let _guard = rb::launcher_test_guard();
+    let _runtime = rb::install();
+    let _clear_ctx = ClearDirContextGuard;
+    let dir = TestTemp::new("spark-rg-stale-order");
+    let dir_str = dir.path().display().to_string();
+    let expected_dir = super::switch_plan::display_dir(&dir_str);
+    rb::set_directory_context(&dir_str);
+
+    let mut state = State::default();
+    let mut bare_rg_snap = poll_search(state.set_query("rg ".into()));
+    let expected_bare_engine = format!("rg {expected_dir} --ignore-case");
+    assert!(
+        !bare_rg_snap.stale && bare_rg_snap.generation > 0,
+        "bare rg search must complete with a real generation"
+    );
+    assert_eq!(state.internal.ring_dir, expected_dir);
+    assert_eq!(state.context_path_pill, expected_dir);
+    assert_eq!(state.internal.engine_query, expected_bare_engine);
+    assert_eq!(bare_rg_snap.query, expected_bare_engine);
+    bare_rg_snap.status_hint = "stale bare rg hint".to_string();
+    bare_rg_snap.items = vec![footer_item(
+        "stale-bare-row",
+        "file",
+        "open_path",
+        &dir_str,
+        true,
+        true,
+        "",
+    )];
+
+    // User types pattern into collapsed pill BEFORE bare_rg_snap's GPUI callback runs.
+    let mut needle_snap = poll_search(state.do_set_query_input("AlphaNeedle".into()));
+    let expected_needle_engine = format!("rg {expected_dir} --ignore-case AlphaNeedle");
+    assert!(
+        !needle_snap.stale && needle_snap.generation > bare_rg_snap.generation,
+        "later query must advance the search generation"
+    );
+    assert_eq!(state.query, "rg AlphaNeedle");
+    assert_eq!(state.query_input, "AlphaNeedle");
+    assert_eq!(state.internal.engine_query, expected_needle_engine);
+    assert_eq!(needle_snap.query, expected_needle_engine);
+    needle_snap.status_hint = "latest needle hint".to_string();
+
+    // Out-of-order application of bare_rg_snap must be dropped as superseded.
+    state.apply_search_snapshot(bare_rg_snap);
+    assert_eq!(state.query, "rg AlphaNeedle");
+    assert_eq!(state.query_input, "AlphaNeedle");
+    assert_eq!(state.context_path_pill, expected_dir);
+    assert_eq!(state.internal.clean_query, "rg AlphaNeedle");
+    assert_eq!(state.internal.engine_query, expected_needle_engine);
+    assert!(state.items.is_empty());
+    assert!(state.status_toast.is_empty());
+    assert!(state.searching);
+
+    // Applying the latest snapshot resolves cleanly without leaking engine flags or path.
+    state.apply_search_snapshot(needle_snap);
+    assert_eq!(state.trigger_kind, "live-grep");
+    assert_eq!(state.query, "rg AlphaNeedle");
+    assert_eq!(state.query_input, "AlphaNeedle");
+    assert_eq!(state.context_path_pill, expected_dir);
+    assert_eq!(state.status_toast, "latest needle hint");
+    assert!(!state.searching);
+}
+
+#[test]
+fn generation_supersede_covers_flag_toggle_buffer_marks_and_synthetic() {
+    let _guard = rb::launcher_test_guard();
+    let _runtime = rb::install();
+    let _clear_ctx = ClearDirContextGuard;
+    let dir = TestTemp::new("spark-gen-boundaries");
+    let dir_str = dir.path().display().to_string();
+    let expected_dir = super::switch_plan::display_dir(&dir_str);
+    rb::set_directory_context(&dir_str);
+
+    // Flag toggle superseding a prior resolved Live Grep snapshot keeps clean user input.
+    let mut state = State::default();
+    let mut old_flag_snap = poll_search(state.set_query("rg AlphaNeedle".into()));
+    assert!(!old_flag_snap.stale && old_flag_snap.generation > 0);
+    old_flag_snap.status_hint = "old ignore-case hint".to_string();
+
+    let mut case_snap = poll_search(state.do_toggle_query_flag(0));
+    let expected_case_engine = format!("rg {expected_dir} --case-sensitive AlphaNeedle");
+    assert!(!case_snap.stale && case_snap.generation > old_flag_snap.generation);
+    assert_eq!(state.internal.engine_query, expected_case_engine);
+    assert_eq!(case_snap.query, expected_case_engine);
+    case_snap.status_hint = "case-sensitive hint".to_string();
+
+    state.apply_search_snapshot(old_flag_snap);
+    assert_eq!(state.query_input, "AlphaNeedle");
+    assert!(state.status_toast.is_empty());
+    assert!(state.searching);
+
+    state.apply_search_snapshot(case_snap);
+    assert_eq!(state.query_input, "AlphaNeedle");
+    assert_eq!(state.status_toast, "case-sensitive hint");
+    assert!(!state.searching);
+
+    // `buf ` and `mk ` stamp real generations and are dropped when superseded.
+    let mut buf_snap = poll_search(state.set_query("buf ".into()));
+    assert!(!buf_snap.stale && buf_snap.generation > 0);
+    buf_snap.status_hint = "stale buf hint".to_string();
+
+    let mut mk_snap = poll_search(state.set_query("mk ".into()));
+    assert!(!mk_snap.stale && mk_snap.generation > buf_snap.generation);
+    mk_snap.status_hint = "stale mk hint".to_string();
+
+    // Clearing to empty query supersedes mk_snap; delivering mk_snap clears `searching`.
+    drop(state.set_query(String::new()));
+    assert!(state.query.is_empty() && state.searching);
+    state.apply_search_snapshot(buf_snap);
+    assert!(!state.searching);
+    assert!(state.status_toast.is_empty());
+    state.apply_search_snapshot(mk_snap);
+    assert!(state.status_toast.is_empty());
+
+    // Synthetic snapshot (`generation == 0`) still applies even after real generations ran.
+    let mut synthetic = footer_snapshot(vec![]);
+    synthetic.status_hint = "synthetic applied".to_string();
+    state.apply_search_snapshot(synthetic);
+    assert_eq!(state.status_toast, "synthetic applied");
+}

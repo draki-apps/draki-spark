@@ -187,10 +187,10 @@ impl State {
             self.preview_open = false;
         }
         self.sync_nav_flags();
+        self.reconcile_surface();
         let engine = self.compose_engine_query();
         self.internal.clean_query = self.query.clone();
         self.internal.engine_query = engine.clone();
-        self.reconcile_surface();
         self.searching = true;
         self.internal.preserve_toast_on_reload = false;
         self.status_toast.clear();
@@ -282,7 +282,10 @@ impl State {
         &mut self,
         snapshot: crate::runtime_bridge::SearchSnapshot,
     ) {
-        if snapshot.stale {
+        let superseded = snapshot.stale
+            || (snapshot.generation != 0
+                && !crate::runtime_bridge::is_latest_search_generation(snapshot.generation));
+        if superseded {
             self.internal.summon_jump_armed = false;
             if self.internal.jump_nav {
                 self.internal.jump_nav = false;

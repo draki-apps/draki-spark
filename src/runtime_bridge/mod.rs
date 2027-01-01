@@ -80,7 +80,7 @@ pub use preview::{
     quick_look_file, reveal_path, stale_preview, yank_selected_value,
 };
 pub use runtime::SparkRuntime;
-pub use search::{bootstrap_async, search_async, stale_search};
+pub use search::{bootstrap_async, is_latest_search_generation, search_async, stale_search};
 pub(crate) use summon::cancel_runtime;
 #[allow(unused_imports)]
 pub use types::{

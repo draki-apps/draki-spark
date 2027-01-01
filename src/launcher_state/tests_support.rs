@@ -58,6 +58,7 @@ pub(crate) fn footer_snapshot(
 ) -> crate::runtime_bridge::SearchSnapshot {
     crate::runtime_bridge::SearchSnapshot {
         stale: false,
+        generation: 0,
         query: String::new(),
         trigger_kind: "none".to_string(),
         trigger_label: String::new(),
@@ -158,4 +159,11 @@ pub(crate) fn numbered_state(count: usize) -> State {
     let mut state = State::default();
     state.apply_search_snapshot(footer_snapshot(items));
     state
+}
+pub(crate) struct ClearDirContextGuard;
+
+impl Drop for ClearDirContextGuard {
+    fn drop(&mut self) {
+        crate::runtime_bridge::clear_directory_context();
+    }
 }

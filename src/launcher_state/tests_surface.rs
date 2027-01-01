@@ -4,14 +4,6 @@ use super::switch_plan::*;
 use super::tests_support::*;
 use super::*;
 
-struct ClearDirContextGuard;
-
-impl Drop for ClearDirContextGuard {
-    fn drop(&mut self) {
-        crate::runtime_bridge::clear_directory_context();
-    }
-}
-
 fn grep_flags(case: bool, word: bool, regex: bool, ignored: bool) -> GrepFlags {
     GrepFlags {
         case_sensitive: case,

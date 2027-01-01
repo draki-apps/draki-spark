@@ -70,9 +70,6 @@ pub fn search_async(query: String) -> SearchFuture {
                     if cancel.is_cancelled() || !search_runtime.is_latest_generation(generation) {
                         return SearchSnapshot::stale();
                     }
-                    if cancel.is_cancelled() || !search_runtime.is_latest_generation(generation) {
-                        return SearchSnapshot::stale();
-                    }
                     let snapshot = search_runtime.search_snapshot(generation, &query).await;
                     if cancel.is_cancelled() || !search_runtime.is_latest_generation(generation) {
                         return SearchSnapshot::stale();
@@ -88,6 +85,9 @@ pub fn search_async(query: String) -> SearchFuture {
 }
 pub fn stale_search() -> SearchFuture {
     Box::pin(async { SearchSnapshot::stale() })
+}
+pub fn is_latest_search_generation(generation: u64) -> bool {
+    install().is_latest_generation(generation)
 }
 pub fn bootstrap_async() -> BootstrapFuture {
     let runtime = install();
@@ -212,6 +212,7 @@ impl SparkRuntime {
         trigger.keyword = parsed.keyword.to_string();
         SearchSnapshot {
             stale: false,
+            generation,
             query: query.to_string(),
             trigger_kind: trigger.kind,
             trigger_label: trigger.label,
@@ -255,6 +256,7 @@ impl SparkRuntime {
         trigger.keyword = parsed.keyword.to_string();
         SearchSnapshot {
             stale: false,
+            generation,
             query: query.to_string(),
             trigger_kind: trigger.kind,
             trigger_label: trigger.label,
@@ -293,6 +295,7 @@ impl SparkRuntime {
         let trigger = super::lookup_trigger_meta(query);
         SearchSnapshot {
             stale: false,
+            generation,
             query: query.to_string(),
             trigger_kind: trigger.kind,
             trigger_label: trigger.label,

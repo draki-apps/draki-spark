@@ -206,6 +206,7 @@ pub struct PluginHotkeyCard {
 #[derive(Debug, Clone)]
 pub struct SearchSnapshot {
     pub stale: bool,
+    pub generation: u64,
     pub query: String,
     pub trigger_kind: String,
     pub trigger_label: String,
@@ -223,6 +224,7 @@ impl SearchSnapshot {
     pub fn stale() -> Self {
         Self {
             stale: true,
+            generation: 0,
             query: String::new(),
             trigger_kind: "none".to_string(),
             trigger_label: String::new(),
