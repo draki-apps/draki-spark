@@ -13,6 +13,7 @@ import { Motion, springs } from '@draki/motion';
 import { GearSixIcon, XIcon } from '@phosphor-icons/react/ssr';
 import { actions, model } from '../../app/.draki/page.gen';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { ModePills, QueryPathPill, QueryToggles } from './query-chrome';
 import { ICON_BTN, INK_ICON, MUTED_ICON } from './styles';
 import { TriggerPills } from './trigger-pills';
 
@@ -23,8 +24,9 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
     <>
       <Container class="w-full px-4 py-3.5 bg-white/32 dark:bg-white/3">
         <Row class="w-full gap-2.5 items-center">
-          <Row class="gap-0 items-center">
+          <Row class="gap-1.5 items-center">
             <TriggerPills tx={tx} />
+            <QueryPathPill />
           </Row>
 
           <Container class="w-full">
@@ -51,6 +53,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
             </MouseArea>
           </Container>
 
+          <QueryToggles />
           {model.buffer_count.gt(0).branch(
             <Tooltip content="Show file buffer">
               <Button
@@ -168,6 +171,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
         </Row>
       </Container>
 
+      <ModePills />
       <KitDivider />
     </>
   );

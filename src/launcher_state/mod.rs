@@ -1,11 +1,14 @@
 mod actions;
 mod defaults;
+mod drawer;
 mod navigation;
 mod preview;
 mod preview_sync;
 mod rows;
 mod search;
 mod snippets;
+mod switch_plan;
+mod switch_ring;
 mod triggers;
 mod types;
 mod vim;
@@ -28,5 +31,7 @@ mod tests_query;
 mod tests_rows;
 #[cfg(test)]
 mod tests_support;
+#[cfg(test)]
+mod tests_surface;
 #[cfg(test)]
 mod tests_vim;

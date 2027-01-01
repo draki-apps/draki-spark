@@ -121,6 +121,7 @@ impl State {
             self.clear_selected_details();
             self.sync_nav_flags();
             self.refresh_path_breadcrumbs();
+            self.rebuild_drawer();
             return;
         }
         if self.selected_index >= self.items.len() {
@@ -168,6 +169,7 @@ impl State {
         self.internal.selected_control_kind = control_kind;
         self.sync_nav_flags();
         self.refresh_path_breadcrumbs();
+        self.rebuild_drawer();
     }
     pub(crate) fn refresh_path_breadcrumbs(&mut self) {
         let (path, kind, name) = if !self.preview_path.is_empty() {

@@ -2,6 +2,7 @@ import { Button, Column, Stack, useWindowTitle } from '@draki/core';
 import { GpuiGlass } from '@draki/gpui-core';
 import { useI18n } from '@draki/i18n';
 import { Motion, springs } from '@draki/motion';
+import { ActionDrawer } from '../ui/launcher/action-drawer';
 import { LauncherOverlays } from '../ui/launcher/overlays';
 import { LauncherQueryBar } from '../ui/launcher/query-bar';
 import { LauncherResults } from '../ui/launcher/results';
@@ -63,6 +64,7 @@ export default function SparkPage() {
                 showSplitPreview={showSplitPreview}
                 showRichPreview={showRichPreview}
               />
+              <ActionDrawer />
             </Column>
           </GpuiGlass>
         </Motion>

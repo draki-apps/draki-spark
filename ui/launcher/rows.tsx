@@ -87,16 +87,16 @@ export function resultRow(
         item.swatch,
         idx,
       )}
-      <Column class="gap-0 overflow-hidden">
+      <Column class="w-full gap-0 overflow-hidden">
         <Text
           data-testid="spark-result-title"
           style={{ fontFamily: geist }}
           data-active={model.selected_index.eq(idx)}
-          class={titleClass}
+          class={`${titleClass} whitespace-nowrap`}
         >
           {item.title}
         </Text>
-        <Text style={{ fontFamily: geist }} class={HINT}>
+        <Text style={{ fontFamily: geist }} class={`${HINT} whitespace-nowrap`}>
           {item.subtitle}
         </Text>
       </Column>

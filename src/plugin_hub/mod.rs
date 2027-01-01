@@ -343,10 +343,15 @@ impl PluginHub {
 
 mod provider;
 mod state;
+mod surface;
+mod surface_match;
 
 use state::{empty_active_context, load_core_and_wasm_state, lock, persist_state_entry, wasm_card};
+pub use surface::{DrawerActionSpec, RingTool};
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_host;
+#[cfg(test)]
+mod tests_surface;

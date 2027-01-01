@@ -117,6 +117,7 @@ impl State {
         crate::runtime_bridge::stale_search()
     }
     pub(crate) fn commit_query(&mut self, next: String) -> crate::runtime_bridge::SearchFuture {
+        let next = self.prepare_committed_query(next);
         let resolved: crate::runtime_bridge::TriggerPresentation =
             crate::runtime_bridge::lookup_trigger_meta(&next);
         let keep_current = resolved.kind == "none"
@@ -170,9 +171,13 @@ impl State {
             self.preview_open = false;
         }
         self.sync_nav_flags();
+        let engine = self.compose_engine_query();
+        self.internal.clean_query = self.query.clone();
+        self.internal.engine_query = engine.clone();
+        self.reconcile_surface();
         self.searching = true;
         self.status_toast.clear();
-        crate::runtime_bridge::search_async(next)
+        crate::runtime_bridge::search_async(engine)
     }
     pub(crate) fn apply_resolved_chrome(&mut self, raw: &str, trigger: TriggerChrome<'_>) {
         let TriggerChrome {
@@ -237,7 +242,7 @@ impl State {
         self.effective_locale = crate::runtime_bridge::effective_locale();
         if crate::runtime_bridge::launcher_is_visible() {
             self.searching = true;
-            crate::runtime_bridge::search_async(self.query.clone())
+            crate::runtime_bridge::search_async(self.compose_engine_query())
         } else {
             crate::runtime_bridge::stale_search()
         }
@@ -265,13 +270,22 @@ impl State {
             }
             return;
         }
+        let display_query = if snapshot.query == self.internal.engine_query
+            && !self.internal.clean_query.is_empty()
+        {
+            self.internal.clean_query.clone()
+        } else {
+            self.internal.clean_query = snapshot.query.clone();
+            self.internal.engine_query = snapshot.query.clone();
+            snapshot.query.clone()
+        };
         let previous_jump = self.current_jump_entry();
         let previous_query = self.query.clone();
         let previous_ids: Vec<String> = self.items.iter().map(|item| item.id.clone()).collect();
         let previous_index = self.selected_index;
         let previous_id = previous_ids.get(previous_index).cloned();
         self.apply_resolved_chrome(
-            &snapshot.query,
+            &display_query,
             TriggerChrome {
                 kind: &snapshot.trigger_kind,
                 label: &snapshot.trigger_label,
@@ -338,5 +352,6 @@ impl State {
         }
         self.internal.jump_nav = false;
         self.capture_visible_origin();
+        self.reconcile_surface();
     }
 }

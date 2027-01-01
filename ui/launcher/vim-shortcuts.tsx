@@ -11,201 +11,215 @@ export function useVimNormalShortcuts(
   normalModeActive: BoolExpr,
   cheatToggle: BoolExpr,
 ) {
-  const dirPreviewLeap = normalModeActive
+  const nav = normalModeActive.and(model.show_action_drawer.not());
+  const dirPreviewLeap = nav
     .and(model.preview_open)
     .and(model.preview_kind.eq('directory'));
 
   useShortcut(
     'I',
     batch(actions.enterInsert, focus('spark-query'), snapToEnd('spark-query')),
-    { allowInInput: true, when: normalModeActive },
+    { allowInInput: true, when: nav },
   );
   useShortcut(
     '/',
     batch(actions.enterInsert, focus('spark-query'), snapToEnd('spark-query')),
-    { allowInInput: true, when: normalModeActive },
+    { allowInInput: true, when: nav },
   );
   useShortcut('1', actions.jumpVisibleDigit(1), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('2', actions.jumpVisibleDigit(2), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('3', actions.jumpVisibleDigit(3), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('4', actions.jumpVisibleDigit(4), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('5', actions.jumpVisibleDigit(5), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('6', actions.jumpVisibleDigit(6), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('7', actions.jumpVisibleDigit(7), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('8', actions.jumpVisibleDigit(8), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('9', actions.jumpVisibleDigit(9), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
-  useShortcut('Q', actions.jumpPreviewEntry(0), {
+  const queryToggleLeap = nav.and(model.query_toggles.isEmpty().not());
+  useShortcut('Q', actions.toggleQueryFlag(0), {
+    allowInInput: true,
+    when: queryToggleLeap,
+  });
+  useShortcut('W', actions.toggleQueryFlag(1), {
+    allowInInput: true,
+    when: queryToggleLeap,
+  });
+  useShortcut('E', actions.toggleQueryFlag(2), {
+    allowInInput: true,
+    when: queryToggleLeap,
+  });
+  useShortcut('R', actions.toggleQueryFlag(3), {
+    allowInInput: true,
+    when: queryToggleLeap,
+  });
+  useShortcut('T', actions.jumpPreviewEntry(0), {
     allowInInput: true,
     when: dirPreviewLeap,
   });
-  useShortcut('W', actions.jumpPreviewEntry(1), {
+  useShortcut('U', actions.jumpPreviewEntry(1), {
     allowInInput: true,
     when: dirPreviewLeap,
   });
-  useShortcut('E', actions.jumpPreviewEntry(2), {
+  useShortcut('O', actions.jumpPreviewEntry(2), {
     allowInInput: true,
     when: dirPreviewLeap,
   });
-  useShortcut('R', actions.jumpPreviewEntry(3), {
+  useShortcut('P', actions.jumpPreviewEntry(3), {
     allowInInput: true,
     when: dirPreviewLeap,
   });
-  useShortcut('T', actions.jumpPreviewEntry(4), {
+  useShortcut('Z', actions.jumpPreviewEntry(4), {
     allowInInput: true,
     when: dirPreviewLeap,
   });
-  useShortcut('U', actions.jumpPreviewEntry(5), {
+  useShortcut('X', actions.jumpPreviewEntry(5), {
     allowInInput: true,
     when: dirPreviewLeap,
   });
-  useShortcut('O', actions.jumpPreviewEntry(6), {
+  useShortcut('C', actions.jumpPreviewEntry(6), {
     allowInInput: true,
     when: dirPreviewLeap,
   });
-  useShortcut('P', actions.jumpPreviewEntry(7), {
+  useShortcut('V', actions.jumpPreviewEntry(7), {
     allowInInput: true,
     when: dirPreviewLeap,
   });
-  useShortcut('Z', actions.jumpPreviewEntry(8), {
+  useShortcut('B', actions.jumpPreviewEntry(8), {
     allowInInput: true,
     when: dirPreviewLeap,
   });
-  useShortcut('X', actions.jumpPreviewEntry(9), {
+  useShortcut('N', actions.jumpPreviewEntry(9), {
     allowInInput: true,
     when: dirPreviewLeap,
   });
-  useShortcut('C', actions.jumpPreviewEntry(10), {
-    allowInInput: true,
-    when: dirPreviewLeap,
-  });
-  useShortcut('V', actions.jumpPreviewEntry(11), {
+  useShortcut('M', actions.jumpPreviewEntry(10), {
     allowInInput: true,
     when: dirPreviewLeap,
   });
   useShortcut('A', actions.activateLeapAction(0), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('S', actions.activateLeapAction(1), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('D', actions.activateLeapAction(2), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('F', actions.activateLeapAction(3), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('G', actions.activateLeapAction(4), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('J', actions.moveDown, {
     allowInInput: true,
     repeat: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('K', actions.moveUp, {
     allowInInput: true,
     repeat: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('H', actions.collapsePreviewOrParent, {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('L', actions.expandPreviewOrDrill, {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('0', actions.jumpFirst, {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('Shift+G', actions.jumpLast, {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
-  useShortcut('Ctrl+F', actions.pageDown, {
+  useShortcut('Ctrl+F', actions.pageMove(8), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
-  useShortcut('Ctrl+B', actions.pageUp, {
+  useShortcut('Ctrl+B', actions.pageMove(-8), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
-  useShortcut('Ctrl+D', actions.halfPageDown, {
+  useShortcut('Ctrl+D', actions.pageMove(4), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
-  useShortcut('Ctrl+U', actions.halfPageUp, {
+  useShortcut('Ctrl+U', actions.pageMove(-4), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
-  useShortcut('Ctrl+O', actions.jumpBack, {
+  useShortcut('Ctrl+O', actions.jumpHistory(-1), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
-  useShortcut('Ctrl+I', actions.jumpForward, {
+  useShortcut('Ctrl+I', actions.jumpHistory(1), {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('Space', actions.vimSpace, {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('Y', actions.yankSelected, {
     allowInInput: true,
-    when: normalModeActive,
+    when: nav,
   });
-  useShortcut('Shift+J', actions.scrollPreviewDown, {
+  useShortcut('Shift+J', actions.scrollPreview(64), {
     allowInInput: true,
     repeat: true,
-    when: normalModeActive,
+    when: nav,
   });
-  useShortcut('Shift+K', actions.scrollPreviewUp, {
+  useShortcut('Shift+K', actions.scrollPreview(-64), {
     allowInInput: true,
     repeat: true,
-    when: normalModeActive,
+    when: nav,
   });
-  useShortcut('Alt+ArrowDown', actions.scrollPreviewDown, {
+  useShortcut('Alt+ArrowDown', actions.scrollPreview(64), {
     allowInInput: true,
     repeat: true,
-    when: normalModeActive,
+    when: nav,
   });
-  useShortcut('Alt+ArrowUp', actions.scrollPreviewUp, {
+  useShortcut('Alt+ArrowUp', actions.scrollPreview(-64), {
     allowInInput: true,
     repeat: true,
-    when: normalModeActive,
+    when: nav,
   });
   useShortcut('Shift+/', actions.toggleCheatsheet, {
     allowInInput: true,

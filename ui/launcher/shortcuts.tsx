@@ -22,12 +22,12 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   useShortcut('ArrowDown', actions.moveDown, {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive,
+    when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
   useShortcut('ArrowUp', actions.moveUp, {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive,
+    when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
   useShortcut('ArrowRight', actions.previewSelected, {
     allowInInput: true,
@@ -55,11 +55,11 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   });
   useShortcut('Enter', actions.activateSelected, {
     allowInInput: true,
-    when: mainLauncherActive,
+    when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
   useShortcut('CmdOrCtrl+Enter', actions.activateSelected, {
     allowInInput: true,
-    when: mainLauncherActive,
+    when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
   useShortcut('Tab', focusNext(), {
     allowInInput: true,
@@ -69,34 +69,39 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
     allowInInput: true,
     when: model.show_snippet_fill,
   });
-  useShortcut('Tab', actions.autocompleteSelected, {
+  const drawerClosed = model.show_action_drawer.not();
+  useShortcut('Tab', actions.cycleMode(1), {
     allowInInput: true,
-    when: mainLauncherActive,
+    when: mainLauncherActive.and(drawerClosed),
+  });
+  useShortcut('Shift+Tab', actions.cycleMode(-1), {
+    allowInInput: true,
+    when: mainLauncherActive.and(drawerClosed),
   });
   useShortcut('Alt+1', actions.activateSecondary(0), {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive,
+    when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
   useShortcut('Alt+2', actions.activateSecondary(1), {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive,
+    when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
   useShortcut('Alt+3', actions.activateSecondary(2), {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive,
+    when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
   useShortcut('Alt+4', actions.activateSecondary(3), {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive,
+    when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
   useShortcut('Alt+5', actions.activateSecondary(4), {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive,
+    when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
   useShortcuts(
     {
@@ -112,11 +117,11 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   );
   useShortcut('CmdOrCtrl+Shift+B', actions.toggleBufferSelected, {
     allowInInput: true,
-    when: mainLauncherActive,
+    when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
   useShortcut('Alt+B', actions.toggleBufferSelected, {
     allowInInput: true,
-    when: mainLauncherActive,
+    when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
 
   const insertVimActive = model.vim_mode
@@ -184,7 +189,106 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   });
   useShortcut('Cmd+Y', actions.quickLookSelected, {
     allowInInput: true,
-    when: mainLauncherActive,
+    when: mainLauncherActive.and(model.show_action_drawer.not()),
+  });
+
+  const drawerOpen = model.show_action_drawer;
+  useShortcut(
+    'Cmd+K',
+    batch(actions.openActionDrawer, focus('spark-drawer-query')),
+    {
+      allowInInput: true,
+      when: mainLauncherActive.and(drawerOpen.not()),
+    },
+  );
+  useShortcut('Cmd+K', batch(actions.closeActionDrawer, focus('spark-query')), {
+    allowInInput: true,
+    when: drawerOpen,
+  });
+  useShortcut(
+    'Ctrl+K',
+    batch(actions.openActionDrawer, focus('spark-drawer-query')),
+    {
+      allowInInput: true,
+      when: mainLauncherActive.and(drawerOpen.not()).and(insertVimActive.not()),
+    },
+  );
+  useShortcut(
+    'Ctrl+K',
+    batch(actions.closeActionDrawer, focus('spark-query')),
+    {
+      allowInInput: true,
+      when: drawerOpen.and(insertVimActive.not()),
+    },
+  );
+  useShortcut('ArrowDown', actions.moveDrawer(1), {
+    allowInInput: true,
+    repeat: true,
+    when: drawerOpen,
+  });
+  useShortcut('ArrowUp', actions.moveDrawer(-1), {
+    allowInInput: true,
+    repeat: true,
+    when: drawerOpen,
+  });
+  useShortcut('Enter', actions.activateDrawer, {
+    allowInInput: true,
+    when: drawerOpen,
+  });
+  useShortcut('1', actions.activateDrawerIndex(0), {
+    allowInInput: true,
+    when: drawerOpen,
+  });
+  useShortcut('2', actions.activateDrawerIndex(1), {
+    allowInInput: true,
+    when: drawerOpen,
+  });
+  useShortcut('3', actions.activateDrawerIndex(2), {
+    allowInInput: true,
+    when: drawerOpen,
+  });
+  useShortcut('4', actions.activateDrawerIndex(3), {
+    allowInInput: true,
+    when: drawerOpen,
+  });
+  useShortcut('5', actions.activateDrawerIndex(4), {
+    allowInInput: true,
+    when: drawerOpen,
+  });
+  useShortcut('6', actions.activateDrawerIndex(5), {
+    allowInInput: true,
+    when: drawerOpen,
+  });
+  useShortcut('7', actions.activateDrawerIndex(6), {
+    allowInInput: true,
+    when: drawerOpen,
+  });
+  useShortcut('8', actions.activateDrawerIndex(7), {
+    allowInInput: true,
+    when: drawerOpen,
+  });
+  useShortcut('9', actions.activateDrawerIndex(8), {
+    allowInInput: true,
+    when: drawerOpen,
+  });
+  const toggles = mainLauncherActive
+    .and(model.query_toggles.isEmpty().not())
+    .and(drawerOpen.not());
+  useShortcut('Alt+Q', actions.toggleQueryFlag(0), {
+    allowInInput: true,
+    when: toggles,
+  });
+  useShortcut('Alt+W', actions.toggleQueryFlag(1), {
+    allowInInput: true,
+    when: toggles,
+  });
+  useShortcut('Alt+E', actions.toggleQueryFlag(2), {
+    allowInInput: true,
+    when: toggles,
+  });
+  useShortcut('Alt+R', actions.toggleQueryFlag(3), {
+    allowInInput: true,
+    when: toggles,
   });
 
   useVimNormalShortcuts(normalModeActive, cheatToggle);

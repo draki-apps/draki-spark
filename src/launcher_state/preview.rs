@@ -37,11 +37,11 @@ impl State {
         self.sync_nav_flags();
         self.refresh_path_breadcrumbs();
     }
-    pub(crate) fn do_prev_preview_page(&mut self) -> crate::runtime_bridge::PreviewFuture {
-        self.shift_preview_page(-1)
-    }
-    pub(crate) fn do_next_preview_page(&mut self) -> crate::runtime_bridge::PreviewFuture {
-        self.shift_preview_page(1)
+    pub(crate) fn do_step_preview_page(
+        &mut self,
+        delta: i32,
+    ) -> crate::runtime_bridge::PreviewFuture {
+        self.shift_preview_page(delta)
     }
     pub(crate) fn shift_preview_page(
         &mut self,

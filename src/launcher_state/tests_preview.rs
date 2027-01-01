@@ -170,15 +170,15 @@ fn rich_preview_fields_follow_the_snapshot_and_pages_clamp() {
     assert_eq!(state.internal.preview_duration_ms, 16_000);
     assert_eq!(state.preview_duration_label, "0:16");
 
-    drop(state.prev_preview_page());
+    drop(state.step_preview_page(-1));
     assert_eq!(state.preview_page, 1);
-    drop(state.next_preview_page());
+    drop(state.step_preview_page(1));
     assert_eq!(state.preview_page, 2);
-    drop(state.next_preview_page());
+    drop(state.step_preview_page(1));
     assert_eq!(state.preview_page, 3);
-    drop(state.next_preview_page());
+    drop(state.step_preview_page(1));
     assert_eq!(state.preview_page, 3);
-    drop(state.prev_preview_page());
+    drop(state.step_preview_page(-1));
     assert_eq!(state.preview_page, 2);
 }
 

@@ -74,11 +74,11 @@ export function PreviewPane({
                       variant="ghost"
                       data-testid="spark-preview-prev"
                       className="px-1.5 py-0.5"
-                      onClick={actions.prevPreviewPage}
+                      onClick={actions.stepPreviewPage(-1)}
                     >
                       <Text
                         style={{ fontFamily: geist }}
-                        class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
+                        class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
                       >
                         ‹
                       </Text>
@@ -94,11 +94,11 @@ export function PreviewPane({
                       variant="ghost"
                       data-testid="spark-preview-next"
                       className="px-1.5 py-0.5"
-                      onClick={actions.nextPreviewPage}
+                      onClick={actions.stepPreviewPage(1)}
                     >
                       <Text
                         style={{ fontFamily: geist }}
-                        class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
+                        class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
                       >
                         ›
                       </Text>
@@ -162,7 +162,7 @@ export function PreviewPane({
                               {fileTypeIcon(entry.icon_category, 'size-3.5')}
                               <Text
                                 style={{ fontFamily: geist }}
-                                class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
+                                class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
                               >
                                 {entry.name}
                               </Text>
@@ -202,7 +202,7 @@ export function PreviewPane({
                               {fileTypeIcon(entry.icon_category, 'size-3.5')}
                               <Text
                                 style={{ fontFamily: geist }}
-                                class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
+                                class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
                               >
                                 {entry.name}
                               </Text>
@@ -235,7 +235,7 @@ export function PreviewPane({
                               {fileTypeIcon(entry.icon_category, 'size-3.5')}
                               <Text
                                 style={{ fontFamily: geist }}
-                                class="text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
+                                class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
                               >
                                 {entry.name}
                               </Text>

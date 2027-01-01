@@ -35,6 +35,15 @@ impl State {
         self.recompute_visible_edge(index);
         future
     }
+    pub(crate) fn do_jump_history(&mut self, delta: i32) -> crate::runtime_bridge::SearchFuture {
+        if delta < 0 {
+            self.do_jump_back()
+        } else if delta > 0 {
+            self.do_jump_forward()
+        } else {
+            crate::runtime_bridge::stale_search()
+        }
+    }
     pub(crate) fn do_jump_back(&mut self) -> crate::runtime_bridge::SearchFuture {
         let here = self.current_jump_entry();
         let anchored = self.internal.jump_list.get(self.internal.jump_cursor) != Some(&here);
@@ -60,23 +69,21 @@ impl State {
         let entry = self.internal.jump_list[self.internal.jump_cursor].clone();
         self.restore_jump(entry)
     }
-    pub(crate) fn do_page_down(&mut self) -> crate::runtime_bridge::PreviewFuture {
-        self.scroll_results_page(1, 1.0)
+    pub(crate) fn do_page_move(&mut self, delta: i32) -> crate::runtime_bridge::PreviewFuture {
+        let full = FULL_PAGE_ROWS as i32;
+        let half = HALF_PAGE_ROWS as i32;
+        match delta {
+            value if value == full => self.scroll_results_page(1, 1.0),
+            value if value == -full => self.scroll_results_page(-1, 1.0),
+            value if value == half => self.scroll_results_page(1, 0.5),
+            value if value == -half => self.scroll_results_page(-1, 0.5),
+            value if value > 0 => self.scroll_results_page(1, 1.0),
+            value if value < 0 => self.scroll_results_page(-1, 1.0),
+            _ => crate::runtime_bridge::stale_preview(),
+        }
     }
-    pub(crate) fn do_page_up(&mut self) -> crate::runtime_bridge::PreviewFuture {
-        self.scroll_results_page(-1, 1.0)
-    }
-    pub(crate) fn do_half_page_down(&mut self) -> crate::runtime_bridge::PreviewFuture {
-        self.scroll_results_page(1, 0.5)
-    }
-    pub(crate) fn do_half_page_up(&mut self) -> crate::runtime_bridge::PreviewFuture {
-        self.scroll_results_page(-1, 0.5)
-    }
-    pub(crate) fn do_scroll_preview_down(&mut self) {
-        crate::results_scroll::scroll_preview_by(64.0);
-    }
-    pub(crate) fn do_scroll_preview_up(&mut self) {
-        crate::results_scroll::scroll_preview_by(-64.0);
+    pub(crate) fn do_scroll_preview(&mut self, delta: i32) {
+        crate::results_scroll::scroll_preview_by(delta as f32);
     }
     pub(crate) fn capture_visible_origin(&mut self) {
         if !(crate::results_scroll::results_geom_ready()) {

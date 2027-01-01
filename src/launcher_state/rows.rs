@@ -217,8 +217,8 @@ pub(crate) fn map_items(items: Vec<crate::runtime_bridge::SnapshotItem>) -> Vec<
             let swatch = color_swatch(&item.icon_key, &item.badge);
             DisplayItem {
                 id: item.id,
-                title: item.title,
-                subtitle: item.subtitle,
+                title: single_line(&item.title),
+                subtitle: single_line(&item.subtitle),
                 kind: item.kind,
                 icon_key: item.icon_key,
                 icon_path: item.icon_path,
@@ -317,4 +317,8 @@ pub(crate) fn is_hex_color(value: &str) -> bool {
         return false;
     };
     matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub(crate) fn single_line(text: &str) -> String {
+    text.replace(['\r', '\n', '\t'], " ").trim().to_string()
 }

@@ -1,0 +1,139 @@
+#[allow(unused_imports)]
+use super::super::{
+    ControlChoiceDisplay, DisplayItem, DrawerActionDisplay, PathBreadcrumbDisplay,
+    PreviewDirEntryDisplay, SecondaryActionDisplay, State,
+};
+#[allow(unused_imports)]
+use super::switch_plan::display_dir;
+#[allow(unused_imports)]
+use super::types::*;
+
+impl State {
+    pub(crate) fn do_open_action_drawer(&mut self) {
+        self.action_drawer_query.clear();
+        self.action_drawer_index = 0;
+        self.show_action_drawer = true;
+        self.rebuild_drawer();
+    }
+
+    pub(crate) fn do_close_action_drawer(&mut self) {
+        self.show_action_drawer = false;
+        self.action_drawer_query.clear();
+        self.action_drawer_index = 0;
+    }
+
+    pub(crate) fn do_set_action_drawer_query(&mut self, next: String) {
+        self.action_drawer_query = next;
+        self.action_drawer_index = 0;
+        self.rebuild_drawer();
+    }
+
+    pub(crate) fn do_move_drawer(&mut self, delta: i32) {
+        if !self.show_action_drawer || self.drawer_actions.is_empty() {
+            return;
+        }
+        let len = self.drawer_actions.len() as i32;
+        let next = (self.action_drawer_index as i32 + delta).clamp(0, len - 1);
+        self.action_drawer_index = next as usize;
+    }
+
+    pub(crate) fn do_activate_drawer(&mut self) -> crate::runtime_bridge::LeapFuture {
+        self.do_activate_drawer_index(self.action_drawer_index)
+    }
+
+    pub(crate) fn do_activate_drawer_index(
+        &mut self,
+        index: usize,
+    ) -> crate::runtime_bridge::LeapFuture {
+        let Some(action) = self.drawer_actions.get(index).cloned() else {
+            return crate::runtime_bridge::leap_idle();
+        };
+        self.show_action_drawer = false;
+        if action.kind == "secondary" {
+            let slot = action.entry_id.parse().unwrap_or(usize::MAX);
+            return crate::runtime_bridge::leap_action(self.activate_secondary(slot));
+        }
+        if action.action_id.is_empty() {
+            let future = self.open_grep_at(&action.payload);
+            return Box::pin(
+                async move { crate::runtime_bridge::LeapOutcome::Search(future.await) },
+            );
+        }
+        crate::runtime_bridge::leap_action(crate::runtime_bridge::execute_context_action_async(
+            action.plugin_id,
+            action.action_id,
+            action.payload,
+        ))
+    }
+
+    pub(crate) fn rebuild_drawer(&mut self) {
+        if !self.show_action_drawer {
+            return;
+        }
+        let query = self.action_drawer_query.trim().to_ascii_lowercase();
+        let mut rows = self.drawer_rows();
+        if !query.is_empty() {
+            rows.retain(|row| row.label.to_ascii_lowercase().contains(&query));
+        }
+        for (index, row) in rows.iter_mut().enumerate() {
+            row.hint = if index < 9 {
+                (index + 1).to_string()
+            } else {
+                String::new()
+            };
+        }
+        if rows.is_empty() {
+            self.action_drawer_index = 0;
+        } else if self.action_drawer_index >= rows.len() {
+            self.action_drawer_index = rows.len() - 1;
+        }
+        self.drawer_actions = rows;
+    }
+
+    fn open_grep_at(&mut self, path: &str) -> crate::runtime_bridge::SearchFuture {
+        if !path.trim().is_empty() {
+            self.internal.ring_dir = display_dir(path);
+        }
+        self.commit_query("rg ".to_string())
+    }
+
+    fn drawer_rows(&self) -> Vec<DrawerActionDisplay> {
+        let mut rows = Vec::new();
+        for (index, action) in self.selected_actions.iter().enumerate() {
+            rows.push(DrawerActionDisplay {
+                label: action.label.clone(),
+                hint: String::new(),
+                kind: "secondary".to_string(),
+                plugin_id: String::new(),
+                action_id: action.id.clone(),
+                payload: String::new(),
+                entry_id: index.to_string(),
+            });
+        }
+        let Some(item) = self.items.get(self.selected_index) else {
+            return rows;
+        };
+        let kind = if item.kind == "folder" {
+            "directory"
+        } else {
+            item.kind.as_str()
+        };
+        let url = if matches!(kind, "url" | "browser-tab") {
+            Some(item.path.as_str())
+        } else {
+            None
+        };
+        for spec in crate::runtime_bridge::context_actions_for_item(kind, &item.path, url) {
+            rows.push(DrawerActionDisplay {
+                label: spec.label,
+                hint: String::new(),
+                kind: "context".to_string(),
+                plugin_id: spec.plugin_id,
+                action_id: spec.action_id,
+                payload: item.path.clone(),
+                entry_id: spec.entry_id,
+            });
+        }
+        rows
+    }
+}

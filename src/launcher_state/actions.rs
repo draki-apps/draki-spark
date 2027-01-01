@@ -154,19 +154,11 @@ impl State {
             Err(err) => self.status_toast = format!("Copy failed: {err}"),
         }
     }
-    pub(crate) fn do_autocomplete_selected(&mut self) -> crate::runtime_bridge::SearchFuture {
-        let next = self
-            .items
-            .get(self.selected_index)
-            .map(|item| item.autocomplete.clone())
-            .unwrap_or_default();
-        if next.is_empty() || next == self.query {
+    pub(crate) fn do_handle_escape(&mut self) -> crate::runtime_bridge::SearchFuture {
+        if self.show_action_drawer {
+            self.do_close_action_drawer();
             return crate::runtime_bridge::stale_search();
         }
-        self.internal.keyword_expanded = false;
-        self.commit_query(next)
-    }
-    pub(crate) fn do_handle_escape(&mut self) -> crate::runtime_bridge::SearchFuture {
         if self.show_snippet_fill {
             self.close_snippet_fill();
             return crate::runtime_bridge::stale_search();

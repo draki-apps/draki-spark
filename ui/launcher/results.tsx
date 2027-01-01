@@ -187,6 +187,13 @@ export function LauncherResults({
         </Container>
         <Spacer />
         <Row class="gap-1.5 items-center">
+          <Button
+            data-testid="spark-actions-pill"
+            class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
+            onClick={actions.openActionDrawer}
+          >
+            {footerHint(tx('Actions', '操作'), '⌘K')}
+          </Button>
           {model.selected_actions.each(
             (action, idx) =>
               idx

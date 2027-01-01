@@ -13,6 +13,7 @@ mod preview;
 mod runtime;
 mod search;
 mod summon;
+mod surface;
 mod triggers;
 mod types;
 
@@ -81,6 +82,11 @@ pub(in crate::runtime_bridge) use catalog::{
     PREFERENCES_FILE, emit_host_config_changed, emit_host_event, spark_config_dir,
 };
 pub(in crate::runtime_bridge) use mapping::{map_browser_source, map_snippet};
+pub use surface::{
+    RingTool, clear_directory_context, context_actions_for_item, directory_ring_tools,
+    execute_context_action_async, expand_context_path, set_directory_context,
+    view_modes_for_trigger,
+};
 pub(in crate::runtime_bridge) use triggers::lock_mutex;
 pub use triggers::{TriggerPresentation, lookup_trigger_meta};
 pub(in crate::runtime_bridge) use types::BoxedFuture;

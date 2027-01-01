@@ -67,6 +67,13 @@ pub(crate) fn default_state() -> super::super::State {
         snip_value_4: String::new(),
         snip_label_5: String::new(),
         snip_value_5: String::new(),
+        mode_pills: Vec::new(),
+        context_path_pill: String::new(),
+        query_toggles: Vec::new(),
+        show_action_drawer: false,
+        action_drawer_query: String::new(),
+        action_drawer_index: 0,
+        drawer_actions: Vec::new(),
         internal: super::types::InternalState {
             keyword_expanded: false,
             trigger_keyword: String::new(),
@@ -92,6 +99,13 @@ pub(crate) fn default_state() -> super::super::State {
             snip_index_3: 0,
             snip_index_4: 0,
             snip_index_5: 0,
+            ring_dir: String::new(),
+            grep_case: false,
+            grep_word: false,
+            grep_regex: true,
+            grep_ignored: false,
+            clean_query: String::new(),
+            engine_query: String::new(),
         },
     }
 }

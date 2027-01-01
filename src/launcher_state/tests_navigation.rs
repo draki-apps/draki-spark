@@ -101,13 +101,13 @@ fn vim_navigation_and_jump_list_walk_backward_and_forward() {
     assert_eq!(state.selected_index, 0);
     drop(state.jump_last());
     assert_eq!(state.selected_index, 5);
-    drop(state.jump_back());
+    drop(state.jump_history(-1));
     assert_eq!(state.selected_index, 0);
-    drop(state.jump_back());
+    drop(state.jump_history(-1));
     assert_eq!(state.selected_index, 3);
-    drop(state.jump_forward());
+    drop(state.jump_history(1));
     assert_eq!(state.selected_index, 0);
-    drop(state.jump_forward());
+    drop(state.jump_history(1));
     assert_eq!(state.selected_index, 5);
     drop(state.move_down());
     assert_eq!(state.selected_index, 5);
@@ -145,10 +145,10 @@ fn directory_drill_is_a_jump_list_entry() {
     let future = state.drill_into_selected();
     assert_eq!(state.query, "/tmp/docs/");
     drop(future);
-    let back = state.jump_back();
+    let back = state.jump_history(-1);
     assert_eq!(state.query, "/tmp/");
     drop(back);
-    let forward = state.jump_forward();
+    let forward = state.jump_history(1);
     assert_eq!(state.query, "/tmp/docs/");
     drop(forward);
 }
@@ -156,19 +156,19 @@ fn directory_drill_is_a_jump_list_entry() {
 #[test]
 fn paging_reanchors_leap_badges_when_geometry_is_absent() {
     let mut state = numbered_state(20);
-    drop(state.page_down());
+    drop(state.page_move(FULL_PAGE_ROWS as i32));
     assert_eq!(state.selected_index, FULL_PAGE_ROWS);
     assert_eq!(state.visible_first_index, FULL_PAGE_ROWS);
-    drop(state.half_page_down());
+    drop(state.page_move(HALF_PAGE_ROWS as i32));
     assert_eq!(state.selected_index, FULL_PAGE_ROWS + HALF_PAGE_ROWS);
     assert_eq!(state.visible_first_index, state.selected_index);
-    drop(state.page_up());
+    drop(state.page_move(-(FULL_PAGE_ROWS as i32)));
     assert_eq!(state.selected_index, HALF_PAGE_ROWS);
-    drop(state.page_up());
+    drop(state.page_move(-(FULL_PAGE_ROWS as i32)));
     assert_eq!(state.selected_index, 0);
     assert_eq!(state.visible_first_index, 0);
     drop(state.jump_last());
-    drop(state.half_page_up());
+    drop(state.page_move(-(HALF_PAGE_ROWS as i32)));
     assert_eq!(state.selected_index, 19 - HALF_PAGE_ROWS);
 }
 

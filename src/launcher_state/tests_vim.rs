@@ -262,8 +262,8 @@ fn vim_normal_h_l_and_right_pane_leap_navigate_directories_and_files() {
     state.sync_nav_flags();
     state.vim_normal = true;
 
-    assert_eq!(state.preview_entries[0].leap_key, "Q");
-    assert_eq!(state.preview_entries[1].leap_key, "W");
+    assert_eq!(state.preview_entries[0].leap_key, "T");
+    assert_eq!(state.preview_entries[1].leap_key, "U");
 
     // `l` drills into the selected directory even while in Normal mode.
     assert!(state.can_drill_right);
@@ -276,11 +276,11 @@ fn vim_normal_h_l_and_right_pane_leap_navigate_directories_and_files() {
     assert_eq!(state.query, "/tmp/demo/");
     assert!(state.vim_normal);
 
-    // Right-pane Leap key `Q` jumps straight into a child folder.
+    // Right-pane Leap key `T` jumps straight into a child folder.
     drop(state.jump_preview_entry(0));
     assert_eq!(state.query, "/tmp/demo/crates/spark-core/");
 
-    // Right-pane Leap key `W` jumps to the child file's parent and pins that file.
+    // Right-pane Leap key `U` jumps to the child file's parent and pins that file.
     drop(state.jump_preview_entry(1));
     assert_eq!(state.query, "/tmp/demo/crates/");
     assert_eq!(

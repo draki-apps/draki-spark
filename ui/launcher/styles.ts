@@ -2,7 +2,7 @@ export const GLASS_SHELL =
   'w-full h-full rounded-[22px] bg-[#f7f8fa]/74 dark:bg-[#0d0f13]/78 border border-white/70 dark:border-white/14 shadow-2xl';
 
 export const ROW_CLS =
-  'w-full px-2.5 py-2 rounded-xl border border-transparent bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/6 data-[active]:bg-[#006cec]/11 data-[active]:border-[#006cec]/22 data-[active]:hover:bg-[#006cec]/15 dark:data-[active]:bg-[#1e89fd]/18 dark:data-[active]:border-[#5ca9ff]/26';
+  'w-full h-[52px] overflow-hidden px-2.5 py-2 rounded-xl border border-transparent bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/6 data-[active]:bg-[#006cec]/11 data-[active]:border-[#006cec]/22 data-[active]:hover:bg-[#006cec]/15 dark:data-[active]:bg-[#1e89fd]/18 dark:data-[active]:border-[#5ca9ff]/26';
 
 export const PREVIEW_ROW_CLS =
   'w-full px-2 py-1.5 rounded-lg border border-transparent bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8';

@@ -192,13 +192,25 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                     i / Insert
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    1–9 Jump left list
+                    Jump: 1–9 left list
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    q–v Jump right pane
+                    Jump: T–M right dir preview
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    a s d f g Footer actions
+                    Instant: Q–R query toggles
+                  </Text>
+                  <Text style={{ fontFamily: geist }} class={HINT}>
+                    Instant: A–G footer actions
+                  </Text>
+                  <Text style={{ fontFamily: geist }} class={HINT}>
+                    Instant: Space control / preview
+                  </Text>
+                  <Text style={{ fontFamily: geist }} class={HINT}>
+                    Tab / ⇧Tab mode and tool switch
+                  </Text>
+                  <Text style={{ fontFamily: geist }} class={HINT}>
+                    ⌘K Action Drawer
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
                     j k Down / up
