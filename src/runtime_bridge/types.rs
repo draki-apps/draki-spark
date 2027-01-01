@@ -80,6 +80,14 @@ pub struct PreviewDirEntrySnapshot {
     pub meta: String,
 }
 #[derive(Debug, Clone)]
+pub struct PreviewGrepLineSnapshot {
+    pub line_no: String,
+    pub before: String,
+    pub matched: String,
+    pub after: String,
+    pub is_match: bool,
+}
+#[derive(Debug, Clone)]
 pub struct PreviewSnapshot {
     pub stale: bool,
     pub path: String,
@@ -89,6 +97,7 @@ pub struct PreviewSnapshot {
     pub summary: String,
     pub markdown: String,
     pub entries: Vec<PreviewDirEntrySnapshot>,
+    pub grep_lines: Vec<PreviewGrepLineSnapshot>,
     pub truncated: bool,
     pub image_path: String,
     pub width: u32,
@@ -110,6 +119,7 @@ impl PreviewSnapshot {
             summary: String::new(),
             markdown: String::new(),
             entries: Vec::new(),
+            grep_lines: Vec::new(),
             truncated: false,
             image_path: String::new(),
             width: 0,
@@ -139,6 +149,7 @@ impl PreviewSnapshot {
                     meta: entry.meta,
                 })
                 .collect(),
+            grep_lines: Vec::new(),
             truncated: preview.truncated,
             image_path: preview.image_path,
             width: preview.width,

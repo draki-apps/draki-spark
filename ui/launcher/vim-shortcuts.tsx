@@ -18,12 +18,20 @@ export function useVimNormalShortcuts(
 
   useShortcut(
     'I',
-    batch(actions.enterInsert, focus('spark-query'), snapToEnd('spark-query')),
+    batch(
+      actions.runCommand('insert'),
+      focus('spark-query'),
+      snapToEnd('spark-query'),
+    ),
     { allowInInput: true, when: nav },
   );
   useShortcut(
     '/',
-    batch(actions.enterInsert, focus('spark-query'), snapToEnd('spark-query')),
+    batch(
+      actions.runCommand('insert'),
+      focus('spark-query'),
+      snapToEnd('spark-query'),
+    ),
     { allowInInput: true, when: nav },
   );
   useShortcut('1', actions.jumpVisibleDigit(1), {
@@ -197,7 +205,7 @@ export function useVimNormalShortcuts(
     allowInInput: true,
     when: nav,
   });
-  useShortcut('Y', actions.yankSelected, {
+  useShortcut('Y', actions.runCommand('yank'), {
     allowInInput: true,
     when: nav,
   });
@@ -221,7 +229,7 @@ export function useVimNormalShortcuts(
     repeat: true,
     when: nav,
   });
-  useShortcut('Shift+/', actions.toggleCheatsheet, {
+  useShortcut('Shift+/', actions.runCommand('cheatsheet'), {
     allowInInput: true,
     when: cheatToggle,
   });

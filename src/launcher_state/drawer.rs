@@ -14,23 +14,31 @@ impl State {
         self.do_open_action_drawer();
     }
 
-    pub(crate) fn do_set_action_drawer(&mut self, open: bool) {
-        if open {
-            self.do_open_action_drawer();
-        } else {
-            self.do_close_action_drawer();
+    pub(crate) fn do_drawer_mode(&mut self, mode: String) {
+        match mode.as_str() {
+            "open" => self.do_open_action_drawer(),
+            "close" => self.do_close_action_drawer(),
+            "normal" if self.show_action_drawer && self.vim_mode => {
+                self.action_drawer_normal = true;
+            }
+            "insert" if self.show_action_drawer => {
+                self.action_drawer_normal = false;
+            }
+            _ => {}
         }
     }
 
     pub(crate) fn do_open_action_drawer(&mut self) {
         self.action_drawer_query.clear();
         self.action_drawer_index = 0;
+        self.action_drawer_normal = self.vim_mode && self.vim_normal;
         self.show_action_drawer = true;
         self.rebuild_drawer();
     }
 
     pub(crate) fn do_close_action_drawer(&mut self) {
         self.show_action_drawer = false;
+        self.action_drawer_normal = false;
         self.action_drawer_query.clear();
         self.action_drawer_index = 0;
     }
@@ -62,6 +70,7 @@ impl State {
             return crate::runtime_bridge::leap_idle();
         };
         self.show_action_drawer = false;
+        self.action_drawer_normal = false;
         if action.kind == "secondary" {
             let slot = action.entry_id.parse().unwrap_or(usize::MAX);
             return crate::runtime_bridge::leap_action(self.activate_secondary(slot));

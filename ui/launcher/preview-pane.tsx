@@ -30,8 +30,8 @@ export function PreviewPane({
         class="w-[447px] h-full overflow-hidden bg-white/24 dark:bg-white/[0.025]"
       >
         <Column class="w-full h-full">
-          <Container class="w-full px-4 py-2.5">
-            <Row class="w-full gap-2.5 items-center overflow-hidden">
+          <Container class="w-full px-3.5 py-2.5">
+            <Row class="w-full gap-2 items-center overflow-hidden">
               {fileTypeIcon(model.preview_icon_category, 'size-4')}
               <Column class="w-full gap-0 overflow-hidden">
                 <Text
@@ -57,8 +57,8 @@ export function PreviewPane({
                 <KitButton
                   variant="ghost"
                   data-testid="spark-quicklook-btn"
-                  className="px-2 py-0.5 rounded-full"
-                  onClick={actions.quickLookSelected}
+                  className="px-1.5 py-0.5 rounded-full"
+                  onClick={actions.runCommand('quick-look')}
                 >
                   <Text
                     style={{ fontFamily: geist }}
@@ -184,113 +184,185 @@ export function PreviewPane({
                     )}
                   </Column>,
                 ),
-                model.preview_kind.eq('archive').branch(
-                  <Column class="w-full px-2.5 py-2 gap-0.5">
-                    {model.preview_entries.isEmpty().branch(
-                      <Text style={{ fontFamily: geist }} class={HINT}>
-                        Empty archive
-                      </Text>,
-                      model.preview_entries.each(
-                        entry => (
-                          <Container class="w-full px-2 py-1.5 rounded-lg">
-                            <Row class="w-full gap-2 items-center overflow-hidden">
-                              {fileTypeIcon(entry.icon_category, 'size-3.5')}
-                              <Text
-                                style={{ fontFamily: geist }}
-                                class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
-                              >
-                                {entry.name}
-                              </Text>
-                              <Spacer />
-                              <Text
-                                style={{
-                                  fontFamily: geistMono,
-                                }}
-                                class="text-[11px] text-[#5a5c60] dark:text-[#97989b]"
-                              >
-                                {entry.meta}
-                              </Text>
+                model.preview_kind.eq('grep').branch(
+                  <Column
+                    data-testid="spark-grep-preview"
+                    class="w-full py-2 gap-0"
+                  >
+                    {model.preview_grep_lines.each(
+                      line => (
+                        <Container
+                          data-active={line.is_match}
+                          class="w-full px-2.5 py-0.5 border-l-2 border-transparent data-[active]:bg-[#f59e0b]/16 data-[active]:border-[#f59e0b]"
+                        >
+                          <Row class="w-full gap-1.5 items-center overflow-hidden">
+                            <Text
+                              style={{ fontFamily: geistMono }}
+                              data-active={line.is_match}
+                              class="w-7 text-[10.5px] font-medium whitespace-nowrap text-[#8b8e95] dark:text-[#6f737b] data-[active]:text-[#b45309] dark:data-[active]:text-[#fbbf24]"
+                            >
+                              {line.line_no}
+                            </Text>
+                            <Row class="w-full gap-0 items-center overflow-hidden">
+                              {line.before
+                                .isEmpty()
+                                .not()
+                                .branch(
+                                  <Text
+                                    style={{ fontFamily: geistMono }}
+                                    class="text-[11px] whitespace-nowrap text-[#3f4248] dark:text-[#c7cad1]"
+                                  >
+                                    {line.before}
+                                  </Text>,
+                                )}
+                              {line.matched
+                                .isEmpty()
+                                .not()
+                                .branch(
+                                  <Container
+                                    data-testid="spark-grep-highlight"
+                                    class="px-0.5 rounded-[3px] bg-[#fde047]/80 dark:bg-[#f59e0b]/40"
+                                  >
+                                    <Text
+                                      style={{ fontFamily: geistMono }}
+                                      class="text-[11px] font-semibold whitespace-nowrap text-[#1c1403] dark:text-[#fef3c7]"
+                                    >
+                                      {line.matched}
+                                    </Text>
+                                  </Container>,
+                                )}
+                              {line.after
+                                .isEmpty()
+                                .not()
+                                .branch(
+                                  <Text
+                                    style={{ fontFamily: geistMono }}
+                                    class="text-[11px] whitespace-nowrap text-[#3f4248] dark:text-[#c7cad1]"
+                                  >
+                                    {line.after}
+                                  </Text>,
+                                )}
                             </Row>
-                          </Container>
-                        ),
-                        { key: entry => entry.path },
+                          </Row>
+                        </Container>
                       ),
+                      { key: line => line.line_no },
                     )}
                   </Column>,
-                  showRichPreview.branch(
-                    <Column class="w-full px-4 py-3 gap-2">
-                      <Container class="w-full overflow-hidden rounded-xl">
-                        <Image
-                          filePath={model.preview_image_path}
-                          contentFit="contain"
-                          className="w-full h-[260px]"
-                        />
-                      </Container>
-                      <Row class="gap-1.5 items-center">
-                        {model.preview_width
-                          .gt(0)
-                          .and(model.preview_height.gt(0))
-                          .branch(
-                            <KitBadge
-                              variant="outline"
-                              className="px-2 py-0.5 text-[10px]"
-                            >
-                              {model.preview_width}
-                              {' ×'} {model.preview_height}
-                            </KitBadge>,
-                          )}
-                        {model.preview_duration_label
+                  model.preview_kind.eq('archive').branch(
+                    <Column class="w-full px-2.5 py-2 gap-0.5">
+                      {model.preview_entries.isEmpty().branch(
+                        <Text style={{ fontFamily: geist }} class={HINT}>
+                          Empty archive
+                        </Text>,
+                        model.preview_entries.each(
+                          entry => (
+                            <Container class="w-full px-2 py-1.5 rounded-lg">
+                              <Row class="w-full gap-2 items-center overflow-hidden">
+                                {fileTypeIcon(entry.icon_category, 'size-3.5')}
+                                <Text
+                                  style={{ fontFamily: geist }}
+                                  class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
+                                >
+                                  {entry.name}
+                                </Text>
+                                <Spacer />
+                                <Text
+                                  style={{
+                                    fontFamily: geistMono,
+                                  }}
+                                  class="text-[11px] text-[#5a5c60] dark:text-[#97989b]"
+                                >
+                                  {entry.meta}
+                                </Text>
+                              </Row>
+                            </Container>
+                          ),
+                          { key: entry => entry.path },
+                        ),
+                      )}
+                    </Column>,
+                    showRichPreview.branch(
+                      <Column class="w-full px-4 py-3 gap-2">
+                        <Container class="w-full overflow-hidden rounded-xl">
+                          <Image
+                            filePath={model.preview_image_path}
+                            contentFit="contain"
+                            className="w-full h-[260px]"
+                          />
+                        </Container>
+                        <Row class="gap-1.5 items-center">
+                          {model.preview_width
+                            .gt(0)
+                            .and(model.preview_height.gt(0))
+                            .branch(
+                              <KitBadge
+                                variant="outline"
+                                className="px-2 py-0.5 text-[10px]"
+                              >
+                                {model.preview_width}
+                                {' ×'} {model.preview_height}
+                              </KitBadge>,
+                            )}
+                          {model.preview_duration_label
+                            .isEmpty()
+                            .not()
+                            .branch(
+                              <KitBadge
+                                variant="outline"
+                                className="px-2 py-0.5 text-[10px]"
+                              >
+                                {model.preview_duration_label}
+                              </KitBadge>,
+                            )}
+                        </Row>
+                        {model.preview_markdown
                           .isEmpty()
                           .not()
                           .branch(
-                            <KitBadge
-                              variant="outline"
-                              className="px-2 py-0.5 text-[10px]"
-                            >
-                              {model.preview_duration_label}
-                            </KitBadge>,
+                            <GpuiMarkdown
+                              id="spark-preview-ocr"
+                              data-testid="spark-preview-ocr"
+                              source={model.preview_markdown}
+                              selectable
+                              class="w-full text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
+                            />,
                           )}
-                      </Row>
-                      {model.preview_markdown
+                      </Column>,
+                      model.preview_markdown
                         .isEmpty()
                         .not()
                         .branch(
-                          <GpuiMarkdown
-                            id="spark-preview-ocr"
-                            data-testid="spark-preview-ocr"
-                            source={model.preview_markdown}
-                            selectable
-                            class="w-full text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
-                          />,
-                        )}
-                    </Column>,
-                    model.preview_markdown
-                      .isEmpty()
-                      .not()
-                      .branch(
-                        <Container class="w-full px-4 py-3">
-                          <GpuiMarkdown
-                            id="spark-code-preview"
-                            data-testid="spark-code-preview"
-                            source={model.preview_markdown}
-                            selectable
-                            class="w-full text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
-                          />
-                        </Container>,
-                        <Column class="w-full px-4 py-6 gap-1.5">
-                          <Text
-                            style={{ fontFamily: geist }}
-                            class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
-                          >
-                            {model.preview_summary
-                              .isEmpty()
-                              .select('No text preview', model.preview_summary)}
-                          </Text>
-                          <Text style={{ fontFamily: geistMono }} class={HINT}>
-                            {model.preview_path}
-                          </Text>
-                        </Column>,
-                      ),
+                          <Container class="w-full px-4 py-3">
+                            <GpuiMarkdown
+                              id="spark-code-preview"
+                              data-testid="spark-code-preview"
+                              source={model.preview_markdown}
+                              selectable
+                              class="w-full text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
+                            />
+                          </Container>,
+                          <Column class="w-full px-4 py-6 gap-1.5">
+                            <Text
+                              style={{ fontFamily: geist }}
+                              class="text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
+                            >
+                              {model.preview_summary
+                                .isEmpty()
+                                .select(
+                                  'No text preview',
+                                  model.preview_summary,
+                                )}
+                            </Text>
+                            <Text
+                              style={{ fontFamily: geistMono }}
+                              class={HINT}
+                            >
+                              {model.preview_path}
+                            </Text>
+                          </Column>,
+                        ),
+                    ),
                   ),
                 ),
               ),

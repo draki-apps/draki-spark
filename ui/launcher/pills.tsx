@@ -1,11 +1,4 @@
-import {
-  type BoolExpr,
-  Container,
-  Row,
-  type StrInput,
-  Text,
-} from '@draki/core';
-import { Motion, springs } from '@draki/motion';
+import { Container, Row, type StrInput, Text } from '@draki/core';
 import { geist } from '../../app/fonts.ts';
 import { PILL_TEXT } from './styles';
 
@@ -23,20 +16,5 @@ export function logoPill(tone: string, icon: unknown, label: StrInput) {
         </Text>
       </Row>
     </Container>
-  );
-}
-
-export function springPill(when: BoolExpr, child: unknown) {
-  return (
-    <Motion
-      when={when}
-      unmountOnExit
-      initial={{ opacity: 0, scale: 0.88, x: -8 }}
-      animate={{ opacity: 1, scale: 1, x: 0 }}
-      exit={{ opacity: 0, scale: 0.92 }}
-      transition={springs.snappy}
-    >
-      {child}
-    </Motion>
   );
 }

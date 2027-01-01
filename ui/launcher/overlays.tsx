@@ -63,7 +63,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                     id="spark-snip-0"
                     value={model.snip_value_0}
                     onChange={actions.setSnip0}
-                    onSubmit={actions.submitSnippetFill}
+                    onSubmit={actions.runCommand('submit-snippet')}
                     className={FIELD}
                   />
                 </Column>,
@@ -80,7 +80,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                     id="spark-snip-1"
                     value={model.snip_value_1}
                     onChange={actions.setSnip1}
-                    onSubmit={actions.submitSnippetFill}
+                    onSubmit={actions.runCommand('submit-snippet')}
                     className={FIELD}
                   />
                 </Column>,
@@ -97,7 +97,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                     id="spark-snip-2"
                     value={model.snip_value_2}
                     onChange={actions.setSnip2}
-                    onSubmit={actions.submitSnippetFill}
+                    onSubmit={actions.runCommand('submit-snippet')}
                     className={FIELD}
                   />
                 </Column>,
@@ -114,7 +114,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                     id="spark-snip-3"
                     value={model.snip_value_3}
                     onChange={actions.setSnip3}
-                    onSubmit={actions.submitSnippetFill}
+                    onSubmit={actions.runCommand('submit-snippet')}
                     className={FIELD}
                   />
                 </Column>,
@@ -131,7 +131,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                     id="spark-snip-4"
                     value={model.snip_value_4}
                     onChange={actions.setSnip4}
-                    onSubmit={actions.submitSnippetFill}
+                    onSubmit={actions.runCommand('submit-snippet')}
                     className={FIELD}
                   />
                 </Column>,
@@ -148,7 +148,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                     id="spark-snip-5"
                     value={model.snip_value_5}
                     onChange={actions.setSnip5}
-                    onSubmit={actions.submitSnippetFill}
+                    onSubmit={actions.runCommand('submit-snippet')}
                     className={FIELD}
                   />
                 </Column>,

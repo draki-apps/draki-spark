@@ -165,9 +165,43 @@ impl State {
             Err(err) => self.status_toast = format!("Copy failed: {err}"),
         }
     }
+    pub(crate) fn do_run_command(&mut self, cmd: String) {
+        match cmd.as_str() {
+            "quick-look" => self.do_quick_look_selected(),
+            "reveal" => self.do_reveal_selected_in_finder(),
+            "buffer" => self.do_toggle_buffer_selected(),
+            "copy-path" => self.do_copy_selected_path(),
+            "insert" => self.do_enter_insert(),
+            "cheatsheet" => self.do_toggle_cheatsheet(),
+            "yank" => self.do_yank_selected(),
+            "settings" => self.do_open_settings(),
+            "submit-snippet" => self.do_submit_snippet_fill(),
+            _ => {}
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn open_settings(&mut self) {
+        self.do_open_settings();
+    }
+    #[cfg(test)]
+    pub(crate) fn enter_insert(&mut self) {
+        self.do_enter_insert();
+    }
+    #[cfg(test)]
+    pub(crate) fn toggle_buffer_selected(&mut self) {
+        self.do_toggle_buffer_selected();
+    }
+    #[cfg(test)]
+    pub(crate) fn submit_snippet_fill(&mut self) {
+        self.do_submit_snippet_fill();
+    }
     pub(crate) fn do_handle_escape(&mut self) -> crate::runtime_bridge::SearchFuture {
         if self.show_action_drawer {
-            self.do_close_action_drawer();
+            if self.vim_mode && !self.action_drawer_normal {
+                self.action_drawer_normal = true;
+            } else {
+                self.do_close_action_drawer();
+            }
             return crate::runtime_bridge::stale_search();
         }
         if self.show_snippet_fill {

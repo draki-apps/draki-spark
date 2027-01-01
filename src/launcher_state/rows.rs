@@ -320,5 +320,8 @@ pub(crate) fn is_hex_color(value: &str) -> bool {
 }
 
 pub(crate) fn single_line(text: &str) -> String {
-    text.replace(['\r', '\n', '\t'], " ").trim().to_string()
+    text.replace("\r\n", " ")
+        .replace(['\r', '\n', '\t'], " ")
+        .trim()
+        .to_string()
 }

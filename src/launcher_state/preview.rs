@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use super::super::{
     ControlChoiceDisplay, DisplayItem, PathBreadcrumbDisplay, PreviewDirEntryDisplay,
-    SecondaryActionDisplay, State,
+    PreviewGrepLineDisplay, SecondaryActionDisplay, State,
 };
 #[allow(unused_imports)]
 use super::rows::*;
@@ -26,6 +26,17 @@ impl State {
         self.preview_markdown = snapshot.markdown;
         self.preview_truncated = snapshot.truncated;
         self.preview_entries = map_preview_entries(snapshot.entries);
+        self.preview_grep_lines = snapshot
+            .grep_lines
+            .into_iter()
+            .map(|line| PreviewGrepLineDisplay {
+                line_no: line.line_no,
+                before: line.before,
+                matched: line.matched,
+                after: line.after,
+                is_match: line.is_match,
+            })
+            .collect();
         self.preview_image_path = snapshot.image_path;
         self.preview_width = snapshot.width;
         self.preview_height = snapshot.height;
@@ -64,6 +75,10 @@ impl State {
         self.preview_page = clamped;
         self.preview_loading = true;
         crate::runtime_bridge::preview_file_page_async(self.preview_path.clone(), clamped)
+    }
+    #[cfg(test)]
+    pub(crate) fn quick_look_selected(&mut self) {
+        self.do_quick_look_selected();
     }
     pub(crate) fn do_quick_look_selected(&mut self) {
         let preview = self.preview_path.trim();

@@ -24,14 +24,17 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
     <>
       <Container class="w-full px-4 py-3.5 bg-white/32 dark:bg-white/3">
         <Row class="w-full gap-2.5 items-center">
-          <Row class="gap-1.5 items-center">
+          <Row class="items-center">
             <TriggerPills tx={tx} />
             <QueryPathPill />
           </Row>
 
           <Container class="w-full">
             <MouseArea
-              onClick={batch(actions.enterInsert, focus('spark-query'))}
+              onClick={batch(
+                actions.runCommand('insert'),
+                focus('spark-query'),
+              )}
             >
               <KitInput
                 id="spark-query"
@@ -163,7 +166,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
                 variant="ghost"
                 size="icon"
                 className={ICON_BTN}
-                onClick={actions.openSettings}
+                onClick={actions.runCommand('settings')}
               >
                 <GearSixIcon className={`size-4 ${INK_ICON}`} />
               </KitButton>

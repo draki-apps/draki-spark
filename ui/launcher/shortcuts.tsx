@@ -9,6 +9,7 @@ import {
   useShortcuts,
 } from '@draki/core';
 import { actions, model } from '../../app/.draki/page.gen';
+import { useDrawerShortcuts } from './drawer-shortcuts';
 import { useVimNormalShortcuts } from './vim-shortcuts';
 
 export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
@@ -49,7 +50,7 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
     allowInInput: true,
     when: mainLauncherActive.and(model.can_step_left),
   });
-  useShortcut('Enter', actions.submitSnippetFill, {
+  useShortcut('Enter', actions.runCommand('submit-snippet'), {
     allowInInput: true,
     when: model.show_snippet_fill,
   });
@@ -105,21 +106,21 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   });
   useShortcuts(
     {
-      'Shift+Enter': actions.revealSelectedInFinder,
+      'Shift+Enter': actions.runCommand('reveal'),
       'CmdOrCtrl+ArrowLeft': actions.stepBack,
-      'CmdOrCtrl+R': actions.revealSelectedInFinder,
-      'CmdOrCtrl+Shift+C': actions.copySelectedPath,
+      'CmdOrCtrl+R': actions.runCommand('reveal'),
+      'CmdOrCtrl+Shift+C': actions.runCommand('copy-path'),
       'Alt+Cmd+V': actions.openClipboard,
       'Ctrl+Shift+V': actions.openClipboard,
-      'CmdOrCtrl+,': actions.openSettings,
+      'CmdOrCtrl+,': actions.runCommand('settings'),
     },
     { allowInInput: true },
   );
-  useShortcut('CmdOrCtrl+Shift+B', actions.toggleBufferSelected, {
+  useShortcut('CmdOrCtrl+Shift+B', actions.runCommand('buffer'), {
     allowInInput: true,
     when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
-  useShortcut('Alt+B', actions.toggleBufferSelected, {
+  useShortcut('Alt+B', actions.runCommand('buffer'), {
     allowInInput: true,
     when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
@@ -138,143 +139,73 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   const cheatToggle = mainLauncherActive
     .and(model.vim_mode)
     .and(model.vim_normal.or(model.show_cheatsheet));
+  const drawerOpen = model.show_action_drawer;
+  const drawerNormal = drawerOpen
+    .and(model.vim_mode)
+    .and(model.action_drawer_normal);
+  const drawerInsertVim = drawerOpen
+    .and(model.vim_mode)
+    .and(model.action_drawer_normal.not());
   const enterNormalGuard = model.vim_mode
     .and(model.vim_normal.not())
-    .and(mainLauncherActive);
-  const otherEscapeGuard = enterNormalGuard.not();
+    .and(mainLauncherActive)
+    .and(drawerOpen.not());
+  const blurOnEscape = enterNormalGuard
+    .or(drawerInsertVim)
+    .or(drawerNormal.and(model.vim_normal));
+  const focusOnEscape = blurOnEscape.not();
 
   useShortcut('Escape', batch(actions.handleEscape, blur()), {
     allowInInput: true,
-    when: enterNormalGuard,
+    when: blurOnEscape,
   });
   useShortcut('Ctrl+[', batch(actions.handleEscape, blur()), {
     allowInInput: true,
-    when: enterNormalGuard,
+    when: blurOnEscape,
   });
   useShortcut('Escape', batch(actions.handleEscape, focus('spark-query')), {
     allowInInput: true,
-    when: otherEscapeGuard,
+    when: focusOnEscape,
   });
   useShortcut('Ctrl+[', batch(actions.handleEscape, focus('spark-query')), {
     allowInInput: true,
-    when: otherEscapeGuard,
+    when: focusOnEscape,
   });
   useShortcut('Ctrl+N', actions.moveBy(1), {
     allowInInput: true,
     repeat: true,
-    when: insertVimActive,
+    when: insertVimActive.and(drawerOpen.not()),
   });
   useShortcut('Ctrl+J', actions.moveBy(1), {
     allowInInput: true,
     repeat: true,
-    when: insertVimActive,
+    when: insertVimActive.and(drawerOpen.not()),
   });
   useShortcut('Ctrl+K', actions.moveBy(-1), {
     allowInInput: true,
     repeat: true,
-    when: insertVimActive,
+    when: insertVimActive.and(drawerOpen.not()),
   });
   useShortcut('Ctrl+P', actions.moveBy(-1), {
     allowInInput: true,
     repeat: true,
-    when: insertVimActive,
+    when: insertVimActive.and(drawerOpen.not()),
   });
   useShortcut('Ctrl+U', actions.setQuery(''), {
     allowInInput: true,
-    when: insertVimActive,
+    when: insertVimActive.and(drawerOpen.not()),
   });
   useShortcut('Cmd+Backspace', actions.setQuery(''), {
     allowInInput: true,
-    when: insertVimActive,
+    when: insertVimActive.and(drawerOpen.not()),
   });
-  useShortcut('Cmd+Y', actions.quickLookSelected, {
+  useShortcut('Cmd+Y', actions.runCommand('quick-look'), {
     allowInInput: true,
-    when: mainLauncherActive.and(model.show_action_drawer.not()),
+    when: mainLauncherActive.and(drawerOpen.not()),
   });
 
-  const drawerOpen = model.show_action_drawer;
-  useShortcut(
-    'Cmd+K',
-    batch(actions.setActionDrawer(true), focus('spark-drawer-query')),
-    {
-      allowInInput: true,
-      when: mainLauncherActive.and(drawerOpen.not()),
-    },
-  );
-  useShortcut(
-    'Cmd+K',
-    batch(actions.setActionDrawer(false), focus('spark-query')),
-    {
-      allowInInput: true,
-      when: drawerOpen,
-    },
-  );
-  useShortcut(
-    'Ctrl+K',
-    batch(actions.setActionDrawer(true), focus('spark-drawer-query')),
-    {
-      allowInInput: true,
-      when: mainLauncherActive.and(drawerOpen.not()).and(insertVimActive.not()),
-    },
-  );
-  useShortcut(
-    'Ctrl+K',
-    batch(actions.setActionDrawer(false), focus('spark-query')),
-    {
-      allowInInput: true,
-      when: drawerOpen.and(insertVimActive.not()),
-    },
-  );
-  useShortcut('ArrowDown', actions.moveDrawer(1), {
-    allowInInput: true,
-    repeat: true,
-    when: drawerOpen,
-  });
-  useShortcut('ArrowUp', actions.moveDrawer(-1), {
-    allowInInput: true,
-    repeat: true,
-    when: drawerOpen,
-  });
-  useShortcut('Enter', actions.activateDrawer, {
-    allowInInput: true,
-    when: drawerOpen,
-  });
-  useShortcut('1', actions.activateDrawerIndex(0), {
-    allowInInput: true,
-    when: drawerOpen,
-  });
-  useShortcut('2', actions.activateDrawerIndex(1), {
-    allowInInput: true,
-    when: drawerOpen,
-  });
-  useShortcut('3', actions.activateDrawerIndex(2), {
-    allowInInput: true,
-    when: drawerOpen,
-  });
-  useShortcut('4', actions.activateDrawerIndex(3), {
-    allowInInput: true,
-    when: drawerOpen,
-  });
-  useShortcut('5', actions.activateDrawerIndex(4), {
-    allowInInput: true,
-    when: drawerOpen,
-  });
-  useShortcut('6', actions.activateDrawerIndex(5), {
-    allowInInput: true,
-    when: drawerOpen,
-  });
-  useShortcut('7', actions.activateDrawerIndex(6), {
-    allowInInput: true,
-    when: drawerOpen,
-  });
-  useShortcut('8', actions.activateDrawerIndex(7), {
-    allowInInput: true,
-    when: drawerOpen,
-  });
-  useShortcut('9', actions.activateDrawerIndex(8), {
-    allowInInput: true,
-    when: drawerOpen,
-  });
+  useDrawerShortcuts(mainLauncherActive, insertVimActive);
+
   const toggles = mainLauncherActive
     .and(model.query_toggles.isEmpty().not())
     .and(drawerOpen.not());

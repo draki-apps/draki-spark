@@ -7,27 +7,29 @@ export function QueryPathPill() {
     .isEmpty()
     .not()
     .branch(
-      <Container
-        data-testid="spark-path-pill"
-        class="px-2 py-0.5 rounded-full bg-[#f59e0b]/14 border border-[#f59e0b]/35"
-      >
-        <Row class="gap-1 items-center">
-          <Text
-            style={{ fontFamily: geist }}
-            class="text-[12px] font-medium whitespace-nowrap text-[#9a5b00] dark:text-[#fbbf24]"
-          >
-            📁 {model.context_path_pill}
-          </Text>
-          <Button
-            data-testid="spark-path-pill-clear"
-            class="px-1 rounded-full"
-            onClick={actions.clearContextPath}
-          >
-            <Text class="text-[11px] text-[#9a5b00] dark:text-[#fbbf24]">
-              ×
+      <Container class="pl-1.5">
+        <Container
+          data-testid="spark-path-pill"
+          class="px-2 py-0.5 rounded-full bg-[#f59e0b]/14 border border-[#f59e0b]/35"
+        >
+          <Row class="gap-1 items-center">
+            <Text
+              style={{ fontFamily: geist }}
+              class="text-[12px] font-medium whitespace-nowrap text-[#9a5b00] dark:text-[#fbbf24]"
+            >
+              📁 {model.context_path_pill}
             </Text>
-          </Button>
-        </Row>
+            <Button
+              data-testid="spark-path-pill-clear"
+              class="px-1 rounded-full"
+              onClick={actions.clearContextPath}
+            >
+              <Text class="text-[11px] text-[#9a5b00] dark:text-[#fbbf24]">
+                ×
+              </Text>
+            </Button>
+          </Row>
+        </Container>
       </Container>,
     );
 }

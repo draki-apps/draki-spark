@@ -62,6 +62,15 @@ pub struct PreviewDirEntryDisplay {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreviewGrepLineDisplay {
+    pub line_no: String,
+    pub before: String,
+    pub matched: String,
+    pub after: String,
+    pub is_match: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModePillDisplay {
     pub id: String,
     pub label: String,
@@ -119,6 +128,7 @@ pub struct State {
     pub preview_markdown: String,
     pub preview_truncated: bool,
     pub preview_entries: Vec<PreviewDirEntryDisplay>,
+    pub preview_grep_lines: Vec<PreviewGrepLineDisplay>,
     pub preview_image_path: String,
     pub preview_width: u32,
     pub preview_height: u32,
@@ -160,6 +170,7 @@ pub struct State {
     pub context_path_pill: String,
     pub query_toggles: Vec<QueryToggleDisplay>,
     pub show_action_drawer: bool,
+    pub action_drawer_normal: bool,
     pub action_drawer_query: String,
     pub action_drawer_index: usize,
     pub drawer_actions: Vec<DrawerActionDisplay>,
@@ -208,9 +219,6 @@ impl State {
     #[draki(then = "apply_preview")]
     pub fn step_preview_page(&mut self, delta: i32) -> rb::PreviewFuture {
         self.do_step_preview_page(delta)
-    }
-    pub fn quick_look_selected(&mut self) {
-        self.do_quick_look_selected()
     }
     #[draki(then = "apply_preview")]
     pub fn move_by(&mut self, delta: i32) -> rb::PreviewFuture {
@@ -261,9 +269,6 @@ impl State {
     pub fn set_snip_5(&mut self, value: String) {
         self.do_set_snip_5(value)
     }
-    pub fn submit_snippet_fill(&mut self) {
-        self.do_submit_snippet_fill()
-    }
     #[draki(then = "apply_search_results")]
     pub fn drill_into_selected(&mut self) -> rb::SearchFuture {
         self.do_drill_into_selected()
@@ -272,24 +277,12 @@ impl State {
     pub fn step_back(&mut self) -> rb::SearchFuture {
         self.do_step_back()
     }
-    pub fn reveal_selected_in_finder(&mut self) {
-        self.do_reveal_selected_in_finder()
-    }
-    pub fn toggle_buffer_selected(&mut self) {
-        self.do_toggle_buffer_selected()
-    }
-    pub fn copy_selected_path(&mut self) {
-        self.do_copy_selected_path()
-    }
     #[draki(then = "apply_search_results")]
     pub fn handle_escape(&mut self) -> rb::SearchFuture {
         self.do_handle_escape()
     }
-    pub fn enter_insert(&mut self) {
-        self.do_enter_insert()
-    }
-    pub fn toggle_cheatsheet(&mut self) {
-        self.do_toggle_cheatsheet()
+    pub fn run_command(&mut self, cmd: String) {
+        self.do_run_command(cmd)
     }
     #[draki(then = "apply_preview")]
     pub fn jump_visible_digit(&mut self, digit: usize) -> rb::PreviewFuture {
@@ -335,9 +328,6 @@ impl State {
     pub fn toggle_preview_pane(&mut self) -> rb::PreviewFuture {
         self.do_toggle_preview_pane()
     }
-    pub fn yank_selected(&mut self) {
-        self.do_yank_selected()
-    }
     #[draki(then = "apply_preview")]
     pub fn page_move(&mut self, delta: i32) -> rb::PreviewFuture {
         self.do_page_move(delta)
@@ -361,8 +351,8 @@ impl State {
     pub fn clear_context_path(&mut self) -> rb::SearchFuture {
         self.do_clear_context_path()
     }
-    pub fn set_action_drawer(&mut self, open: bool) {
-        self.do_set_action_drawer(open)
+    pub fn drawer_mode(&mut self, mode: String) {
+        self.do_drawer_mode(mode)
     }
     pub fn set_action_drawer_query(&mut self, next: String) {
         self.do_set_action_drawer_query(next)
@@ -377,9 +367,6 @@ impl State {
     #[draki(then = "apply_leap")]
     pub fn activate_drawer_index(&mut self, index: usize) -> rb::LeapFuture {
         self.do_activate_drawer_index(index)
-    }
-    pub fn open_settings(&mut self) {
-        self.do_open_settings()
     }
     #[draki(
         on_plugin_event = "spark-host:config-changed",

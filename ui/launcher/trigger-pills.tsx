@@ -39,7 +39,7 @@ import Youtube from '@thesvg/react/youtube';
 import { SiGoogle } from 'react-icons/si';
 import { model } from '../../app/.draki/page.gen';
 import { geist } from '../../app/fonts.ts';
-import { logoPill, springPill } from './pills';
+import { logoPill } from './pills';
 import {
   DUCK_PILL,
   GITHUB_PILL,
@@ -55,61 +55,63 @@ type Tx = (english: string, chinese: string) => unknown;
 const ICON = `size-3.5 ${INK_ICON}`;
 
 export function TriggerPills({ tx }: { tx: Tx }) {
-  const branded = model.trigger_kind
-    .eq('google')
-    .or(model.trigger_kind.eq('duckduckgo'))
-    .or(model.trigger_kind.eq('github'))
-    .or(model.trigger_kind.eq('wiki'))
-    .or(model.trigger_kind.eq('youtube'));
-  return (
-    <>
-      {springPill(model.trigger_kind.eq('none'), <SearchMark />)}
-      {springPill(
-        model.trigger_kind.eq('google'),
-        logoPill(
-          GOOGLE_PILL,
-          <SiGoogle className="size-3.5 text-[#4285F4]" />,
-          tx('Google', '谷歌'),
+  return model.trigger_kind
+    .eq('none')
+    .branch(
+      <SearchMark />,
+      model.trigger_kind
+        .eq('google')
+        .branch(
+          logoPill(
+            GOOGLE_PILL,
+            <SiGoogle className="size-3.5 text-[#4285F4]" />,
+            tx('Google', '谷歌'),
+          ),
+          model.trigger_kind
+            .eq('duckduckgo')
+            .branch(
+              logoPill(
+                DUCK_PILL,
+                <Duckduckgo
+                  variant="mono"
+                  className="size-3.5 text-[#DE5833]"
+                />,
+                tx('DuckDuckGo', 'DuckDuckGo'),
+              ),
+              model.trigger_kind
+                .eq('github')
+                .branch(
+                  logoPill(
+                    GITHUB_PILL,
+                    <Github variant="mono" className={ICON} />,
+                    'GitHub',
+                  ),
+                  model.trigger_kind
+                    .eq('wiki')
+                    .branch(
+                      logoPill(
+                        WIKI_PILL,
+                        <Wikipedia variant="mono" className={ICON} />,
+                        'Wiki',
+                      ),
+                      model.trigger_kind
+                        .eq('youtube')
+                        .branch(
+                          logoPill(
+                            YOUTUBE_PILL,
+                            <Youtube
+                              variant="mono"
+                              className="size-3.5 text-[#FF0033]"
+                            />,
+                            'YouTube',
+                          ),
+                          <DynamicTriggerPill tx={tx} />,
+                        ),
+                    ),
+                ),
+            ),
         ),
-      )}
-      {springPill(
-        model.trigger_kind.eq('duckduckgo'),
-        logoPill(
-          DUCK_PILL,
-          <Duckduckgo variant="mono" className="size-3.5 text-[#DE5833]" />,
-          tx('DuckDuckGo', 'DuckDuckGo'),
-        ),
-      )}
-      {springPill(
-        model.trigger_kind.eq('github'),
-        logoPill(
-          GITHUB_PILL,
-          <Github variant="mono" className={ICON} />,
-          'GitHub',
-        ),
-      )}
-      {springPill(
-        model.trigger_kind.eq('wiki'),
-        logoPill(
-          WIKI_PILL,
-          <Wikipedia variant="mono" className={ICON} />,
-          'Wiki',
-        ),
-      )}
-      {springPill(
-        model.trigger_kind.eq('youtube'),
-        logoPill(
-          YOUTUBE_PILL,
-          <Youtube variant="mono" className="size-3.5 text-[#FF0033]" />,
-          'YouTube',
-        ),
-      )}
-      {springPill(
-        model.trigger_kind.eq('none').not().and(branded.not()),
-        <DynamicTriggerPill tx={tx} />,
-      )}
-    </>
-  );
+    );
 }
 
 function SearchMark() {

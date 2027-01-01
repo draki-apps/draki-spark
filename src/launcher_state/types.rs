@@ -63,6 +63,7 @@ pub(crate) struct InternalState {
     pub(crate) selected_control_kind: String,
     pub(crate) selected_autocomplete: String,
     pub(crate) preview_duration_ms: u64,
+    pub(crate) preview_focus_key: String,
     pub(crate) leap_actions: Vec<LeapActionDisplay>,
     pub(crate) jump_list: Vec<JumpEntry>,
     /// Index of the current jump-list entry. Forward entries live after the cursor.

@@ -19,28 +19,46 @@ impl State {
             self.clear_preview();
             return crate::runtime_bridge::stale_preview();
         }
-        let auto_preview = self
+        let grep_target = self
             .items
             .get(self.selected_index)
-            .is_some_and(|item| item.icon_key == "qrcode");
-        let should_preview =
-            force || self.preview_open || self.trigger_kind == "files" || auto_preview;
+            .and_then(|item| crate::runtime_bridge::parse_grep_item_id(&item.id));
+        let auto_preview = grep_target.is_some()
+            || self
+                .items
+                .get(self.selected_index)
+                .is_some_and(|item| item.icon_key == "qrcode");
+        let should_preview = force
+            || self.preview_open
+            || self.trigger_kind == "files"
+            || self.trigger_kind == "live-grep"
+            || auto_preview;
         if !should_preview {
             self.sync_nav_flags();
             return crate::runtime_bridge::stale_preview();
         }
         self.preview_open = true;
-        if !force && self.preview_path == self.selected_path && !self.preview_loading {
+        let focus_key = match &grep_target {
+            Some((path, line, col)) => format!(
+                "grep:{path}#{line}:{col}:{}:{}",
+                self.query_input, self.internal.grep_case
+            ),
+            None => self.selected_path.clone(),
+        };
+        if !force && self.internal.preview_focus_key == focus_key && !self.preview_loading {
             self.sync_nav_flags();
             return crate::runtime_bridge::stale_preview();
         }
         self.preview_loading = true;
+        self.internal.preview_focus_key = focus_key;
         self.preview_path = self.selected_path.clone();
         if let Some(item) = self.items.get(self.selected_index) {
             self.preview_name = item.title.clone();
             let is_qr = item.icon_key == "qrcode";
             let is_inline_image = is_qr || clipboard_image_on_disk(&item.kind, &item.path);
-            self.preview_kind = if matches!(item.kind.as_str(), "folder" | "directory") {
+            self.preview_kind = if grep_target.is_some() {
+                "grep".to_string()
+            } else if matches!(item.kind.as_str(), "folder" | "directory") {
                 "directory".to_string()
             } else if is_inline_image {
                 "image".to_string()
@@ -59,7 +77,11 @@ impl State {
             }
             self.preview_icon_category = if item.icon_category.is_empty() {
                 file_icon_category(
-                    &item.title,
+                    if grep_target.is_some() {
+                        &item.path
+                    } else {
+                        &item.title
+                    },
                     matches!(item.kind.as_str(), "folder" | "directory"),
                 )
                 .to_string()
@@ -69,6 +91,15 @@ impl State {
         }
         self.sync_nav_flags();
         self.refresh_path_breadcrumbs();
+        if let Some((path, line, col)) = grep_target {
+            return crate::runtime_bridge::load_grep_preview_async(
+                path,
+                line,
+                col,
+                self.query_input.clone(),
+                self.internal.grep_case,
+            );
+        }
         crate::runtime_bridge::load_preview_async(self.selected_path.clone())
     }
     pub(crate) fn overlay_clipboard_image(&mut self) {
@@ -104,6 +135,8 @@ impl State {
         self.preview_markdown.clear();
         self.preview_truncated = false;
         self.preview_entries.clear();
+        self.preview_grep_lines.clear();
+        self.internal.preview_focus_key.clear();
         self.preview_image_path.clear();
         self.preview_width = 0;
         self.preview_height = 0;

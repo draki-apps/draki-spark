@@ -4,6 +4,14 @@ use super::switch_plan::*;
 use super::tests_support::*;
 use super::*;
 
+struct ClearDirContextGuard;
+
+impl Drop for ClearDirContextGuard {
+    fn drop(&mut self) {
+        crate::runtime_bridge::clear_directory_context();
+    }
+}
+
 fn grep_flags(case: bool, word: bool, regex: bool, ignored: bool) -> GrepFlags {
     GrepFlags {
         case_sensitive: case,
@@ -16,7 +24,7 @@ fn grep_flags(case: bool, word: bool, regex: bool, ignored: bool) -> GrepFlags {
 #[test]
 fn single_line_collapses_row_breaks_and_trims() {
     assert_eq!(single_line("  hello\nworld\t"), "hello world");
-    assert_eq!(single_line("a\r\nb"), "a  b");
+    assert_eq!(single_line("a\r\nb"), "a b");
     assert_eq!(single_line("\t\n"), "");
 }
 
@@ -94,20 +102,37 @@ fn grep_engine_query_keeps_flags_and_the_path_out_of_the_visible_text() {
 }
 
 #[test]
-fn preview_leap_keys_leave_query_toggles_free() {
-    assert_eq!(
-        PREVIEW_LEAP_KEYS,
-        ["T", "U", "O", "P", "Z", "X", "C", "V", "B", "N", "M"]
-    );
-    assert!(!PREVIEW_LEAP_KEYS.contains(&"Q"));
-    assert!(!PREVIEW_LEAP_KEYS.contains(&"W"));
-    assert!(!PREVIEW_LEAP_KEYS.contains(&"E"));
-    assert!(!PREVIEW_LEAP_KEYS.contains(&"R"));
+fn preview_leap_keys_leave_query_toggles_and_secondary_leaps_free() {
+    let mut state = State::default();
+    let mut snap = footer_snapshot(Vec::new());
+    snap.query = "rg needle".to_string();
+    snap.trigger_kind = "live-grep".to_string();
+    snap.trigger_keyword = "rg".to_string();
+    state.apply_search_snapshot(snap);
+
+    assert!(!state.query_toggles.is_empty());
+    let mut unique = std::collections::BTreeSet::new();
+    for key in PREVIEW_LEAP_KEYS {
+        assert!(unique.insert(key), "duplicate preview leap key `{key}`");
+        assert!(
+            !LEAP_LETTERS.contains(&key),
+            "preview leap key `{key}` collides with secondary leap letters"
+        );
+    }
+    for toggle in &state.query_toggles {
+        assert!(
+            !PREVIEW_LEAP_KEYS.contains(&toggle.leap_key.as_str()),
+            "preview leap keys collide with query toggle `{}` (`{}`)",
+            toggle.id,
+            toggle.leap_key
+        );
+    }
 }
 
 #[test]
 fn tab_cycles_files_and_live_grep_without_losing_the_filter() {
     let _guard = crate::runtime_bridge::launcher_test_guard();
+    let _clear_ctx = ClearDirContextGuard;
     crate::runtime_bridge::install();
     let dir = TestTemp::new("spark-ring-dir");
     std::fs::write(
@@ -115,27 +140,40 @@ fn tab_cycles_files_and_live_grep_without_losing_the_filter() {
         b"[package]\nname = \"demo\"\n",
     )
     .unwrap();
+    let expected_dir = display_dir(&dir.path().display().to_string());
     let mut state = State::default();
     let browse = format!("{}/ foo", dir.path().display());
     drop(state.set_query(browse));
     assert_eq!(state.trigger_kind, "files");
-    assert!(
-        state
-            .mode_pills
-            .iter()
-            .any(|pill| pill.id == "files" && pill.active)
+    let pills: Vec<_> = state
+        .mode_pills
+        .iter()
+        .map(|pill| (pill.id.as_str(), pill.active))
+        .collect();
+    assert_eq!(
+        pills,
+        vec![("files", true), ("rg", false), ("crate", false)]
     );
-    assert!(state.mode_pills.iter().any(|pill| pill.id == "rg"));
+
     drop(state.cycle_mode(1));
     assert_eq!(state.internal.trigger_keyword, "rg");
+    assert_eq!(state.query, "rg foo");
     assert_eq!(state.query_input, "foo");
-    assert!(!state.query.contains("--ignore-case"));
-    assert!(state.internal.engine_query.contains("--ignore-case"));
-    assert!(state.internal.engine_query.contains("foo"));
-    assert!(!state.context_path_pill.is_empty());
-    drop(state.cycle_mode(-1));
+    assert_eq!(state.context_path_pill, expected_dir);
+    assert_eq!(
+        state.internal.engine_query,
+        format!("rg {expected_dir} --ignore-case foo")
+    );
+
+    drop(state.cycle_mode(1));
+    assert_eq!(state.internal.trigger_keyword, "crate");
+    assert_eq!(state.query, "crate foo");
+    assert_eq!(state.query_input, "foo");
+    assert!(state.context_path_pill.is_empty());
+
+    drop(state.cycle_mode(1));
     assert_eq!(state.trigger_kind, "files");
-    assert!(state.query.ends_with("/foo"), "{}", state.query);
+    assert_eq!(state.query, format!("{expected_dir}/foo"));
 }
 
 #[test]
@@ -176,74 +214,48 @@ fn manifest_views_cycle_from_the_loaded_plugins() {
 #[test]
 fn ripgrep_toggles_and_a_typed_path_pill_do_not_pollute_the_field() {
     let _guard = crate::runtime_bridge::launcher_test_guard();
+    let _clear_ctx = ClearDirContextGuard;
     crate::runtime_bridge::install();
     let mut state = State::default();
     drop(state.set_query("rg ~/nowhere needle".to_string()));
+    assert_eq!(state.query, "rg needle");
     assert_eq!(state.query_input, "needle");
     assert_eq!(state.context_path_pill, "~/nowhere");
-    assert!(!state.query.contains("~/nowhere"));
-    assert!(state.internal.engine_query.contains("~/nowhere"));
-    assert!(state.internal.engine_query.contains("--ignore-case"));
-    assert!(
-        state
-            .query_toggles
-            .iter()
-            .any(|toggle| toggle.id == "regex" && toggle.enabled)
+    assert_eq!(
+        state.internal.engine_query,
+        "rg ~/nowhere --ignore-case needle"
     );
+    let enabled = |s: &State| -> Vec<bool> { s.query_toggles.iter().map(|t| t.enabled).collect() };
+    assert_eq!(enabled(&state), vec![false, false, true, false]);
+
     drop(state.toggle_query_flag(0));
-    assert!(state.internal.engine_query.contains("--case-sensitive"));
-    assert!(!state.internal.engine_query.contains("--ignore-case"));
+    assert_eq!(enabled(&state), vec![true, false, true, false]);
+    assert_eq!(
+        state.internal.engine_query,
+        "rg ~/nowhere --case-sensitive needle"
+    );
     drop(state.toggle_query_flag(1));
-    assert!(state.internal.engine_query.contains("--word-regexp"));
     drop(state.toggle_query_flag(2));
-    assert!(state.internal.engine_query.contains("--fixed-strings"));
     drop(state.toggle_query_flag(3));
-    assert!(state.internal.engine_query.contains("--no-ignore"));
-    assert!(state.internal.engine_query.contains("--hidden"));
+    assert_eq!(enabled(&state), vec![true, true, false, true]);
+    assert_eq!(state.query, "rg needle");
     assert_eq!(state.query_input, "needle");
+    assert_eq!(
+        state.internal.engine_query,
+        "rg ~/nowhere --case-sensitive --word-regexp --fixed-strings --no-ignore --hidden needle"
+    );
+
+    drop(state.toggle_query_flag(0));
+    assert_eq!(enabled(&state), vec![false, true, false, true]);
+    assert_eq!(
+        state.internal.engine_query,
+        "rg ~/nowhere --ignore-case --word-regexp --fixed-strings --no-ignore --hidden needle"
+    );
+
     drop(state.clear_context_path());
     assert!(state.context_path_pill.is_empty());
-    assert!(!state.internal.engine_query.contains("~/nowhere"));
-}
-
-#[test]
-fn action_drawer_filters_rows_and_escape_closes_only_the_drawer() {
-    let _guard = crate::runtime_bridge::launcher_test_guard();
-    crate::runtime_bridge::install();
-    let dir = TestTemp::new("spark-drawer-dir");
-    let mut item = footer_item(
-        "folder",
-        "folder",
-        "open_path",
-        &dir.path().display().to_string(),
-        true,
-        true,
-        "",
+    assert_eq!(
+        state.internal.engine_query,
+        "rg --ignore-case --word-regexp --fixed-strings --no-ignore --hidden needle"
     );
-    item.secondary_actions = vec![secondary_snapshot("copy", "Copy Path", "", "copy")];
-    let mut state = State::default();
-    state.apply_search_snapshot(footer_snapshot(vec![item]));
-    state.open_action_drawer();
-    assert!(
-        state
-            .drawer_actions
-            .iter()
-            .any(|row| row.label == "Copy Path")
-    );
-    assert!(
-        state
-            .drawer_actions
-            .iter()
-            .any(|row| row.label.to_ascii_lowercase().contains("search"))
-    );
-    state.set_action_drawer_query("copy".to_string());
-    assert_eq!(state.drawer_actions.len(), 1);
-    assert_eq!(state.drawer_actions[0].hint, "1");
-    state.show_cheatsheet = true;
-    state.vim_mode = true;
-    state.vim_normal = false;
-    drop(state.handle_escape());
-    assert!(!state.show_action_drawer);
-    assert!(state.show_cheatsheet);
-    assert!(!state.vim_normal);
 }

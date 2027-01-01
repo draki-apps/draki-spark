@@ -5,6 +5,7 @@ mod browse;
 mod buffer;
 mod catalog;
 mod clipboard;
+mod grep_preview;
 mod launcher;
 mod mapping;
 mod pasteboard;
@@ -50,6 +51,7 @@ pub use catalog::{
     save_github_token, save_snippet, save_vim_mode, toggle_browser_source, toggle_plugin,
     toggle_plugin_hotkey,
 };
+pub use grep_preview::{load_grep_preview_async, parse_grep_item_id};
 #[cfg(test)]
 pub(crate) use launcher::clear_file_buffer_for_test;
 pub use launcher::{
@@ -71,9 +73,9 @@ pub(crate) use summon::cancel_runtime;
 pub use types::{
     ActionFeedback, ActionFuture, BootstrapFuture, BootstrapSnapshot, BrowserSourceCard,
     ControlChoiceSnapshot, FilePreviewSnapshot, HotkeyView, LeapFuture, LeapOutcome,
-    PluginHotkeyCard, PreviewDirEntrySnapshot, PreviewFuture, PreviewSnapshot, SearchFuture,
-    SearchSnapshot, SecondaryActionSnapshot, SnapshotItem, SnippetCard, SnippetFillField,
-    leap_action, leap_idle, leap_preview,
+    PluginHotkeyCard, PreviewDirEntrySnapshot, PreviewFuture, PreviewGrepLineSnapshot,
+    PreviewSnapshot, SearchFuture, SearchSnapshot, SecondaryActionSnapshot, SnapshotItem,
+    SnippetCard, SnippetFillField, leap_action, leap_idle, leap_preview,
 };
 
 #[cfg(test)]
@@ -102,6 +104,8 @@ pub use settings_host::{
     updater_snapshot, webdav_pull_async, webdav_push_async, webdav_test_async,
 };
 
+#[cfg(test)]
+mod tests_grep_preview;
 #[cfg(test)]
 mod tests_part1;
 #[cfg(test)]

@@ -174,7 +174,7 @@ export function LauncherResults({
           <Button
             data-testid="spark-actions-pill"
             class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
-            onClick={actions.setActionDrawer(true)}
+            onClick={actions.drawerMode('open')}
           >
             {footerHint(tx('Actions', '操作'), '⌘K')}
           </Button>
@@ -280,7 +280,7 @@ export function LauncherResults({
             <Button
               data-testid="spark-status-settings"
               class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
-              onClick={actions.openSettings}
+              onClick={actions.runCommand('settings')}
             >
               {footerHint(tx('Settings', '设置'), '⌘,')}
             </Button>,

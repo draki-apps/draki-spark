@@ -177,7 +177,7 @@ impl State {
                 tone: &tone,
             },
         );
-        if self.trigger_kind != "files" {
+        if self.trigger_kind != "files" && self.trigger_kind != "live-grep" {
             self.preview_open = false;
         }
         self.sync_nav_flags();
@@ -346,7 +346,9 @@ impl State {
             )
         };
         crate::results_scroll::follow_results(follow);
-        if self.trigger_kind == "files" && !self.selected_path.is_empty() {
+        if matches!(self.trigger_kind.as_str(), "files" | "live-grep")
+            && !self.selected_path.is_empty()
+        {
             self.preview_open = true;
         } else if self.selected_path.is_empty() {
             self.clear_preview();

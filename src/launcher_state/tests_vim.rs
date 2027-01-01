@@ -65,6 +65,7 @@ fn leap_letters_follow_the_selected_secondary_slots() {
 
 #[test]
 fn vim_space_toggles_preview_unless_the_row_has_a_control() {
+    let _guard = crate::runtime_bridge::launcher_test_guard();
     let mut state = State::default();
     state.apply_search_snapshot(footer_snapshot(vec![footer_item(
         "notes",

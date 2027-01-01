@@ -21,6 +21,8 @@ pub(crate) use triggers::*;
 pub(crate) use types::*;
 
 #[cfg(test)]
+mod tests_drawer;
+#[cfg(test)]
 mod tests_navigation;
 #[cfg(test)]
 mod tests_preview;

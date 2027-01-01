@@ -236,20 +236,23 @@ pub(in crate::runtime_bridge) fn spark_data_dir() -> PathBuf {
     }
 }
 pub fn plugin_directories() -> Vec<PathBuf> {
-    let home_plugins = dirs::home_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join(".config")
-        .join("spark")
-        .join("plugins");
     let app_support_plugins = spark_data_dir().join("plugins");
     let config_plugins = spark_config_dir().join("plugins");
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mut directories = vec![
-        home_plugins,
+    let mut directories = Vec::new();
+    #[cfg(not(test))]
+    directories.push(
+        dirs::home_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join(".config")
+            .join("spark")
+            .join("plugins"),
+    );
+    directories.extend([
         config_plugins,
         app_support_plugins,
         manifest_dir.join("plugins"),
-    ];
+    ]);
     if let Ok(exe) = std::env::current_exe()
         && let Some(exe_dir) = exe.parent()
     {

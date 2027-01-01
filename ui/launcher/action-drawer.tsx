@@ -1,9 +1,20 @@
-import { Button, Column, Container, Row, Spacer, Text } from '@draki/core';
+import {
+  Button,
+  batch,
+  Column,
+  Container,
+  focus,
+  MouseArea,
+  Row,
+  Spacer,
+  Text,
+} from '@draki/core';
 import { KitInput } from '@draki/gpui-kit';
 import { actions, model } from '../../app/.draki/page.gen';
 import { geist, geistMono } from '../../app/fonts.ts';
 
 export function ActionDrawer() {
+  const showHints = model.vim_mode.not().or(model.action_drawer_normal);
   return model.show_action_drawer.branch(
     <Column class="w-full h-full">
       <Spacer />
@@ -22,22 +33,43 @@ export function ActionDrawer() {
                 Actions
               </Text>
               <Spacer />
-              <Text
-                style={{ fontFamily: geistMono }}
-                class="text-[10px] text-[#8b8e95]"
-              >
-                esc
-              </Text>
+              {model.vim_mode.and(model.action_drawer_normal).branch(
+                <Container
+                  data-testid="spark-drawer-mode"
+                  class="px-1.5 py-0.5 rounded-full bg-[#7c3aed]/18 border border-[#f59e0b]/70"
+                >
+                  <Text
+                    style={{ fontFamily: geistMono }}
+                    class="text-[9px] font-bold text-[#b45309] dark:text-[#fbbf24]"
+                  >
+                    NORMAL · j/k · 1-9
+                  </Text>
+                </Container>,
+                <Text
+                  style={{ fontFamily: geistMono }}
+                  class="text-[10px] text-[#8b8e95]"
+                >
+                  esc
+                </Text>,
+              )}
             </Row>
-            <KitInput
-              id="spark-drawer-query"
-              data-testid="spark-drawer-query"
-              style={{ fontFamily: geist }}
-              placeholder="Filter actions"
-              value={model.action_drawer_query}
-              onChange={actions.setActionDrawerQuery}
-              className="w-full text-[13px]"
-            />
+            <MouseArea
+              onClick={batch(
+                actions.drawerMode('insert'),
+                focus('spark-drawer-query'),
+              )}
+            >
+              <KitInput
+                id="spark-drawer-query"
+                data-testid="spark-drawer-query"
+                style={{ fontFamily: geist }}
+                disabled={model.action_drawer_normal}
+                placeholder="Filter actions"
+                value={model.action_drawer_query}
+                onChange={actions.setActionDrawerQuery}
+                className="w-full text-[13px]"
+              />
+            </MouseArea>
             <Column class="w-full gap-1">
               {model.drawer_actions.each(
                 (action, index) => (
@@ -48,17 +80,14 @@ export function ActionDrawer() {
                     onClick={actions.activateDrawerIndex(index)}
                   >
                     <Row class="w-full gap-2 items-center">
-                      {action.hint
-                        .isEmpty()
-                        .not()
-                        .branch(
-                          <Text
-                            style={{ fontFamily: geistMono }}
-                            class="w-4 text-[10px] font-bold text-[#b45309] dark:text-[#fbbf24]"
-                          >
-                            {action.hint}
-                          </Text>,
-                        )}
+                      {showHints.and(action.hint.isEmpty().not()).branch(
+                        <Text
+                          style={{ fontFamily: geistMono }}
+                          class="w-4 text-[10px] font-bold text-[#b45309] dark:text-[#fbbf24]"
+                        >
+                          {action.hint}
+                        </Text>,
+                      )}
                       <Text
                         style={{ fontFamily: geist }}
                         class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"

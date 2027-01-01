@@ -119,6 +119,7 @@ fn open_breadcrumb_path_selects_a_visible_file() {
 
 #[test]
 fn selecting_qr_item_auto_opens_in_window_image_preview() {
+    let _guard = crate::runtime_bridge::launcher_test_guard();
     let mut state = State::default();
     let mut qr = footer_item(
         "qr-code:1",
@@ -154,6 +155,7 @@ fn rich_preview_fields_follow_the_snapshot_and_pages_clamp() {
         summary: "12 pages".to_string(),
         markdown: String::new(),
         entries: Vec::new(),
+        grep_lines: Vec::new(),
         truncated: false,
         image_path: "/tmp/spark/previews/deck-1.png".to_string(),
         width: 1920,
@@ -204,6 +206,7 @@ fn clipboard_png_preview_keeps_the_image_and_ocr_text() {
         summary: String::new(),
         markdown: String::new(),
         entries: Vec::new(),
+        grep_lines: Vec::new(),
         truncated: false,
         image_path: path.clone(),
         width: 12,
