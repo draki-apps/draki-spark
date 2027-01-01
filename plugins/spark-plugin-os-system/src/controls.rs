@@ -63,7 +63,7 @@ impl Control {
     pub(crate) fn icon(self) -> &'static str {
         match self {
             Self::DarkMode | Self::Appearance => "theme",
-            Self::Wifi => "network",
+            Self::Wifi => "wifi",
             Self::Mute | Self::Volume => "sound",
             Self::DockAutoHide | Self::DockPosition => "dock",
             Self::HiddenFiles | Self::FileExtensions | Self::DesktopIcons => "finder",

@@ -98,8 +98,11 @@ pub fn execute_with(
     }
     let context = host.get_context()?;
     let path = format!("{}/snippets.json", context.config_dir.trim_end_matches('/'));
-    let bytes = host.fs_read_bytes(&path)?;
-    let snippet = decode(&bytes)?
+    let snippets = match host.fs_read_bytes(&path) {
+        Ok(bytes) => decode(&bytes)?,
+        Err(_) => defaults(),
+    };
+    let snippet = snippets
         .into_iter()
         .find(|snippet| snippet.id == payload)
         .ok_or_else(|| format!("snippet `{payload}` was not found"))?;

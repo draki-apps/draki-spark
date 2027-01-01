@@ -166,132 +166,233 @@ pub struct State {
     internal: launcher_state::InternalState,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        launcher_state::default_state()
-    }
-}
-
 #[draki_actions]
-#[rustfmt::skip]
 impl State {
     #[draki(on_mount, then = "apply_bootstrap")]
-    pub fn init_runtime(&mut self) -> crate::runtime_bridge::BootstrapFuture { self.do_init_runtime() }
-    pub fn apply_bootstrap(&mut self, snapshot: crate::runtime_bridge::BootstrapSnapshot) { self.do_apply_bootstrap(snapshot) }
+    pub fn init_runtime(&mut self) -> rb::BootstrapFuture {
+        self.do_init_runtime()
+    }
+    pub fn apply_bootstrap(&mut self, snapshot: rb::BootstrapSnapshot) {
+        self.do_apply_bootstrap(snapshot)
+    }
     #[draki(then = "apply_search_results")]
-    pub fn open_clipboard(&mut self) -> crate::runtime_bridge::SearchFuture { self.do_open_clipboard() }
+    pub fn open_clipboard(&mut self) -> rb::SearchFuture {
+        self.do_open_clipboard()
+    }
     #[draki(
         on_plugin_event = "spark-host:refresh-summon",
         then = "apply_search_results"
     )]
-    pub fn refresh_summon(&mut self) -> crate::runtime_bridge::SearchFuture { self.do_refresh_summon() }
+    pub fn refresh_summon(&mut self) -> rb::SearchFuture {
+        self.do_refresh_summon()
+    }
     #[draki(then = "apply_search_results")]
-    pub fn set_query(&mut self, next: String) -> crate::runtime_bridge::SearchFuture { self.do_set_query(next) }
+    pub fn set_query(&mut self, next: String) -> rb::SearchFuture {
+        self.do_set_query(next)
+    }
     #[draki(then = "apply_search_results")]
-    pub fn set_query_input(&mut self, visible: String) -> crate::runtime_bridge::SearchFuture { self.do_set_query_input(visible) }
+    pub fn set_query_input(&mut self, visible: String) -> rb::SearchFuture {
+        self.do_set_query_input(visible)
+    }
     #[draki(then = "apply_search_results")]
-    pub fn exit_trigger(&mut self) -> crate::runtime_bridge::SearchFuture { self.do_exit_trigger() }
+    pub fn leave_trigger(&mut self, clear_all: bool) -> rb::SearchFuture {
+        self.do_leave_trigger(clear_all)
+    }
     #[draki(then = "apply_preview")]
-    pub fn apply_search_results(&mut self, snapshot: rb::SearchSnapshot) -> rb::PreviewFuture { self.do_apply_search_results(snapshot) }
-    pub fn apply_preview(&mut self, snapshot: crate::runtime_bridge::PreviewSnapshot) { self.do_apply_preview(snapshot) }
+    pub fn apply_search_results(&mut self, snapshot: rb::SearchSnapshot) -> rb::PreviewFuture {
+        self.do_apply_search_results(snapshot)
+    }
+    pub fn apply_preview(&mut self, snapshot: rb::PreviewSnapshot) {
+        self.do_apply_preview(snapshot)
+    }
     #[draki(then = "apply_preview")]
-    pub fn step_preview_page(&mut self, delta: i32) -> rb::PreviewFuture { self.do_step_preview_page(delta) }
-    pub fn quick_look_selected(&mut self) { self.do_quick_look_selected() }
+    pub fn step_preview_page(&mut self, delta: i32) -> rb::PreviewFuture {
+        self.do_step_preview_page(delta)
+    }
+    pub fn quick_look_selected(&mut self) {
+        self.do_quick_look_selected()
+    }
     #[draki(then = "apply_preview")]
-    pub fn move_down(&mut self) -> crate::runtime_bridge::PreviewFuture { self.do_move_down() }
+    pub fn move_by(&mut self, delta: i32) -> rb::PreviewFuture {
+        self.move_selection(delta)
+    }
     #[draki(then = "apply_preview")]
-    pub fn move_up(&mut self) -> crate::runtime_bridge::PreviewFuture { self.do_move_up() }
+    pub fn select_index(&mut self, idx: usize) -> rb::PreviewFuture {
+        self.do_select_index(idx)
+    }
     #[draki(then = "apply_preview")]
-    pub fn select_index(&mut self, idx: usize) -> crate::runtime_bridge::PreviewFuture { self.do_select_index(idx) }
-    #[draki(then = "apply_preview")]
-    pub fn preview_selected(&mut self) -> crate::runtime_bridge::PreviewFuture { self.do_preview_selected() }
+    pub fn preview_selected(&mut self) -> rb::PreviewFuture {
+        self.do_preview_selected()
+    }
+    #[draki(then = "apply_leap")]
+    pub fn open_preview_entry(&mut self, path: String) -> rb::LeapFuture {
+        self.do_open_preview_entry(path)
+    }
     #[draki(then = "apply_search_results")]
-    pub fn open_preview_dir(&mut self, path: String) -> rb::SearchFuture { self.do_open_preview_dir(path) }
+    pub fn jump_preview_entry(&mut self, index: usize) -> rb::SearchFuture {
+        self.do_jump_preview_entry(index)
+    }
     #[draki(then = "apply_search_results")]
-    pub fn jump_preview_entry(&mut self, index: usize) -> rb::SearchFuture { self.do_jump_preview_entry(index) }
-    #[draki(then = "apply_preview")]
-    pub fn preview_specific_file(&mut self, path: String) -> rb::PreviewFuture { self.do_preview_specific_file(path) }
-    #[draki(then = "apply_search_results")]
-    pub fn open_breadcrumb_path(&mut self, path: String) -> crate::runtime_bridge::SearchFuture { self.do_open_breadcrumb_path(path) }
+    pub fn open_breadcrumb_path(&mut self, path: String) -> rb::SearchFuture {
+        self.do_open_breadcrumb_path(path)
+    }
     #[draki(then = "apply_action_feedback")]
-    pub fn activate_selected(&mut self) -> crate::runtime_bridge::ActionFuture { self.do_activate_selected() }
-    pub fn apply_action_feedback(&mut self, feedback: crate::runtime_bridge::ActionFeedback) { self.do_apply_action_feedback(feedback) }
-    pub fn set_snip_0(&mut self, value: String) { self.do_set_snip_0(value) }
-    pub fn set_snip_1(&mut self, value: String) { self.do_set_snip_1(value) }
-    pub fn set_snip_2(&mut self, value: String) { self.do_set_snip_2(value) }
-    pub fn set_snip_3(&mut self, value: String) { self.do_set_snip_3(value) }
-    pub fn set_snip_4(&mut self, value: String) { self.do_set_snip_4(value) }
-    pub fn set_snip_5(&mut self, value: String) { self.do_set_snip_5(value) }
-    pub fn submit_snippet_fill(&mut self) { self.do_submit_snippet_fill() }
+    pub fn activate_selected(&mut self, skip_controls: bool) -> rb::ActionFuture {
+        self.do_activate_selected(skip_controls)
+    }
+    pub fn apply_action_feedback(&mut self, feedback: rb::ActionFeedback) {
+        self.do_apply_action_feedback(feedback)
+    }
+    pub fn set_snip_0(&mut self, value: String) {
+        self.do_set_snip_0(value)
+    }
+    pub fn set_snip_1(&mut self, value: String) {
+        self.do_set_snip_1(value)
+    }
+    pub fn set_snip_2(&mut self, value: String) {
+        self.do_set_snip_2(value)
+    }
+    pub fn set_snip_3(&mut self, value: String) {
+        self.do_set_snip_3(value)
+    }
+    pub fn set_snip_4(&mut self, value: String) {
+        self.do_set_snip_4(value)
+    }
+    pub fn set_snip_5(&mut self, value: String) {
+        self.do_set_snip_5(value)
+    }
+    pub fn submit_snippet_fill(&mut self) {
+        self.do_submit_snippet_fill()
+    }
     #[draki(then = "apply_search_results")]
-    pub fn drill_into_selected(&mut self) -> crate::runtime_bridge::SearchFuture { self.do_drill_into_selected() }
+    pub fn drill_into_selected(&mut self) -> rb::SearchFuture {
+        self.do_drill_into_selected()
+    }
     #[draki(then = "apply_search_results")]
-    pub fn step_back(&mut self) -> crate::runtime_bridge::SearchFuture { self.do_step_back() }
-    pub fn reveal_selected_in_finder(&mut self) { self.do_reveal_selected_in_finder() }
-    pub fn toggle_buffer_selected(&mut self) { self.do_toggle_buffer_selected() }
-    pub fn copy_selected_path(&mut self) { self.do_copy_selected_path() }
+    pub fn step_back(&mut self) -> rb::SearchFuture {
+        self.do_step_back()
+    }
+    pub fn reveal_selected_in_finder(&mut self) {
+        self.do_reveal_selected_in_finder()
+    }
+    pub fn toggle_buffer_selected(&mut self) {
+        self.do_toggle_buffer_selected()
+    }
+    pub fn copy_selected_path(&mut self) {
+        self.do_copy_selected_path()
+    }
     #[draki(then = "apply_search_results")]
-    pub fn handle_escape(&mut self) -> rb::SearchFuture { self.do_handle_escape() }
-    pub fn enter_insert(&mut self) { self.do_enter_insert() }
-    pub fn toggle_cheatsheet(&mut self) { self.do_toggle_cheatsheet() }
-    pub fn toggle_vim_mode(&mut self) { self.do_toggle_vim_mode() }
+    pub fn handle_escape(&mut self) -> rb::SearchFuture {
+        self.do_handle_escape()
+    }
+    pub fn enter_insert(&mut self) {
+        self.do_enter_insert()
+    }
+    pub fn toggle_cheatsheet(&mut self) {
+        self.do_toggle_cheatsheet()
+    }
     #[draki(then = "apply_preview")]
-    pub fn jump_visible_digit(&mut self, digit: usize) -> crate::runtime_bridge::PreviewFuture { self.do_jump_visible_digit(digit) }
+    pub fn jump_visible_digit(&mut self, digit: usize) -> rb::PreviewFuture {
+        self.do_jump_visible_digit(digit)
+    }
     #[draki(then = "apply_preview")]
-    pub fn jump_first(&mut self) -> crate::runtime_bridge::PreviewFuture { self.do_jump_first() }
-    #[draki(then = "apply_preview")]
-    pub fn jump_last(&mut self) -> crate::runtime_bridge::PreviewFuture { self.do_jump_last() }
+    pub fn jump_edge(&mut self, last: bool) -> rb::PreviewFuture {
+        self.do_jump_edge(last)
+    }
     #[draki(then = "apply_search_results")]
-    pub fn jump_history(&mut self, delta: i32) -> rb::SearchFuture { self.do_jump_history(delta) }
+    pub fn jump_history(&mut self, delta: i32) -> rb::SearchFuture {
+        self.do_jump_history(delta)
+    }
     #[draki(then = "apply_leap")]
-    pub fn activate_leap_action(&mut self, slot: usize) -> crate::runtime_bridge::LeapFuture { self.do_activate_leap_action(slot) }
+    pub fn activate_leap_action(&mut self, slot: usize) -> rb::LeapFuture {
+        self.do_activate_leap_action(slot)
+    }
     #[draki(then = "apply_action_feedback")]
-    pub fn activate_secondary(&mut self, slot: usize) -> crate::runtime_bridge::ActionFuture { self.do_activate_secondary(slot) }
+    pub fn activate_secondary(&mut self, slot: usize) -> rb::ActionFuture {
+        self.do_activate_secondary(slot)
+    }
     #[draki(then = "apply_action_feedback")]
-    pub fn activate_control(&mut self, item_id: String, value: String) -> rb::ActionFuture { self.do_activate_control(item_id, value) }
+    pub fn activate_control(&mut self, item_id: String, value: String) -> rb::ActionFuture {
+        self.do_activate_control(item_id, value)
+    }
     #[draki(then = "apply_leap")]
-    pub fn vim_space(&mut self) -> crate::runtime_bridge::LeapFuture { self.do_vim_space() }
+    pub fn vim_space(&mut self) -> rb::LeapFuture {
+        self.do_vim_space()
+    }
     #[draki(then = "apply_preview")]
-    pub fn apply_leap(&mut self, outcome: rb::LeapOutcome) -> rb::PreviewFuture { self.do_apply_leap(outcome) }
+    pub fn apply_leap(&mut self, outcome: rb::LeapOutcome) -> rb::PreviewFuture {
+        self.do_apply_leap(outcome)
+    }
     #[draki(then = "apply_leap")]
-    pub fn expand_preview_or_drill(&mut self) -> crate::runtime_bridge::LeapFuture { self.do_expand_preview_or_drill() }
+    pub fn expand_preview_or_drill(&mut self) -> rb::LeapFuture {
+        self.do_expand_preview_or_drill()
+    }
     #[draki(then = "apply_search_results")]
-    pub fn collapse_preview_or_parent(&mut self) -> crate::runtime_bridge::SearchFuture { self.do_collapse_preview_or_parent() }
+    pub fn collapse_preview_or_parent(&mut self) -> rb::SearchFuture {
+        self.do_collapse_preview_or_parent()
+    }
     #[draki(then = "apply_preview")]
-    pub fn toggle_preview_pane(&mut self) -> crate::runtime_bridge::PreviewFuture { self.do_toggle_preview_pane() }
-    pub fn yank_selected(&mut self) { self.do_yank_selected() }
+    pub fn toggle_preview_pane(&mut self) -> rb::PreviewFuture {
+        self.do_toggle_preview_pane()
+    }
+    pub fn yank_selected(&mut self) {
+        self.do_yank_selected()
+    }
     #[draki(then = "apply_preview")]
-    pub fn page_move(&mut self, delta: i32) -> rb::PreviewFuture { self.do_page_move(delta) }
-    pub fn scroll_preview(&mut self, delta: i32) { self.do_scroll_preview(delta) }
+    pub fn page_move(&mut self, delta: i32) -> rb::PreviewFuture {
+        self.do_page_move(delta)
+    }
+    pub fn scroll_preview(&mut self, delta: i32) {
+        self.do_scroll_preview(delta)
+    }
     #[draki(then = "apply_search_results")]
-    pub fn cycle_mode(&mut self, delta: i32) -> rb::SearchFuture { self.do_cycle_mode(delta) }
+    pub fn cycle_mode(&mut self, delta: i32) -> rb::SearchFuture {
+        self.do_cycle_mode(delta)
+    }
     #[draki(then = "apply_search_results")]
-    pub fn select_mode(&mut self, id: String) -> rb::SearchFuture { self.do_select_mode(id) }
+    pub fn select_mode(&mut self, id: String) -> rb::SearchFuture {
+        self.do_select_mode(id)
+    }
     #[draki(then = "apply_search_results")]
-    pub fn toggle_query_flag(&mut self, slot: usize) -> rb::SearchFuture { self.do_toggle_query_flag(slot) }
+    pub fn toggle_query_flag(&mut self, slot: usize) -> rb::SearchFuture {
+        self.do_toggle_query_flag(slot)
+    }
     #[draki(then = "apply_search_results")]
-    pub fn clear_context_path(&mut self) -> rb::SearchFuture { self.do_clear_context_path() }
-    pub fn open_action_drawer(&mut self) { self.do_open_action_drawer() }
-    pub fn close_action_drawer(&mut self) { self.do_close_action_drawer() }
-    pub fn set_action_drawer_query(&mut self, next: String) { self.do_set_action_drawer_query(next) }
-    pub fn move_drawer(&mut self, delta: i32) { self.do_move_drawer(delta) }
+    pub fn clear_context_path(&mut self) -> rb::SearchFuture {
+        self.do_clear_context_path()
+    }
+    pub fn set_action_drawer(&mut self, open: bool) {
+        self.do_set_action_drawer(open)
+    }
+    pub fn set_action_drawer_query(&mut self, next: String) {
+        self.do_set_action_drawer_query(next)
+    }
+    pub fn move_drawer(&mut self, delta: i32) {
+        self.do_move_drawer(delta)
+    }
     #[draki(then = "apply_leap")]
-    pub fn activate_drawer(&mut self) -> rb::LeapFuture { self.do_activate_drawer() }
+    pub fn activate_drawer(&mut self) -> rb::LeapFuture {
+        self.do_activate_drawer()
+    }
     #[draki(then = "apply_leap")]
-    pub fn activate_drawer_index(&mut self, index: usize) -> rb::LeapFuture { self.do_activate_drawer_index(index) }
-    #[draki(then = "apply_search_results")]
-    pub fn clear_trigger(&mut self) -> crate::runtime_bridge::SearchFuture { self.do_clear_trigger() }
-    pub fn open_settings(&mut self) { self.do_open_settings() }
+    pub fn activate_drawer_index(&mut self, index: usize) -> rb::LeapFuture {
+        self.do_activate_drawer_index(index)
+    }
+    pub fn open_settings(&mut self) {
+        self.do_open_settings()
+    }
     #[draki(
         on_plugin_event = "spark-host:config-changed",
         then = "apply_search_results"
     )]
-    pub fn reload_host_config(&mut self) -> crate::runtime_bridge::SearchFuture { self.do_reload_host_config() }
+    pub fn reload_host_config(&mut self) -> rb::SearchFuture {
+        self.do_reload_host_config()
+    }
     #[draki(on_plugin_event = "spark-host:locale-changed")]
-    pub fn apply_locale(&mut self, payload: String) { self.do_apply_locale(payload) }
-    pub fn open_keyboard_settings(&mut self) { self.do_open_keyboard_settings() }
-    pub fn disable_spotlight_and_bind_cmd_space(&mut self) { self.do_disable_spotlight_and_bind_cmd_space() }
-    pub fn restore_spotlight_hotkey(&mut self) { self.do_restore_spotlight_hotkey() }
-    pub fn choose_custom_hotkey(&mut self, shortcut: String) { self.do_choose_custom_hotkey(shortcut) }
-    pub fn dismiss_onboarding(&mut self) { self.do_dismiss_onboarding() }
+    pub fn apply_locale(&mut self, payload: String) {
+        self.do_apply_locale(payload)
+    }
+    pub fn onboarding_action(&mut self, action: String) {
+        self.do_onboarding_action(action)
+    }
 }

@@ -24,7 +24,8 @@ impl State {
         }
         self.show_cheatsheet = !self.show_cheatsheet;
     }
-    pub(crate) fn do_toggle_vim_mode(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn toggle_vim_mode(&mut self) {
         self.vim_mode = !self.vim_mode;
         self.vim_normal = false;
         self.show_cheatsheet = false;

@@ -37,20 +37,6 @@ export const WIKI_PILL =
   'px-2.5 py-1 rounded-full bg-[#636363]/12 border border-[#636363]/22 dark:bg-white/10 dark:border-white/15 shadow-xs';
 export const YOUTUBE_PILL =
   'px-2.5 py-1 rounded-full bg-[#FF0033]/12 border border-[#FF0033]/28 shadow-xs';
-export const TONE_BLUE_PILL =
-  'px-2.5 py-1 rounded-full bg-[#3B82F6]/16 border border-[#3B82F6]/32 shadow-xs';
-export const TONE_ORANGE_PILL =
-  'px-2.5 py-1 rounded-full bg-[#F59E0B]/16 border border-[#F59E0B]/32 shadow-xs';
-export const TONE_GREEN_PILL =
-  'px-2.5 py-1 rounded-full bg-[#22C55E]/16 border border-[#22C55E]/32 shadow-xs';
-export const TONE_PURPLE_PILL =
-  'px-2.5 py-1 rounded-full bg-[#8B5CF6]/16 border border-[#8B5CF6]/32 shadow-xs';
-export const TONE_PINK_PILL =
-  'px-2.5 py-1 rounded-full bg-[#EC4899]/16 border border-[#EC4899]/32 shadow-xs';
-export const TONE_RED_PILL =
-  'px-2.5 py-1 rounded-full bg-[#EF4444]/16 border border-[#EF4444]/32 shadow-xs';
-export const TONE_CYAN_PILL =
-  'px-2.5 py-1 rounded-full bg-[#06B6D4]/16 border border-[#06B6D4]/32 shadow-xs';
 export const TONE_NEUTRAL_PILL =
   'px-2.5 py-1 rounded-full bg-[#6B7280]/14 border border-[#6B7280]/28 dark:bg-white/10 dark:border-white/16 shadow-xs';
 

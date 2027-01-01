@@ -64,11 +64,11 @@ export default function SparkPage() {
                 showSplitPreview={showSplitPreview}
                 showRichPreview={showRichPreview}
               />
-              <ActionDrawer />
             </Column>
           </GpuiGlass>
         </Motion>
       </Button>
+      <ActionDrawer />
       <LauncherOverlays tx={tx} />
     </Stack>
   );

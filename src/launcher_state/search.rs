@@ -101,6 +101,16 @@ impl State {
         self.internal.keyword_expanded = false;
         self.commit_query(canonical)
     }
+    pub(crate) fn do_leave_trigger(
+        &mut self,
+        clear_all: bool,
+    ) -> crate::runtime_bridge::SearchFuture {
+        if clear_all {
+            self.do_clear_trigger()
+        } else {
+            self.do_exit_trigger()
+        }
+    }
     /// Backspace on an empty collapsed field restores the alias, including its trailing space.
     pub(crate) fn do_exit_trigger(&mut self) -> crate::runtime_bridge::SearchFuture {
         if self.query_input.is_empty()

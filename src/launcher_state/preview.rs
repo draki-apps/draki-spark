@@ -75,10 +75,12 @@ impl State {
         };
         let _ = crate::runtime_bridge::quick_look_file(chosen);
     }
-    pub(crate) fn do_move_down(&mut self) -> crate::runtime_bridge::PreviewFuture {
+    #[cfg(test)]
+    pub(crate) fn move_down(&mut self) -> crate::runtime_bridge::PreviewFuture {
         self.move_selection(1)
     }
-    pub(crate) fn do_move_up(&mut self) -> crate::runtime_bridge::PreviewFuture {
+    #[cfg(test)]
+    pub(crate) fn move_up(&mut self) -> crate::runtime_bridge::PreviewFuture {
         self.move_selection(-1)
     }
     pub(crate) fn move_selection(
@@ -120,6 +122,24 @@ impl State {
         self.preview_open = true;
         self.sync_nav_flags();
         self.maybe_load_selected_preview(true)
+    }
+    pub(crate) fn do_open_preview_entry(
+        &mut self,
+        path: String,
+    ) -> crate::runtime_bridge::LeapFuture {
+        let is_dir = self
+            .preview_entries
+            .iter()
+            .find(|entry| entry.path == path)
+            .map(|entry| entry.is_dir)
+            .unwrap_or_else(|| std::path::Path::new(&path).is_dir());
+        if is_dir {
+            let future = self.do_open_preview_dir(path);
+            Box::pin(async move { crate::runtime_bridge::LeapOutcome::Search(future.await) })
+        } else {
+            let future = self.do_preview_specific_file(path);
+            Box::pin(async move { crate::runtime_bridge::LeapOutcome::Preview(future.await) })
+        }
     }
     /// Opens a directory clicked inside the folder preview pane, or previews a clicked file.
     pub(crate) fn do_open_preview_dir(

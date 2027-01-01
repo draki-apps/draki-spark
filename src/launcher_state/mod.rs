@@ -13,7 +13,6 @@ mod triggers;
 mod types;
 mod vim;
 
-pub(super) use defaults::default_state;
 #[allow(unused_imports)]
 pub(crate) use rows::*;
 #[allow(unused_imports)]

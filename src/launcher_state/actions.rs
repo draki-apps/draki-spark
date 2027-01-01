@@ -11,7 +11,18 @@ use super::triggers::*;
 use super::types::*;
 
 impl State {
-    pub(crate) fn do_activate_selected(&mut self) -> crate::runtime_bridge::ActionFuture {
+    pub(crate) fn do_activate_selected(
+        &mut self,
+        skip_controls: bool,
+    ) -> crate::runtime_bridge::ActionFuture {
+        if skip_controls
+            && self
+                .items
+                .get(self.selected_index)
+                .is_some_and(|item| !item.control_kind.is_empty())
+        {
+            return crate::runtime_bridge::idle_action("");
+        }
         let Some(item) = self.items.get(self.selected_index).cloned() else {
             return crate::runtime_bridge::idle_action("Nothing selected");
         };
@@ -195,52 +206,45 @@ impl State {
         self.show_onboarding = false;
         crate::runtime_bridge::open_settings();
     }
-    pub(crate) fn do_open_keyboard_settings(&mut self) {
-        match crate::runtime_bridge::open_keyboard_settings() {
-            Ok(view) => self.apply_hotkey_view(view, "Opened Keyboard settings".to_string()),
-            Err(err) => self.status_toast = format!("Could not open Keyboard settings: {err}"),
-        }
-    }
-    pub(crate) fn do_disable_spotlight_and_bind_cmd_space(&mut self) {
-        match crate::runtime_bridge::disable_spotlight_and_bind_cmd_space() {
-            Ok(view) => {
-                self.apply_hotkey_view(
-                    view,
-                    "Cmd+Space saved. Restart Spark to bind it.".to_string(),
-                );
-                self.show_onboarding = false;
+    pub(crate) fn do_onboarding_action(&mut self, action: String) {
+        if let Some(shortcut) = action.strip_prefix("hotkey:") {
+            match crate::runtime_bridge::choose_custom_hotkey(shortcut) {
+                Ok(view) => {
+                    self.apply_hotkey_view(
+                        view,
+                        format!("Hotkey saved as {shortcut}. Restart Spark to bind it."),
+                    );
+                    self.show_onboarding = false;
+                }
+                Err(err) => self.status_toast = format!("Hotkey not applied: {err}"),
             }
-            Err(err) => self.status_toast = format!("Could not disable Spotlight: {err}"),
+            return;
         }
-    }
-    pub(crate) fn do_restore_spotlight_hotkey(&mut self) {
-        match crate::runtime_bridge::restore_spotlight_hotkey() {
-            Ok(view) => self.apply_hotkey_view(view, "Spotlight hotkey restored".to_string()),
-            Err(err) => self.status_toast = format!("Could not restore Spotlight: {err}"),
-        }
-    }
-    pub(crate) fn do_choose_custom_hotkey(&mut self, shortcut: String) {
-        match crate::runtime_bridge::choose_custom_hotkey(&shortcut) {
-            Ok(view) => {
-                self.apply_hotkey_view(
-                    view,
-                    format!("Hotkey saved as {shortcut}. Restart Spark to bind it."),
-                );
-                self.show_onboarding = false;
-            }
-            Err(err) => self.status_toast = format!("Hotkey not applied: {err}"),
-        }
-    }
-    pub(crate) fn do_dismiss_onboarding(&mut self) {
-        match crate::runtime_bridge::dismiss_onboarding() {
-            Ok(view) => {
-                self.apply_hotkey_view(view, String::new());
-                self.show_onboarding = false;
-            }
-            Err(err) => {
-                self.show_onboarding = false;
-                self.status_toast = format!("Could not save onboarding choice: {err}");
-            }
+        match action.as_str() {
+            "keyboard" => match crate::runtime_bridge::open_keyboard_settings() {
+                Ok(view) => self.apply_hotkey_view(view, "Opened Keyboard settings".to_string()),
+                Err(err) => self.status_toast = format!("Could not open Keyboard settings: {err}"),
+            },
+            "spotlight" => match crate::runtime_bridge::disable_spotlight_and_bind_cmd_space() {
+                Ok(view) => {
+                    self.apply_hotkey_view(
+                        view,
+                        "Cmd+Space saved. Restart Spark to bind it.".to_string(),
+                    );
+                    self.show_onboarding = false;
+                }
+                Err(err) => self.status_toast = format!("Could not disable Spotlight: {err}"),
+            },
+            _ => match crate::runtime_bridge::dismiss_onboarding() {
+                Ok(view) => {
+                    self.apply_hotkey_view(view, String::new());
+                    self.show_onboarding = false;
+                }
+                Err(err) => {
+                    self.show_onboarding = false;
+                    self.status_toast = format!("Could not save onboarding choice: {err}");
+                }
+            },
         }
     }
     pub(crate) fn selected_yank(&self) -> Option<crate::runtime_bridge::YankedValue> {

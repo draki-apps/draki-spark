@@ -33,16 +33,19 @@ export function PreviewPane({
           <Container class="w-full px-4 py-2.5">
             <Row class="w-full gap-2.5 items-center overflow-hidden">
               {fileTypeIcon(model.preview_icon_category, 'size-4')}
-              <Column class="gap-0 overflow-hidden">
+              <Column class="w-full gap-0 overflow-hidden">
                 <Text
                   style={{ fontFamily: geist }}
-                  class="text-[13px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
+                  class="text-[13px] font-semibold whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
                 >
                   {model.preview_name
                     .isEmpty()
                     .select('Preview', model.preview_name)}
                 </Text>
-                <Text style={{ fontFamily: geist }} class={HINT}>
+                <Text
+                  style={{ fontFamily: geist }}
+                  class={`${HINT} whitespace-nowrap`}
+                >
                   {model.preview_loading.select(
                     'Loading preview…',
                     model.preview_summary,
@@ -135,89 +138,48 @@ export function PreviewPane({
                   </Column>,
                   <Column class="w-full px-2.5 py-2 gap-0.5">
                     {model.preview_entries.each(
-                      entry =>
-                        entry.is_dir.branch(
-                          <KitButton
-                            variant="ghost"
-                            className={PREVIEW_ROW_CLS}
-                            onClick={actions.openPreviewDir(entry.path)}
-                          >
-                            <Row class="w-full gap-2 items-center overflow-hidden">
-                              {model.vim_mode
-                                .and(model.vim_normal)
-                                .and(entry.leap_key.isEmpty().not())
-                                .branch(
-                                  <Container
-                                    data-testid="spark-preview-leap"
-                                    class="w-4 h-4 rounded-md bg-[#0f766e] border border-[#14b8a6] items-center content-center"
+                      entry => (
+                        <KitButton
+                          variant="ghost"
+                          className={PREVIEW_ROW_CLS}
+                          onClick={actions.openPreviewEntry(entry.path)}
+                        >
+                          <Row class="w-full gap-2 items-center overflow-hidden">
+                            {model.vim_mode
+                              .and(model.vim_normal)
+                              .and(entry.leap_key.isEmpty().not())
+                              .branch(
+                                <Container
+                                  data-testid="spark-preview-leap"
+                                  class="w-4 h-4 rounded-md bg-[#0f766e] border border-[#14b8a6] items-center content-center"
+                                >
+                                  <Text
+                                    style={{ fontFamily: geistMono }}
+                                    class="text-[10px] font-bold text-white"
                                   >
-                                    <Text
-                                      style={{ fontFamily: geistMono }}
-                                      class="text-[10px] font-bold text-white"
-                                    >
-                                      {entry.leap_key}
-                                    </Text>
-                                  </Container>,
-                                )}
-                              {fileTypeIcon(entry.icon_category, 'size-3.5')}
-                              <Text
-                                style={{ fontFamily: geist }}
-                                class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
-                              >
-                                {entry.name}
-                              </Text>
-                              <Spacer />
-                              <Text
-                                style={{
-                                  fontFamily: geistMono,
-                                }}
-                                class="text-[11px] text-[#5a5c60] dark:text-[#97989b]"
-                              >
-                                {entry.meta}
-                              </Text>
-                            </Row>
-                          </KitButton>,
-                          <KitButton
-                            variant="ghost"
-                            className={PREVIEW_ROW_CLS}
-                            onClick={actions.previewSpecificFile(entry.path)}
-                          >
-                            <Row class="w-full gap-2 items-center overflow-hidden">
-                              {model.vim_mode
-                                .and(model.vim_normal)
-                                .and(entry.leap_key.isEmpty().not())
-                                .branch(
-                                  <Container
-                                    data-testid="spark-preview-leap"
-                                    class="w-4 h-4 rounded-md bg-[#0f766e] border border-[#14b8a6] items-center content-center"
-                                  >
-                                    <Text
-                                      style={{ fontFamily: geistMono }}
-                                      class="text-[10px] font-bold text-white"
-                                    >
-                                      {entry.leap_key}
-                                    </Text>
-                                  </Container>,
-                                )}
-                              {fileTypeIcon(entry.icon_category, 'size-3.5')}
-                              <Text
-                                style={{ fontFamily: geist }}
-                                class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
-                              >
-                                {entry.name}
-                              </Text>
-                              <Spacer />
-                              <Text
-                                style={{
-                                  fontFamily: geistMono,
-                                }}
-                                class="text-[11px] text-[#5a5c60] dark:text-[#97989b]"
-                              >
-                                {entry.meta}
-                              </Text>
-                            </Row>
-                          </KitButton>,
-                        ),
+                                    {entry.leap_key}
+                                  </Text>
+                                </Container>,
+                              )}
+                            {fileTypeIcon(entry.icon_category, 'size-3.5')}
+                            <Text
+                              style={{ fontFamily: geist }}
+                              class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
+                            >
+                              {entry.name}
+                            </Text>
+                            <Spacer />
+                            <Text
+                              style={{
+                                fontFamily: geistMono,
+                              }}
+                              class="text-[11px] text-[#5a5c60] dark:text-[#97989b]"
+                            >
+                              {entry.meta}
+                            </Text>
+                          </Row>
+                        </KitButton>
+                      ),
                       { key: entry => entry.path },
                     )}
                   </Column>,

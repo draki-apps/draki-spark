@@ -78,7 +78,7 @@ pub(super) fn demote_global_file_score(score: i64) -> i64 {
 fn classify_global_score(item: &SearchItem, trimmed: &str, lower: &str, is_url: bool) -> i64 {
     let sub = clamp_sub_score(item.score);
     if item.id.starts_with("direct-url:") {
-        return TIER_STRUCTURED_INTENT + 800;
+        return TIER_STRUCTURED_INTENT + 6_000;
     }
     if item.id.starts_with("plugin-entry:") {
         return classify_plugin_entry(item, lower);

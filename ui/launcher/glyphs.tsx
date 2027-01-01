@@ -22,8 +22,10 @@ import {
   PaletteIcon,
   PlugsConnectedIcon,
   QrCodeIcon,
+  SpeakerHighIcon,
   TerminalWindowIcon,
   TextAaIcon,
+  WifiHighIcon,
 } from '@phosphor-icons/react/ssr';
 import { model } from '../../app/.draki/page.gen';
 import { geistMono } from '../../app/fonts.ts';
@@ -63,25 +65,52 @@ export function resultGlyph(
                     className="size-[22px] text-[#326CE5]"
                   />,
                   iconKey
-                    .eq('network')
+                    .eq('wifi')
                     .branch(
-                      <PlugsConnectedIcon
+                      <WifiHighIcon
                         weight="duotone"
-                        className="size-[22px] text-[#EF4444]"
+                        className="size-[22px] text-[#0A84FF] dark:text-[#64D2FF]"
                       />,
                       iconKey
-                        .eq('package')
+                        .eq('sound')
                         .branch(
-                          <PackageIcon
+                          <SpeakerHighIcon
                             weight="duotone"
-                            className="size-[22px] text-[#DEA584]"
+                            className="size-[22px] text-[#6366F1] dark:text-[#818CF8]"
                           />,
                           iconKey
-                            .eq('file')
-                            .or(iconKey.eq('folder'))
+                            .eq('finder')
                             .branch(
-                              fileTypeIcon(iconCategory, 'size-[22px]'),
-                              resultIcon(iconKey),
+                              <FolderOpenIcon
+                                weight="duotone"
+                                className="size-[22px] text-[#0A84FF] dark:text-[#64D2FF]"
+                              />,
+                              iconKey
+                                .eq('network')
+                                .branch(
+                                  <PlugsConnectedIcon
+                                    weight="duotone"
+                                    className="size-[22px] text-[#0EA5E9] dark:text-[#38BDF8]"
+                                  />,
+                                  iconKey
+                                    .eq('package')
+                                    .branch(
+                                      <PackageIcon
+                                        weight="duotone"
+                                        className="size-[22px] text-[#DEA584]"
+                                      />,
+                                      iconKey
+                                        .eq('file')
+                                        .or(iconKey.eq('folder'))
+                                        .branch(
+                                          fileTypeIcon(
+                                            iconCategory,
+                                            'size-[22px]',
+                                          ),
+                                          resultIcon(iconKey),
+                                        ),
+                                    ),
+                                ),
                             ),
                         ),
                     ),

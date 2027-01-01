@@ -21,6 +21,21 @@ impl State {
         let index = self.visible_first_index.saturating_add(digit - 1);
         self.jump_to_index(index, true)
     }
+    pub(crate) fn do_jump_edge(&mut self, last: bool) -> crate::runtime_bridge::PreviewFuture {
+        if last {
+            self.do_jump_last()
+        } else {
+            self.do_jump_first()
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn jump_first(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        self.do_jump_first()
+    }
+    #[cfg(test)]
+    pub(crate) fn jump_last(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        self.do_jump_last()
+    }
     pub(crate) fn do_jump_first(&mut self) -> crate::runtime_bridge::PreviewFuture {
         let future = self.jump_to_index(0, true);
         self.recompute_visible_edge(0);

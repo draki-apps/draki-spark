@@ -1,6 +1,5 @@
 import {
   type BoolExpr,
-  Column,
   Container,
   type DrakiChild,
   ScrollArea,
@@ -16,9 +15,7 @@ export function backgroundScroll(
     <ScrollArea id={testId} data-testid={testId} class={className}>
       {render()}
     </ScrollArea>,
-    <Container data-testid={testId} class="w-full h-full overflow-hidden">
-      {render()}
-    </Container>,
+    <Container data-testid={testId} class="w-full h-full overflow-hidden" />,
   );
 }
 
@@ -36,8 +33,6 @@ export function resultsScroll(enabled: BoolExpr, render: () => DrakiChild) {
     <Container
       data-testid="spark-results"
       class="w-full h-full overflow-hidden"
-    >
-      <Column class={RESULT_LIST_CLASS}>{render()}</Column>
-    </Container>,
+    />,
   );
 }

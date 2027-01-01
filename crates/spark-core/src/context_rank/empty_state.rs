@@ -120,10 +120,20 @@ pub fn build_lazy_empty_state_items(
         push_builtin(&mut items, &mut seen, snippets_row(SCORE_SNIPPETS));
     }
 
+    let mut seen_plugins = HashSet::new();
+    seen_plugins.insert("ai".to_string());
+    if snippets_enabled {
+        seen_plugins.insert("snippets".to_string());
+    }
+
     let mut plugin_score = SCORE_PLUGIN_BASE;
     for meta in enabled_triggers {
         let trigger = meta.trigger.trim();
         if trigger.is_empty() {
+            continue;
+        }
+        let plugin_key = meta.plugin_id.trim().to_ascii_lowercase();
+        if !plugin_key.is_empty() && !seen_plugins.insert(plugin_key) {
             continue;
         }
         let key = normalize_trigger_key(trigger);

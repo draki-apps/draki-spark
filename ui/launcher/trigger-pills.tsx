@@ -1,8 +1,9 @@
 import {
   Container,
   type DrakiChild,
+  Row,
   type StrExpr,
-  type StrInput,
+  Text,
 } from '@draki/core';
 import {
   BookmarkSimpleIcon,
@@ -37,20 +38,15 @@ import Wikipedia from '@thesvg/react/wikipedia';
 import Youtube from '@thesvg/react/youtube';
 import { SiGoogle } from 'react-icons/si';
 import { model } from '../../app/.draki/page.gen';
+import { geist } from '../../app/fonts.ts';
 import { logoPill, springPill } from './pills';
 import {
   DUCK_PILL,
   GITHUB_PILL,
   GOOGLE_PILL,
   INK_ICON,
-  TONE_BLUE_PILL,
-  TONE_CYAN_PILL,
-  TONE_GREEN_PILL,
+  PILL_TEXT,
   TONE_NEUTRAL_PILL,
-  TONE_ORANGE_PILL,
-  TONE_PINK_PILL,
-  TONE_PURPLE_PILL,
-  TONE_RED_PILL,
   WIKI_PILL,
   YOUTUBE_PILL,
 } from './styles';
@@ -128,18 +124,30 @@ function DynamicTriggerPill({ tx }: { tx: Tx }) {
   const label = model.trigger_kind
     .eq('files')
     .select(tx('Files', '文件'), model.trigger_label);
-  return toneShell(
-    model.trigger_tone,
-    triggerIcon(model.trigger_icon_key),
-    label,
+  return (
+    <Container data-testid="spark-trigger-pill" class={TONE_NEUTRAL_PILL}>
+      <Row class="gap-1.5 items-center">
+        {toneDot(model.trigger_tone)}
+        {triggerIcon(model.trigger_icon_key)}
+        <Text
+          data-testid="spark-trigger-pill-label"
+          style={{ fontFamily: geist }}
+          class={`${PILL_TEXT} whitespace-nowrap`}
+        >
+          {label}
+        </Text>
+      </Row>
+    </Container>
   );
 }
 
-function toneShell(tone: StrExpr, icon: DrakiChild, label: StrInput) {
-  const at = (name: string, className: string, fallback: DrakiChild) =>
-    tone.eq(name).branch(logoPill(className, icon, label), fallback);
-  // biome-ignore format: tone chain is one expression so the pill file stays readable
-  return at('blue', TONE_BLUE_PILL, at('orange', TONE_ORANGE_PILL, at('green', TONE_GREEN_PILL, at('purple', TONE_PURPLE_PILL, at('pink', TONE_PINK_PILL, at('red', TONE_RED_PILL, at('cyan', TONE_CYAN_PILL, logoPill(TONE_NEUTRAL_PILL, icon, label))))))));
+function toneDot(tone: StrExpr) {
+  const dot = (name: string, color: string, rest: DrakiChild) =>
+    tone
+      .eq(name)
+      .branch(<Container class={`w-2 h-2 rounded-full ${color}`} />, rest);
+  // biome-ignore format: tone dot chain keeps icon tree emitted once instead of 8x
+  return dot('blue', 'bg-[#3B82F6]', dot('orange', 'bg-[#F59E0B]', dot('green', 'bg-[#22C55E]', dot('purple', 'bg-[#8B5CF6]', dot('pink', 'bg-[#EC4899]', dot('red', 'bg-[#EF4444]', dot('cyan', 'bg-[#06B6D4]', <Container class="w-2 h-2 rounded-full bg-[#6B7280]" />)))))));
 }
 
 function triggerIcon(iconKey: StrExpr) {

@@ -1,5 +1,11 @@
 use super::types::ROOT_PLACEHOLDER;
 
+impl Default for super::super::State {
+    fn default() -> Self {
+        default_state()
+    }
+}
+
 pub(crate) fn default_state() -> super::super::State {
     super::super::State {
         query: String::new(),

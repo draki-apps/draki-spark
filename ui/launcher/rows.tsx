@@ -78,52 +78,47 @@ export function resultRow(
   rowClass: string,
   titleClass: string,
 ) {
-  const body = (
-    <Row class={rowClass}>
-      {resultIconWithLeap(
-        item.icon_key,
-        item.icon_path,
-        item.icon_category,
-        item.swatch,
-        idx,
-      )}
-      <Column class="w-full gap-0 overflow-hidden">
-        <Text
-          data-testid="spark-result-title"
-          style={{ fontFamily: geist }}
-          data-active={model.selected_index.eq(idx)}
-          class={`${titleClass} whitespace-nowrap`}
-        >
-          {item.title}
-        </Text>
-        <Text style={{ fontFamily: geist }} class={`${HINT} whitespace-nowrap`}>
-          {item.subtitle}
-        </Text>
-      </Column>
-      <Spacer />
-      {resultTrailing(item.badge, model.selected_index.eq(idx))}
-    </Row>
-  );
-  return item.control_kind.isEmpty().branch(
-    <KitButton
-      variant="ghost"
-      data-active={model.selected_index.eq(idx)}
-      className={ROW_CLS}
-      onClick={batch(actions.selectIndex(idx), actions.activateSelected)}
-    >
-      {body}
-    </KitButton>,
+  return (
     <Row class="w-full gap-1 items-center">
       <KitButton
         variant="ghost"
         data-active={model.selected_index.eq(idx)}
         className={ROW_CLS}
-        onClick={actions.selectIndex(idx)}
+        onClick={batch(
+          actions.selectIndex(idx),
+          actions.activateSelected(true),
+        )}
       >
-        {body}
+        <Row class={rowClass}>
+          {resultIconWithLeap(
+            item.icon_key,
+            item.icon_path,
+            item.icon_category,
+            item.swatch,
+            idx,
+          )}
+          <Column class="w-full gap-0 overflow-hidden">
+            <Text
+              data-testid="spark-result-title"
+              style={{ fontFamily: geist }}
+              data-active={model.selected_index.eq(idx)}
+              class={`${titleClass} whitespace-nowrap`}
+            >
+              {item.title}
+            </Text>
+            <Text
+              style={{ fontFamily: geist }}
+              class={`${HINT} whitespace-nowrap`}
+            >
+              {item.subtitle}
+            </Text>
+          </Column>
+          <Spacer />
+          {resultTrailing(item.badge, model.selected_index.eq(idx))}
+        </Row>
       </KitButton>
-      {inlineControl(item)}
-    </Row>,
+      {item.control_kind.isEmpty().not().branch(inlineControl(item))}
+    </Row>
   );
 }
 

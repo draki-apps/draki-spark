@@ -101,6 +101,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
           {model.searching.branch(
             <GlassCapsule className="px-2.5 py-0.5">
               <Text
+                data-testid="spark-searching-pill"
                 style={{ fontFamily: geist }}
                 class="text-[11px] font-medium text-[#005cd4] dark:text-[#8ec4ff]"
               >
@@ -140,7 +141,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
                       size="icon"
                       className={ICON_BTN}
                       onClick={batch(
-                        actions.clearTrigger,
+                        actions.leaveTrigger(true),
                         focus('spark-query'),
                       )}
                     >

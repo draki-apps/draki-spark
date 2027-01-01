@@ -68,36 +68,20 @@ export function LauncherResults({
           </Text>
         </Column>,
         <Row class="w-full h-full gap-0 overflow-hidden">
-          {showSplitPreview.branch(
-            <Container class="w-[332px] h-full overflow-hidden">
-              {resultsScroll(backgroundScrollEnabled, () =>
-                model.items.each(
-                  (item, idx) =>
-                    resultRow(
-                      item,
-                      idx,
-                      'w-full gap-2.5 items-center overflow-hidden',
-                      'text-[13px] font-medium text-[#0d0e10] dark:text-[#f2f3f5] data-[active]:text-[#005cd4] dark:data-[active]:text-[#8ec4ff]',
-                    ),
-                  { key: item => item.id },
-                ),
-              )}
-            </Container>,
-            <Container class="w-full h-full overflow-hidden">
-              {resultsScroll(backgroundScrollEnabled, () =>
-                model.items.each(
-                  (item, idx) =>
-                    resultRow(
-                      item,
-                      idx,
-                      'w-full gap-3 items-center overflow-hidden',
-                      'text-[14px] font-medium text-[#0d0e10] dark:text-[#f2f3f5] data-[active]:text-[#005cd4] dark:data-[active]:text-[#8ec4ff]',
-                    ),
-                  { key: item => item.id },
-                ),
-              )}
-            </Container>,
-          )}
+          <Container class="w-full h-full overflow-hidden">
+            {resultsScroll(backgroundScrollEnabled, () =>
+              model.items.each(
+                (item, idx) =>
+                  resultRow(
+                    item,
+                    idx,
+                    'w-full gap-2.5 items-center overflow-hidden',
+                    'text-[13.5px] font-medium text-[#0d0e10] dark:text-[#f2f3f5] data-[active]:text-[#005cd4] dark:data-[active]:text-[#8ec4ff]',
+                  ),
+                { key: item => item.id },
+              ),
+            )}
+          </Container>
 
           {showSplitPreview.branch(
             <PreviewPane
@@ -190,7 +174,7 @@ export function LauncherResults({
           <Button
             data-testid="spark-actions-pill"
             class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
-            onClick={actions.openActionDrawer}
+            onClick={actions.setActionDrawer(true)}
           >
             {footerHint(tx('Actions', '操作'), '⌘K')}
           </Button>

@@ -266,7 +266,10 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
       {/* Dedicated First-Run Hotkey Onboarding Dialog (separate from Settings) */}
       <KitDialog
         open={model.show_onboarding}
-        onClose={batch(actions.dismissOnboarding, focus('spark-query'))}
+        onClose={batch(
+          actions.onboardingAction('dismiss'),
+          focus('spark-query'),
+        )}
         title="Choose your launcher hotkey"
         description={model.hotkey_guidance
           .isEmpty()
@@ -280,7 +283,10 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
               data-testid="spark-onboarding-dismiss-btn"
               variant="ghost"
               size="sm"
-              onClick={batch(actions.dismissOnboarding, focus('spark-query'))}
+              onClick={batch(
+                actions.onboardingAction('dismiss'),
+                focus('spark-query'),
+              )}
             >
               <Text
                 style={{ fontFamily: geist }}
@@ -293,7 +299,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
             <KitButton
               variant="primary"
               size="sm"
-              onClick={actions.disableSpotlightAndBindCmdSpace}
+              onClick={actions.onboardingAction('spotlight')}
             >
               <Text
                 style={{ fontFamily: geist }}
@@ -332,7 +338,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                 size="sm"
                 data-active={model.active_hotkey.eq('Alt+Space')}
                 className={CHOICE_BTN}
-                onClick={actions.chooseCustomHotkey('Alt+Space')}
+                onClick={actions.onboardingAction('hotkey:Alt+Space')}
               >
                 <Text
                   style={{ fontFamily: geist }}
@@ -346,7 +352,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                 size="sm"
                 data-active={model.active_hotkey.eq('Ctrl+Space')}
                 className={CHOICE_BTN}
-                onClick={actions.chooseCustomHotkey('Ctrl+Space')}
+                onClick={actions.onboardingAction('hotkey:Ctrl+Space')}
               >
                 <Text
                   style={{ fontFamily: geist }}
@@ -360,7 +366,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                 size="sm"
                 data-active={model.active_hotkey.eq('Cmd+Shift+Space')}
                 className={CHOICE_BTN}
-                onClick={actions.chooseCustomHotkey('Cmd+Shift+Space')}
+                onClick={actions.onboardingAction('hotkey:Cmd+Shift+Space')}
               >
                 <Text
                   style={{ fontFamily: geist }}
@@ -372,7 +378,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
               <KitButton
                 variant="ghost"
                 size="sm"
-                onClick={actions.openKeyboardSettings}
+                onClick={actions.onboardingAction('keyboard')}
               >
                 <Text
                   style={{ fontFamily: geist }}

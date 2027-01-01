@@ -13,6 +13,7 @@ global = false
 [permissions]
 capabilities = ["context:read", "exec"]
 allowed_commands = ["rg"]
+allowed_paths = ["$ACTIVE_CONTEXT", "~"]
 max_memory_mb = 64
 [context]
 scopes = ["directory"]

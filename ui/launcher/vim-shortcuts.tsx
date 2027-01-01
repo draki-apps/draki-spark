@@ -143,12 +143,12 @@ export function useVimNormalShortcuts(
     allowInInput: true,
     when: nav,
   });
-  useShortcut('J', actions.moveDown, {
+  useShortcut('J', actions.moveBy(1), {
     allowInInput: true,
     repeat: true,
     when: nav,
   });
-  useShortcut('K', actions.moveUp, {
+  useShortcut('K', actions.moveBy(-1), {
     allowInInput: true,
     repeat: true,
     when: nav,
@@ -161,11 +161,11 @@ export function useVimNormalShortcuts(
     allowInInput: true,
     when: nav,
   });
-  useShortcut('0', actions.jumpFirst, {
+  useShortcut('0', actions.jumpEdge(false), {
     allowInInput: true,
     when: nav,
   });
-  useShortcut('Shift+G', actions.jumpLast, {
+  useShortcut('Shift+G', actions.jumpEdge(true), {
     allowInInput: true,
     when: nav,
   });

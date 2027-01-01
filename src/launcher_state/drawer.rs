@@ -9,6 +9,19 @@ use super::switch_plan::display_dir;
 use super::types::*;
 
 impl State {
+    #[cfg(test)]
+    pub(crate) fn open_action_drawer(&mut self) {
+        self.do_open_action_drawer();
+    }
+
+    pub(crate) fn do_set_action_drawer(&mut self, open: bool) {
+        if open {
+            self.do_open_action_drawer();
+        } else {
+            self.do_close_action_drawer();
+        }
+    }
+
     pub(crate) fn do_open_action_drawer(&mut self) {
         self.action_drawer_query.clear();
         self.action_drawer_index = 0;

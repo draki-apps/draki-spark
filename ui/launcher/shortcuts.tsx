@@ -12,19 +12,19 @@ import { actions, model } from '../../app/.draki/page.gen';
 import { useVimNormalShortcuts } from './vim-shortcuts';
 
 export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
-  useShortcut('Backspace', actions.exitTrigger, {
+  useShortcut('Backspace', actions.leaveTrigger(false), {
     allowInInput: true,
     repeat: true,
     when: mainLauncherActive
       .and(model.query_input.isEmpty())
       .and(model.trigger_kind.eq('none').not()),
   });
-  useShortcut('ArrowDown', actions.moveDown, {
+  useShortcut('ArrowDown', actions.moveBy(1), {
     allowInInput: true,
     repeat: true,
     when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
-  useShortcut('ArrowUp', actions.moveUp, {
+  useShortcut('ArrowUp', actions.moveBy(-1), {
     allowInInput: true,
     repeat: true,
     when: mainLauncherActive.and(model.show_action_drawer.not()),
@@ -53,11 +53,11 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
     allowInInput: true,
     when: model.show_snippet_fill,
   });
-  useShortcut('Enter', actions.activateSelected, {
+  useShortcut('Enter', actions.activateSelected(false), {
     allowInInput: true,
     when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
-  useShortcut('CmdOrCtrl+Enter', actions.activateSelected, {
+  useShortcut('CmdOrCtrl+Enter', actions.activateSelected(false), {
     allowInInput: true,
     when: mainLauncherActive.and(model.show_action_drawer.not()),
   });
@@ -159,22 +159,22 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
     allowInInput: true,
     when: otherEscapeGuard,
   });
-  useShortcut('Ctrl+N', actions.moveDown, {
+  useShortcut('Ctrl+N', actions.moveBy(1), {
     allowInInput: true,
     repeat: true,
     when: insertVimActive,
   });
-  useShortcut('Ctrl+J', actions.moveDown, {
+  useShortcut('Ctrl+J', actions.moveBy(1), {
     allowInInput: true,
     repeat: true,
     when: insertVimActive,
   });
-  useShortcut('Ctrl+K', actions.moveUp, {
+  useShortcut('Ctrl+K', actions.moveBy(-1), {
     allowInInput: true,
     repeat: true,
     when: insertVimActive,
   });
-  useShortcut('Ctrl+P', actions.moveUp, {
+  useShortcut('Ctrl+P', actions.moveBy(-1), {
     allowInInput: true,
     repeat: true,
     when: insertVimActive,
@@ -195,19 +195,23 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   const drawerOpen = model.show_action_drawer;
   useShortcut(
     'Cmd+K',
-    batch(actions.openActionDrawer, focus('spark-drawer-query')),
+    batch(actions.setActionDrawer(true), focus('spark-drawer-query')),
     {
       allowInInput: true,
       when: mainLauncherActive.and(drawerOpen.not()),
     },
   );
-  useShortcut('Cmd+K', batch(actions.closeActionDrawer, focus('spark-query')), {
-    allowInInput: true,
-    when: drawerOpen,
-  });
+  useShortcut(
+    'Cmd+K',
+    batch(actions.setActionDrawer(false), focus('spark-query')),
+    {
+      allowInInput: true,
+      when: drawerOpen,
+    },
+  );
   useShortcut(
     'Ctrl+K',
-    batch(actions.openActionDrawer, focus('spark-drawer-query')),
+    batch(actions.setActionDrawer(true), focus('spark-drawer-query')),
     {
       allowInInput: true,
       when: mainLauncherActive.and(drawerOpen.not()).and(insertVimActive.not()),
@@ -215,7 +219,7 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   );
   useShortcut(
     'Ctrl+K',
-    batch(actions.closeActionDrawer, focus('spark-query')),
+    batch(actions.setActionDrawer(false), focus('spark-query')),
     {
       allowInInput: true,
       when: drawerOpen.and(insertVimActive.not()),
