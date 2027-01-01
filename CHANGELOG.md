@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.1](https://github.com/draki-apps/spark/compare/v0.3.0...v0.3.1) (2027-01-01)
+
+
+### Features
+
+* **settings:** add bundled MDX help guides for all plugins and core features ([cf52baa](https://github.com/draki-apps/spark/commit/cf52baabd8c7989675b902ec18455c54ebf91afb))
+* **settings:** integrate draki-plugin-autostart and launch-at-login toggle ([586c29c](https://github.com/draki-apps/spark/commit/586c29ca2dbf88f72b7869482dbd1c0c43b7a322))
+
+
+### Bug Fixes
+
+* **ci:** skip rustfmt on generated modules and use pull_request for pr target check ([49e2fe6](https://github.com/draki-apps/spark/commit/49e2fe60ef6f6c5d4957fb16e3d6ce59dcc50d70))
+* **fs,launcher:** skip unavailable optional scope dirs and preserve pin toast on config reload ([944d76b](https://github.com/draki-apps/spark/commit/944d76ba73ce9063d5cb41f47b8156f657d88d02))
+* **launcher:** drop out-of-order search snapshots by generation and reconcile surface before composing grep query ([a10ab72](https://github.com/draki-apps/spark/commit/a10ab72f2932fe943cb02a9958b9d3be7d38450d))
+* **release:** sign macOS app bundle and rebuild native hdiutil DMG ([2ed1d59](https://github.com/draki-apps/spark/commit/2ed1d5920ae1a9da96a466c17bf5d4d1edb6592e))
+
 ## [0.3.0](https://github.com/draki-apps/spark/compare/v0.2.0...v0.3.0) (2027-01-01)
 
 ### Features
