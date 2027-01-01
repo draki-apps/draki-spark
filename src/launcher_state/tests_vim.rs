@@ -229,6 +229,7 @@ fn snippet_fill_populates_preview_escape_and_submit() {
 
 #[test]
 fn vim_normal_h_l_and_right_pane_leap_navigate_directories_and_files() {
+    let _guard = crate::runtime_bridge::launcher_test_guard();
     let mut state = State::default();
     let mut dir_snap = footer_snapshot(vec![footer_item(
         "crates",

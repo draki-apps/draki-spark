@@ -47,7 +47,7 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
             </Button>
           </Row>
           <Row class="w-full gap-3">
-            <Column class="w-full gap-1.5">
+            <Column class="flex-1 min-w-0 gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
                 {tx('Name', '名称')}
               </Text>
@@ -59,7 +59,7 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
                 className={FIELD}
               />
             </Column>
-            <Column class="w-full gap-1.5">
+            <Column class="flex-1 min-w-0 gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
                 {tx('Keywords', '关键词')}
               </Text>
@@ -99,6 +99,7 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
             <KitButton
               variant="primary"
               size="sm"
+              className="shrink-0"
               onClick={actions.saveSnippet}
             >
               <Text
@@ -128,10 +129,10 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
                 source => (
                   <Container class="w-full px-3 py-2 rounded-lg bg-[#f6f8fa] dark:bg-white/5 border border-[#151618]/6 dark:border-white/8">
                     <Row class="w-full gap-2.5 items-center">
-                      <Column class="gap-0.5">
+                      <Column class="flex-1 min-w-0 gap-0.5">
                         <Text
                           style={{ fontFamily: geist }}
-                          class="text-[12px] font-medium"
+                          class="truncate text-[12px] font-medium"
                         >
                           {source.label}
                         </Text>
@@ -139,10 +140,10 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
                           {source.file_count}
                         </Text>
                       </Column>
-                      <Spacer />
                       <KitButton
                         variant="primary"
                         size="sm"
+                        className="shrink-0"
                         onClick={actions.importSnippetSource(source.path)}
                       >
                         <Text
@@ -155,6 +156,7 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
                       <KitButton
                         variant="glass"
                         size="sm"
+                        className="shrink-0"
                         onClick={actions.openSnippetSource(source.path)}
                       >
                         <Text
@@ -197,16 +199,19 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
               snippet => (
                 <Container class="w-full px-4 py-3 border-t border-[#151618]/8 dark:border-white/8">
                   <Row class="w-full gap-3 items-center">
-                    <Column class="gap-1">
-                      <Text style={{ fontFamily: geist }} class={TITLE}>
+                    <Column class="flex-1 min-w-0 gap-1">
+                      <Text
+                        style={{ fontFamily: geist }}
+                        class={`${TITLE} truncate`}
+                      >
                         {snippet.name}
                       </Text>
-                      <Row class="gap-1.5 items-center">
+                      <Row class="gap-1.5 items-center overflow-hidden">
                         {snippet.keywords.each(
                           keyword => (
                             <Text
                               style={{ fontFamily: geistMono }}
-                              class={HINT}
+                              class={`${HINT} shrink-0`}
                             >
                               {keyword}
                             </Text>
@@ -214,13 +219,15 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
                           { key: keyword => keyword },
                         )}
                       </Row>
-                      <Text style={{ fontFamily: geistMono }} class={HINT}>
+                      <Text
+                        style={{ fontFamily: geistMono }}
+                        class={`${HINT} truncate`}
+                      >
                         {snippet.body_preview}
                       </Text>
                     </Column>
-                    <Spacer />
                     <Button
-                      class="w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
+                      class="w-7 h-7 shrink-0 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
                       onClick={batch(
                         actions.editSnippet(snippet.id),
                         focus('snippet-name'),
@@ -229,7 +236,7 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
                       <PencilSimpleIcon className={`size-3.5 ${MUTED}`} />
                     </Button>
                     <Button
-                      class="w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
+                      class="w-7 h-7 shrink-0 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
                       onClick={actions.deleteSnippet(snippet.id)}
                     >
                       <TrashIcon className="size-3.5 text-[#9f403d]" />

@@ -33,7 +33,7 @@ export function QuicklinksPanel({ tx }: { tx: Tx }) {
             </Button>
           </Row>
           <Row class="w-full gap-3">
-            <Column class="w-full gap-1.5">
+            <Column class="flex-1 min-w-0 gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
                 {tx('Name', '名称')}
               </Text>
@@ -44,7 +44,7 @@ export function QuicklinksPanel({ tx }: { tx: Tx }) {
                 className={FIELD}
               />
             </Column>
-            <Column class="w-full gap-1.5">
+            <Column class="flex-1 min-w-0 gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
                 {tx('Keyword', '关键词')}
               </Text>
@@ -77,6 +77,7 @@ export function QuicklinksPanel({ tx }: { tx: Tx }) {
             <KitButton
               variant="primary"
               size="sm"
+              className="shrink-0"
               onClick={actions.saveQuicklink}
             >
               <Text
@@ -114,26 +115,34 @@ export function QuicklinksPanel({ tx }: { tx: Tx }) {
               link => (
                 <Container class="w-full px-4 py-3 border-t border-[#151618]/8 dark:border-white/8">
                   <Row class="w-full gap-3 items-center">
-                    <Column class="gap-1">
-                      <Text style={{ fontFamily: geist }} class={TITLE}>
+                    <Column class="flex-1 min-w-0 gap-1">
+                      <Text
+                        style={{ fontFamily: geist }}
+                        class={`${TITLE} truncate`}
+                      >
                         {link.name}
                       </Text>
-                      <Text style={{ fontFamily: geistMono }} class={HINT}>
+                      <Text
+                        style={{ fontFamily: geistMono }}
+                        class={`${HINT} truncate`}
+                      >
                         {link.keyword}
                       </Text>
-                      <Text style={{ fontFamily: geistMono }} class={HINT}>
+                      <Text
+                        style={{ fontFamily: geistMono }}
+                        class={`${HINT} truncate`}
+                      >
                         {link.url_template}
                       </Text>
                     </Column>
-                    <Spacer />
                     <Button
-                      class="w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
+                      class="w-7 h-7 shrink-0 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
                       onClick={actions.editQuicklink(link.id)}
                     >
                       <PencilSimpleIcon className={`size-3.5 ${MUTED}`} />
                     </Button>
                     <Button
-                      class="w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
+                      class="w-7 h-7 shrink-0 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
                       onClick={actions.deleteQuicklink(link.id)}
                     >
                       <TrashIcon className="size-3.5 text-[#9f403d]" />

@@ -69,8 +69,8 @@ pub fn install_update_async() -> UpdateFuture {
         joined.await.unwrap_or_default()
     })
 }
-pub fn settings_open_payload() -> String {
-    let options = WindowOpenOptions::new("settings")
+pub fn settings_open_options() -> WindowOpenOptions {
+    WindowOpenOptions::new("settings")
         .route("/settings")
         .title("Spark Settings")
         .size(760.0, 520.0)
@@ -78,15 +78,14 @@ pub fn settings_open_payload() -> String {
         .transparent_titlebar(true)
         .resizable(true)
         .always_on_top(false)
-        .focus_if_exists(true);
-    serde_json::to_string(&options).unwrap_or_else(|_| "{}".to_string())
+        .focus_if_exists(true)
 }
 pub fn open_settings() {
     open_settings_for(integration_test_session());
 }
 fn open_settings_for(headless: bool) {
     if let Some(handle) = super::current_app_handle() {
-        let _ = handle.emit_plugin_event("multi-window", "open", settings_open_payload());
+        let _ = handle.open_window(settings_open_options());
     }
     if !headless {
         super::hide_launcher();
@@ -97,7 +96,7 @@ pub fn close_settings() {
 }
 fn close_settings_for(headless: bool) {
     if let Some(handle) = super::current_app_handle() {
-        let _ = handle.emit_plugin_event("multi-window", "close", r#"{"label":"settings"}"#);
+        let _ = handle.close_window("settings");
     }
     if headless {
         super::show_launcher();

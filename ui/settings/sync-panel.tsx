@@ -1,4 +1,4 @@
-import { Column, Container, Row, Spacer, Switch, Text } from '@draki/core';
+import { Column, Container, Row, Switch, Text } from '@draki/core';
 import { KitButton, KitInput } from '@draki/gpui-kit';
 import { geist } from '../../app/fonts.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
@@ -35,7 +35,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
             />
           </Column>
           <Row class="w-full gap-3">
-            <Column class="w-full gap-1.5">
+            <Column class="flex-1 min-w-0 gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
                 {tx('Username', '用户名')}
               </Text>
@@ -46,7 +46,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
                 className={FIELD}
               />
             </Column>
-            <Column class="w-full gap-1.5">
+            <Column class="flex-1 min-w-0 gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
                 {tx('Password', '密码')}
               </Text>
@@ -71,8 +71,8 @@ export function SyncPanel({ tx }: { tx: Tx }) {
             />
           </Column>
           <Row class="w-full gap-4 pt-1 items-center">
-            <Column class="gap-1">
-              <Text style={{ fontFamily: geist }} class={TITLE}>
+            <Column class="flex-1 min-w-0 gap-1">
+              <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
                 {tx('Auto-Sync', '自动同步')}
               </Text>
               <Text style={{ fontFamily: geist }} class={HINT}>
@@ -82,11 +82,12 @@ export function SyncPanel({ tx }: { tx: Tx }) {
                 )}
               </Text>
             </Column>
-            <Spacer />
-            <Switch
-              checked={model.webdav_auto_sync}
-              onToggle={actions.toggleWebdavAutoSync}
-            />
+            <Container class="shrink-0">
+              <Switch
+                checked={model.webdav_auto_sync}
+                onToggle={actions.toggleWebdavAutoSync}
+              />
+            </Container>
           </Row>
           {model.webdav_last_status
             .isEmpty()
@@ -105,7 +106,12 @@ export function SyncPanel({ tx }: { tx: Tx }) {
               </Text>,
             )}
           <Row class="w-full gap-2.5 pt-1 items-center">
-            <KitButton variant="primary" size="sm" onClick={actions.saveWebdav}>
+            <KitButton
+              variant="primary"
+              size="sm"
+              className="shrink-0"
+              onClick={actions.saveWebdav}
+            >
               <Text
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium text-white"
@@ -113,7 +119,12 @@ export function SyncPanel({ tx }: { tx: Tx }) {
                 {tx('Save', '保存')}
               </Text>
             </KitButton>
-            <KitButton variant="glass" size="sm" onClick={actions.testWebdav}>
+            <KitButton
+              variant="glass"
+              size="sm"
+              className="shrink-0"
+              onClick={actions.testWebdav}
+            >
               <Text
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium"
@@ -121,7 +132,12 @@ export function SyncPanel({ tx }: { tx: Tx }) {
                 {tx('Test Connection', '测试连接')}
               </Text>
             </KitButton>
-            <KitButton variant="glass" size="sm" onClick={actions.pushWebdav}>
+            <KitButton
+              variant="glass"
+              size="sm"
+              className="shrink-0"
+              onClick={actions.pushWebdav}
+            >
               <Text
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium"
@@ -129,7 +145,12 @@ export function SyncPanel({ tx }: { tx: Tx }) {
                 {tx('Push Now', '立即推送')}
               </Text>
             </KitButton>
-            <KitButton variant="glass" size="sm" onClick={actions.pullWebdav}>
+            <KitButton
+              variant="glass"
+              size="sm"
+              className="shrink-0"
+              onClick={actions.pullWebdav}
+            >
               <Text
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium"

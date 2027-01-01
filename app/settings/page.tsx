@@ -64,11 +64,12 @@ export default function SettingsPage() {
   return (
     <Container
       data-testid="spark-settings-overlay"
+      style={{ fontFamily: geist }}
       class="w-full h-full rounded-[18px] overflow-hidden bg-[#f8f9fb]/96 dark:bg-[#121418]/96 border border-[#151618]/12 dark:border-white/14 shadow-2xl"
     >
       <Row class="w-full h-full">
-        <Container class="w-[184px] h-full bg-[#f1f4f7] dark:bg-[#0c0f10]">
-          <Column class="w-[184px] h-full px-3 py-4">
+        <Container class="w-[184px] shrink-0 h-full bg-[#f1f4f7] dark:bg-[#0c0f10]">
+          <Column class="w-full h-full px-3 py-4">
             <Column class="w-full gap-5">
               <Row class="w-full gap-2.5 px-1.5 items-center">
                 <Container class="w-7 h-7 rounded-lg bg-[#0059c5] items-center content-center">
@@ -235,13 +236,16 @@ export default function SettingsPage() {
             </Text>
           </Column>
         </Container>
-        <Container class="w-px h-full bg-[#aab3b9]/70 dark:bg-white/12" />
-        <Column class="w-[575px] h-full">
-          <Container class="w-full h-[56px] px-6 border-b border-[#151618]/8 dark:border-white/8">
-            <Row class="w-full h-full items-center">
+        <Container class="w-px shrink-0 h-full bg-[#aab3b9]/70 dark:bg-white/12" />
+        <Column class="flex-1 min-w-0 h-full">
+          <Container
+            windowDrag
+            class="w-full h-[56px] shrink-0 px-6 border-b border-[#151618]/8 dark:border-white/8"
+          >
+            <Row class="w-full h-full gap-3 items-center">
               <Text
                 style={{ fontFamily: geist }}
-                class="text-[15px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
+                class="flex-1 min-w-0 truncate text-[15px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
               >
                 {settingsTab
                   .eq('general')
@@ -275,16 +279,15 @@ export default function SettingsPage() {
                       ),
                   )}
               </Text>
-              <Spacer />
               <Button
-                class="w-7 h-7 rounded-full bg-[#e2e9ee] dark:bg-white/8"
+                class="w-7 h-7 shrink-0 rounded-full bg-[#e2e9ee] dark:bg-white/8"
                 onClick={actions.closeSettings}
               >
                 <XIcon className={`size-3.5 ${INK}`} />
               </Button>
             </Row>
           </Container>
-          <ScrollArea class="w-full h-[464px]">
+          <ScrollArea class="w-full flex-1 min-h-0">
             <Column class="w-full px-6 py-5 gap-4">
               <Show when={settingsTab.eq('general')}>
                 <GeneralPanel tx={tx} theme={theme} i18n={i18n} />

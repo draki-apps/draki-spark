@@ -5,12 +5,12 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@draki/core": "^0.2.2",
-    "@draki/gpui-core": "^0.2.2",
-    "@draki/gpui-kit": "^0.2.2",
-    "@draki/i18n": "^0.2.2",
-    "@draki/motion": "^0.2.2",
-    "@draki/tailwind": "^0.2.2",
+    "@draki/core": "^0.2.3",
+    "@draki/gpui-core": "^0.2.3",
+    "@draki/gpui-kit": "^0.2.3",
+    "@draki/i18n": "^0.2.3",
+    "@draki/motion": "^0.2.3",
+    "@draki/tailwind": "^0.2.3",
     "class-variance-authority": "^0.7.1",
     "tailwind-merge": "^3.0.1"
   },

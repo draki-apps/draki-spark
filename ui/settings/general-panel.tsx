@@ -5,7 +5,6 @@ import {
   Container,
   Progress,
   Row,
-  Spacer,
   Switch,
   Text,
 } from '@draki/core';
@@ -30,19 +29,18 @@ export function GeneralPanel({
     <Column class="w-full gap-3.5">
       <Container class={CARD}>
         <Row class="w-full gap-4 items-center">
-          <Column class="gap-1">
-            <Text style={{ fontFamily: geist }} class={TITLE}>
+          <Column class="flex-1 min-w-0 gap-1">
+            <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
               {tx('Appearance', '外观')}
             </Text>
-            <Text style={{ fontFamily: geist }} class={HINT}>
+            <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
               {tx(
                 'Match the system or lock a theme',
                 '跟随系统，或固定一种主题',
               )}
             </Text>
           </Column>
-          <Spacer />
-          <Container class={SEG_TRACK}>
+          <Container class={`${SEG_TRACK} shrink-0`}>
             <Row class="gap-1 items-center">
               <Button
                 data-testid="spark-theme-light"
@@ -107,16 +105,15 @@ export function GeneralPanel({
       </Container>
       <Container class={CARD}>
         <Row class="w-full gap-4 items-center">
-          <Column class="gap-1">
-            <Text style={{ fontFamily: geist }} class={TITLE}>
+          <Column class="flex-1 min-w-0 gap-1">
+            <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
               {tx('Language', '语言')}
             </Text>
-            <Text style={{ fontFamily: geist }} class={HINT}>
+            <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
               {tx('Choose the language Spark uses', '选择 Spark 使用的语言')}
             </Text>
           </Column>
-          <Spacer />
-          <Container class={SEG_TRACK}>
+          <Container class={`${SEG_TRACK} shrink-0`}>
             <Row class="gap-1 items-center">
               <Button
                 data-testid="spark-lang-system"
@@ -169,36 +166,36 @@ export function GeneralPanel({
       </Container>
       <Container class={CARD}>
         <Row class="w-full gap-4 items-center">
-          <Column class="gap-1">
-            <Text style={{ fontFamily: geist }} class={TITLE}>
+          <Column class="flex-1 min-w-0 gap-1">
+            <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
               {tx('Vim / Leap Mode', 'Vim / Leap 模式')}
             </Text>
-            <Text style={{ fontFamily: geist }} class={HINT}>
+            <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
               {tx('Drive the launcher from the keyboard', '用键盘驱动启动器')}
             </Text>
           </Column>
-          <Spacer />
-          <Switch checked={model.vim_mode} onToggle={actions.toggleVimMode} />
+          <Container class="shrink-0">
+            <Switch checked={model.vim_mode} onToggle={actions.toggleVimMode} />
+          </Container>
         </Row>
       </Container>
       <Container data-testid="spark-updater-card" class={CARD}>
         <Column class="w-full gap-3">
           <Row class="w-full gap-3 items-center">
-            <Column class="gap-1">
-              <Text style={{ fontFamily: geist }} class={TITLE}>
+            <Column class="flex-1 min-w-0 gap-1">
+              <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
                 {tx('Software Updates', '软件更新')}
               </Text>
-              <Text style={{ fontFamily: geist }} class={HINT}>
+              <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
                 {tx(
                   'Download & verify Spark release',
                   '有新版本时下载并校验 Spark 更新',
                 )}
               </Text>
             </Column>
-            <Spacer />
             <Text
               style={{ fontFamily: geistMono }}
-              class="text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
+              class="shrink-0 text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
             >
               {model.updater_current_version}
             </Text>
@@ -275,19 +272,23 @@ export function GeneralPanel({
       </Container>
       <Container class={CARD}>
         <Row class="w-full gap-4 items-center">
-          <Column class="gap-1">
-            <Text style={{ fontFamily: geist }} class={TITLE}>
+          <Column class="flex-1 min-w-0 gap-1">
+            <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
               {tx('Application Index', '应用索引')}
             </Text>
-            <Text style={{ fontFamily: geist }} class={HINT}>
+            <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
               {tx(
                 'Rescan installed apps and system preferences',
                 '重新扫描已安装应用和系统偏好设置',
               )}
             </Text>
           </Column>
-          <Spacer />
-          <KitButton variant="glass" size="sm" onClick={actions.reloadIndex}>
+          <KitButton
+            variant="glass"
+            size="sm"
+            className="shrink-0"
+            onClick={actions.reloadIndex}
+          >
             <Text style={{ fontFamily: geist }} class="text-[12px] font-medium">
               {tx('Reload Index', '重新索引')}
             </Text>

@@ -13,8 +13,8 @@ export function onOffToggle(
       data-active={checked}
       class={
         on
-          ? 'px-2 py-0.5 rounded-full bg-[#27a453] border border-[#1f8a44]'
-          : 'px-2 py-0.5 rounded-full bg-[#e2e9ee] border border-[#151618]/10 dark:bg-white/10 dark:border-white/12'
+          ? 'shrink-0 px-2 py-0.5 rounded-full bg-[#27a453] border border-[#1f8a44]'
+          : 'shrink-0 px-2 py-0.5 rounded-full bg-[#e2e9ee] border border-[#151618]/10 dark:bg-white/10 dark:border-white/12'
       }
       onClick={onToggle}
     >
@@ -36,7 +36,7 @@ export function onOffToggle(
 export function chip(label: string, onClick: EventHandler) {
   return (
     <Button
-      class="px-2 py-0.5 rounded-full bg-[#e2e9ee] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10"
+      class="shrink-0 px-2 py-0.5 rounded-full bg-[#e2e9ee] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10"
       onClick={onClick}
     >
       <Text

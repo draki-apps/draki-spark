@@ -4,7 +4,6 @@ import {
   Column,
   Container,
   Row,
-  Spacer,
   Text,
 } from '@draki/core';
 import { KitButton, KitInput } from '@draki/gpui-kit';
@@ -94,12 +93,12 @@ export function PluginsPanel({
                   plugin => (
                     <Container class="w-full px-4 py-3 border-t border-[#151618]/8 dark:border-white/8">
                       <Row class="w-full gap-3 items-center">
-                        <Column class="w-[375px] gap-1 overflow-hidden">
-                          <Row class="gap-2 items-center">
+                        <Column class="flex-1 min-w-0 gap-1">
+                          <Row class="w-full gap-2 items-center">
                             <Text
                               data-testid="spark-plugin-name"
                               style={{ fontFamily: geist }}
-                              class={TITLE}
+                              class={`${TITLE} truncate`}
                             >
                               {plugin.name}
                             </Text>
@@ -109,13 +108,16 @@ export function PluginsPanel({
                               .branch(
                                 <Text
                                   style={{ fontFamily: geistMono }}
-                                  class={HINT}
+                                  class={`${HINT} shrink-0`}
                                 >
                                   {plugin.trigger}
                                 </Text>,
                               )}
                           </Row>
-                          <Text style={{ fontFamily: geist }} class={HINT}>
+                          <Text
+                            style={{ fontFamily: geist }}
+                            class={`${HINT} truncate`}
+                          >
                             {plugin.description}
                           </Text>
                           {plugin.domains
@@ -124,7 +126,7 @@ export function PluginsPanel({
                             .branch(
                               <Text
                                 style={{ fontFamily: geistMono }}
-                                class={HINT}
+                                class={`${HINT} truncate`}
                               >
                                 {plugin.domains}
                               </Text>,
@@ -135,13 +137,12 @@ export function PluginsPanel({
                             .branch(
                               <Text
                                 style={{ fontFamily: geistMono }}
-                                class={HINT}
+                                class={`${HINT} truncate`}
                               >
                                 {plugin.permissions}
                               </Text>,
                             )}
                         </Column>
-                        <Spacer />
                         {onOffToggle(
                           plugin.enabled,
                           actions.togglePlugin(plugin.id),
@@ -176,11 +177,10 @@ export function PluginsPanel({
                   <Row class="w-full gap-3 items-center">
                     <Text
                       style={{ fontFamily: geist }}
-                      class="text-[12px] font-medium"
+                      class="flex-1 min-w-0 truncate text-[12px] font-medium"
                     >
                       {source.name}
                     </Text>
-                    <Spacer />
                     {onOffToggle(
                       source.enabled,
                       actions.toggleBrowserSource(source.id),
@@ -198,12 +198,14 @@ export function PluginsPanel({
       <Container class={CARD}>
         <Column class="w-full gap-3">
           <Row class="w-full gap-2 items-center">
-            <Text style={{ fontFamily: geist }} class={TITLE}>
+            <Text
+              style={{ fontFamily: geist }}
+              class={`${TITLE} flex-1 min-w-0 truncate`}
+            >
               {tx('GitHub Token', 'GitHub 令牌')}
             </Text>
-            <Spacer />
             {model.github_token_saved.branch(
-              <Row class="gap-1.5 items-center">
+              <Row class="shrink-0 gap-1.5 items-center">
                 <CheckCircleIcon
                   weight="fill"
                   className="size-3.5 text-[#1e8241]"
@@ -218,17 +220,20 @@ export function PluginsPanel({
             )}
           </Row>
           <Row class="w-full gap-2.5 items-center">
-            <KitInput
-              id="github-token"
-              placeholder="ghp_…"
-              value={tokenDraft}
-              onChange={setTokenDraft}
-              secure
-              className={FIELD}
-            />
+            <Container class="flex-1 min-w-0">
+              <KitInput
+                id="github-token"
+                placeholder="ghp_…"
+                value={tokenDraft}
+                onChange={setTokenDraft}
+                secure
+                className={FIELD}
+              />
+            </Container>
             <KitButton
               variant="primary"
               size="sm"
+              className="shrink-0"
               onClick={actions.saveGithubToken(tokenDraft)}
             >
               <Text

@@ -14,10 +14,10 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
       {model.spotlight_conflict.branch(
         <Container class="w-full px-3.5 py-2.5 rounded-xl bg-[#ed8100]/12 border border-[#ed8100]/28">
           <Row class="w-full gap-2.5 items-center">
-            <WarningCircleIcon className="size-4 text-[#c46a00] dark:text-[#f5a756]" />
+            <WarningCircleIcon className="size-4 shrink-0 text-[#c46a00] dark:text-[#f5a756]" />
             <Text
               style={{ fontFamily: geist }}
-              class="text-[12px] text-[#8a4b00] dark:text-[#f5a756]"
+              class="flex-1 min-w-0 text-[12px] text-[#8a4b00] dark:text-[#f5a756]"
             >
               {tx(
                 'Cmd+Space still belongs to macOS Spotlight or Input Sources.',
@@ -46,28 +46,27 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
       <Container class={CARD}>
         <Column class="w-full gap-3">
           <Row class="w-full gap-3 items-center">
-            <Column class="gap-1">
-              <Text style={{ fontFamily: geist }} class={TITLE}>
+            <Column class="flex-1 min-w-0 gap-1">
+              <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
                 {tx('Replace macOS Spotlight', '替换 macOS 聚焦')}
               </Text>
-              <Text style={{ fontFamily: geist }} class={HINT}>
+              <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
                 {tx(
                   'Bind Spark directly to Cmd+Space',
                   '把 Spark 直接绑定到 Cmd+Space',
                 )}
               </Text>
             </Column>
-            <Spacer />
             {model.spotlight_disabled_by_spark.branch(
               <Text
                 style={{ fontFamily: geist }}
-                class="text-[11px] font-medium text-[#1e8241] dark:text-[#67cc82]"
+                class="shrink-0 text-[11px] font-medium text-[#1e8241] dark:text-[#67cc82]"
               >
                 {tx('Spotlight disabled', '聚焦已停用')}
               </Text>,
               <Text
                 style={{ fontFamily: geist }}
-                class="text-[11px] font-medium text-[#586065]"
+                class="shrink-0 text-[11px] font-medium text-[#586065]"
               >
                 {tx('Spotlight active', '聚焦仍启用')}
               </Text>,
@@ -165,13 +164,18 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
               binding => (
                 <Container class="w-full px-3 py-2 rounded-lg bg-[#f6f8fa] dark:bg-white/5 border border-[#151618]/6 dark:border-white/8">
                   <Row class="w-full gap-2.5 items-center">
-                    <Text style={{ fontFamily: geist }} class={TITLE}>
+                    <Text
+                      style={{ fontFamily: geist }}
+                      class={`${TITLE} shrink-0`}
+                    >
                       {binding.label}
                     </Text>
-                    <Text style={{ fontFamily: geistMono }} class={HINT}>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class={`${HINT} flex-1 min-w-0 truncate`}
+                    >
                       {binding.shortcut} · {binding.trigger}
                     </Text>
-                    <Spacer />
                     {onOffToggle(
                       binding.enabled,
                       actions.togglePluginHotkey(binding.plugin_id),

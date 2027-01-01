@@ -3,22 +3,30 @@ use super::webdav::{format_unix_ms, redact_secret};
 use super::*;
 
 #[test]
-fn settings_payload_uses_camel_case_window_options() {
-    let payload = settings_open_payload();
-    let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(value["label"], "settings");
-    assert_eq!(value["route"], "/settings");
-    assert_eq!(value["title"], "Spark Settings");
-    assert_eq!(value["width"], 760.0);
-    assert_eq!(value["height"], 520.0);
-    assert_eq!(value["decorations"], false);
-    assert_eq!(value["transparentTitlebar"], true);
-    assert_eq!(value["resizable"], true);
-    assert_eq!(value["alwaysOnTop"], false);
-    assert_eq!(value["focusIfExists"], true);
+fn settings_open_options_configure_the_borderless_settings_window() {
+    let opts = settings_open_options();
+    assert_eq!(opts.label, "settings");
+    assert_eq!(opts.route, "/settings");
+    assert_eq!(opts.title.as_deref(), Some("Spark Settings"));
+    assert_eq!(opts.width, 760.0);
+    assert_eq!(opts.height, 520.0);
+    assert!(!opts.decorations);
+    assert!(opts.transparent_titlebar);
+    assert!(opts.resizable);
+    assert!(!opts.always_on_top);
+    assert!(opts.focus_if_exists);
 }
 
 struct ConfigCleanup(Vec<std::path::PathBuf>);
+
+impl ConfigCleanup {
+    fn clean(paths: Vec<std::path::PathBuf>) -> Self {
+        for path in &paths {
+            let _ = std::fs::remove_file(path);
+        }
+        Self(paths)
+    }
+}
 
 impl Drop for ConfigCleanup {
     fn drop(&mut self) {
@@ -29,12 +37,29 @@ impl Drop for ConfigCleanup {
     }
 }
 
+struct VisibilityRestore(bool);
+
+impl VisibilityRestore {
+    fn capture() -> Self {
+        Self(super::super::launcher_is_visible())
+    }
+}
+
+impl Drop for VisibilityRestore {
+    fn drop(&mut self) {
+        if self.0 {
+            super::super::show_launcher();
+        } else {
+            super::super::hide_launcher();
+        }
+    }
+}
+
 #[test]
 fn locale_roundtrip_preserves_unknown_keys_and_locks_system_under_devtools() {
     let _guard = super::super::launcher_test_guard();
     let path = super::super::spark_config_dir().join("preferences.json");
-    let _cleanup = ConfigCleanup(vec![path.clone()]);
-    let _ = std::fs::remove_file(&path);
+    let _cleanup = ConfigCleanup::clean(vec![path.clone()]);
     assert_eq!(load_locale_pref(), "system");
     std::fs::create_dir_all(super::super::spark_config_dir()).unwrap();
     std::fs::write(&path, br#"{"theme":"dark","extra":1}"#).unwrap();
@@ -60,11 +85,12 @@ fn locale_roundtrip_preserves_unknown_keys_and_locks_system_under_devtools() {
 fn theme_save_preserves_vim_mode_and_webdav_password_stays_out_of_status() {
     let _guard = super::super::launcher_test_guard();
     let cfg = super::super::spark_config_dir();
-    let _cleanup = ConfigCleanup(vec![cfg.join("preferences.json"), cfg.join("webdav.json")]);
+    let _cleanup =
+        ConfigCleanup::clean(vec![cfg.join("preferences.json"), cfg.join("webdav.json")]);
+    super::super::save_vim_mode(false).unwrap();
+    assert!(!super::super::load_vim_mode());
     let saved = set_theme_global("light");
     assert_eq!(saved, "light");
-    assert_eq!(load_theme_pref(), "light");
-    super::super::save_vim_mode(false).unwrap();
     assert_eq!(load_theme_pref(), "light");
     assert!(!super::super::load_vim_mode());
 
@@ -84,21 +110,35 @@ fn theme_save_preserves_vim_mode_and_webdav_password_stays_out_of_status() {
     assert_eq!(reloaded.username, "ada");
     assert_eq!(reloaded.password, "pw-sample");
     assert!(reloaded.auto_sync);
-    let status = redact_secret("login failed for pw-sample", "pw-sample");
-    assert_eq!(status, "login failed for [REDACTED]");
-    assert!(!status.contains("pw-sample"));
     super::super::save_vim_mode(true).unwrap();
     assert!(super::super::load_vim_mode());
 }
 
 #[test]
-fn unix_epoch_formats_as_utc() {
+fn redact_secret_enforces_minimum_length_and_masks_every_occurrence() {
+    assert_eq!(redact_secret("token=ab", ""), "token=ab");
+    assert_eq!(redact_secret("token=ab", "ab"), "token=ab");
+    assert_eq!(redact_secret("token=abc", "abc"), "token=[REDACTED]");
+    let status = redact_secret("login failed for pw-sample (retry pw-sample)", "pw-sample");
+    assert_eq!(status, "login failed for [REDACTED] (retry [REDACTED])");
+    assert!(!status.contains("pw-sample"));
+}
+
+#[test]
+fn format_unix_ms_handles_epoch_leap_days_rollovers_and_pre_epoch() {
     assert_eq!(format_unix_ms(0), "1970-01-01 00:00 UTC");
+    assert_eq!(format_unix_ms(951_782_400_000), "2000-02-29 00:00 UTC");
+    assert_eq!(format_unix_ms(1_704_067_140_000), "2023-12-31 23:59 UTC");
+    assert_eq!(format_unix_ms(1_704_067_200_000), "2024-01-01 00:00 UTC");
+    assert_eq!(format_unix_ms(1_709_210_040_000), "2024-02-29 12:34 UTC");
+    assert_eq!(format_unix_ms(-60_000), "1969-12-31 23:59 UTC");
+    assert_eq!(format_unix_ms(-1), "1969-12-31 23:59 UTC");
 }
 
 #[test]
 fn open_and_close_settings_do_not_panic_without_a_window() {
     let _guard = super::super::launcher_test_guard();
+    let _restore = VisibilityRestore::capture();
     assert!(super::super::current_app_handle().is_none());
     super::super::show_launcher();
     assert!(super::super::launcher_is_visible());
@@ -109,5 +149,7 @@ fn open_and_close_settings_do_not_panic_without_a_window() {
     close_settings_for(true);
     assert!(super::super::launcher_is_visible());
     open_settings_for(false);
+    assert!(!super::super::launcher_is_visible());
+    close_settings_for(false);
     assert!(!super::super::launcher_is_visible());
 }

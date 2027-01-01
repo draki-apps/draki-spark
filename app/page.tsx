@@ -1,4 +1,4 @@
-import { Button, Column, Stack, useWindowTitle } from '@draki/core';
+import { Column, Container, Stack, useWindowTitle } from '@draki/core';
 import { GpuiGlass } from '@draki/gpui-core';
 import { useI18n } from '@draki/i18n';
 import { Motion, springs } from '@draki/motion';
@@ -44,7 +44,7 @@ export default function SparkPage() {
     );
   return (
     <Stack class="w-full h-full">
-      <Button disabled class="w-full h-full" style={{ fontFamily: geist }}>
+      <Container class="w-full h-full" style={{ fontFamily: geist }}>
         <Motion
           initial={{ opacity: 0, scale: 0.965, y: -10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -67,7 +67,7 @@ export default function SparkPage() {
             </Column>
           </GpuiGlass>
         </Motion>
-      </Button>
+      </Container>
       <ActionDrawer />
       <LauncherOverlays tx={tx} />
     </Stack>

@@ -104,7 +104,7 @@ pub fn quick_look_file(path: &str) -> bool {
     lock_mutex(&QUICK_LOOK_LOG).push(text.clone());
     if let Some(handle) = APP_HANDLE.get() {
         crate::window_focus::note_quick_look_opened();
-        let _ = handle.window(WindowCommand::PreviewFile { path: text });
+        let _ = handle.preview_file(draki_runtime::PRIMARY_WINDOW_LABEL, text);
     }
     true
 }

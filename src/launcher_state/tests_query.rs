@@ -233,7 +233,6 @@ fn selected_footer_follows_the_current_item() {
 
 #[test]
 fn apply_search_snapshot_reveals_the_finder_selection() {
-    crate::results_scroll::clear_results_follow();
     let mut state = State::default();
     let mut snapshot = footer_snapshot(vec![
         footer_item("a", "file", "open_path", "/tmp/a.txt", true, true, ""),
@@ -246,10 +245,6 @@ fn apply_search_snapshot_reveals_the_finder_selection() {
     state.apply_search_snapshot(snapshot);
     assert_eq!(state.selected_index, 2);
     assert_eq!(state.selected_path, "/tmp/c.txt");
-    assert_eq!(
-        crate::results_scroll::take_results_follow(),
-        Some(crate::results_scroll::ResultsFollow::Reveal(2))
-    );
 }
 
 #[test]
@@ -258,41 +253,45 @@ fn refresh_summon_keeps_onboarding_open_for_a_plain_summon() {
     crate::runtime_bridge::stage_plain_summon_for_test();
     let mut state = State {
         show_onboarding: true,
+        searching: false,
         query: "keep-me".to_string(),
         query_input: "keep-me".to_string(),
         ..State::default()
     };
     let future = state.refresh_summon();
     assert!(state.show_onboarding);
+    assert!(!state.searching);
     assert_eq!(state.query, "keep-me");
+    assert_eq!(state.query_input, "keep-me");
     let snapshot = poll_search(future);
     assert!(snapshot.stale);
+    state.apply_search_snapshot(snapshot);
     assert!(state.show_onboarding);
+    assert!(!state.searching);
     assert_eq!(state.query, "keep-me");
+    assert_eq!(state.query_input, "keep-me");
 }
 
 #[test]
-fn explicit_trigger_refresh_closes_onboarding_and_beats_finder() {
+fn explicit_trigger_refresh_closes_onboarding_and_loads_trigger() {
     let _guard = crate::runtime_bridge::launcher_test_guard();
     crate::runtime_bridge::stage_explicit_summon_for_test("cb ");
     let mut state = State {
         show_onboarding: true,
+        searching: false,
         query: "keep-me".to_string(),
         ..State::default()
     };
     let future = state.refresh_summon();
     assert!(!state.show_onboarding);
-    let mut snapshot = poll_search(future);
-    // Parallel tests share one search generation. A summon that lost the race is stale
-    // even though this explicit trigger is still the newest query on this task.
-    for _ in 0..4 {
-        if !snapshot.stale {
-            break;
-        }
-        crate::runtime_bridge::stage_explicit_summon_for_test("cb ");
-        snapshot = poll_search(state.refresh_summon());
-    }
+    assert!(state.searching);
+    let snapshot = poll_search(future);
     assert!(!snapshot.stale);
     assert_eq!(snapshot.query, "cb ");
     assert!(snapshot.select_path.is_none());
+    state.apply_search_snapshot(snapshot);
+    assert!(!state.show_onboarding);
+    assert!(!state.searching);
+    assert_eq!(state.query, "cb ");
+    assert_eq!(state.trigger_kind, "clipboard");
 }

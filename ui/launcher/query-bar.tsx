@@ -24,12 +24,12 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
     <>
       <Container class="w-full px-4 py-3.5 bg-white/32 dark:bg-white/3">
         <Row class="w-full gap-2.5 items-center">
-          <Row class="items-center">
+          <Row class="shrink-0 gap-1.5 items-center">
             <TriggerPills tx={tx} />
             <QueryPathPill />
           </Row>
 
-          <Container class="w-full">
+          <Container class="flex-1 min-w-0">
             <MouseArea
               onClick={batch(
                 actions.runCommand('insert'),
@@ -58,26 +58,31 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
 
           <QueryToggles />
           {model.buffer_count.gt(0).branch(
-            <Tooltip content="Show file buffer">
-              <Button
-                data-testid="spark-buffer-pill"
-                class="px-2 py-0.5 rounded-full bg-[#ed8100]/14 border border-[#ed8100]/28"
-                onClick={batch(actions.setQuery('buf '), focus('spark-query'))}
-              >
-                <Text
-                  style={{ fontFamily: geist }}
-                  class="text-[11px] font-medium text-[#c46a00] dark:text-[#f5a756]"
+            <Container class="shrink-0">
+              <Tooltip content="Show file buffer">
+                <Button
+                  data-testid="spark-buffer-pill"
+                  class="shrink-0 px-2 py-0.5 rounded-full bg-[#ed8100]/14 border border-[#ed8100]/28"
+                  onClick={batch(
+                    actions.setQuery('buf '),
+                    focus('spark-query'),
+                  )}
                 >
-                  {model.buffer_count} buffered
-                </Text>
-              </Button>
-            </Tooltip>,
+                  <Text
+                    style={{ fontFamily: geist }}
+                    class="text-[11px] font-medium whitespace-nowrap text-[#c46a00] dark:text-[#f5a756]"
+                  >
+                    {model.buffer_count} buffered
+                  </Text>
+                </Button>
+              </Tooltip>
+            </Container>,
           )}
 
           {model.vim_mode.and(model.vim_normal).branch(
             <Container
               data-testid="spark-vim-mode"
-              class="px-2 py-0.5 rounded-full bg-[#7c3aed]/18 border border-[#f59e0b]/70"
+              class="shrink-0 px-2 py-0.5 rounded-full bg-[#7c3aed]/18 border border-[#f59e0b]/70"
             >
               <Text
                 style={{ fontFamily: geistMono }}
@@ -89,7 +94,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
             model.vim_mode.branch(
               <Container
                 data-testid="spark-vim-mode"
-                class="px-2 py-0.5 rounded-full"
+                class="shrink-0 px-2 py-0.5 rounded-full"
               >
                 <Text
                   style={{ fontFamily: geistMono }}
@@ -102,11 +107,11 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
           )}
 
           {model.searching.branch(
-            <GlassCapsule className="px-2.5 py-0.5">
+            <GlassCapsule className="shrink-0 px-2.5 py-0.5">
               <Text
                 data-testid="spark-searching-pill"
                 style={{ fontFamily: geist }}
-                class="text-[11px] font-medium text-[#005cd4] dark:text-[#8ec4ff]"
+                class="text-[11px] font-medium whitespace-nowrap text-[#005cd4] dark:text-[#8ec4ff]"
               >
                 Searching…
               </Text>
@@ -117,61 +122,65 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
             .isEmpty()
             .not()
             .branch(
-              <Motion
-                whileHover={{ scale: 1.07 }}
-                whileTap={{ scale: 0.92 }}
-                transition={springs.snappy}
-              >
-                {model.trigger_kind.eq('none').branch(
-                  <Tooltip content="Clear query">
-                    <KitButton
-                      data-testid="spark-clear-btn"
-                      variant="ghost"
-                      size="icon"
-                      className={ICON_BTN}
-                      onClick={batch(
-                        actions.setQuery(''),
-                        focus('spark-query'),
-                      )}
-                    >
-                      <XIcon className={`size-3.5 ${MUTED_ICON}`} />
-                    </KitButton>
-                  </Tooltip>,
-                  <Tooltip content="Clear trigger">
-                    <KitButton
-                      data-testid="spark-clear-trigger-btn"
-                      variant="ghost"
-                      size="icon"
-                      className={ICON_BTN}
-                      onClick={batch(
-                        actions.leaveTrigger(true),
-                        focus('spark-query'),
-                      )}
-                    >
-                      <XIcon className={`size-3.5 ${MUTED_ICON}`} />
-                    </KitButton>
-                  </Tooltip>,
-                )}
-              </Motion>,
+              <Container class="shrink-0">
+                <Motion
+                  whileHover={{ scale: 1.07 }}
+                  whileTap={{ scale: 0.92 }}
+                  transition={springs.snappy}
+                >
+                  {model.trigger_kind.eq('none').branch(
+                    <Tooltip content="Clear query">
+                      <KitButton
+                        data-testid="spark-clear-btn"
+                        variant="ghost"
+                        size="icon"
+                        className={ICON_BTN}
+                        onClick={batch(
+                          actions.setQuery(''),
+                          focus('spark-query'),
+                        )}
+                      >
+                        <XIcon className={`size-3.5 ${MUTED_ICON}`} />
+                      </KitButton>
+                    </Tooltip>,
+                    <Tooltip content="Clear trigger">
+                      <KitButton
+                        data-testid="spark-clear-trigger-btn"
+                        variant="ghost"
+                        size="icon"
+                        className={ICON_BTN}
+                        onClick={batch(
+                          actions.leaveTrigger(true),
+                          focus('spark-query'),
+                        )}
+                      >
+                        <XIcon className={`size-3.5 ${MUTED_ICON}`} />
+                      </KitButton>
+                    </Tooltip>,
+                  )}
+                </Motion>
+              </Container>,
             )}
 
-          <Motion
-            whileHover={{ scale: 1.07 }}
-            whileTap={{ scale: 0.92 }}
-            transition={springs.snappy}
-          >
-            <Tooltip content={tx('Settings (⌘,)', '设置 (⌘,)')}>
-              <KitButton
-                data-testid="spark-settings-btn"
-                variant="ghost"
-                size="icon"
-                className={ICON_BTN}
-                onClick={actions.runCommand('settings')}
-              >
-                <GearSixIcon className={`size-4 ${INK_ICON}`} />
-              </KitButton>
-            </Tooltip>
-          </Motion>
+          <Container class="shrink-0">
+            <Motion
+              whileHover={{ scale: 1.07 }}
+              whileTap={{ scale: 0.92 }}
+              transition={springs.snappy}
+            >
+              <Tooltip content={tx('Settings (⌘,)', '设置 (⌘,)')}>
+                <KitButton
+                  data-testid="spark-settings-btn"
+                  variant="ghost"
+                  size="icon"
+                  className={ICON_BTN}
+                  onClick={actions.runCommand('settings')}
+                >
+                  <GearSixIcon className={`size-4 ${INK_ICON}`} />
+                </KitButton>
+              </Tooltip>
+            </Motion>
+          </Container>
         </Row>
       </Container>
 

@@ -98,13 +98,18 @@ impl State {
         }
     }
     pub(crate) fn do_scroll_preview(&mut self, delta: i32) {
-        crate::results_scroll::scroll_preview_by(delta as f32);
+        let Some(handle) = draki_gpui_core::scroll_handle_by_id("spark-preview-body") else {
+            return;
+        };
+        let offset_y = f32::from(handle.offset().y);
+        let max_offset_y = f32::from(handle.max_offset().y).abs();
+        let next = (offset_y - delta as f32).clamp(-max_offset_y, 0.0);
+        handle.set_offset(gpui::point(handle.offset().x, gpui::px(next)));
     }
     pub(crate) fn capture_visible_origin(&mut self) {
-        if !(crate::results_scroll::results_geom_ready()) {
-            return;
+        if let Some(index) = live_first_visible_index() {
+            self.visible_first_index = index;
         }
-        self.visible_first_index = crate::results_scroll::first_visible_index();
     }
     pub(crate) fn recompute_visible_edge(&mut self, index: usize) {
         let len = self.items.len();
@@ -112,11 +117,7 @@ impl State {
             self.visible_first_index = 0;
             return;
         }
-        if crate::results_scroll::results_geom_ready() {
-            self.visible_first_index = crate::results_scroll::first_visible_index().min(len - 1);
-        } else {
-            self.visible_first_index = index.min(len - 1);
-        }
+        self.visible_first_index = live_first_visible_index().unwrap_or(index).min(len - 1);
     }
     pub(crate) fn scroll_results_page(
         &mut self,
@@ -127,30 +128,21 @@ impl State {
         if len == 0 {
             return crate::runtime_bridge::stale_preview();
         }
-        let next = if let Some(plan) =
-            crate::results_scroll::apply_results_page(direction, fraction)
-        {
-            self.visible_first_index = plan.visible_first.min(len - 1);
-            plan.selected.min(len - 1)
+        let rows = if fraction < 1.0 {
+            HALF_PAGE_ROWS
         } else {
-            let rows = if fraction < 1.0 {
-                HALF_PAGE_ROWS
-            } else {
-                FULL_PAGE_ROWS
-            };
-            let delta = if direction < 0 {
-                -(rows as i32)
-            } else {
-                rows as i32
-            };
-            let index = (self.selected_index as i32 + delta).clamp(0, (len - 1) as i32) as usize;
-            self.visible_first_index = index;
-            index
+            FULL_PAGE_ROWS
         };
+        let delta = if direction < 0 {
+            -(rows as i32)
+        } else {
+            rows as i32
+        };
+        let next = (self.selected_index as i32 + delta).clamp(0, (len - 1) as i32) as usize;
+        self.visible_first_index = next;
         if next != self.selected_index {
             self.selected_index = next;
             self.sync_selection();
-            crate::results_scroll::reveal_index(next);
         }
         self.maybe_load_selected_preview(false)
     }
@@ -167,7 +159,6 @@ impl State {
         }
         self.selected_index = index;
         self.sync_selection();
-        crate::results_scroll::reveal_index(index);
         self.capture_visible_origin();
         self.maybe_load_selected_preview(false)
     }
@@ -258,7 +249,6 @@ impl State {
             {
                 self.selected_index = index;
                 self.sync_selection();
-                crate::results_scroll::reveal_index(index);
                 self.capture_visible_origin();
             }
             return crate::runtime_bridge::stale_search();
@@ -268,4 +258,22 @@ impl State {
         self.internal.keyword_expanded = false;
         self.commit_query(entry.query)
     }
+}
+
+fn live_first_visible_index() -> Option<usize> {
+    let handle = draki_gpui_core::scroll_handle_by_id("spark-results")?;
+    let bounds = handle.bounds();
+    let top = f32::from(bounds.top());
+    let bottom = f32::from(bounds.bottom());
+    if bottom - top <= 1.0 || handle.children_count() == 0 {
+        return None;
+    }
+    let offset_y = f32::from(handle.offset().y);
+    (0..handle.children_count()).find(|&index| {
+        handle.bounds_for_item(index).is_some_and(|row| {
+            let visible_top = (f32::from(row.top()) + offset_y).max(top);
+            let visible_bottom = (f32::from(row.bottom()) + offset_y).min(bottom);
+            visible_bottom - visible_top > 1.0
+        })
+    })
 }

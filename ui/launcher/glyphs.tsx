@@ -159,7 +159,7 @@ export function resultIconWithLeap(
     .and(offset.gte(0))
     .and(offset.lt(9));
   return (
-    <Stack class="w-9 h-9">
+    <Stack class="w-9 h-9 shrink-0">
       {resultGlyph(iconKey, iconPath, iconCategory, swatch)}
       {showBadge.branch(
         <Container
@@ -277,24 +277,26 @@ export function secondaryChip(
   onClick: EventHandler,
 ) {
   return (
-    <Tooltip content={action.tooltip}>
-      <Button
-        data-testid={testId}
-        class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
-        onClick={onClick}
-      >
-        <Row class="gap-1 items-center">
-          {model.vim_mode.and(model.vim_normal).branch(
-            leapLetterBadge(action.letter),
-            <Container class={KBD_CHIP}>
-              <Text style={{ fontFamily: geistMono }} class={KBD_TEXT}>
-                {hint}
-              </Text>
-            </Container>,
-          )}
-          {secondaryGlyph(action.icon_key, action.icon_path)}
-        </Row>
-      </Button>
-    </Tooltip>
+    <Container class="shrink-0">
+      <Tooltip content={action.tooltip}>
+        <Button
+          data-testid={testId}
+          class="shrink-0 px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
+          onClick={onClick}
+        >
+          <Row class="gap-1 items-center">
+            {model.vim_mode.and(model.vim_normal).branch(
+              leapLetterBadge(action.letter),
+              <Container class={KBD_CHIP}>
+                <Text style={{ fontFamily: geistMono }} class={KBD_TEXT}>
+                  {hint}
+                </Text>
+              </Container>,
+            )}
+            {secondaryGlyph(action.icon_key, action.icon_path)}
+          </Row>
+        </Button>
+      </Tooltip>
+    </Container>
   );
 }

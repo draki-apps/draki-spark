@@ -107,16 +107,18 @@ impl State {
             return crate::runtime_bridge::stale_preview();
         }
         let previous = self.selected_index.min(len - 1);
-        let geom = crate::results_scroll::current_geom();
-        let next = crate::results_scroll::plan_arrow(previous, len, direction, geom.as_ref());
+        let next = if direction > 0 {
+            (previous + 1).min(len - 1)
+        } else if direction < 0 {
+            previous.saturating_sub(1)
+        } else {
+            previous
+        };
         if next == previous {
             return crate::runtime_bridge::stale_preview();
         }
         self.selected_index = next;
         self.sync_selection();
-        if geom.is_some() {
-            crate::results_scroll::reveal_index(next);
-        }
         self.capture_visible_origin();
         self.maybe_load_selected_preview(false)
     }

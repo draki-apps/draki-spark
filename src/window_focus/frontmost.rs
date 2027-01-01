@@ -48,20 +48,3 @@ pub fn is_finder_frontmost(bundle_id: Option<&str>, name: Option<&str>) -> bool 
     let bundle_missing = bundle_id.map(str::is_empty).unwrap_or(true);
     bundle_missing && name == Some("Finder")
 }
-
-/// Subscribe the primary panel to OS key-window changes. Headless handles and
-/// non-macOS targets are ignored.
-pub fn watch_window(window: &draki_runtime::WindowHandleRef<'_>) {
-    #[cfg(target_os = "macos")]
-    {
-        if window.window_id() != draki_runtime::PRIMARY_WINDOW_LABEL {
-            return;
-        }
-        let exclude_from_switcher = super::exclude_from_switcher_enabled();
-        super::macos::install(window, exclude_from_switcher);
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = window;
-    }
-}

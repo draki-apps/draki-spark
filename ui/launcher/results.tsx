@@ -4,7 +4,6 @@ import {
   Column,
   Container,
   Row,
-  Spacer,
   Text,
 } from '@draki/core';
 import { GlassStatusBar, KitDivider } from '@draki/gpui-kit';
@@ -36,7 +35,7 @@ export function LauncherResults({
   return (
     <>
       {model.items.isEmpty().branch(
-        <Column class="w-full h-full px-6 py-10 gap-2">
+        <Column class="w-full flex-1 min-h-0 px-6 py-10 gap-2">
           <Text
             style={{ fontFamily: geist }}
             class="text-[15px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
@@ -67,15 +66,15 @@ export function LauncherResults({
               )}
           </Text>
         </Column>,
-        <Row class="w-full h-full gap-0 overflow-hidden">
-          <Container class="w-full h-full overflow-hidden">
+        <Row class="w-full flex-1 min-h-0 gap-0 overflow-hidden">
+          <Container class="flex-1 min-w-0 h-full overflow-hidden">
             {resultsScroll(backgroundScrollEnabled, () =>
               model.items.each(
                 (item, idx) =>
                   resultRow(
                     item,
                     idx,
-                    'w-full gap-2.5 items-center overflow-hidden',
+                    'w-full gap-2.5 items-center',
                     'text-[13.5px] font-medium text-[#0d0e10] dark:text-[#f2f3f5] data-[active]:text-[#005cd4] dark:data-[active]:text-[#8ec4ff]',
                   ),
                 { key: item => item.id },
@@ -102,8 +101,8 @@ export function LauncherResults({
       >
         <Container data-testid="spark-path-bar" class="w-full px-3 py-1">
           <Row class="w-full gap-1.5 items-center overflow-hidden">
-            <FolderOpenIcon className="size-3.5 text-[#c46a00] dark:text-[#f5a756]" />
-            <Row class="gap-0.5 items-center overflow-hidden">
+            <FolderOpenIcon className="size-3.5 shrink-0 text-[#c46a00] dark:text-[#f5a756]" />
+            <Row class="flex-1 min-w-0 gap-0.5 items-center overflow-hidden">
               {model.path_breadcrumbs.each(
                 (seg, idx) => (
                   <Row class="gap-0.5 items-center">
@@ -145,17 +144,17 @@ export function LauncherResults({
 
       <KitDivider />
       <GlassStatusBar className="px-4 py-2">
-        <Container class="overflow-hidden">
+        <Container class="flex-1 min-w-0 overflow-hidden">
           {model.status_toast.isEmpty().branch(
             model.searching.branch(
-              <Text style={{ fontFamily: geist }} class={HINT}>
+              <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
                 Searching…
               </Text>,
               model.items.isEmpty().branch(
-                <Text style={{ fontFamily: geist }} class={HINT}>
+                <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
                   Search apps, files, or gg · ddg · /
                 </Text>,
-                <Text style={{ fontFamily: geist }} class={HINT}>
+                <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
                   {model.items.len()} results
                 </Text>,
               ),
@@ -163,14 +162,13 @@ export function LauncherResults({
             <Text
               data-testid="spark-status"
               style={{ fontFamily: geist }}
-              class="text-[11px] font-medium text-[#0d0e10] dark:text-[#e4e6eb]"
+              class="text-[11px] font-medium truncate text-[#0d0e10] dark:text-[#e4e6eb]"
             >
               {model.status_toast}
             </Text>,
           )}
         </Container>
-        <Spacer />
-        <Row class="gap-1.5 items-center">
+        <Row class="shrink-0 gap-1.5 items-center">
           <Button
             data-testid="spark-actions-pill"
             class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"

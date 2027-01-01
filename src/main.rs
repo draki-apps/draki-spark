@@ -3,7 +3,6 @@ mod app_icons;
 mod generated;
 mod hotkey_backend;
 mod plugin_hub;
-mod results_scroll;
 mod runtime_bridge;
 mod updater;
 mod window_focus;
@@ -79,14 +78,11 @@ fn main() {
     let disable_os_integrations =
         std::env::var("SPARK_HEADLESS_TEST").is_ok() || std::env::var("DRAKI_DEVTOOLS").is_ok();
     window_focus::set_auto_hide_enabled(!disable_os_integrations);
-    window_focus::set_exclude_from_switcher(!disable_os_integrations);
 
-    let builder = App::builder().app_name("Spark").app_id("dev.draki.spark");
-    // GPUI's X11 backend sets `override_redirect = true` for `WindowKind::PopUp`
-    // (which `always_on_top(true)` selects), preventing X11 window managers from
-    // focusing the window for keyboard input.
-    #[cfg(target_os = "linux")]
-    let builder = builder.always_on_top(false);
+    let builder = App::builder()
+        .app_name("Spark")
+        .app_id("dev.draki.spark")
+        .exclude_from_switcher(!disable_os_integrations);
     runtime_bridge::install_app_handle(builder.handle());
 
     let mut builder = builder
@@ -161,12 +157,40 @@ fn main() {
         .expect("register updater")
         .plugin(i18n)
         .expect("register i18n")
+        .on_event(move |ctx, event| match event {
+            draki_runtime::SystemEvent::WindowFocused { window_id }
+                if window_id == draki_runtime::PRIMARY_WINDOW_LABEL =>
+            {
+                window_focus::on_window_activation(true);
+            }
+            draki_runtime::SystemEvent::WindowBlurred { window_id }
+                if window_id == draki_runtime::PRIMARY_WINDOW_LABEL =>
+            {
+                window_focus::on_window_activation(false);
+            }
+            draki_runtime::SystemEvent::PreviewClosed { .. } => {
+                window_focus::on_preview_closed();
+            }
+            draki_runtime::SystemEvent::Plugin(ev)
+                if !disable_os_integrations
+                    && ev.plugin == "spark-host"
+                    && ev.kind == "locale-changed" =>
+            {
+                let zh = ev.payload.trim().eq_ignore_ascii_case("zh-CN");
+                if let Ok(payload) = TrayPlugin::set_menu_event_payload(&tray_menu_items(zh)) {
+                    let _ = ctx.handle().emit_plugin_event(
+                        draki_plugin_tray::PLUGIN_NAME,
+                        draki_plugin_tray::SET_MENU_COMMAND,
+                        payload,
+                    );
+                }
+            }
+            _ => {}
+        })
         .on_window_ready(|_ctx, window| {
             if window.window_id() != draki_runtime::PRIMARY_WINDOW_LABEL {
                 return Ok(());
             }
-            draki_gpui_core::set_scroll_handle_observer(results_scroll::observe_id);
-            window_focus::watch_window(window);
             runtime_bridge::show_launcher();
             Ok(())
         })

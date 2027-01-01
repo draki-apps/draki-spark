@@ -1,11 +1,4 @@
-import {
-  type BoolExpr,
-  Column,
-  Container,
-  Row,
-  Spacer,
-  Text,
-} from '@draki/core';
+import { type BoolExpr, Column, Container, Row, Text } from '@draki/core';
 import { KitButton } from '@draki/gpui-kit';
 import { geist, geistMono } from '../../app/fonts.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
@@ -14,9 +7,12 @@ import { CARD, HINT, TITLE } from './styles';
 type Tx = (english: string, chinese: string) => unknown;
 type StatusExpr = { eq: (value: string) => BoolExpr };
 
-const GRANTED = 'px-2 py-0.5 rounded-full bg-[#e7f6ec] dark:bg-[#1f8a44]/25';
-const DENIED = 'px-2 py-0.5 rounded-full bg-[#fff4df] dark:bg-[#9a6200]/25';
-const MANAGED = 'px-2 py-0.5 rounded-full bg-[#e6ecf0] dark:bg-white/8';
+const GRANTED =
+  'shrink-0 px-2 py-0.5 rounded-full bg-[#e7f6ec] dark:bg-[#1f8a44]/25';
+const DENIED =
+  'shrink-0 px-2 py-0.5 rounded-full bg-[#fff4df] dark:bg-[#9a6200]/25';
+const MANAGED =
+  'shrink-0 px-2 py-0.5 rounded-full bg-[#e6ecf0] dark:bg-white/8';
 const TAG =
   'px-2 py-0.5 rounded-full bg-[#eef3f7] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10';
 
@@ -34,13 +30,16 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
       <Container class={CARD}>
         <Column class="w-full gap-1.5">
           <Row class="w-full gap-3 items-center">
-            <Text style={{ fontFamily: geist }} class={TITLE}>
+            <Text
+              style={{ fontFamily: geist }}
+              class={`${TITLE} flex-1 min-w-0 truncate`}
+            >
               {tx('System Permissions', '系统权限')}
             </Text>
-            <Spacer />
             <KitButton
               variant="glass"
               size="sm"
+              className="shrink-0"
               onClick={actions.refreshPermissions}
             >
               <Text
@@ -64,10 +63,12 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
           <Container class={CARD}>
             <Column class="w-full gap-2">
               <Row class="w-full gap-2 items-center">
-                <Text style={{ fontFamily: geist }} class={TITLE}>
+                <Text
+                  style={{ fontFamily: geist }}
+                  class={`${TITLE} flex-1 min-w-0 truncate`}
+                >
                   {zh.select(perm.title_zh, perm.title_en)}
                 </Text>
-                <Spacer />
                 {statusPill(perm.status, tx)}
               </Row>
               <Text style={{ fontFamily: geist }} class={HINT}>
@@ -132,7 +133,7 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
                       <Row class="w-full gap-2 items-center">
                         <Text
                           style={{ fontFamily: geist }}
-                          class="text-[12px] font-medium"
+                          class="truncate text-[12px] font-medium"
                         >
                           {plugin.name}
                         </Text>
@@ -142,13 +143,16 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
                           .branch(
                             <Text
                               style={{ fontFamily: geistMono }}
-                              class={HINT}
+                              class={`${HINT} shrink-0`}
                             >
                               {plugin.trigger}
                             </Text>,
                           )}
                       </Row>
-                      <Text style={{ fontFamily: geistMono }} class={HINT}>
+                      <Text
+                        style={{ fontFamily: geistMono }}
+                        class={`${HINT} truncate`}
+                      >
                         {plugin.permissions}
                       </Text>
                     </Column>

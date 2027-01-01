@@ -116,7 +116,7 @@ export function TriggerPills({ tx }: { tx: Tx }) {
 
 function SearchMark() {
   return (
-    <Container class="p-1.5 rounded-full bg-[#006cec]/10 dark:bg-[#5ca9ff]/14">
+    <Container class="shrink-0 p-1.5 rounded-full bg-[#006cec]/10 dark:bg-[#5ca9ff]/14">
       <MagnifyingGlassIcon className="size-4 text-[#005cd4] dark:text-[#66b1ff]" />
     </Container>
   );

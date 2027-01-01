@@ -4,7 +4,6 @@ import {
   Container,
   Image,
   Row,
-  Spacer,
   Text,
 } from '@draki/core';
 import { GpuiMarkdown } from '@draki/gpui-core';
@@ -23,41 +22,37 @@ export function PreviewPane({
   showRichPreview: BoolExpr;
 }) {
   return (
-    <Row class="w-[448px] h-full gap-0 overflow-hidden">
-      <Container class="w-[1px] h-full bg-[#151618]/8 dark:bg-white/10" />
+    <Row class="w-[448px] shrink-0 h-full gap-0 overflow-hidden">
+      <Container class="w-[1px] shrink-0 h-full bg-[#151618]/8 dark:bg-white/10" />
       <Container
         data-testid="spark-preview-pane"
-        class="w-[447px] h-full overflow-hidden bg-white/24 dark:bg-white/[0.025]"
+        class="flex-1 min-w-0 h-full overflow-hidden bg-white/24 dark:bg-white/[0.025]"
       >
         <Column class="w-full h-full">
           <Container class="w-full px-3.5 py-2.5">
-            <Row class="w-full gap-2 items-center overflow-hidden">
-              {fileTypeIcon(model.preview_icon_category, 'size-4')}
-              <Column class="w-full gap-0 overflow-hidden">
+            <Row class="w-full gap-2 items-center">
+              {fileTypeIcon(model.preview_icon_category, 'size-4 shrink-0')}
+              <Column class="flex-1 min-w-0 gap-0">
                 <Text
                   style={{ fontFamily: geist }}
-                  class="text-[13px] font-semibold whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
+                  class="text-[13px] font-semibold truncate text-[#0d0e10] dark:text-[#f2f3f5]"
                 >
                   {model.preview_name
                     .isEmpty()
                     .select('Preview', model.preview_name)}
                 </Text>
-                <Text
-                  style={{ fontFamily: geist }}
-                  class={`${HINT} whitespace-nowrap`}
-                >
+                <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
                   {model.preview_loading.select(
                     'Loading preview…',
                     model.preview_summary,
                   )}
                 </Text>
               </Column>
-              <Spacer />
               {model.can_quick_look.branch(
                 <KitButton
                   variant="ghost"
                   data-testid="spark-quicklook-btn"
-                  className="px-1.5 py-0.5 rounded-full"
+                  className="shrink-0 px-1.5 py-0.5 rounded-full"
                   onClick={actions.runCommand('quick-look')}
                 >
                   <Text
@@ -72,11 +67,11 @@ export function PreviewPane({
                 .eq('pdf')
                 .and(model.preview_page_count.gt(0))
                 .branch(
-                  <Row class="gap-0.5 items-center">
+                  <Row class="shrink-0 gap-0.5 items-center">
                     <KitButton
                       variant="ghost"
                       data-testid="spark-preview-prev"
-                      className="px-1.5 py-0.5"
+                      className="shrink-0 px-1.5 py-0.5"
                       onClick={actions.stepPreviewPage(-1)}
                     >
                       <Text
@@ -88,7 +83,7 @@ export function PreviewPane({
                     </KitButton>
                     <Text
                       style={{ fontFamily: geist }}
-                      class="text-[10px] font-medium text-[#5a5c60] dark:text-[#97989b]"
+                      class="shrink-0 text-[10px] font-medium text-[#5a5c60] dark:text-[#97989b]"
                     >
                       Page {model.preview_page}
                       {' /'} {model.preview_page_count}
@@ -96,7 +91,7 @@ export function PreviewPane({
                     <KitButton
                       variant="ghost"
                       data-testid="spark-preview-next"
-                      className="px-1.5 py-0.5"
+                      className="shrink-0 px-1.5 py-0.5"
                       onClick={actions.stepPreviewPage(1)}
                     >
                       <Text
@@ -114,7 +109,7 @@ export function PreviewPane({
                 .branch(
                   <KitBadge
                     variant="accent"
-                    className="px-2 py-0.5 text-[10px]"
+                    className="shrink-0 px-2 py-0.5 text-[10px]"
                   >
                     {model.preview_language}
                   </KitBadge>,
@@ -144,14 +139,14 @@ export function PreviewPane({
                           className={PREVIEW_ROW_CLS}
                           onClick={actions.openPreviewEntry(entry.path)}
                         >
-                          <Row class="w-full gap-2 items-center overflow-hidden">
+                          <Row class="w-full gap-2 items-center">
                             {model.vim_mode
                               .and(model.vim_normal)
                               .and(entry.leap_key.isEmpty().not())
                               .branch(
                                 <Container
                                   data-testid="spark-preview-leap"
-                                  class="w-4 h-4 rounded-md bg-[#0f766e] border border-[#14b8a6] items-center content-center"
+                                  class="w-4 h-4 shrink-0 rounded-md bg-[#0f766e] border border-[#14b8a6] items-center content-center"
                                 >
                                   <Text
                                     style={{ fontFamily: geistMono }}
@@ -161,19 +156,21 @@ export function PreviewPane({
                                   </Text>
                                 </Container>,
                               )}
-                            {fileTypeIcon(entry.icon_category, 'size-3.5')}
+                            {fileTypeIcon(
+                              entry.icon_category,
+                              'size-3.5 shrink-0',
+                            )}
                             <Text
                               style={{ fontFamily: geist }}
-                              class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
+                              class="flex-1 min-w-0 truncate text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
                             >
                               {entry.name}
                             </Text>
-                            <Spacer />
                             <Text
                               style={{
                                 fontFamily: geistMono,
                               }}
-                              class="text-[11px] text-[#5a5c60] dark:text-[#97989b]"
+                              class="shrink-0 text-[11px] text-[#5a5c60] dark:text-[#97989b]"
                             >
                               {entry.meta}
                             </Text>
@@ -199,11 +196,11 @@ export function PreviewPane({
                             <Text
                               style={{ fontFamily: geistMono }}
                               data-active={line.is_match}
-                              class="w-7 text-[10.5px] font-medium whitespace-nowrap text-[#8b8e95] dark:text-[#6f737b] data-[active]:text-[#b45309] dark:data-[active]:text-[#fbbf24]"
+                              class="w-7 shrink-0 text-[10.5px] font-medium whitespace-nowrap text-[#8b8e95] dark:text-[#6f737b] data-[active]:text-[#b45309] dark:data-[active]:text-[#fbbf24]"
                             >
                               {line.line_no}
                             </Text>
-                            <Row class="w-full gap-0 items-center overflow-hidden">
+                            <Row class="flex-1 min-w-0 gap-0 items-center overflow-hidden">
                               {line.before
                                 .isEmpty()
                                 .not()
@@ -258,20 +255,22 @@ export function PreviewPane({
                         model.preview_entries.each(
                           entry => (
                             <Container class="w-full px-2 py-1.5 rounded-lg">
-                              <Row class="w-full gap-2 items-center overflow-hidden">
-                                {fileTypeIcon(entry.icon_category, 'size-3.5')}
+                              <Row class="w-full gap-2 items-center">
+                                {fileTypeIcon(
+                                  entry.icon_category,
+                                  'size-3.5 shrink-0',
+                                )}
                                 <Text
                                   style={{ fontFamily: geist }}
-                                  class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
+                                  class="flex-1 min-w-0 truncate text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
                                 >
                                   {entry.name}
                                 </Text>
-                                <Spacer />
                                 <Text
                                   style={{
                                     fontFamily: geistMono,
                                   }}
-                                  class="text-[11px] text-[#5a5c60] dark:text-[#97989b]"
+                                  class="shrink-0 text-[11px] text-[#5a5c60] dark:text-[#97989b]"
                                 >
                                   {entry.meta}
                                 </Text>

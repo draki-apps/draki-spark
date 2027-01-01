@@ -1,5 +1,5 @@
 [tools]
-"github:draki-apps/draki" = { version = "0.2.2", platforms = { macos-arm64 = { asset_pattern = "draki-cli-aarch64-apple-darwin.tar.gz" }, linux-x64 = { asset_pattern = "draki-cli-x86_64-unknown-linux-gnu.tar.gz" }, windows-x64 = { asset_pattern = "draki-cli-x86_64-pc-windows-msvc.zip" } } }
+"github:draki-apps/draki" = { version = "0.2.3", platforms = { macos-arm64 = { asset_pattern = "draki-cli-aarch64-apple-darwin.tar.gz" }, linux-x64 = { asset_pattern = "draki-cli-x86_64-unknown-linux-gnu.tar.gz" }, windows-x64 = { asset_pattern = "draki-cli-x86_64-pc-windows-msvc.zip" } } }
 
 [tasks.build-wasm-plugins]
 description = "Compile all bundled data-only WASM plugins (wasm32-wasip2)"

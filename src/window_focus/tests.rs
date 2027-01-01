@@ -2,32 +2,38 @@ use super::*;
 
 struct WindowFocusTestGuard {
     _launcher: std::sync::MutexGuard<'static, ()>,
-    exclude: bool,
+    launcher_visible: bool,
     enabled: bool,
     latched: bool,
     hidden: bool,
     guard_until: Option<Instant>,
     quick_look: bool,
+    suppress_refocus: bool,
     deadline: Option<Instant>,
 }
 
 impl WindowFocusTestGuard {
     fn acquire() -> Self {
         let launcher = runtime_bridge::launcher_test_guard();
-        let focus = super::controller();
-        let enabled = focus.enabled;
-        let latched = focus.latched;
-        let hidden = focus.hidden;
-        let guard_until = focus.guard_until;
-        drop(focus);
+        let launcher_visible = runtime_bridge::launcher_is_visible();
+        let (enabled, latched, hidden, guard_until) = {
+            let focus = super::controller();
+            (
+                focus.enabled,
+                focus.latched,
+                focus.hidden,
+                focus.guard_until,
+            )
+        };
         Self {
             _launcher: launcher,
-            exclude: super::exclude_from_switcher_enabled(),
+            launcher_visible,
             enabled,
             latched,
             hidden,
             guard_until,
-            quick_look: super::QUICK_LOOK_OPEN.load(std::sync::atomic::Ordering::SeqCst),
+            quick_look: super::QUICK_LOOK_OPEN.load(Ordering::SeqCst),
+            suppress_refocus: super::SUPPRESS_QUICK_LOOK_REFOCUS.load(Ordering::SeqCst),
             deadline: *super::auto_hide_deadline(),
         }
     }
@@ -35,7 +41,11 @@ impl WindowFocusTestGuard {
 
 impl Drop for WindowFocusTestGuard {
     fn drop(&mut self) {
-        super::set_exclude_from_switcher(self.exclude);
+        if self.launcher_visible {
+            runtime_bridge::show_launcher();
+        } else {
+            runtime_bridge::hide_launcher();
+        }
         {
             let mut focus = super::controller();
             focus.enabled = self.enabled;
@@ -43,7 +53,8 @@ impl Drop for WindowFocusTestGuard {
             focus.hidden = self.hidden;
             focus.guard_until = self.guard_until;
         }
-        super::QUICK_LOOK_OPEN.store(self.quick_look, std::sync::atomic::Ordering::SeqCst);
+        super::QUICK_LOOK_OPEN.store(self.quick_look, Ordering::SeqCst);
+        super::SUPPRESS_QUICK_LOOK_REFOCUS.store(self.suppress_refocus, Ordering::SeqCst);
         super::set_auto_hide_deadline_for_test(self.deadline);
     }
 }
@@ -121,14 +132,18 @@ fn summon_guard_ignores_transitional_blur_including_a_brief_focus() {
     launcher.activation(false, ms(base, 1));
     assert!(!launcher.visible);
 
-    launcher.summon(ms(base, 50));
+    let summon_at = ms(base, 50);
+    launcher.summon(summon_at);
     assert!(launcher.visible);
     assert_eq!(
-        launcher.activation(true, ms(base, 60)),
+        launcher.activation(true, ms(summon_at, 10)),
         FocusDecision::Ignore
     );
     assert_eq!(
-        launcher.activation(false, ms(base, 50 + 299)),
+        launcher.activation(
+            false,
+            summon_at + SUMMON_FOCUS_GUARD - Duration::from_millis(1)
+        ),
         FocusDecision::Ignore
     );
     assert!(launcher.visible);
@@ -143,13 +158,13 @@ fn blur_after_the_summon_guard_hides() {
     launcher.summon(base);
     launcher.activation(true, ms(base, 20));
     assert_eq!(
-        launcher.activation(false, ms(base, 299)),
+        launcher.activation(false, base + SUMMON_FOCUS_GUARD - Duration::from_millis(1)),
         FocusDecision::Ignore
     );
     assert!(launcher.visible);
 
     assert_eq!(
-        launcher.activation(false, ms(base, 300)),
+        launcher.activation(false, base + SUMMON_FOCUS_GUARD),
         FocusDecision::Hide
     );
     assert!(!launcher.visible);
@@ -182,120 +197,143 @@ fn hide_then_summon_restores_and_a_later_blur_hides_again() {
 
     launcher.summon(base);
     launcher.activation(true, ms(base, 10));
-    launcher.activation(false, ms(base, 400));
+    launcher.activation(
+        false,
+        base + SUMMON_FOCUS_GUARD + Duration::from_millis(100),
+    );
     assert!(!launcher.visible);
 
-    launcher.summon(ms(base, 500));
+    let second_summon = base + SUMMON_FOCUS_GUARD + Duration::from_millis(200);
+    launcher.summon(second_summon);
     assert!(launcher.visible);
     assert_eq!(
-        launcher.activation(false, ms(base, 700)),
+        launcher.activation(
+            false,
+            second_summon + SUMMON_FOCUS_GUARD - Duration::from_millis(100)
+        ),
         FocusDecision::Ignore
     );
     assert!(launcher.visible);
 
-    launcher.activation(true, ms(base, 760));
+    launcher.activation(
+        true,
+        second_summon + SUMMON_FOCUS_GUARD - Duration::from_millis(40),
+    );
     assert_eq!(
-        launcher.activation(false, ms(base, 500 + 300)),
+        launcher.activation(false, second_summon + SUMMON_FOCUS_GUARD),
         FocusDecision::Hide
     );
     assert!(!launcher.visible);
     assert_eq!(
-        launcher.activation(false, ms(base, 900)),
+        launcher.activation(
+            false,
+            second_summon + SUMMON_FOCUS_GUARD + Duration::from_millis(100)
+        ),
         FocusDecision::Ignore
     );
     assert_eq!(launcher.hides, 2);
 }
 
 #[test]
-fn headless_primary_window_does_not_install_a_monitor() {
-    let window = draki_runtime::WindowHandleRef::headless("main");
-    super::watch_window(&window);
-}
-
-#[test]
-fn collection_behavior_excludes_switchers_and_clears_conflicts() {
-    let polluted = super::MANAGED
-        | super::STATIONARY
-        | super::PARTICIPATES_IN_CYCLE
-        | super::MOVE_TO_ACTIVE_SPACE
-        | super::FULL_SCREEN_PRIMARY
-        | super::FULL_SCREEN_NONE
-        | (1usize << 11);
-    let behavior = super::collection_behavior_excluding_switcher(polluted);
-    let required = super::CAN_JOIN_ALL_SPACES
-        | super::TRANSIENT
-        | super::IGNORES_CYCLE
-        | super::FULL_SCREEN_AUXILIARY;
-    assert_eq!(behavior & required, required);
-    assert_eq!(
-        behavior & (super::MANAGED | super::STATIONARY | super::PARTICIPATES_IN_CYCLE),
-        0
-    );
-    assert_eq!(behavior & super::MOVE_TO_ACTIVE_SPACE, 0);
-    assert_eq!(
-        behavior & (super::FULL_SCREEN_PRIMARY | super::FULL_SCREEN_NONE),
-        0
-    );
-    assert_ne!(behavior & (1usize << 11), 0);
-
-    assert_eq!(
-        super::collection_behavior_excluding_switcher(required),
-        required
-    );
-}
-
-#[test]
-fn exclude_from_switcher_toggle_is_safe_for_headless_windows() {
+fn suppress_auto_hide_ignores_blur_until_deadline_and_never_shortens_existing_window() {
     let _guard = WindowFocusTestGuard::acquire();
-    let primary = draki_runtime::WindowHandleRef::headless("main");
-    let other = draki_runtime::WindowHandleRef::headless("settings");
+    super::set_auto_hide_enabled(true);
+    super::set_auto_hide_deadline_for_test(None);
+    super::QUICK_LOOK_OPEN.store(false, Ordering::SeqCst);
+    runtime_bridge::show_launcher();
+    let t0 = Instant::now();
+    super::on_window_activation_at(true, t0);
 
-    super::set_exclude_from_switcher(false);
-    assert!(!super::exclude_from_switcher_enabled());
-    super::watch_window(&primary);
-    super::watch_window(&other);
+    let after_guard = t0 + SUMMON_FOCUS_GUARD;
+    super::suppress_auto_hide_at(after_guard, Duration::from_secs(2));
+    // A shorter suppression must not shrink an already longer deadline.
+    super::suppress_auto_hide_at(after_guard, Duration::from_millis(100));
 
-    super::set_exclude_from_switcher(true);
-    assert!(super::exclude_from_switcher_enabled());
-    super::watch_window(&primary);
-    super::watch_window(&other);
+    super::on_window_activation_at(false, after_guard + Duration::from_secs(1));
+    assert!(runtime_bridge::launcher_is_visible());
+
+    super::on_window_activation_at(
+        false,
+        after_guard + Duration::from_secs(2) - Duration::from_millis(1),
+    );
+    assert!(runtime_bridge::launcher_is_visible());
+
+    super::on_window_activation_at(false, after_guard + Duration::from_secs(2));
+    assert!(!runtime_bridge::launcher_is_visible());
 }
 
 #[test]
-fn suppress_auto_hide_for_ignores_blur_until_the_deadline() {
+fn quick_look_open_suppresses_blur_and_preview_closed_restores_focus() {
     let _guard = WindowFocusTestGuard::acquire();
     super::set_auto_hide_enabled(true);
     super::set_auto_hide_deadline_for_test(None);
     runtime_bridge::show_launcher();
-    super::prepare_latched_window_for_test();
-    super::suppress_auto_hide_for(Duration::from_secs(2));
-    super::on_window_activation(false);
+    let t0 = Instant::now();
+    super::on_window_activation_at(true, t0);
+
+    super::note_quick_look_opened();
+    assert!(super::QUICK_LOOK_OPEN.load(Ordering::SeqCst));
+    super::on_window_activation_at(false, t0 + SUMMON_FOCUS_GUARD);
     assert!(runtime_bridge::launcher_is_visible());
 
-    super::set_auto_hide_deadline_for_test(Some(Instant::now() - Duration::from_millis(1)));
-    super::prepare_latched_window_for_test();
-    super::set_auto_hide_deadline_for_test(Some(Instant::now() - Duration::from_millis(1)));
-    super::on_window_activation(false);
+    super::on_preview_closed();
+    assert!(!super::QUICK_LOOK_OPEN.load(Ordering::SeqCst));
+    assert!(runtime_bridge::launcher_is_visible());
+
+    // Refocus re-armed the post-summon guard, so a blur before the guard expires is ignored.
+    super::on_window_activation_at(false, t0);
+    assert!(runtime_bridge::launcher_is_visible());
+
+    // Once the re-armed guard expires, a real blur hides the launcher again.
+    let after_rearm = Instant::now() + SUMMON_FOCUS_GUARD;
+    super::on_window_activation_at(false, after_rearm);
     assert!(!runtime_bridge::launcher_is_visible());
-    super::set_auto_hide_deadline_for_test(None);
 }
 
 #[test]
-fn hide_launcher_clears_visible_flag_so_the_next_toggle_shows() {
-    let _guard = runtime_bridge::launcher_test_guard();
+fn dismissing_quick_look_during_hide_does_not_refocus_when_preview_closed_arrives() {
+    let _guard = WindowFocusTestGuard::acquire();
+    super::set_auto_hide_enabled(true);
+    super::set_auto_hide_deadline_for_test(None);
+    runtime_bridge::show_launcher();
+    super::on_window_activation_at(true, Instant::now());
+
+    super::note_quick_look_opened();
+    runtime_bridge::hide_launcher();
+    assert!(!runtime_bridge::launcher_is_visible());
+    assert!(!super::QUICK_LOOK_OPEN.load(Ordering::SeqCst));
+    assert!(super::SUPPRESS_QUICK_LOOK_REFOCUS.load(Ordering::SeqCst));
+
+    super::on_preview_closed();
+    assert!(!runtime_bridge::launcher_is_visible());
+    assert!(!super::SUPPRESS_QUICK_LOOK_REFOCUS.load(Ordering::SeqCst));
+}
+
+#[test]
+fn preview_closed_does_not_show_an_already_hidden_launcher() {
+    let _guard = WindowFocusTestGuard::acquire();
+    super::QUICK_LOOK_OPEN.store(false, Ordering::SeqCst);
+    super::SUPPRESS_QUICK_LOOK_REFOCUS.store(false, Ordering::SeqCst);
+    runtime_bridge::hide_launcher();
+    assert!(!runtime_bridge::launcher_is_visible());
+
+    super::on_preview_closed();
+    assert!(!runtime_bridge::launcher_is_visible());
+}
+
+#[test]
+fn toggle_launcher_flips_visibility_between_shown_and_hidden() {
+    let _guard = WindowFocusTestGuard::acquire();
 
     runtime_bridge::show_launcher();
     assert!(runtime_bridge::launcher_is_visible());
 
-    runtime_bridge::hide_launcher();
+    runtime_bridge::toggle_launcher();
     assert!(!runtime_bridge::launcher_is_visible());
 
-    if runtime_bridge::launcher_is_visible() {
-        runtime_bridge::hide_launcher();
-    } else {
-        runtime_bridge::show_launcher();
-    }
+    runtime_bridge::toggle_launcher();
     assert!(runtime_bridge::launcher_is_visible());
+    runtime_bridge::discard_pending_summon();
 }
 
 #[test]
@@ -317,8 +355,6 @@ fn frontmost_app_identity_filters_sparks_own_pid() {
     assert_eq!(kept.bundle_id.as_deref(), Some("com.apple.finder"));
     assert_eq!(kept.name.as_deref(), Some("Finder"));
     assert!(external_frontmost(None, 42).is_none());
-    let _ = frontmost_app_identity();
-    let _ = external_frontmost_app();
 }
 
 #[test]
@@ -340,51 +376,4 @@ fn finder_frontmost_matches_bundle_id_and_falls_back_to_the_name() {
     ));
     assert!(!super::is_finder_frontmost(None, Some("finder")));
     assert!(!super::is_finder_frontmost(None, None));
-}
-
-#[test]
-fn quick_look_key_window_ignores_blur() {
-    let _guard = WindowFocusTestGuard::acquire();
-    assert!(super::blur_while_quick_look(Some("QLPreviewPanel")));
-    assert!(super::blur_while_quick_look(Some(
-        "_QLPreviewPanelControllerWindow"
-    )));
-    assert!(!super::blur_while_quick_look(Some("NSWindow")));
-    assert!(!super::blur_while_quick_look(None));
-
-    runtime_bridge::show_launcher();
-    assert!(runtime_bridge::launcher_is_visible());
-    super::on_window_activation_with_key_class(true, None);
-    super::on_window_activation_with_key_class(false, Some("QLPreviewPanel".to_string()));
-    assert!(runtime_bridge::launcher_is_visible());
-    assert!(super::QUICK_LOOK_OPEN.load(std::sync::atomic::Ordering::SeqCst));
-}
-
-#[test]
-fn quick_look_close_refocuses_hides_or_ignores() {
-    use super::QuickLookCloseAction;
-    assert_eq!(
-        super::quick_look_close_action(false, true, None, false),
-        QuickLookCloseAction::Refocus
-    );
-    assert_eq!(
-        super::quick_look_close_action(false, true, Some("QLPreviewPanel"), false),
-        QuickLookCloseAction::Refocus
-    );
-    assert_eq!(
-        super::quick_look_close_action(false, false, None, false),
-        QuickLookCloseAction::Hide
-    );
-    assert_eq!(
-        super::quick_look_close_action(false, true, Some("NSWindow"), false),
-        QuickLookCloseAction::Hide
-    );
-    assert_eq!(
-        super::quick_look_close_action(true, true, None, false),
-        QuickLookCloseAction::Ignore
-    );
-    assert_eq!(
-        super::quick_look_close_action(false, true, Some("NSWindow"), true),
-        QuickLookCloseAction::Ignore
-    );
 }

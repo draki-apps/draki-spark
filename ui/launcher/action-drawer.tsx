@@ -36,7 +36,7 @@ export function ActionDrawer() {
               {model.vim_mode.and(model.action_drawer_normal).branch(
                 <Container
                   data-testid="spark-drawer-mode"
-                  class="px-1.5 py-0.5 rounded-full bg-[#7c3aed]/18 border border-[#f59e0b]/70"
+                  class="shrink-0 px-1.5 py-0.5 rounded-full bg-[#7c3aed]/18 border border-[#f59e0b]/70"
                 >
                   <Text
                     style={{ fontFamily: geistMono }}
@@ -47,7 +47,7 @@ export function ActionDrawer() {
                 </Container>,
                 <Text
                   style={{ fontFamily: geistMono }}
-                  class="text-[10px] text-[#8b8e95]"
+                  class="shrink-0 text-[10px] text-[#8b8e95]"
                 >
                   esc
                 </Text>,
@@ -83,14 +83,14 @@ export function ActionDrawer() {
                       {showHints.and(action.hint.isEmpty().not()).branch(
                         <Text
                           style={{ fontFamily: geistMono }}
-                          class="w-4 text-[10px] font-bold text-[#b45309] dark:text-[#fbbf24]"
+                          class="w-4 shrink-0 text-[10px] font-bold text-[#b45309] dark:text-[#fbbf24]"
                         >
                           {action.hint}
                         </Text>,
                       )}
                       <Text
                         style={{ fontFamily: geist }}
-                        class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
+                        class="flex-1 min-w-0 truncate text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
                       >
                         {action.label}
                       </Text>

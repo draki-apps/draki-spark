@@ -7,29 +7,27 @@ export function QueryPathPill() {
     .isEmpty()
     .not()
     .branch(
-      <Container class="pl-1.5">
-        <Container
-          data-testid="spark-path-pill"
-          class="px-2 py-0.5 rounded-full bg-[#f59e0b]/14 border border-[#f59e0b]/35"
-        >
-          <Row class="gap-1 items-center">
-            <Text
-              style={{ fontFamily: geist }}
-              class="text-[12px] font-medium whitespace-nowrap text-[#9a5b00] dark:text-[#fbbf24]"
-            >
-              📁 {model.context_path_pill}
+      <Container
+        data-testid="spark-path-pill"
+        class="shrink-0 px-2 py-0.5 rounded-full bg-[#f59e0b]/14 border border-[#f59e0b]/35"
+      >
+        <Row class="gap-1 items-center">
+          <Text
+            style={{ fontFamily: geist }}
+            class="text-[12px] font-medium whitespace-nowrap text-[#9a5b00] dark:text-[#fbbf24]"
+          >
+            📁 {model.context_path_pill}
+          </Text>
+          <Button
+            data-testid="spark-path-pill-clear"
+            class="shrink-0 px-1 rounded-full"
+            onClick={actions.clearContextPath}
+          >
+            <Text class="text-[11px] text-[#9a5b00] dark:text-[#fbbf24]">
+              ×
             </Text>
-            <Button
-              data-testid="spark-path-pill-clear"
-              class="px-1 rounded-full"
-              onClick={actions.clearContextPath}
-            >
-              <Text class="text-[11px] text-[#9a5b00] dark:text-[#fbbf24]">
-                ×
-              </Text>
-            </Button>
-          </Row>
-        </Container>
+          </Button>
+        </Row>
       </Container>,
     );
 }
@@ -40,13 +38,13 @@ export function QueryToggles() {
     .isEmpty()
     .not()
     .branch(
-      <Row class="gap-1 items-center">
+      <Row class="shrink-0 gap-1 items-center">
         {model.query_toggles.each(
           (toggle, index) => (
             <Button
               data-testid="spark-query-toggle"
               data-active={toggle.enabled}
-              class="px-1.5 py-0.5 rounded-full border border-[#151618]/10 bg-white/70 data-[active]:bg-[#006cec]/16 data-[active]:border-[#006cec]/40 dark:bg-white/8 dark:border-white/12"
+              class="shrink-0 px-1.5 py-0.5 rounded-full border border-[#151618]/10 bg-white/70 data-[active]:bg-[#006cec]/16 data-[active]:border-[#006cec]/40 dark:bg-white/8 dark:border-white/12"
               onClick={actions.toggleQueryFlag(index)}
             >
               <Row class="gap-1 items-center">
@@ -89,7 +87,7 @@ export function ModePills() {
             <Button
               data-testid="spark-mode-pill"
               data-active={pill.active}
-              class="px-2.5 py-0.5 rounded-full border border-[#151618]/10 bg-white/60 data-[active]:bg-[#006cec]/16 data-[active]:border-[#006cec]/40 dark:bg-white/8 dark:border-white/12"
+              class="shrink-0 px-2.5 py-0.5 rounded-full border border-[#151618]/10 bg-white/60 data-[active]:bg-[#006cec]/16 data-[active]:border-[#006cec]/40 dark:bg-white/8 dark:border-white/12"
               onClick={actions.selectMode(pill.id)}
             >
               <Text

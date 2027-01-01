@@ -292,8 +292,7 @@ impl State {
         let previous_jump = self.current_jump_entry();
         let previous_query = self.query.clone();
         let previous_ids: Vec<String> = self.items.iter().map(|item| item.id.clone()).collect();
-        let previous_index = self.selected_index;
-        let previous_id = previous_ids.get(previous_index).cloned();
+        let previous_id = previous_ids.get(self.selected_index).cloned();
         self.apply_resolved_chrome(
             &display_query,
             TriggerChrome {
@@ -335,17 +334,16 @@ impl State {
                 .iter()
                 .zip(self.items.iter())
                 .any(|(previous, item)| previous != &item.id);
-        let follow = if let Some(index) = pinned_index {
-            crate::results_scroll::ResultsFollow::Reveal(index)
-        } else {
-            crate::results_scroll::plan_results_follow(
-                list_changed,
-                preserved_index.is_some(),
-                previous_index,
+        if (list_changed || pinned_index.is_some())
+            && !self.items.is_empty()
+            && let Some(handle) = crate::runtime_bridge::current_app_handle()
+        {
+            let _ = handle.scroll_to_item(
+                draki_runtime::PRIMARY_WINDOW_LABEL,
+                "spark-results",
                 self.selected_index,
-            )
-        };
-        crate::results_scroll::follow_results(follow);
+            );
+        }
         if matches!(self.trigger_kind.as_str(), "files" | "live-grep")
             && !self.selected_path.is_empty()
         {
