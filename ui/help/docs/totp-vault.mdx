@@ -3,7 +3,7 @@ id: totp-vault
 title: TOTP Vault
 trigger: otp
 category: wasm
-summary: Encrypted TOTP 2FA codes, password generator, and Ed25519 SSH key generator
+summary: Encrypted TOTP 2FA codes, password generator, and Ed25519 SSH key generator backed by native OS credential stores
 ---
 
 import { Callout } from '../mdx-components.tsx';
@@ -17,7 +17,7 @@ Store 2FA TOTP secrets in a locally encrypted vault (`Argon2id` + `AES-256-GCM`)
 | Input | Behavior |
 | :--- | :--- |
 | `otp` | Lists live TOTP codes (boosts accounts matching the active browser site) |
-| `otp unlock <password>` | Unlocks the vault (8+ chars) and caches the derived key in keychain |
+| `otp unlock <password>` | Unlocks the vault (8+ chars) and caches the derived key in the OS secret store |
 | `otp add <otpauth://totp/...>` | Adds a new TOTP account from an `otpauth://totp/` URI |
 | `pw` | Generates 24-char Strong, 24-char URL-safe, and 4-word Passphrase options |
 | `ed25519` | Generates an Ed25519 SSH key and copies the public key |
@@ -42,8 +42,11 @@ ed25519
 | Password (`pw`) | Copies hidden secret to clipboard | — |
 | Ed25519 key (`ed25519`) | Writes `$CONFIG/id_ed25519.pub` and copies public key | — |
 
-<Callout kind="info" title="Encrypted Storage & WebDAV">
-  Your vault is stored at `$CONFIG/totp_vault.enc.json` as ciphertext. When WebDAV Sync is enabled, it syncs in encrypted form only.
+<Callout kind="info" title="OS Secret Stores & WebDAV">
+  Your vault lives at `$CONFIG/totp_vault.enc.json` strictly as ciphertext (and syncs in encrypted form only over WebDAV). Derived unlock keys are stored in your native OS credential store:
+  - **macOS**: Keychain (`Security.framework`, with Touch ID / passcode ACL support).
+  - **Windows**: Native Win32 Credential Manager (`advapi32` DPAPI generic credentials under `dev.draki.spark`, zeroized in memory before release).
+  - **Linux (GNOME)**: GNOME Keyring / Freedesktop Secret Service via `secret-tool` (install `libsecret-tools`), piping secrets exclusively over `stdin`.
 </Callout>
 
 ## Permissions

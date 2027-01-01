@@ -3,14 +3,14 @@ id: browser-history
 title: Browser History
 trigger: hist
 category: wasm
-summary: Search recent browsing history across Chrome, Arc, Brave, Edge, Vivaldi, Safari, and Firefox
+summary: Search recent browsing history across Chrome, Chromium, Arc, Brave, Edge, Vivaldi, Firefox, and Safari
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # Browser History
 
-Search recent browser history deduplicated across enabled browsers and ranked by match quality, recency, and visit count.
+Search recent browser history deduplicated across enabled browsers and ranked by match quality, recency, and visit count across **macOS**, **Windows**, and **Linux**.
 
 ## Triggers
 
@@ -34,13 +34,13 @@ hist pull request
 | Action | Shortcut | Behavior |
 | :--- | :--- | :--- |
 | Open | `↩` | Opens the URL in your default browser |
-| Copy URL | `⌘C` | Copies the URL to the clipboard |
+| Copy URL | `⌘C` / `Ctrl+C` | Copies the URL to the clipboard |
 
-<Callout kind="info" title="Supported Browsers">
-  Reads up to 300 recent rows per profile (capped at 800 deduplicated entries) from **Chrome**, **Arc**, **Brave**, **Edge**, **Vivaldi**, **Firefox** (macOS & Linux), and **Safari** (macOS). Configure active browsers in **Settings → Plugins → Browser Sources**.
+<Callout kind="info" title="Supported Browsers & Sandbox Profiles">
+  Reads up to 300 recent rows per profile (capped at 800 deduplicated entries) from **Chrome**, **Chromium**, **Arc**, **Brave**, **Edge**, **Vivaldi**, and **Firefox** on macOS, Windows (`%LOCALAPPDATA%` / `%APPDATA%`), and Linux (native, **Flatpak** `~/.var/app/...`, and **Snap** `~/snap/...` profiles), plus **Safari** on macOS. Configure active browsers in **Settings → Plugins → Browser Sources**.
 </Callout>
 
 ## Permissions
 
 - Capabilities: `context:read`, `fs:read`, `browser:read`
-- Allowed paths: `~/Library/Application Support`, `~/Library/Safari`, `~/.config`, `~/.mozilla`
+- Allowed paths: `~/Library/Application Support`, `~/Library/Safari`, `$LOCALAPPDATA`, `$APPDATA`, `~/AppData/Local`, `~/AppData/Roaming`, `~/.config`, `~/.mozilla`, `~/snap/firefox/common/.mozilla`, `~/snap/chromium/common`, `~/.var/app`

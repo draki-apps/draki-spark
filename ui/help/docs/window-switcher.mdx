@@ -3,37 +3,43 @@ id: window-switcher
 title: Window Switcher
 trigger: win
 category: wasm
-summary: Fuzzy-search and focus any open macOS window by title or application name
+summary: Fuzzy-search and focus any open window by title or application name on macOS, Windows, and Linux
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # Window Switcher
 
-Jump straight to any open macOS window—including minimized windows—by searching its window title or application name.
+Jump straight to any open window—including minimized windows—across **macOS**, **Windows**, and **Linux (GNOME & X11)** by searching its window title or application name.
 
 ## Triggers
 
 | Input | Behavior |
 | :--- | :--- |
-| `win` | Lists all open user windows in z-order (system chrome filtered out) |
+| `win` | Lists all open user windows in z-order (system chrome and cloaked shells filtered out) |
 | `win <query>` | Fuzzy-matches window title and `<app> <title>` |
 | `<query>` | Global search match (2+ characters) |
 
-Minimized windows are labeled with a `Min` badge and `<App> · Minimized` subtitle.
+Minimized windows are labeled with a `Min` badge and `<App> · Minimized` subtitle, and are restored automatically when focused.
 
 ## Examples
 
 ```text
 win
-win safari docs
+win docs
 win terminal
 ```
 
 ## Actions
 
-- **`↩`**: Focuses the selected window and closes Spark.
+- **`↩`**: Unminimizes (if needed), focuses the selected window, and closes Spark.
 
-<Callout kind="warning" title="macOS Accessibility Required">
-  Window Switcher is enabled on **macOS** only and requires **Accessibility** permission in **Settings → Permissions** (`ax:read`, `ax:control`).
+<Callout kind="info" title="Platform Backends & GNOME Wayland Note">
+  - **macOS**: Requires **Accessibility** permission in **Settings → Permissions** (`ax:read`, `ax:control`).
+  - **Windows**: Enumerates live windows natively via Win32 `EnumWindows` (filtering DWM-cloaked and shell chrome windows) and restores/activates the target `HWND`.
+  - **Linux (GNOME & X11)**: Uses `wmctrl`, `xprop`, and `xdotool` on X11. On GNOME Wayland, queries `org.gnome.Shell.Extensions.Windows` (`List` / `Activate`) when installed or falls back to `org.gnome.Shell.Eval` over `gdbus` (locked-down GNOME Wayland without `Extensions.Windows` or `Eval` restricts window enumeration).
 </Callout>
+
+## Permissions
+
+- Capabilities: `ax:read`, `ax:control`

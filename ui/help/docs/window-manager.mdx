@@ -3,14 +3,14 @@ id: window-manager
 title: Window Management
 trigger: wm
 category: wasm
-summary: Snap, center, maximize, and move the frontmost macOS window across layouts and displays
+summary: Snap, center, maximize, and move the frontmost window across layouts and displays on macOS, Windows, and Linux
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # Window Management
 
-Tile, center, maximize, and move the frontmost macOS window using 12 built-in bilingual presets.
+Tile, center, maximize, and move the frontmost window across **macOS**, **Windows**, and **Linux (GNOME & X11)** using 12 built-in bilingual presets.
 
 ## Triggers & Presets
 
@@ -41,6 +41,12 @@ wm next display
 
 - **`↩`**: Applies the selected layout preset to the frontmost window and closes Spark.
 
-<Callout kind="warning" title="macOS Accessibility Required">
-  Window Management is enabled on **macOS** only and requires **Accessibility** permission in **Settings → Permissions** (`ax:read`, `ax:control`).
+<Callout kind="info" title="Platform Window Backends & Prerequisites">
+  - **macOS**: Requires **Accessibility** permission in **Settings → Permissions** (`ax:read`, `ax:control`).
+  - **Windows**: Uses native Win32 (`EnumDisplayMonitors` + `SetWindowPos`) with DWM extended-frame compensation (`DWMWA_EXTENDED_FRAME_BOUNDS`) so tiled windows align flush without invisible border gaps.
+  - **Linux (GNOME & X11)**: Uses `wmctrl` / `xdotool` and `xrandr` / `xprop` on X11, or `org.gnome.Shell.Eval` over `gdbus` on GNOME Wayland. Locked-down GNOME Wayland sessions with `org.gnome.Shell.Eval` disabled restrict window tiling unless `Eval` is available or running on X11.
 </Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `ax:read`, `ax:control`

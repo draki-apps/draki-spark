@@ -1,16 +1,16 @@
 ---
 id: permissions
-title: Permissions & Sandbox
+title: Permissions & Platform Setup
 trigger: Settings → Permissions
 category: feature
-summary: macOS privacy permissions (Accessibility, Screen Recording, Automation, Full Disk Access) and default-deny WASM sandboxing
+summary: OS privacy permissions, Windows & Linux (GNOME) system prerequisites, and default-deny WASM sandboxing
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
-# Permissions & Sandbox
+# Permissions & Platform Setup
 
-Spark combines non-intrusive macOS privacy probes with a **default-deny** capability sandbox for every WASM plugin.
+Spark combines non-intrusive OS capability probes with a **default-deny** capability sandbox for every WASM plugin across **macOS**, **Windows**, and **Linux (GNOME)**.
 
 ## macOS Privacy Permissions
 
@@ -24,21 +24,32 @@ Status checks never trigger surprise dialogs and are cached for 2 seconds (refre
 | **Full Disk Access** | Optional: Safari Bookmarks & History (`bm`, `hist`) | Allows reading Safari's protected `~/Library/Safari` databases |
 
 <Callout kind="tip" title="Automatic Pre-Flight Guidance">
-  If you invoke a plugin whose **required** OS permission is missing, Spark skips executing the plugin and shows a pinned guidance row—press `↩` to trigger the system prompt and open the exact macOS System Settings pane.
+  If you invoke a plugin whose **required** macOS permission is missing, Spark skips executing the plugin and shows a pinned guidance row—press `↩` to trigger the system prompt and open the exact System Settings pane.
 </Callout>
+
+## Windows & Linux (GNOME) Prerequisites
+
+- **Windows 10 / 11**: Secret storage (`advapi32` Credential Manager), window management (Win32 + DWM frame compensation), thumbnails (`IShellItemImageFactory`), 64×64 icons, eyedropper (`GetPixel` / `BitBlt`), WinRT `Windows.Media.Ocr`, `SendInput` `Ctrl+V` paste, File Explorer (`Shell.Application`), and Terminal PEB CWD work natively out of the box. For live Chromium tab discovery (`tab`), launch Chromium browsers with `--remote-debugging-port=9222`; Firefox live tabs read `mozLz40` session stores automatically.
+- **Linux (GNOME Wayland & X11)**: Install optional helpers as needed:
+  - **Secrets (`otp`)**: `libsecret-tools` (`secret-tool`) for GNOME Keyring / Secret Service.
+  - **Eyedropper & OCR Capture (`color`, `ocr`)**: `xdg-desktop-portal` (`org.freedesktop.portal.Screenshot`) with `gjs` or `python3` (PyGObject), plus `tesseract` for OCR.
+  - **Previews & Icons**: `pdftoppm` (`poppler-utils`) for PDF pages and `rsvg-convert` (`librsvg2-bin`) for SVG icons/thumbnails.
+  - **Paste to Frontmost (`cb`, `snip`, `=`)**: `wtype` or `ydotool` on Wayland; `xdotool` on X11.
+  - **Window Management (`wm`, `win`)**: `wmctrl` / `xdotool` / `xprop` / `xrandr` on X11. On locked-down GNOME Wayland where `org.gnome.Shell.Eval` is disabled, install a D-Bus window extension exposing `org.gnome.Shell.Extensions.Windows` (for `win`) or use an X11/unlocked-`Eval` session for tiling.
+  - **Live Browser Tabs (`tab`)**: Launch Chromium browsers with `--remote-debugging-port=9222`; Firefox (`mozLz40`) works natively across system, Flatpak, and Snap profiles.
 
 ## WASM Plugin Capability Sandbox
 
-Every bundled and third-party WASM plugin declares its exact host permissions in `spark-plugin.toml`. Anything not declared is denied by the host:
+Every WASM plugin declares its exact host permissions in `spark-plugin.toml`; anything omitted is denied by the host:
 
 | Capability | Access Granted |
 | :--- | :--- |
-| `http` + `allowed_domains` | Outbound HTTP requests restricted strictly to listed hostnames |
+| `http` + `allowed_domains` | Outbound HTTP/HTTPS restricted to listed hostnames with DNS SSRF validation |
 | `fs:read` / `fs:write` + `allowed_paths` | Filesystem access scoped to explicit directories (`$ACTIVE_CONTEXT`, `$CONFIG`, `$CACHE`, etc.) |
-| `exec` + `allowed_commands` | Spawning only explicitly allowlisted executables (no arbitrary shell) |
+| `exec` + `allowed_commands` | Spawning only explicitly allowlisted executables with bounded timeouts |
 | `context:read` | Reading frontmost app, active directory, file selection, or active browser tab |
-| `ax:read` / `ax:control` | macOS Accessibility window and menu operations |
-| `browser:read` / `browser:control` | Reading browser state and focusing tabs |
-| `media:*` / `secrets` | Native eyedropper, OCR, screen capture, PDF operations, or OS keychain |
+| `ax:read` / `ax:control` | Cross-platform window listing, focus, layout tiling, and macOS menu bar operations |
+| `browser:read` / `browser:control` | Reading browser sources/live tabs and focusing tabs |
+| `media:*` / `secrets` | Native eyedropper, OCR, screen capture, PDF rendering, or OS credential store |
 
-Review every enabled plugin's granted badges in **Settings → Permissions → Plugin Capability Permissions**, or disable any plugin in **Settings → Plugins**.
+Review granted capability badges in **Settings → Permissions**, or toggle individual plugins in **Settings → Plugins**.

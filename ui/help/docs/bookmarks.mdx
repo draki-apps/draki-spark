@@ -3,14 +3,14 @@ id: bookmarks
 title: Bookmarks
 trigger: bm
 category: wasm
-summary: Fuzzy-search bookmarks across Chrome, Arc, Brave, Edge, Vivaldi, and Firefox
+summary: Fuzzy-search bookmarks across Chrome, Chromium, Arc, Brave, Edge, Vivaldi, and Firefox on macOS, Windows, and Linux
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # Bookmarks
 
-Search saved bookmarks by title, URL, and folder path across Chromium-based browsers and Firefox.
+Search saved bookmarks by title, URL, and folder path across Chromium-based browsers and Firefox on **macOS**, **Windows**, and **Linux**.
 
 ## Triggers
 
@@ -32,13 +32,13 @@ bm design system
 | Action | Shortcut | Behavior |
 | :--- | :--- | :--- |
 | Open | `↩` | Opens the bookmark URL in your default browser |
-| Copy URL | `⌘C` | Copies the bookmark URL to the clipboard |
+| Copy URL | `⌘C` / `Ctrl+C` | Copies the bookmark URL to the clipboard |
 
-<Callout kind="info" title="Supported Browsers & Filtering">
-  Reads bookmarks from **Chrome**, **Arc**, **Brave**, **Edge**, **Vivaldi**, and **Firefox** on macOS and Linux. Enable or disable specific browsers under **Settings → Plugins → Browser Sources**.
+<Callout kind="info" title="Supported Browsers & Profile Discovery">
+  Reads bookmarks from **Chrome**, **Chromium**, **Arc** (including Windows MSIX packages), **Brave**, **Edge**, **Vivaldi**, and **Firefox** across macOS, Windows (`%LOCALAPPDATA%` / `%APPDATA%`), and Linux—including native (`~/.config`, `~/.mozilla`), **Flatpak** (`~/.var/app/...`), and **Snap** (`~/snap/firefox/common/...`, `~/snap/chromium/common/...`) installs. Filter enabled browsers under **Settings → Plugins → Browser Sources**.
 </Callout>
 
 ## Permissions
 
 - Capabilities: `context:read`, `fs:read`, `browser:read`
-- Allowed paths: `~/Library/Application Support`, `~/Library/Safari`, `~/.config`, `~/.mozilla`
+- Allowed paths: `~/Library/Application Support`, `~/Library/Safari`, `$LOCALAPPDATA`, `$APPDATA`, `~/AppData/Local`, `~/AppData/Roaming`, `~/.config`, `~/.mozilla`, `~/snap/firefox/common/.mozilla`, `~/snap/chromium/common`, `~/.var/app`

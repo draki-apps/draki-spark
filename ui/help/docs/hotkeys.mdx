@@ -1,16 +1,16 @@
 ---
 id: hotkeys
-title: Hotkeys & Vim / Leap Mode
+title: Hotkeys, Vim Mode & General Settings
 trigger: Alt+Space
 category: feature
-summary: Global summon shortcuts, macOS Spotlight replacement, plugin hotkeys, and full Vim/Leap keyboard navigation
+summary: Global summon shortcuts, macOS Spotlight replacement, plugin hotkeys, Vim/Leap navigation, Launch at Login, and differential updates
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
-# Hotkeys & Vim / Leap Mode
+# Hotkeys, Vim Mode & General Settings
 
-Drive Spark completely from the keyboard—from summoning the launcher and replacing macOS Spotlight to Vim Normal/Insert navigation, Leap labels, and direct plugin hotkeys.
+Drive Spark completely from the keyboard—from summoning the launcher and configuring **Settings → General** (`⌘,` / `Ctrl+,`) to Vim Normal/Insert navigation, Leap labels, and direct plugin hotkeys.
 
 ## Global Launcher Shortcut
 
@@ -22,9 +22,16 @@ Saved in `<config_dir>/hotkey.json` (defaults to `Alt+Space`). Choose a preset i
 - Clicking **Use Cmd+Space** disables symbolic hotkey `64` and saves `Cmd+Space` for Spark.
 - Clicking **Restore Spotlight** re-enables Spotlight and resets Spark to `Alt+Space`.
 
-<Callout kind="info" title="Conflict Preemption">
+<Callout kind="info" title="Conflict Preemption on macOS">
   If another app or the OS still holds your chosen shortcut on macOS, Spark falls back to a `CGEventTap` preemptive listener (active swallow requires Accessibility permission; otherwise listen-only).
 </Callout>
+
+## Launch at Login & Software Updates (`Settings → General`)
+
+Open **Settings → General** (`⌘,` on macOS, `Ctrl+,` on Windows/Linux) to configure startup and updates alongside Theme, Language (`English` / `简体中文`), Vim / Leap Mode, and Application Index reloads:
+
+- **Launch at Login (`draki-plugin-autostart`)**: Registers `dev.draki.spark` with your OS login items (macOS LaunchAgent, Windows Registry `Run` key, or Linux XDG `~/.config/autostart`) using `--hidden` so Spark starts silently in the background when you sign in (`--minimized` is also accepted). Live OS autostart status reconciles whenever Settings opens, persists `launch_at_login` in `preferences.json`, and redacts local filesystem paths from any error banners.
+- **Differential Software Updates (`updater-plus`)**: Checks signed/SHA-256-verified GitHub release manifests (`update-manifest-{platform}.json`), patches against a bounded 1-archive verified baseline cache (`<cache_dir>/spark/updates/baseline/` or `$SPARK_CONFIG_DIR/updates/baseline/`) via FastCDC `.blockmap` differential downloads, and atomically verifies `codesign` designated requirements before swapping `Spark.app` from signed `.app.tar.gz` bundles on macOS (or launching verified `.exe` / `.msi` and `.AppImage` / `.deb` / `.rpm` packages on Windows and Linux).
 
 ## Plugin Hotkeys
 
@@ -49,9 +56,9 @@ Configured in `<config_dir>/plugin_hotkeys.json` to jump straight into a plugin 
 | `⌘K` | Toggle Action Drawer |
 | `⌘Y` | macOS Quick Look on selected or previewed file |
 | `⌘⇧B` / `Alt+B` | Toggle file/folder in **File Buffer** (`buf`) |
-| `⌘R` / `⇧↩` | Reveal selected item in Finder |
+| `⌘R` / `Ctrl+R` / `⇧↩` | Reveal selected item in Finder / File Explorer / GNOME Files |
 | `⌘⇧C` | Copy selected path or item text |
-| `⌘,` | Open Spark Settings (`Esc` or `⌘W` closes) |
+| `⌘,` / `Ctrl+,` | Open Spark Settings (`Esc` or `⌘W` closes) |
 
 ## Vim / Leap Mode
 

@@ -40,7 +40,7 @@ sqrt(2) * 100
 | Action | Shortcut | Behavior |
 | :--- | :--- | :--- |
 | Copy Result | `↩` | Copies the formatted answer to your clipboard |
-| Paste Result | Action drawer | Copies, hides Spark, and pastes directly into the frontmost app (`⌘V` on macOS) |
+| Paste Result | Action drawer | Copies, restores previous window focus, and pastes (`⌘V` on macOS, Win32 `SendInput` `Ctrl+V` on Windows, `wtype` / `ydotool` / `xdotool` on Linux) |
 | Yank (Vim Normal) | `y` | Copies the formatted result |
 
 <Callout kind="info" title="Isolated Evaluations">

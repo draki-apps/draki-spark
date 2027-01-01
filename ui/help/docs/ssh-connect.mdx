@@ -3,14 +3,14 @@ id: ssh-connect
 title: SSH Connect
 trigger: ssh
 category: wasm
-summary: Search ~/.ssh/config hosts and connect directly in your terminal
+summary: Search ~/.ssh/config hosts and connect directly in your terminal across macOS, Windows, and Linux
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # SSH Connect
 
-Parse hosts from `~/.ssh/config` (including `Include` directives up to 4 levels deep inside `~/.ssh`) and open SSH sessions directly in your active terminal app.
+Parse hosts from `~/.ssh/config` (including `Include` directives up to 4 levels deep inside `~/.ssh`) and open SSH sessions directly in your preferred terminal app.
 
 ## Triggers
 
@@ -34,17 +34,19 @@ ssh bastion
 
 | Action | Shortcut | Behavior |
 | :--- | :--- | :--- |
-| Connect | `↩` | Launches `ssh <alias>` in your terminal (Ghostty, iTerm2, Terminal, GNOME Terminal, xterm, Windows Terminal, or cmd) |
-| Copy ssh Command | `⌘C` | Copies `ssh <alias>` |
+| Connect | `↩` | Launches `ssh <alias>` in your detected terminal app |
+| Copy ssh Command | `⌘C` / `Ctrl+C` | Copies `ssh <alias>` |
 | Copy HostName | `⇧⌘C` | Copies the resolved `HostName` |
 | Copy scp Template | `⌥⌘C` | Copies `scp ./file <alias>:~/` |
 
-<Callout kind="info" title="Terminal Detection">
-  On macOS, if Ghostty or iTerm2 was the frontmost app before opening Spark, SSH Connect targets that terminal automatically; otherwise it falls back to Apple Terminal.
+<Callout kind="info" title="Cross-Platform Terminal Detection">
+  - **macOS**: Targets Ghostty or iTerm2 automatically if it was frontmost before summoning Spark, falling back to Apple Terminal.
+  - **Windows**: Probes Windows Terminal (`wt`), PowerShell 7 (`pwsh`), and Windows PowerShell (`powershell`) before falling back to `cmd`.
+  - **Linux (GNOME)**: Prefers your frontmost or installed `ptyxis`, `kgx` (GNOME Console), or `gnome-terminal`, falling back to `xterm`.
 </Callout>
 
 ## Permissions
 
 - Capabilities: `context:read`, `fs:read`, `exec`
 - Allowed paths: `~/.ssh`
-- Commands: `ssh`, `osascript`, `open`, `gnome-terminal`, `xterm`, `wt`, `cmd`
+- Commands: `ssh`, `osascript`, `open`, `ptyxis`, `kgx`, `gnome-terminal`, `xterm`, `wt`, `powershell`, `pwsh`, `cmd`

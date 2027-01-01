@@ -3,14 +3,14 @@ id: browser-tabs
 title: Browser Tabs
 trigger: tab
 category: wasm
-summary: Search and switch directly to any open tab across running browsers
+summary: Search and jump to open tabs across Chromium browsers, Firefox, and Safari on macOS, Windows, and Linux
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # Browser Tabs
 
-Find and jump straight to any open tab across running browsers—including **Chrome**, **Arc**, **Brave**, **Edge**, **Vivaldi**, **Safari**, and **Firefox**—with frontmost-browser prioritization.
+Find open tabs across running browsers—including **Chrome**, **Arc**, **Brave**, **Edge**, **Vivaldi**, **Firefox**, and **Safari**—with frontmost-browser prioritization across **macOS**, **Windows**, and **Linux (GNOME)**.
 
 ## Triggers
 
@@ -35,13 +35,16 @@ tabs
 
 | Action | Shortcut | Behavior |
 | :--- | :--- | :--- |
-| Focus Tab | `↩` | Switches directly to that browser window and tab, then closes Spark |
-| Copy URL | `⌘C` | Copies the tab URL |
+| Focus Tab | `↩` | Switches directly to that browser window and tab on macOS |
+| Copy URL | `⌘C` / `Ctrl+C` | Copies the tab URL |
 | Show QR Code | Action drawer | Completes `qr <url>` to display a scannable QR code |
 | Open URL | Action drawer | Opens the URL in your default browser |
 
-<Callout kind="tip" title="macOS Automation">
-  Focusing tabs in Chromium browsers or Safari may prompt for macOS **Automation** permission the first time Spark controls that browser.
+<Callout kind="info" title="Platform Tab Discovery & Requirements">
+  - **macOS**: Queries and switches live tabs in Chromium browsers and Safari via AppleScript (may prompt for macOS **Automation** permission on first tab focus).
+  - **Windows & Linux (Chromium)**: Reads live tabs over the loopback Chromium DevTools Protocol (`http://127.0.0.1:9222/json/list` when launched with `--remote-debugging-port=9222`, or via `<User Data>/DevToolsActivePort`) within a 300 ms timeout.
+  - **Windows & Linux (Firefox)**: Decodes live `mozLz40` session-store snapshots (`recovery.jsonlz4` / `previous.jsonlz4`) directly when Firefox is running (detecting `parent.lock` on Windows and `/proc` + profile `lock` across native, Flatpak, and Snap installs on Linux).
+  - On Windows and Linux, use **Open URL** or **Copy URL** from the action drawer, as in-place AppleScript tab focusing is macOS-only.
 </Callout>
 
 ## Permissions

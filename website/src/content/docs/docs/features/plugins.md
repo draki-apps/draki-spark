@@ -1,67 +1,72 @@
 ---
-title: Built-in & WASM Plugins
-description: Complete trigger reference for Spark's 32 toggleable built-in plugins and 5 sandboxed wasm32-wasip2 plugins.
+title: Core & WASM Plugins
+description: Complete trigger reference for Spark's core Rust capabilities and 37 toggleable sandboxed wasm32-wasip2 plugins across macOS, Windows, and Linux.
 ---
 
 Every plugin in Spark is strictly **data-only**, asynchronous, and toggleable
 independently from **Settings → Plugins** (`plugins_state.json`). Disabled
-plugins execute zero code and consume zero CPU.
+plugins execute zero code and consume zero CPU, and every capability ships with
+a compiled offline MDX guide under **Settings → Help**.
 
-## Sandboxed WASM Plugins (`wasm32-wasip2`)
+## Core Engine Capabilities
 
-| Trigger                                              | Plugin            | Highlights                                                    |
-| ---------------------------------------------------- | ----------------- | ------------------------------------------------------------- |
-| `gh`                                                 | GitHub            | Live repos/issues search, `owner/repo` jump, clone URL        |
-| `gpt` / `ai` / `claude` / `gemini` / `grok` / `pplx` | AI Chat & Models  | Start sessions with `@model` pinning and saved defaults       |
-| `em`                                                 | Emoji & Symbols   | Bilingual English + Chinese search, copy glyph or codepoint   |
-| `dev`                                                | Developer Toolkit | Offline `uuid`, `b64`, `url`, `sha256`, `color`, `ts`, `json` |
-| `tr`                                                 | Quick Translate   | Auto `en↔zh-CN` / `en:ja` translation & dictionary lookups    |
+| Trigger                           | Capability                    | Highlights                                                                                                                   |
+| --------------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| _(plain text)_                    | Apps, System Commands & Calc  | macOS `.app`, Windows Start Menu `.lnk`/Appx/`.exe`, Linux XDG/Flatpak/Snap `.desktop`, 64×64 icons, and Numbat inline math  |
+| `mk` / `'`                        | Global Single-Letter Marks    | Pin up to 26 folders, files, apps, or URLs to `'a–'z` slots with query-bar chips and two-keystroke Vim jumps                 |
+| `gg` / `ddg` / `wiki` / `yt`      | Web Search                    | Spring-animated branded logo pills plus custom search templates (`web_search.json`)                                          |
+| `cb` (`Alt+Cmd+V`/`Ctrl+Shift+V`) | Clipboard & Image OCR History | Local WAL SQLite, password-manager exclusion, Vision / WinRT / Tesseract image OCR, and paste-to-frontmost (`⌘V` / `Ctrl+V`) |
+| `/` / `~` / `C:\` / `f` / `buf`   | Files, Previews & File Buffer | Live uncached browse, split previews, and 64-item batch copy/move/zip/trash (Finder Trash, Windows Recycle Bin, `gio trash`) |
 
-## Built-in Plugins (32 Modules)
+## Bundled Sandboxed WASM Plugins (37 `wasm32-wasip2` Modules)
 
 ### System, Window & Productivity
 
-| Trigger | Capability                                                                                                                                                           |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sys`   | 11 live inline OS controls (Dark Mode, Appearance, Wi-Fi, Mute, Volume, Dock auto-hide/position, hidden files, extensions, desktop icons, Keep Awake)                |
-| `wm`    | macOS Window Manager (`left-half`, `right-half`, `maximize`, `almost-maximize`, `center`, `next-display`, `restore`, Chinese & English queries)                      |
-| `win`   | Fuzzy Window Switcher across all normal app windows (unminimizes & raises via AX)                                                                                    |
-| `menu`  | Frontmost App Menu Bar Search (depth <= 5, 250 ms budget, shortcut badges)                                                                                           |
-| `ql`    | Quicklinks CRUD with dynamic `{query}` placeholders                                                                                                                  |
-| `snip`  | Dynamic snippets (`{{date}}`, `{{time}}`, `{{uuid}}`, `{{clipboard}}`), interactive `${1:Name}` placeholders, plus VS Code / Cursor / Windsurf / Neovim JSONC import |
-| `cb`    | SQLite WAL clipboard history + offline image OCR (macOS Vision / Windows WinRT / Linux Tesseract)                                                                    |
-| `buf`   | Multi-file File Buffer for cross-folder batch actions                                                                                                                |
+| Trigger | Plugin            | Cross-Platform Highlights                                                                                                                             |
+| ------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sys`   | System            | Live inline OS switches across macOS (11 controls), Windows (9 controls: theme, Wi-Fi, audio, Explorer, Keep Awake), and Linux GNOME (7 controls)     |
+| `wm`    | Window Management | 12 bilingual tiling & multi-display presets via macOS AX, Win32 + DWM invisible-border compensation, GNOME Shell `Eval`, and X11 `wmctrl` / `xdotool` |
+| `win`   | Window Switcher   | Fuzzy-search and unminimize/focus open windows across macOS AX, Win32 `EnumWindows`, GNOME `Extensions.Windows` / `Eval`, and X11                     |
+| `menu`  | Menu Bar Search   | Flatten and invoke frontmost app menu items with shortcut badges (live menu walk via macOS `AXMenuBar`)                                               |
+| `ql`    | Quicklinks        | Saved URL and local path templates with `{query}` substitution                                                                                        |
+| `snip`  | Snippets          | Dynamic `{date}` / `{time}` / `{clipboard}` tokens, interactive `$1` / `${1:Name}` forms, editor import, and direct paste-to-frontmost                |
+| `em`    | Emoji             | Offline bilingual English + Chinese Unicode emoji and codepoint search                                                                                |
+| `tr`    | Translate         | Auto `en↔zh-CN` / custom language-pair translation and English dictionary lookups                                                                     |
+| `ai`    | AI Chat & Models  | `gpt` / `ai` / `claude` / `grok` / `gemini` / `pplx` triggers with `@model` pinning                                                                   |
 
 ### Browser, Security & Cryptography
 
-| Trigger | Capability                                                                                                                                              |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tab`   | Live open browser tabs across Chrome, Arc, Brave, Edge, Vivaldi & Safari                                                                                |
-| `bm`    | Browser bookmarks across 7 browsers                                                                                                                     |
-| `clip`  | Clean URL tracker stripper (`utm_*`, `fbclid`, `spm`, `vd_source`) & Markdown page clipper (with SSRF redirect validation)                              |
-| `qr`    | Pure-Rust QR code generator auto-synced to active browser tab URL                                                                                       |
-| `ocr`   | Screen region OCR & pure-Rust QR scanner (`otpauth://` routes directly into `otp add`)                                                                  |
-| `otp`   | Encrypted TOTP vault (`Argon2id` + `AES-256-GCM`, Touch ID unlock, browser-matched `Current Site` boost, `pw` & `ed25519` generators)                   |
-| `bw`    | Bitwarden vault search with browser-matched `Current Site` boost (passwords never leak to previews/toasts)                                              |
-| `jwt`   | Offline JWT decoder (`alg: none` warning) & X.509 PEM/DER certificate inspector                                                                         |
-| `hash`  | Crown single-pass streaming hashes (SHA-256, MD5, SHA-1, SHA-512, BLAKE2b-256, SM3), checksum verification, and Base64 with tiered file-size thresholds |
+| Trigger | Plugin          | Cross-Platform Highlights                                                                                                                                             |
+| ------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tab`   | Browser Tabs    | Live open tabs via macOS AppleScript, Windows/Linux Chromium CDP (`--remote-debugging-port=9222` / `DevToolsActivePort`), and native Firefox `mozLz40`                |
+| `bm`    | Bookmarks       | Fuzzy-search Chrome, Chromium, Arc, Brave, Edge, Vivaldi & Firefox bookmarks across macOS, Windows, and Linux (including Flatpak & Snap)                              |
+| `hist`  | Browser History | Search deduplicated recent history across Chromium browsers & Firefox (macOS, Windows, Linux Flatpak/Snap) plus Safari (macOS)                                        |
+| `clip`  | Web Clipper     | Strip 32+ URL trackers (`utm_*`, `fbclid`, `spm`, `vd_source`) and clip pages as Markdown with DNS SSRF validation                                                    |
+| `qr`    | QR Code         | Pure-Rust QR matrix generator synced automatically to the active browser tab URL                                                                                      |
+| `ocr`   | OCR & QR        | Region capture & OCR via macOS Vision, Windows WinRT `Windows.Media.Ocr`, and Linux `xdg-desktop-portal` (`gjs`/`python3`) + `tesseract`; `otpauth://` routing        |
+| `otp`   | TOTP Vault      | `Argon2id` + `AES-256-GCM` vault backed by macOS Keychain (Touch ID), Windows Credential Manager (`advapi32`), and GNOME Keyring (`secret-tool`), plus `pw`/`ed25519` |
+| `bw`    | Bitwarden       | Vault login search via `bw` CLI with active-site priority boost and on-demand secret copy                                                                             |
+| `jwt`   | JWT & Certs     | Offline JWT claims decoder and X.509 PEM/DER certificate inspector (`cert` alias + preview provider)                                                                  |
+| `hash`  | Hash & Base64   | Streaming SHA-256, MD5, SHA-1, SHA-512, BLAKE2b-256, SM3, checksum verification, and Base64                                                                           |
 
 ### Files, Developer & Cloud Operations
 
-| Trigger         | Capability                                                                                                           |
-| --------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `/` / `~` / `f` | Split-pane file browser, clickable breadcrumbs, Quick Look, rich previews                                            |
-| `rg`            | Live Grep via `ripgrep` pinned to active Finder/Terminal directory                                                   |
-| `zip`           | ZIP compress & password-encrypted archive with ZIP-bomb / Zip-Slip guards                                            |
-| `img`           | Document scanner (perspective warp + paper whitening + red-seal clean), format converter & multi-image A4 PDF export |
-| `pdf`           | Merge PDFs, extract text (with scanned-PDF OCR fallback), export page ranges to PNG                                  |
-| `color`         | Screen eyedropper (`NSColorSampler` / `hyprpicker` / `xcolor`) + HEX / `0x` / CSS name / RGB / HSL / OKLCH converter |
-| `case`          | Identifier case converter (`camelCase`, `snake_case`, `kebab-case`, `PascalCase`, `CONSTANT_CASE`)                   |
-| `crate` / `npm` | Search crates.io & npm + inspect active `Cargo.toml` / `package.json` with 1-click in-place updates                  |
-| `dk`            | Docker / Podman container start/stop/exec & image runner                                                             |
-| `k8s`           | Local kubeconfig context switcher, namespace switcher, Pod exec & port-forward                                       |
-| `port`          | Cross-platform listening TCP port inspector & safe SIGTERM/SIGKILL Port Killer                                       |
-| `top` / `kill`  | Built-in cross-platform process monitor & terminator                                                                 |
-| `ssh`           | Recursive `~/.ssh/config` parser (`Include` globs, `Host *` inheritance, `ProxyJump`)                                |
-| `ts`            | Tailscale nodes, IPs, SSH & exit node switcher                                                                       |
-| `code`          | Recent VS Code, Cursor & Zed workspaces                                                                              |
+| Trigger         | Plugin           | Cross-Platform Highlights                                                                                                                           |
+| --------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `proj`          | Editor Projects  | Reopen recent VS Code, Cursor, Windsurf, Zed, and JetBrains workspaces across macOS, Windows (`%APPDATA%` / `%LOCALAPPDATA%`), and Linux            |
+| `rg`            | Live Grep        | Context-pinned `ripgrep` across Finder, File Explorer, GNOME Files, and active terminals                                                            |
+| `zip`           | Archive          | Standard & password-encrypted ZIPs (`zip`/`unzip` on Unix; PowerShell & `7z` `AES256` on Windows) with ZIP-bomb / Zip-Slip guards                   |
+| `img`           | Image Tools      | Offline perspective document dewarp, red-seal removal, format convert, 1920px resize, EXIF strip, and A4 PDF merge                                  |
+| `pdf`           | PDF Tools        | Merge PDFs, extract text (with automatic OCR fallback), and export page ranges to PNG                                                               |
+| `color`         | Color Picker     | Screen eyedropper (`NSColorSampler` / Win32 `GetPixel`+`BitBlt` / GNOME `xdg-desktop-portal` `PickColor`) + HEX/RGB/HSL/OKLCH/CSS Color 4 converter |
+| `case`          | Case Converter   | Offline identifier conversion across `camelCase`, `snake_case`, `PascalCase`, `kebab-case`, `CONSTANT_CASE` & more                                  |
+| `dev`           | Devtools         | Offline `uuid`, `b64`, `url`, `sha256`, `color`, `ts`, and `json` formatter                                                                         |
+| `gh`            | GitHub           | Search repositories, `issue:`, `pr:`, or jump straight to `owner/repo`                                                                              |
+| `crate` / `npm` | Package Registry | Search crates.io & npm and audit/update `Cargo.toml` or `package.json` in place                                                                     |
+| `dk`            | Docker           | Docker / Podman containers, images, logs & shell exec (`Terminal`, `wt`/`pwsh`/`powershell`, `ptyxis`/`kgx`/`gnome-terminal`)                       |
+| `k8s`           | Kubernetes       | Context/namespace switcher, Pod shell exec, logs & `kubectl port-forward`                                                                           |
+| `ssh`           | SSH Connect      | Recursive `~/.ssh/config` parser (`Include` depth 4, `ProxyJump`) launching your detected terminal across macOS, Windows, and Linux                 |
+| `port`          | Port Killer      | Cross-platform listening TCP/UDP port inspector (`lsof`, `ss`, `netstat` + `tasklist`) & safe termination                                           |
+| `top` / `kill`  | Process Manager  | Host CPU/memory monitor (`sysctl`/`vm_stat`, `/proc`, PowerShell CIM) & process signaling (`kill` / `taskkill`)                                     |
+| `ts`            | Tailscale        | Search tailnet peers, copy IPv4/IPv6, or open MagicDNS HTTPS                                                                                        |
+| `tmux`          | tmux             | Expose focused `tmux` pane `pane_current_path` as active context and switch panes (macOS & Linux)                                                   |

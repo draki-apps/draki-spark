@@ -3,7 +3,7 @@ id: ocr-qr
 title: OCR & QR
 trigger: ocr
 category: wasm
-summary: Capture a screen region for text recognition or QR scanning, or OCR/scan selected image files
+summary: Capture a screen region for text recognition or QR scanning, or OCR/scan selected image files across macOS, Windows, and Linux
 ---
 
 import { Callout } from '../mdx-components.tsx';
@@ -19,7 +19,7 @@ Capture any region of your screen—or process selected image files—to extract
 | `ocr` | Shows **Capture Screen Region** plus **OCR Image** / **Scan QR Code** for selected images |
 | `scan qr` / `qr scan` / `扫码` / `识字` / `截屏识字` | Global exact keywords |
 
-Selected files support `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, and `.gif` (up to 8 files shown).
+Selected files support `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tiff`, and `.heic` (up to 8 files shown).
 
 ## Smart QR Routing
 
@@ -49,8 +49,10 @@ scan qr
 | Capture / OCR / Scan QR | `↩` | Runs screen capture, OCR, or QR decode |
 | Copy | Action drawer | Copies the payload or file path |
 
-<Callout kind="warning" title="Screen Recording Permission">
-  On macOS, **Capture Screen Region** requires **Screen Recording** permission in **Settings → Permissions** (`media:capture`, `media:ocr`).
+<Callout kind="info" title="Platform Capture & OCR Backends">
+  - **macOS**: Requires **Screen Recording** permission in **Settings → Permissions** (`media:capture`, `media:ocr`) and uses Apple **Vision** OCR.
+  - **Windows**: Uses native Windows 10/11 WinRT `Windows.Media.Ocr` (with `tesseract` CLI fallback if installed).
+  - **Linux (GNOME)**: Captures regions via `xdg-desktop-portal` (`org.freedesktop.portal.Screenshot`) using `gjs` or `python3` (falling back to `gnome-screenshot`, `grim` + `slurp` on Wayland, `spectacle`, `xfce4-screenshooter`, or `import`), and runs OCR with `tesseract`.
 </Callout>
 
 ## Permissions

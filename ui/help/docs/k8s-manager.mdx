@@ -41,12 +41,12 @@ k8s pf api 8080:80
 | Pod | Open Shell (`kubectl exec -it <pod> -- sh`) | Logs (`⌘L`), Port Forward (`⌘F`), Copy Pod (`⌘C`) |
 | Port Forward | Launch `kubectl port-forward` & copy `http://127.0.0.1:<local>` | Copy Command (`⌘C`), Open URL (`⌘O`) |
 
-<Callout kind="info" title="Default Local Ports">
-  If you omit `local:remote` in `k8s pf`, remote ports `< 1024` default to `remote + 8000` (e.g. `80 → 8080`), while higher ports map 1:1.
+<Callout kind="info" title="Default Ports & Terminal Launching">
+  If you omit `local:remote` in `k8s pf`, remote ports `< 1024` default to `remote + 8000` (e.g. `80 → 8080`), while higher ports map 1:1. Pod shells, logs, and port-forwards launch in Apple Terminal on macOS, `wt` / `pwsh` / `powershell` / `cmd` on Windows, and `ptyxis` / `kgx` / `gnome-terminal` / `xterm` on Linux.
 </Callout>
 
 ## Permissions
 
 - Capabilities: `context:read`, `fs:read`, `exec`
 - Allowed paths: `~/.kube`
-- Commands: `kubectl`, `osascript`, `open`, `gnome-terminal`, `xterm`, `wt`, `cmd`
+- Commands: `kubectl`, `osascript`, `open`, `ptyxis`, `kgx`, `gnome-terminal`, `xterm`, `wt`, `powershell`, `pwsh`, `cmd`

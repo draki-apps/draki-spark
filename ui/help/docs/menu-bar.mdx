@@ -3,14 +3,14 @@ id: menu-bar
 title: Menu Bar Search
 trigger: menu
 category: wasm
-summary: Fuzzy-search and trigger any menu bar command in the frontmost macOS app
+summary: Fuzzy-search and invoke menu bar commands in the frontmost application
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # Menu Bar Search
 
-Search the full menu bar hierarchy of whichever macOS application was active before you summoned Spark, and invoke any enabled command without lifting your hands from the keyboard.
+Search the menu bar hierarchy of whichever application was active before you summoned Spark, and invoke any enabled command without lifting your hands from the keyboard.
 
 ## Trigger
 
@@ -19,7 +19,7 @@ Search the full menu bar hierarchy of whichever macOS application was active bef
 | `menu` | Flattens up to 800 menu items (depth 5) for the frontmost app |
 | `menu <query>` | Fuzzy-matches breadcrumbs (e.g. `File › Export › PDF...`), leaf title, and app name |
 
-Disabled menu items, separators, and the Apple menu are automatically filtered out. Original keyboard shortcuts (`⌘⇧⌥⌃`) are displayed as badges on each row.
+Disabled menu items, separators, and system menu chrome are automatically filtered out. Original keyboard shortcuts (`⌘⇧⌥⌃`) are displayed as badges on each row.
 
 ## Examples
 
@@ -33,6 +33,6 @@ menu new tab
 
 - **`↩`**: Invokes the selected menu item in the frontmost app and closes Spark.
 
-<Callout kind="warning" title="macOS Accessibility Required">
-  Enabled on **macOS** only. Requires **Accessibility** permission in **Settings → Permissions** (`ax:read`, `ax:control`). Summon Spark via its global hotkey while the target app is frontmost so Spark captures its PID.
+<Callout kind="warning" title="Platform & Accessibility Requirements">
+  The `menu` plugin is registered on **macOS** and **Windows** (`enabled_on = ["macos", "windows"]`, hidden on Linux). Live menu-bar hierarchy inspection and invocation currently execute via **macOS Accessibility** (`AXMenuBar`), which requires **Accessibility** permission in **Settings → Permissions** (`ax:read`, `ax:control`). Summon Spark via its global hotkey while the target app is frontmost so Spark captures its PID.
 </Callout>

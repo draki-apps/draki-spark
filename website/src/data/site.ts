@@ -31,7 +31,7 @@ export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
     name: 'macOS',
     arch: 'Apple Silicon (aarch64)',
     summary:
-      'Native GPUI Metal renderer, Quick Look previews, Touch ID TOTP vault, Vision OCR, and optional Cmd+Space Spotlight replacement.',
+      'Native GPUI Metal renderer, Quick Look previews, Touch ID Keychain vault, Vision OCR, Launch at Login, and atomic .app.tar.gz differential updates.',
     installHint:
       'Drag Spark.app to Applications, then launch to choose Cmd+Space or Alt+Space.',
     manifest: 'update-manifest-macos-aarch64.json',
@@ -41,13 +41,13 @@ export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
         filename: 'spark-macos-aarch64.dmg',
         size: '28.6 MB',
         primary: true,
-        notes: 'Recommended installer with differential blockmap support',
+        notes: 'Recommended installer with signed Spark.app bundle',
       },
       {
         label: 'App Archive (.app.tar.gz)',
         filename: 'spark-macos-aarch64.app.tar.gz',
         size: '27.2 MB',
-        notes: 'Portable Spark.app bundle archive',
+        notes: 'Signed rsyncable bundle with updater-plus .blockmap',
       },
       {
         label: 'Raw Binary (.tar.gz)',
@@ -60,9 +60,9 @@ export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
   {
     id: 'linux',
     name: 'Linux',
-    arch: 'x86_64 (Wayland & X11)',
+    arch: 'x86_64 (GNOME Wayland & X11)',
     summary:
-      'Native GPUI Vulkan renderer, /proc terminal context sync, ss/lsof port killer, pure-Rust Office/EPUB/ZIP/font previews, and Tesseract OCR.',
+      'Native GPUI Vulkan renderer, GNOME Keyring (secret-tool), xdg-desktop-portal eyedropper & OCR, Nautilus & /proc context, Flatpak/Snap discovery, and CDP/mozLz40 live tabs.',
     installHint:
       'sudo apt install ./spark-linux-x86_64.deb  (or sudo dnf install ./spark-linux-x86_64.rpm)',
     manifest: 'update-manifest-linux-x86_64.json',
@@ -99,7 +99,7 @@ export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
     name: 'Windows',
     arch: 'x86_64 (Windows 10 / 11)',
     summary:
-      'Native GPUI DirectX/Vulkan renderer, tasklist/netstat port & process controls, WinRT/Tesseract OCR, and portable ZIP or NSIS setup.',
+      'Native GPUI DirectX/Vulkan renderer, Win32 Credential Manager, IShellItemImageFactory thumbnails & 64×64 icons, Start Menu/Appx indexing, Explorer & PEB context, and DWM window tiling.',
     installHint:
       'Run spark-windows-x86_64-setup.exe or unzip spark-windows-x86_64.zip anywhere.',
     manifest: 'update-manifest-windows-x86_64.json',
@@ -145,9 +145,9 @@ export interface ContextProviderCard {
 export const CONTEXT_PROVIDERS: ContextProviderCard[] = [
   {
     id: 'finder',
-    label: 'Finder & Files',
+    label: 'Finder, Explorer & Files',
     source: 'Selected: ~/projects/spark/Cargo.toml',
-    detected: 'Multi-select · 300 ms bounded probe',
+    detected: 'Finder · Shell.Application · FileManager1',
     headline: 'Act on selected files immediately',
     boosted: [
       {
@@ -171,7 +171,7 @@ export const CONTEXT_PROVIDERS: ContextProviderCard[] = [
     id: 'browser',
     label: 'Live Browser',
     source: 'Active Tab: github.com/draki-apps/spark',
-    detected: 'Arc / Chrome / Safari / Brave / Edge',
+    detected: 'AppleScript · Chromium CDP · Firefox mozLz40',
     headline: 'Auto-match credentials, tabs & QR codes',
     boosted: [
       {
@@ -194,8 +194,8 @@ export const CONTEXT_PROVIDERS: ContextProviderCard[] = [
   {
     id: 'terminal',
     label: 'Terminal',
-    source: 'cwd: ~/projects/spark (Ghostty)',
-    detected: 'proc_pidinfo / /proc/<pid>/cwd',
+    source: 'cwd: ~/projects/spark (Ghostty / wt / Ptyxis)',
+    detected: 'proc_pidinfo · Win32 PEB · /proc/<pid>/cwd',
     headline: 'Pin Live Grep & DevOps to your working directory',
     boosted: [
       {
@@ -291,7 +291,7 @@ export const WORKFLOW_DECK: WorkflowDeckCard[] = [
       },
       {
         trigger: 'otp',
-        title: 'Argon2id + AES-GCM TOTP vault (Touch ID)',
+        title: 'Keychain / Credential Mgr / GNOME Keyring 2FA',
         meta: 'WebDAV',
       },
       {
@@ -314,8 +314,8 @@ export const WORKFLOW_DECK: WorkflowDeckCard[] = [
     rows: [
       {
         trigger: 'tab',
-        title: 'Fuzzy search live tabs across 6 browsers',
-        meta: 'Focus',
+        title: 'Live tabs via AppleScript, CDP & Firefox mozLz40',
+        meta: '7 Browsers',
       },
       {
         trigger: 'dk',
@@ -351,12 +351,13 @@ export const FAQ_ITEMS = [
   {
     question: 'Are plugins isolated and can unused features be disabled?',
     answer:
-      'Every built-in and WebAssembly (wasm32-wasip2) plugin can be toggled independently in the standalone Settings window. Disabled plugins perform zero work, and WASM plugins run under Wasmtime memory/epoch caps and domain allowlists.',
+      'All 37 bundled WebAssembly (wasm32-wasip2) plugins and core modules can be toggled independently in Settings. Disabled plugins perform zero work, and WASM plugins run under Wasmtime memory/epoch caps, scoped paths, and DNS SSRF allowlists.',
   },
   {
-    question: 'How are settings and TOTP secrets synced across machines?',
+    question:
+      'How are secrets, Launch at Login, and updates handled across OSes?',
     answer:
-      'Spark supports self-hosted WebDAV sync with an explicit allowlist of configuration JSON files plus your encrypted Argon2id + AES-256-GCM TOTP vault. Credentials and local caches are never synced.',
+      'Vault keys use macOS Keychain, Windows Credential Manager (advapi32), or GNOME Keyring (secret-tool). Settings → General provides silent --hidden Launch at Login (draki-plugin-autostart) and cached-baseline updater-plus differential updates.',
   },
 ];
 

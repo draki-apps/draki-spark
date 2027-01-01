@@ -1,60 +1,60 @@
 ---
 id: files
-title: File Search, Browsing & Buffer
-trigger: f / ~
+title: Apps, Files, Previews & Buffer
+trigger: f / ~ / buf
 category: core
-summary: Spotlight & Pinyin file search, uncached live directory browsing, Quick Look previews, and 64-item batch File Buffer
+summary: Cross-platform app indexing, file search, uncached live directory browsing, rich previews, and 64-item batch File Buffer
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
-# File Search, Browsing & Buffer
+# Apps, Files, Previews & Buffer
 
-Find files across your home directory with Spotlight and Pinyin matching, browse any directory live with split previews and Quick Look, and stage multiple files in the **File Buffer** for batch actions.
+Launch native applications and system commands, search files across your home directory, browse directories live with split previews, and stage up to 64 paths in the **File Buffer** (`buf`) for batch actions.
 
-## Triggers & Modes
+## Application & System Command Indexing
+
+Plain-text search indexes installed applications, localized/pinyin keywords, 64×64 cached native icons, and built-in system commands (`lock`, `sleep`, `sleep displays`, `empty trash`, `restart`, `shut down`, `settings`, `toggle theme`):
+
+- **macOS**: Scans `.app` bundles and System Settings panes (`mdfind` + Pinyin file search alongside).
+- **Windows**: Indexes Start Menu `.lnk` / `.appref-ms` shortcuts, `AppxManifest.xml` (`SystemApps` & `WindowsApps`), and `Program Files` / `%LOCALAPPDATA%\Programs` `.exe` binaries (filtering uninstallers/updaters), with native 64×64 Win32 Shell icon extraction.
+- **Linux (GNOME)**: Indexes XDG `.desktop` entries across `~/.local/share/applications`, `/usr/share/applications`, **Flatpak** (`~/.local/share/flatpak/exports/share/applications` & `/var/lib/flatpak/exports/share/applications`), and **Snap** (`/var/lib/snapd/desktop/applications`) with `Exec=` deduplication, `gsettings` icon-theme resolution, and `rsvg-convert` SVG rasterization.
+
+## File Triggers & Context Sync
 
 | Input | Mode | Behavior |
 | :--- | :--- | :--- |
-| `f <query>` | Explicit File Search | Searches files under your home directory (`mdfind` + Pinyin on macOS; bounded walk elsewhere) |
+| `f <query>` | Explicit File Search | Searches files under your home directory (`mdfind` + Pinyin on macOS; bounded walk on Windows/Linux) |
 | `~` / `~/` / `/` / `C:\` | Live Directory Browse | Reads directories live without caching; directories sort before files |
 | `<query>` (2+ chars) | Global Search | Surfaces up to 6 top file matches alongside apps |
 | `buf [filter]` | File Buffer | Opens your staged batch file queue (up to 64 files/folders) |
 
-Hidden dotfiles stay hidden while browsing unless your typed prefix starts with `.`. Press `Tab` / `⇧Tab` while browsing a directory to cycle context tools (`Files` → `rg` → `crate` / `npm`).
+Summoning Spark from **Finder** (macOS), **File Explorer** (`Shell.Application` COM selection & folder on Windows), **GNOME Files / Nautilus** (`org.freedesktop.FileManager1` + `gio info` GVFS on Linux), or a **Terminal** (`proc_pidinfo` on macOS, child-shell PEB CWD on Windows, `/proc/<pid>/cwd` on Linux) automatically supplies your active directory and selection to file tools.
 
-## Examples
-
-```text
-f quarterly report
-~/Projects/
-/etc/hosts
-buf
-```
-
-## Navigation & Preview Shortcuts
+## Navigation, Previews & Shortcuts
 
 | Shortcut | Action |
 | :--- | :--- |
 | `→` / `⌘→` / Normal `l` | Open split preview, then drill into the selected folder |
 | `←` / `⌘←` / Normal `h` | Step up to parent directory or close preview |
-| `⌘Y` | macOS Quick Look on selected or previewed file |
-| `⌘R` / `⇧↩` | Reveal in Finder |
+| `Tab` / `⇧Tab` | Cycle active directory tools (`Files` → `rg` → `crate` / `npm`) |
+| `⌘Y` | macOS Quick Look (`QLPreviewPanel`) on selected or previewed file |
+| `⌘R` / `Ctrl+R` / `⇧↩` | Reveal in Finder, `explorer.exe /select,`, or `org.freedesktop.FileManager1.ShowItems` |
 | `⌘⇧C` | Copy `~`-shortened path |
 | `⌘⇧B` / `Alt+B` | Add or remove the selected file/folder in **File Buffer** |
 
-Secondary file actions also include **Open in VS Code**, **Open in Terminal** (for folders), **Copy Absolute Path**, and **Copy Name**.
+<Callout kind="info" title="Cross-Platform Split Previews">
+  Alongside syntax-highlighted code, fonts, Office/EPUB text, and bomb-checked ZIP listings, Spark renders rich thumbnails natively via Quick Look / PDFKit on macOS, `IShellItemImageFactory` COM shell thumbnails on Windows, and the Freedesktop thumbnail cache (`~/.cache/thumbnails`) with `pdftoppm` (PDF), `rsvg-convert` (SVG), and `gdk-pixbuf-thumbnailer` on Linux.
+</Callout>
 
 ## File Buffer (`buf`)
 
-Press `⌘⇧B` (or `Alt+B`) on any file or folder to stage up to **64** items across different directories. Click the orange **`N buffered`** pill (or type `buf`) to run batch operations:
+Stage up to **64** files or folders across directories with `⌘⇧B` / `Alt+B`, then open `buf` (or click the orange **`N buffered`** pill) to run batch actions:
 
 - **Copy Paths** / **Copy Short Paths** (newline-separated)
-- **Open All** / **Open All in VS Code**
-- **Reveal All in Finder**
+- **Open Files** / **Open Files in VS Code**
+- **Reveal Files** (Finder / File Explorer / GNOME Files)
 - **Compress to Zip** (non-clobbering `Spark Archive.zip`)
+- **Copy to `<active folder>`** / **Move to `<active folder>`** (when an active directory context is captured)
+- **Move to Trash** (Finder Trash on macOS, Windows **Recycle Bin**, or `gio trash` / XDG Trash on Linux)
 - **Clear Buffer**
-
-<Callout kind="tip" title="Pinyin Search on macOS">
-  ASCII queries of 2+ letters automatically query an in-memory Pinyin index alongside Spotlight (`mdfind`), letting you find Chinese-named files in `Desktop`, `Documents`, `Downloads`, and your home directory by initials or pinyin.
-</Callout>

@@ -45,13 +45,13 @@ snip shrug
 
 | Action | Shortcut | Behavior |
 | :--- | :--- | :--- |
-| Paste / Fill | `↩` | Pastes expanded text immediately, or opens the **Fill Snippet** form when `$1` / `${1:default}` placeholders are present |
-| Copy Snippet | `⌘C` | Copies the expanded snippet text to the clipboard |
+| Paste / Fill | `↩` | Restores frontmost window focus and pastes immediately (`⌘V` on macOS, Win32 `SendInput` `Ctrl+V` on Windows, `wtype` / `ydotool` / `xdotool` on Linux), or opens **Fill Snippet** when `$1` / `${1:default}` placeholders are present |
+| Copy Snippet | `⌘C` / `Ctrl+C` | Copies the expanded snippet text to the clipboard |
 
 In the **Fill Snippet** overlay, use `Tab` / `Shift+Tab` to switch fields, `↩` to copy/expand, and `Esc` to cancel.
 
 <Callout kind="tip" title="Import Editor Snippets">
-  Open **Settings → Snippets** to discover and import existing VS Code, Cursor, Windsurf, or Neovim snippet directories in one click.
+  Open **Settings → Snippets** to discover and import existing VS Code, Cursor, Windsurf, or Neovim snippet directories in one click across macOS, Windows, and Linux.
 </Callout>
 
 ## Permissions

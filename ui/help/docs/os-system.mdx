@@ -3,39 +3,40 @@ id: os-system
 title: System
 trigger: sys
 category: wasm
-summary: Live macOS controls for Appearance, Wi-Fi, Sound, Dock, Finder visibility, and Keep Awake
+summary: Live system controls across macOS, Windows, and Linux (GNOME) for Appearance, Wi-Fi, Sound, File Manager visibility, Dock, and Keep Awake
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # System
 
-Inspect and toggle 11 live macOS system settings directly inside Spark with inline toggle switches and multi-choice pills.
+Inspect and toggle live OS settings across **macOS**, **Windows**, and **Linux (GNOME)** directly inside Spark using inline toggle switches and multi-choice pills.
 
 ## Triggers & Live Controls
 
-Type `sys` to see all 11 controls, or type a keyword directly in global search (e.g. `dark`, `wifi`, `mute`, `volume`, `dock`, `hidden`, `awake`, `深色`, `静音`, `防休眠`):
+Type `sys` to list all supported controls on your OS, or type a keyword directly in global search (e.g. `dark`, `wifi`, `mute`, `volume`, `dock`, `hidden`, `extension`, `desktop`, `awake`, `深色`, `静音`, `防休眠`):
 
-| Control | Type | Options |
-| :--- | :--- | :--- |
-| **Dark Mode** | Toggle | `on` / `off` |
-| **Appearance** | Choices | `light`, `dark`, `auto` |
-| **Wi-Fi** | Toggle | `on` / `off` |
-| **Mute Sound** | Toggle | `on` / `off` |
-| **Output Volume** | Choices | `mute`, `25`, `50`, `75`, `100` |
-| **Dock Auto-Hide** | Toggle | `on` / `off` |
-| **Dock Position** | Choices | `left`, `bottom`, `right` |
-| **Show Hidden Files** | Toggle | `on` / `off` |
-| **Show File Extensions** | Toggle | `on` / `off` |
-| **Show Desktop Icons** | Toggle | `on` / `off` |
-| **Keep Awake** | Toggle | `on` / `off` (`caffeinate -d -i`) |
+| Control | Type | Options | OS Support |
+| :--- | :--- | :--- | :--- |
+| **Dark Mode** | Toggle | `on` / `off` | macOS, Windows, Linux (GNOME) |
+| **Appearance** | Choices | `light`, `dark`, `auto` (`light` / `dark` on Windows) | macOS, Windows, Linux (GNOME) |
+| **Wi-Fi** | Toggle | `on` / `off` | macOS, Windows, Linux (GNOME) |
+| **Mute Sound** | Toggle | `on` / `off` | macOS, Windows, Linux (GNOME) |
+| **Output Volume** | Choices | `mute`, `25`, `50`, `75`, `100` | macOS, Windows, Linux (GNOME) |
+| **Show Hidden Files** | Toggle | `on` / `off` | macOS, Windows, Linux (GNOME) |
+| **Keep Awake** | Toggle | `on` / `off` | macOS, Windows, Linux (GNOME) |
+| **Show File Extensions** | Toggle | `on` / `off` | macOS, Windows |
+| **Show Desktop Icons** | Toggle | `on` / `off` | macOS, Windows |
+| **Dock Auto-Hide** | Toggle | `on` / `off` | macOS |
+| **Dock Position** | Choices | `left`, `bottom`, `right` | macOS |
 
 ## Examples
 
 ```text
 sys
-sys dock
 dark mode
+wifi
+volume
 防休眠
 ```
 
@@ -44,11 +45,13 @@ dark mode
 - **`↩`**: Flips a toggle or cycles to the next choice while keeping Spark open and refreshing live state.
 - **Inline choice pills**: Click any pill directly to jump to that value.
 
-<Callout kind="info" title="macOS Only">
-  Enabled on **macOS** only. Appearance controls use AppleScript (`System Events`), and Dock/Finder toggles reload Dock or Finder cleanly.
+<Callout kind="info" title="Native Backends per Platform">
+  - **macOS (11 controls)**: `System Events` appearance, `networksetup`, `defaults` (Dock & Finder), and `caffeinate -d -i`.
+  - **Windows (9 controls)**: Registry personalization & Explorer (`reg`), `netsh` Wi-Fi radio, CoreAudio `IAudioEndpointVolume`, and `SetThreadExecutionState` via PowerShell.
+  - **Linux / GNOME (7 controls)**: `gsettings` (`org.gnome.desktop.interface` & `org.gnome.nautilus.preferences` / GTK4 fallback), `nmcli radio wifi`, PipeWire `wpctl` (with PulseAudio `pactl` fallback), and `systemd-inhibit --what=idle:sleep`.
 </Callout>
 
 ## Permissions
 
 - Capabilities: `context:read`, `exec`
-- Commands: `osascript`, `defaults`, `networksetup`, `killall`, `caffeinate`, `pmset`, `open`
+- Commands: `osascript`, `defaults`, `networksetup`, `killall`, `caffeinate`, `pmset`, `open` (macOS); `reg`, `powershell`, `netsh` (Windows); `gsettings`, `nmcli`, `wpctl`, `pactl`, `systemd-inhibit`, `pkill` (Linux)

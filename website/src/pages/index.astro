@@ -11,7 +11,7 @@ import { withBase } from '../lib/urls';
 
 <PortalLayout
   title="Spark — Native GPUI Desktop Launcher for macOS, Linux & Windows"
-  description="Fast, minimalist Spotlight-class desktop launcher built with Draki and native GPUI. Pure Rust binary, 32 built-in plugins, sandboxed WASM extensions, and live GPUI WebAssembly preview."
+  description="Fast, minimalist Spotlight-class desktop launcher built with Draki and native GPUI. Pure Rust binary, 37 sandboxed WASM plugins, 3-OS desktop parity, Launch at Login, and differential updates."
   currentPath="/"
 >
   <div class="sp-seamless-canvas relative overflow-x-clip">
@@ -31,7 +31,7 @@ import { withBase } from '../lib/urls';
             Command your desktop<br />at native GPU speed
           </h1>
           <p class="sp-animate-rise sp-delay-2 mx-auto mt-4 max-w-2xl text-[0.98rem] leading-[1.68] text-[#9ea4b8] sm:text-[1.06rem]">
-            A Spotlight-class Rust launcher built with Draki and GPUI — zero Electron, 32 toggleable built-in workflows, sandboxed WASM plugins, and context-aware summon.
+            A Spotlight-class Rust launcher built with Draki and GPUI — zero Electron, 37 toggleable sandboxed WASM plugins, context-aware summon, and native parity across macOS, Windows, and Linux (GNOME).
           </p>
           <div class="sp-animate-rise sp-delay-3 mt-6 flex flex-wrap items-center justify-center gap-3.5">
             <a href={withBase('/download/')} class="sp-btn-primary">
@@ -66,7 +66,7 @@ import { withBase } from '../lib/urls';
               Knows what is in front of you before you type
             </h2>
             <p class="text-[0.96rem] leading-[1.7] text-[#9ea4b8]">
-              Summon Spark from Finder, a browser tab, your terminal, or an editor — selected files, active URLs, and working directories flow straight into matching plugins.
+              Summon Spark from Finder, File Explorer, GNOME Files, a live browser tab, your terminal, or an editor — selected files, active URLs, and working directories flow straight into matching plugins.
             </p>
           </div>
           <a
@@ -83,12 +83,12 @@ import { withBase } from '../lib/urls';
       </div>
     </section>
 
-    <!-- Section 3: 32 Built-In & Sandboxed WASM Plugins (Fanned Poker Deck) -->
+    <!-- Section 3: Core + 37 Sandboxed WASM Plugins (Fanned Poker Deck) -->
     <section class="relative py-16 sm:py-24">
       <div class="sp-container space-y-12">
         <div class="mx-auto max-w-2xl space-y-3 text-center" data-reveal>
           <p class="font-mono text-[0.74rem] tracking-[0.08em] text-[#60a5fa]">
-            32 BUILT-IN + WASM PLUGINS
+            CORE ENGINE + 37 WASM PLUGINS
           </p>
           <h2 class="sp-display text-[clamp(1.9rem,3.6vw,2.9rem)] leading-[1.12] font-semibold text-[#f8f9fc]">
             Files, crypto, browser tabs &amp; cloud ops in one bar
@@ -142,7 +142,7 @@ import { withBase } from '../lib/urls';
               Native binaries across all three desktops
             </h2>
             <p class="text-[0.96rem] leading-[1.7] text-[#9ea4b8]">
-              Encrypted WebDAV config and TOTP sync, Touch ID keychain unlock, ZIP-bomb guards, and blockmap differential updates out of the box.
+              Encrypted WebDAV sync, Keychain / Win32 Credential Manager / GNOME Keyring unlock, Launch at Login, and cached-baseline differential updates out of the box.
             </p>
           </div>
           <a

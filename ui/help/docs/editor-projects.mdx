@@ -3,14 +3,14 @@ id: editor-projects
 title: Editor Projects
 trigger: proj
 category: wasm
-summary: Jump into recent VS Code, Cursor, Windsurf, Zed, and IntelliJ IDEA projects
+summary: Jump into recent VS Code, Cursor, Windsurf, Zed, and JetBrains projects across macOS, Windows, and Linux
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # Editor Projects
 
-Fuzzy-search recent workspaces across your installed code editors and reopen any project directly in the editor that owns it.
+Fuzzy-search recent workspaces across your installed code editors on **macOS**, **Windows**, and **Linux**, and reopen any project directly in the editor that owns it.
 
 ## Triggers
 
@@ -24,9 +24,9 @@ Fuzzy-search recent workspaces across your installed code editors and reopen any
 
 | Editor | Source Read |
 | :--- | :--- |
-| VS Code / Cursor / Windsurf | `User/globalStorage/storage.json` (macOS & Linux) |
-| Zed | `~/Library/Application Support/Zed/db/db.sqlite` (macOS) |
-| JetBrains IntelliJ IDEA | `~/Library/Application Support/JetBrains/Idea/options/recentProjects.xml.json` (macOS) |
+| VS Code / Cursor / Windsurf | `User/globalStorage/storage.json` (`~/Library/Application Support` on macOS, `%APPDATA%` on Windows, `~/.config` on Linux) |
+| Zed | `db/0-stable/db.sqlite` (`~/Library/Application Support/Zed` on macOS, `%LOCALAPPDATA%\Zed` on Windows, `~/.local/share/zed` on Linux) |
+| JetBrains IDEs | `<IDE>/options/recentProjects.xml` & `.xml.json` (`~/Library/Application Support/JetBrains` on macOS, `%APPDATA%\JetBrains` on Windows, `~/.config/JetBrains` on Linux) |
 
 ## Examples
 
@@ -42,7 +42,7 @@ proj web-app
 | :--- | :--- | :--- |
 | Open in Editor | `↩` | Opens the project folder in its matching editor app |
 | Open Path | `⌘O` | Opens the directory with your OS file manager |
-| Reveal in Finder | Action drawer | Reveals the folder in Finder |
+| Reveal in File Manager | Action drawer | Reveals the folder in Finder, File Explorer, or GNOME Files |
 | Copy Path | Action drawer | Copies the project path |
 
 <Callout kind="info" title="Automatic Validation">
@@ -52,4 +52,4 @@ proj web-app
 ## Permissions
 
 - Capabilities: `context:read`, `fs:read`
-- Allowed paths: `~/Library/Application Support`, `~/.config`, `~/.local/share`
+- Allowed paths: `~/Library/Application Support`, `$LOCALAPPDATA`, `$APPDATA`, `~/AppData/Local`, `~/AppData/Roaming`, `~/.config`, `~/.local/share`

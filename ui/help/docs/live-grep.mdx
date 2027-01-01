@@ -3,14 +3,14 @@ id: live-grep
 title: Live Grep
 trigger: rg
 category: wasm
-summary: Search file contents in the active directory (or a custom path) using ripgrep
+summary: Search file contents in the active directory (or a custom path) using ripgrep across macOS, Windows, and Linux
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # Live Grep
 
-Search source code and text files in the active directory (Finder, terminal, or focused tmux pane) with `ripgrep` (`rg`), complete with syntax-highlighted inline match previews.
+Search source code and text files in the active directory—captured automatically from Finder, Windows File Explorer (`Shell.Application`), GNOME Files / Nautilus (`org.freedesktop.FileManager1`), your frontmost terminal (`proc_pidinfo`, Windows PEB CWD, or `/proc/<pid>/cwd`), or a focused `tmux` pane—using `ripgrep` (`rg`) with syntax-highlighted inline match previews.
 
 ## Trigger & Syntax
 
@@ -18,7 +18,7 @@ Search source code and text files in the active directory (Finder, terminal, or 
 rg [flags] [path_override] <pattern>
 ```
 
-Supports quoted strings, backslash escapes, `--` flag termination, and an optional leading path override (`/`, `~/`, or drive path).
+Supports quoted strings, backslash escapes, `--` flag termination, and an optional leading path override (`/`, `~/`, or Windows drive path such as `C:\Work`).
 
 ### Supported Flags
 
@@ -45,12 +45,12 @@ rg ~/projects/app --hidden unwrap
 | Action | Shortcut | Behavior |
 | :--- | :--- | :--- |
 | Open File | `↩` | Opens the matched file |
-| Copy Path | `⌘C` | Copies the full file path |
+| Copy Path | `⌘C` / `Ctrl+C` | Copies the full file path |
 | Copy `file:line` | `⇧⌘C` | Copies `<path>:<line>` for quick editor jumps |
-| Reveal in Finder | Action drawer | Reveals the file in Finder |
+| Reveal in File Manager | Action drawer | Reveals the file in Finder, File Explorer, or GNOME Files |
 
 <Callout kind="warning" title="Prerequisites & Safety">
-  Requires `rg` (`ripgrep`) on `PATH`. Always runs with `--max-count 5 --max-filesize 1M` and an 8-second timeout; dangerous preprocessor/config flags (`--pre`, `--config`, `-f`) are blocked.
+  Official Spark release bundles ship with `rg` (`ripgrep`); source builds look up `rg` on `PATH`. Always runs with `--max-count 5 --max-filesize 1M` and an 8-second timeout; dangerous preprocessor/config flags (`--pre`, `--config`, `-f`) are blocked.
 </Callout>
 
 ## Permissions

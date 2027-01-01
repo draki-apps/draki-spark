@@ -37,11 +37,11 @@ dk img alpine
 | Stopped container | Start Container (`start <id>`) | Remove (`⌘⌫`), Stream Logs (`⌘L`), Copy ID (`⌘C`) |
 | Local image | Run Image (`run --rm -it <ref> sh`) | Copy Image Name (`⌘C`), Copy `docker run` (`⇧⌘C`), Remove Image (`⌘⌫`) |
 
-<Callout kind="info" title="Engine Auto-Detection">
-  Spark auto-detects `docker` on `PATH` and falls back to `podman`. Works with Docker Desktop, OrbStack, Colima, Rancher Desktop, and Podman.
+<Callout kind="info" title="Engine & Terminal Auto-Detection">
+  Spark auto-detects `docker` on `PATH` and falls back to `podman` (Docker Desktop, OrbStack, Colima, Rancher Desktop, and Podman). Interactive shells and log streams open in Terminal on macOS, `wt` / `pwsh` / `powershell` / `cmd` on Windows, and `ptyxis` / `kgx` (GNOME Console) / `gnome-terminal` / `xterm` on Linux.
 </Callout>
 
 ## Permissions
 
 - Capabilities: `context:read`, `exec`
-- Commands: `docker`, `podman`, `osascript`, `open`, `gnome-terminal`, `xterm`, `wt`, `cmd`
+- Commands: `docker`, `podman`, `osascript`, `open`, `ptyxis`, `kgx`, `gnome-terminal`, `xterm`, `wt`, `powershell`, `pwsh`, `cmd`

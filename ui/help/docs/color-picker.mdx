@@ -3,7 +3,7 @@ id: color-picker
 title: Color Picker
 trigger: color
 category: wasm
-summary: Convert HEX, RGB, HSL, OKLCH, and CSS named colors, or pick any pixel from your screen
+summary: Convert HEX, RGB, HSL, OKLCH, and CSS named colors, or pick any pixel from your screen on macOS, Windows, and Linux
 ---
 
 import { Callout } from '../mdx-components.tsx';
@@ -40,8 +40,11 @@ color pick
 | Pick Color from Screen | Opens screen sampler, copies `#RRGGBB`, fills `color #RRGGBB` | — |
 | Named color suggestion | Copies `#HEX` | **Use this color** (`color <name>`) |
 
-<Callout kind="info" title="Screen Sampler">
-  Screen color picking uses the native host eyedropper (`media:eyedropper`) and keeps Spark open with the sampled `#RRGGBB` loaded for immediate format conversion.
+<Callout kind="info" title="Native Screen Eyedropper per Platform">
+  Screen sampling (`media:eyedropper`) keeps Spark open with the picked `#RRGGBB` loaded for immediate conversion:
+  - **macOS**: Native `NSColorSampler` magnifier (no Screen Recording permission required).
+  - **Windows**: Native Win32 desktop pixel sampler (`user32` / `gdi32` `GetPixel` with `BitBlt` `CAPTUREBLT` fallback; left-click to sample, `Esc` or right-click to cancel).
+  - **Linux (GNOME)**: Calls `xdg-desktop-portal` (`org.freedesktop.portal.Screenshot.PickColor`) over GDBus via `gjs` or `python3` (PyGObject), falling back to `org.gnome.Shell.Screenshot.PickColor`, `hyprpicker`, `xcolor`, or `zenity`.
 </Callout>
 
 ## Permissions

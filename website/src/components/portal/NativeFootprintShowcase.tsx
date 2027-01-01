@@ -6,23 +6,27 @@ const PLATFORM_SPECS = {
     gpu: 'GPUI 0.3 · Metal',
     context: 'Finder AppleScript + Terminal proc_pidinfo + Browser Tabs',
     ocr: 'Apple Vision (zh-Hans, zh-Hant, en-US) + PDFKit + Quick Look',
-    security: 'Touch ID / Keychain ACL · Accessory mode (no Dock clutter)',
-    blockmapBytes: '14.5 KB blockmap vs 28.6 MB full DMG',
+    security:
+      'Touch ID / Keychain ACL · Launch at Login · Atomic .app.tar.gz swap',
+    blockmapBytes: '14.5 KB blockmap vs 27.2 MB signed .app.tar.gz',
     savingsPct: 82,
   },
   linux: {
-    gpu: 'GPUI 0.3 · Vulkan (Wayland & X11)',
-    context: '/proc/<pid>/cwd (Ghostty, Kitty, Alacritty, WezTerm, GNOME)',
-    ocr: 'Tesseract OCR + Pure-Rust Office/EPUB/ZIP/Font specimens',
-    security: '0o600 Argon2id + AES-256-GCM vault · ZIP-bomb & SSRF guards',
+    gpu: 'GPUI 0.3 · Vulkan (GNOME Wayland & X11)',
+    context: 'Nautilus FileManager1 + /proc/<pid>/cwd + CDP & Firefox mozLz40',
+    ocr: 'Portal Screenshot/PickColor + Tesseract OCR + pdftoppm / rsvg-convert',
+    security:
+      'GNOME Keyring (secret-tool) · Flatpak/Snap index · Launch at Login',
     blockmapBytes: '23.3 KB blockmap vs 45.7 MB full DEB',
     savingsPct: 79,
   },
   windows: {
     gpu: 'GPUI 0.3 · DirectX / Vulkan',
-    context: 'tasklist / netstat Port Killer + Process Manager + Editors',
-    ocr: 'WinRT OCR + Tesseract fallback + Pure-Rust preview engine',
-    security: 'Encrypted WebDAV sync + verified Ed25519 release updates',
+    context:
+      'Explorer Shell.Application + Terminal PEB CWD + CDP & Firefox mozLz40',
+    ocr: 'IShellItemImageFactory thumbnails + WinRT Windows.Media.Ocr + Win32 eyedropper',
+    security:
+      'Win32 Credential Manager (advapi32) · DWM tiling · Launch at Login',
     blockmapBytes: '13.8 KB blockmap vs 26.1 MB NSIS installer',
     savingsPct: 84,
   },

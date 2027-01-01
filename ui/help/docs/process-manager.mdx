@@ -3,20 +3,20 @@ id: process-manager
 title: Process Manager
 trigger: top
 category: wasm
-summary: Monitor CPU and memory usage and signal running processes
+summary: Monitor CPU and memory usage and signal running processes across macOS, Windows, and Linux
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # Process Manager
 
-Monitor CPU and memory load across running processes, filter by name or PID, and quit, suspend, resume, or force-kill processes directly from Spark.
+Monitor host CPU and memory load across running processes, filter by name or PID, and quit, suspend, resume, or force-kill processes directly from Spark.
 
 ## Triggers & Sort Modes
 
 | Input | Effect |
 | :--- | :--- |
-| `top` | List top processes sorted by CPU with system summary |
+| `top` | List top processes sorted by CPU with host CPU/memory summary |
 | `top mem` / `top ram` | Sort processes by memory (RSS); also `memory` or `内存` |
 | `top cpu` | Sort processes by CPU usage |
 | `top pid` | Sort processes by PID |
@@ -37,18 +37,18 @@ top pid 1234
 
 | Action | Shortcut | Behavior |
 | :--- | :--- | :--- |
-| Quit (`SIGTERM`) | `↩` | Gracefully stops the process (or resumes if stopped) |
-| Force Kill (`SIGKILL`) | `⌘⌫` | Forcefully terminates the process (`taskkill /F` on Windows) |
+| Quit (`SIGTERM`) | `↩` | Gracefully stops the process (`taskkill /PID` on Windows; resumes if stopped on Unix) |
+| Force Kill (`SIGKILL`) | `⌘⌫` | Forcefully terminates the process (`taskkill /F /PID` on Windows) |
 | Suspend / Resume | `⌘.` | Sends `SIGSTOP` or `SIGCONT` (macOS / Linux) |
-| Copy PID | `⌘C` | Copies the numeric PID |
+| Copy PID | `⌘C` / `Ctrl+C` | Copies the numeric PID |
 | Copy Command | `⇧⌘C` | Copies the full command line |
-| Reveal in Finder | `⌘R` | Reveals the executable or `.app` bundle when available |
+| Reveal Executable | `⌘R` / `Ctrl+R` | Reveals the executable or `.app` bundle when available |
 
-<Callout kind="info" title="Protected PIDs">
-  System PIDs `<= 1` are protected: pressing `↩` copies the PID instead of sending a termination signal. Signal actions keep Spark open and refresh the process list automatically.
+<Callout kind="info" title="Protected PIDs & Host Stats">
+  System PIDs `<= 1` are protected: pressing `↩` copies the PID instead of sending a termination signal. Host load and memory summaries read `sysctl` / `vm_stat` on macOS, `/proc/meminfo` & `/proc/loadavg` (`uptime` fallback) on Linux, and PowerShell CIM (`Win32_OperatingSystem` / `Win32_Processor`) on Windows.
 </Callout>
 
 ## Permissions
 
 - Capabilities: `context:read`, `exec`
-- Commands: `ps`, `kill`, `sysctl`, `vm_stat`, `uptime` (macOS / Linux); `tasklist`, `taskkill` (Windows)
+- Commands: `ps`, `kill`, `sysctl`, `vm_stat`, `uptime`, `cat` (macOS / Linux); `tasklist`, `taskkill`, `powershell` (Windows)
