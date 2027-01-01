@@ -63,18 +63,6 @@ export function PluginsPanel({
               </Text>
             </Button>
             <Button
-              data-active={pluginFilter.eq('builtin')}
-              class={SEG}
-              onClick={setPluginFilter('builtin')}
-            >
-              <Text
-                style={{ fontFamily: geist }}
-                class="text-[11px] font-medium"
-              >
-                {tx('Built-in', '内置')}
-              </Text>
-            </Button>
-            <Button
               data-active={pluginFilter.eq('wasm')}
               class={SEG}
               onClick={setPluginFilter('wasm')}
@@ -106,7 +94,7 @@ export function PluginsPanel({
                   plugin => (
                     <Container class="w-full px-4 py-3 border-t border-[#151618]/8 dark:border-white/8">
                       <Row class="w-full gap-3 items-center">
-                        <Column class="w-[410px] gap-1 overflow-hidden">
+                        <Column class="w-[375px] gap-1 overflow-hidden">
                           <Row class="gap-2 items-center">
                             <Text
                               data-testid="spark-plugin-name"

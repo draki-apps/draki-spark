@@ -74,8 +74,8 @@ pub fn settings_open_payload() -> String {
         .route("/settings")
         .title("Spark Settings")
         .size(760.0, 520.0)
-        .decorations(true)
-        .transparent_titlebar(false)
+        .decorations(false)
+        .transparent_titlebar(true)
         .resizable(true)
         .always_on_top(false)
         .focus_if_exists(true);

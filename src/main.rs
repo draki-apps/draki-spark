@@ -121,38 +121,12 @@ fn main() {
             .plugin(hotkey_plugin)
             .expect("register global hotkey plugin");
 
+        let zh = runtime_bridge::effective_locale().eq_ignore_ascii_case("zh-CN");
         let mut tray_config = TrayConfig::new("spark")
             .with_tooltip("Spark")
             .with_icon_as_template(true)
             .with_show_menu_on_left_click(false)
-            .with_menu(vec![
-                TrayMenuItem::Action {
-                    id: "show".to_string(),
-                    label: "Show Spark".to_string(),
-                    enabled: true,
-                },
-                TrayMenuItem::Action {
-                    id: "clipboard".to_string(),
-                    label: "Clipboard History".to_string(),
-                    enabled: true,
-                },
-                TrayMenuItem::Action {
-                    id: "settings".to_string(),
-                    label: "Settings…".to_string(),
-                    enabled: true,
-                },
-                TrayMenuItem::Action {
-                    id: "updates".to_string(),
-                    label: "Check for Updates…".to_string(),
-                    enabled: true,
-                },
-                TrayMenuItem::Separator,
-                TrayMenuItem::Action {
-                    id: "quit".to_string(),
-                    label: "Quit".to_string(),
-                    enabled: true,
-                },
-            ]);
+            .with_menu(tray_menu_items(zh));
         if let Ok(icon) =
             TrayIconData::from_rgba(TRAY_ICON_RGBA.to_vec(), TRAY_ICON_SIZE, TRAY_ICON_SIZE)
         {
@@ -198,4 +172,87 @@ fn main() {
         })
         .on_shutdown(|_| runtime_bridge::cancel_runtime())
         .run();
+}
+
+fn tray_menu_items(zh: bool) -> Vec<TrayMenuItem> {
+    let label = |en: &str, cn: &str| if zh { cn } else { en }.to_string();
+    vec![
+        TrayMenuItem::Action {
+            id: "show".to_string(),
+            label: label("Show Spark", "显示 Spark"),
+            enabled: true,
+        },
+        TrayMenuItem::Action {
+            id: "clipboard".to_string(),
+            label: label("Clipboard History", "剪贴板历史"),
+            enabled: true,
+        },
+        TrayMenuItem::Action {
+            id: "settings".to_string(),
+            label: label("Settings…", "设置…"),
+            enabled: true,
+        },
+        TrayMenuItem::Action {
+            id: "updates".to_string(),
+            label: label("Check for Updates…", "检查更新…"),
+            enabled: true,
+        },
+        TrayMenuItem::Separator,
+        TrayMenuItem::Action {
+            id: "quit".to_string(),
+            label: label("Quit", "退出 Spark"),
+            enabled: true,
+        },
+    ]
+}
+
+#[cfg(test)]
+mod tray_tests {
+    use super::*;
+
+    #[test]
+    fn tray_menu_switches_between_english_and_chinese() {
+        let expect = |items: &[TrayMenuItem], expected: &[Option<(&str, &str)>]| {
+            assert_eq!(items.len(), expected.len());
+            for (actual, want) in items.iter().zip(expected) {
+                match (actual, want) {
+                    (
+                        TrayMenuItem::Action {
+                            id,
+                            label,
+                            enabled: true,
+                        },
+                        Some((want_id, want_label)),
+                    ) => {
+                        assert_eq!(id, want_id);
+                        assert_eq!(label, want_label);
+                    }
+                    (TrayMenuItem::Separator, None) => {}
+                    other => panic!("unexpected tray item: {other:?}"),
+                }
+            }
+        };
+        expect(
+            &tray_menu_items(false),
+            &[
+                Some(("show", "Show Spark")),
+                Some(("clipboard", "Clipboard History")),
+                Some(("settings", "Settings…")),
+                Some(("updates", "Check for Updates…")),
+                None,
+                Some(("quit", "Quit")),
+            ],
+        );
+        expect(
+            &tray_menu_items(true),
+            &[
+                Some(("show", "显示 Spark")),
+                Some(("clipboard", "剪贴板历史")),
+                Some(("settings", "设置…")),
+                Some(("updates", "检查更新…")),
+                None,
+                Some(("quit", "退出 Spark")),
+            ],
+        );
+    }
 }

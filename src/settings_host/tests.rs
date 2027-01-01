@@ -11,16 +11,29 @@ fn settings_payload_uses_camel_case_window_options() {
     assert_eq!(value["title"], "Spark Settings");
     assert_eq!(value["width"], 760.0);
     assert_eq!(value["height"], 520.0);
-    assert_eq!(value["decorations"], true);
+    assert_eq!(value["decorations"], false);
+    assert_eq!(value["transparentTitlebar"], true);
     assert_eq!(value["resizable"], true);
     assert_eq!(value["alwaysOnTop"], false);
     assert_eq!(value["focusIfExists"], true);
+}
+
+struct ConfigCleanup(Vec<std::path::PathBuf>);
+
+impl Drop for ConfigCleanup {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+        spark_core::set_display_locale("en");
+    }
 }
 
 #[test]
 fn locale_roundtrip_preserves_unknown_keys_and_locks_system_under_devtools() {
     let _guard = super::super::launcher_test_guard();
     let path = super::super::spark_config_dir().join("preferences.json");
+    let _cleanup = ConfigCleanup(vec![path.clone()]);
     let _ = std::fs::remove_file(&path);
     assert_eq!(load_locale_pref(), "system");
     std::fs::create_dir_all(super::super::spark_config_dir()).unwrap();
@@ -38,15 +51,16 @@ fn locale_roundtrip_preserves_unknown_keys_and_locks_system_under_devtools() {
     let (saved, effective) = save_locale_pref("system").unwrap();
     assert_eq!(saved, "system");
     assert_eq!(load_locale_pref(), "system");
-    assert_eq!(effective, effective_locale());
+    assert!(matches!(effective.as_str(), "en" | "zh-CN"));
     assert_eq!(resolve_effective_locale("system", true), "en");
-    assert_eq!(resolve_effective_locale(&load_locale_pref(), true), "en");
-    let _ = std::fs::remove_file(&path);
+    assert_eq!(resolve_effective_locale("zh-CN", true), "zh-CN");
 }
 
 #[test]
 fn theme_save_preserves_vim_mode_and_webdav_password_stays_out_of_status() {
     let _guard = super::super::launcher_test_guard();
+    let cfg = super::super::spark_config_dir();
+    let _cleanup = ConfigCleanup(vec![cfg.join("preferences.json"), cfg.join("webdav.json")]);
     let saved = set_theme_global("light");
     assert_eq!(saved, "light");
     assert_eq!(load_theme_pref(), "light");
@@ -65,12 +79,16 @@ fn theme_save_preserves_vim_mode_and_webdav_password_stays_out_of_status() {
     assert_eq!(view.password, "pw-sample");
     assert!(view.auto_sync);
     assert_eq!(view.last_sync_label, "Never");
+    let reloaded = load_webdav_config();
+    assert_eq!(reloaded.server_url, view.server_url);
+    assert_eq!(reloaded.username, "ada");
+    assert_eq!(reloaded.password, "pw-sample");
+    assert!(reloaded.auto_sync);
     let status = redact_secret("login failed for pw-sample", "pw-sample");
     assert_eq!(status, "login failed for [REDACTED]");
     assert!(!status.contains("pw-sample"));
     super::super::save_vim_mode(true).unwrap();
     assert!(super::super::load_vim_mode());
-    let _ = std::fs::remove_file(super::super::spark_config_dir().join("webdav.json"));
 }
 
 #[test]

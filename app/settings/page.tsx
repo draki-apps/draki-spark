@@ -59,18 +59,12 @@ export default function SettingsPage() {
     pluginFilter
       .eq('all')
       .or(pluginFilter.eq('core').and(category.toLower().eq('core')))
-      .or(pluginFilter.eq('wasm').and(category.toLower().eq('wasm')))
-      .or(
-        pluginFilter
-          .eq('builtin')
-          .and(category.toLower().eq('core').not())
-          .and(category.toLower().eq('wasm').not()),
-      );
+      .or(pluginFilter.eq('wasm').and(category.toLower().eq('wasm')));
 
   return (
     <Container
       data-testid="spark-settings-overlay"
-      class="w-full h-full bg-[#f8f9fb]/96 dark:bg-[#121418]/96"
+      class="w-full h-full rounded-[18px] overflow-hidden bg-[#f8f9fb]/96 dark:bg-[#121418]/96 border border-[#151618]/12 dark:border-white/14 shadow-2xl"
     >
       <Row class="w-full h-full">
         <Container class="w-[184px] h-full bg-[#f1f4f7] dark:bg-[#0c0f10]">
@@ -290,8 +284,8 @@ export default function SettingsPage() {
               </Button>
             </Row>
           </Container>
-          <ScrollArea class="w-full h-full">
-            <Column class="w-full px-6 py-4 gap-4">
+          <ScrollArea class="w-full h-[464px]">
+            <Column class="w-full px-6 py-5 gap-4">
               <Show when={settingsTab.eq('general')}>
                 <GeneralPanel tx={tx} theme={theme} i18n={i18n} />
               </Show>

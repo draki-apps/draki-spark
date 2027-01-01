@@ -32,29 +32,32 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
   return (
     <Column class="w-full gap-3.5">
       <Container class={CARD}>
-        <Row class="w-full gap-3 items-center">
-          <Column class="gap-1">
+        <Column class="w-full gap-1.5">
+          <Row class="w-full gap-3 items-center">
             <Text style={{ fontFamily: geist }} class={TITLE}>
               {tx('System Permissions', '系统权限')}
             </Text>
-            <Text style={{ fontFamily: geist }} class={HINT}>
-              {tx(
-                'Window tiling (wm), the switcher (win), and menu search (menu) need Accessibility on macOS.',
-                '窗口平铺（wm）、窗口切换（win）和菜单搜索（menu）在 macOS 上需要辅助功能权限。',
-              )}
-            </Text>
-          </Column>
-          <Spacer />
-          <KitButton
-            variant="glass"
-            size="sm"
-            onClick={actions.refreshPermissions}
-          >
-            <Text style={{ fontFamily: geist }} class="text-[12px] font-medium">
-              {tx('Refresh', '刷新状态')}
-            </Text>
-          </KitButton>
-        </Row>
+            <Spacer />
+            <KitButton
+              variant="glass"
+              size="sm"
+              onClick={actions.refreshPermissions}
+            >
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[12px] font-medium"
+              >
+                {tx('Refresh', '刷新状态')}
+              </Text>
+            </KitButton>
+          </Row>
+          <Text style={{ fontFamily: geist }} class={HINT}>
+            {tx(
+              'Window tiling (wm), the switcher (win), and menu search (menu) need Accessibility on macOS.',
+              '窗口平铺（wm）、窗口切换（win）和菜单搜索（menu）在 macOS 上需要辅助功能权限。',
+            )}
+          </Text>
+        </Column>
       </Container>
       {model.os_permissions.each(
         perm => (
@@ -70,17 +73,18 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
               <Text style={{ fontFamily: geist }} class={HINT}>
                 {zh.select(perm.description_zh, perm.description_en)}
               </Text>
-              <Row class="w-full gap-2 items-center">
+              <Row class="w-full items-center">
                 <Container class={TAG}>
                   <Text style={{ fontFamily: geistMono }} class={HINT}>
                     {zh.select(perm.features_zh, perm.features_en)}
                   </Text>
                 </Container>
-                <Spacer />
-                {perm.status
-                  .eq('not_applicable')
-                  .not()
-                  .branch(
+              </Row>
+              {perm.status
+                .eq('not_applicable')
+                .not()
+                .branch(
+                  <Row class="w-full pt-0.5 items-center">
                     <KitButton
                       variant="primary"
                       size="sm"
@@ -92,9 +96,9 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
                       >
                         {tx('Grant / Open Settings', '授权 / 前往设置')}
                       </Text>
-                    </KitButton>,
-                  )}
-              </Row>
+                    </KitButton>
+                  </Row>,
+                )}
             </Column>
           </Container>
         ),
