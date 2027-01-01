@@ -70,10 +70,8 @@ repos:
       - id: compact_workspace_deps
       - id: full-qualify-log
       - id: ast-grep-rules
-      # Existing monolithic files exceed 400 lines / 5 params while being split
-      # into submodules; run on demand via `pre-commit run --hook-stage manual`.
+      # Enforce <= 400 lines per source file across all commits.
       - id: check-line-length
-        stages: [manual]
       - id: check-function-params
         args: [--max-params, "5"]
         stages: [manual]

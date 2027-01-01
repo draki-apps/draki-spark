@@ -126,15 +126,23 @@ class GuiLauncherDriver:
         self.wait_for_node("spark-query")
         self.wait_for_node("spark-results")
         deadline = time.monotonic() + config.UI_TIMEOUT
+        settled_at: float | None = None
         while time.monotonic() < deadline:
             nodes = self.nodes()
             if any(node.test_id == "spark-onboarding-dismiss-btn" and node.is_visible for node in nodes):
                 self.click("spark-onboarding-dismiss-btn")
                 self.wait_until_gone("spark-onboarding-dialog")
                 return
-            searching = any(node.text == "Searching…" and node.is_visible for node in nodes)
-            if not searching:
-                return
+            searching = any(
+                (node.test_id == "spark-searching-pill" or node.text == "Searching…") and node.is_visible
+                for node in nodes
+            )
+            bootstrapped = any(node.test_id == "spark-status" and node.is_visible for node in nodes)
+            if not searching and bootstrapped:
+                if settled_at is None:
+                    settled_at = time.monotonic()
+                elif time.monotonic() - settled_at >= 0.45:
+                    return
             time.sleep(config.POLL_INTERVAL)
 
     def type_query(self, text: str) -> None:
@@ -147,7 +155,14 @@ class GuiLauncherDriver:
         self.platform.press_key("BackSpace", client=self.client)
         time.sleep(0.05)
         if text:
-            self.platform.type_text(text, client=self.client)
+            head, sep, tail = text.partition(" ")
+            if sep and head.isalpha() and len(head) <= 5:
+                self.platform.type_text(head + sep, client=self.client, delay_ms=30)
+                time.sleep(0.12)
+                if tail:
+                    self.platform.type_text(tail, client=self.client, delay_ms=30)
+            else:
+                self.platform.type_text(text, client=self.client, delay_ms=30)
         time.sleep(0.2)
 
     def click(self, test_id: str) -> LiveNode:
@@ -178,6 +193,9 @@ class GuiLauncherDriver:
         time.sleep(0.2)
 
     def open_settings(self) -> None:
+        if any(node.test_id == "spark-onboarding-dismiss-btn" and node.is_visible for node in self.nodes()):
+            self.click("spark-onboarding-dismiss-btn")
+            self.wait_until_gone("spark-onboarding-dialog")
         self.click("spark-settings-btn")
         self.wait_for_node("spark-settings-overlay")
         assert self._proc is not None
@@ -195,7 +213,12 @@ class GuiLauncherDriver:
 
     def open_settings_tab(self, test_id: str) -> None:
         self.click(test_id)
-        self.wait_for_node(test_id)
+        if test_id == "spark-tab-plugins":
+            self.wait_for_node("spark-plugin-name")
+        elif test_id == "spark-tab-general":
+            self.wait_for_node("spark-theme-dark")
+        else:
+            self.wait_for_node(test_id)
 
     def toggle_plugin_off_and_on(self, name: str) -> None:
         self.open_settings_tab("spark-tab-plugins")

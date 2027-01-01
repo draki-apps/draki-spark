@@ -8,10 +8,7 @@ version = "0.1.0"
 description = "FastNet-style Behave suite for Draki Spark"
 requires-python = ">=3.9"
 license = "GPL-2.0-only"
-dependencies = [
-    "behave>=1.2.6",
-    "requests>=2.32",
-]
+dependencies = ["behave>=1.2.6", "requests>=2.32"]
 
 [project.optional-dependencies]
 dev = ["ruff>=0.9"]

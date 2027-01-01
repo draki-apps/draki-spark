@@ -10,17 +10,17 @@ def step_ready(context) -> None:
     context.gui_driver.wait_until_ready()
 
 
-@when('the user types {string} into the launcher')
+@when("the user types {string} into the launcher")
 def step_type(context, text: str) -> None:
     context.gui_driver.type_query(text)
 
 
-@then('the launcher shows the {string} pill')
+@then("the launcher shows the {string} pill")
 def step_pill(context, label: str) -> None:
     context.gui_driver.require_pill(label)
 
 
-@then('the launcher shows text {string}')
+@then("the launcher shows text {string}")
 def step_text(context, text: str) -> None:
     context.gui_driver.require_text(text)
 
@@ -40,12 +40,12 @@ def step_theme(context) -> None:
     context.gui_driver.choose_themes()
 
 
-@when('the user opens settings tab {string}')
+@when("the user opens settings tab {string}")
 def step_settings_tab(context, test_id: str) -> None:
     context.gui_driver.open_settings_tab(test_id)
 
 
-@when('the user toggles the {string} plugin off and on')
+@when("the user toggles the {string} plugin off and on")
 def step_toggle(context, plugin_name: str) -> None:
     context.gui_driver.toggle_plugin_off_and_on(plugin_name)
 

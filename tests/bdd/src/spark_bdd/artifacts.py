@@ -109,9 +109,7 @@ def generate_review_html(artifacts_root: Path) -> Path:
     cards: list[str] = []
     for row in sorted(rows, key=lambda item: (str(item.get("feature")), str(item.get("scenario")))):
         badge = (
-            '<span class="badge pass">PASS</span>'
-            if row.get("passed")
-            else '<span class="badge fail">FAIL</span>'
+            '<span class="badge pass">PASS</span>' if row.get("passed") else '<span class="badge fail">FAIL</span>'
         )
         video = row.get("video_rel")
         media = (
@@ -127,15 +125,15 @@ def generate_review_html(artifacts_root: Path) -> Path:
         error = str(row.get("error") or "")
         error_block = f'<pre class="err">{html.escape(error)}</pre>' if error else ""
         meta = (
-            f'{float(row.get("duration_s") or 0):.1f}s · '
-            f'{int(row.get("frame_count") or 0)} frames · '
-            f'{html.escape(str(row.get("platform") or ""))}'
+            f"{float(row.get('duration_s') or 0):.1f}s · "
+            f"{int(row.get('frame_count') or 0)} frames · "
+            f"{html.escape(str(row.get('platform') or ''))}"
         )
         cards.append(
             '<section class="card">'
             f'<div class="card-hdr"><span class="feat">{html.escape(str(row.get("feature")))}</span>'
             f"<h2>{html.escape(str(row.get('scenario')))}</h2>{badge}</div>"
-            f"{media}<p class=\"meta\">{meta}</p>"
+            f'{media}<p class="meta">{meta}</p>'
             f'<p class="links">{" · ".join(links)}</p>{error_block}</section>'
         )
     document = f"""<!doctype html>

@@ -11,9 +11,10 @@ Rules for writing and maintaining Behave BDD tests under `tests/bdd/`.
   whenever a feature is edited.
 - Every scenario row MUST carry a sequence number in the `#` column, numbered
   continuously across the platform-tagged and platform-neutral tables.
-- Platform-tagged scenarios (`@linux`, `@macos`, `@windows`) and platform-neutral
-  scenarios MUST stay in separate tables. A platform column MUST carry `-` when
-  the scenario has no tag for that platform or carries `skip-<platform>`.
+- Platform-tagged scenarios (`@linux`, `@macos`, `@windows`) and
+  platform-neutral scenarios MUST stay in separate tables. A platform column
+  MUST carry `-` when the scenario has no tag for that platform or carries
+  `skip-<platform>`.
 - Use `[x]` for a pass, `[ ]` for a failure or error, `[?]` for a tagged
   scenario the latest round did not run, and `-` for a platform the scenario is
   not tagged for.
@@ -54,8 +55,8 @@ Rules for writing and maintaining Behave BDD tests under `tests/bdd/`.
   land in `<artifacts>/videos/success/<slug>.mp4` and failing ones in
   `<artifacts>/videos/failed/<slug>.mp4`.
 - Recording starts when the app process starts and is exported before the
-  process is stopped. DevTools MP4 export is primary. On Linux, `ffmpeg`
-  x11grab is the fallback when DevTools does not produce a file.
+  process is stopped. DevTools MP4 export is primary. On Linux, `ffmpeg` x11grab
+  is the fallback when DevTools does not produce a file.
 - Linux GUI runs without `DISPLAY` MUST go through
   `tests/bdd/docker/xvfb-run-bdd.sh` (Xvfb, Openbox, Lavapipe).
 - Each GUI scenario also keeps a DevTools trace, an app log, and a failure PNG

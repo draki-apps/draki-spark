@@ -17,35 +17,36 @@ if str(SRC) not in sys.path:
 
 from spark_bdd import config  # noqa: E402
 
-WASM_PLUGINS = (
-    ("spark-plugin-github", "spark_plugin_github.wasm"),
-    ("spark-plugin-ai", "spark_plugin_ai.wasm"),
-    ("spark-plugin-emoji", "spark_plugin_emoji.wasm"),
-    ("spark-plugin-devtools", "spark_plugin_devtools.wasm"),
-    ("spark-plugin-translate", "spark_plugin_translate.wasm"),
-)
 
-
-def _wasm_path(plugin: str, artifact: str) -> Path:
-    return REPO_ROOT / "plugins" / plugin / "target" / "wasm32-wasip2" / "release" / artifact
+def _missing_wasm_plugins() -> list[str]:
+    release_dir = REPO_ROOT / "plugins" / "target" / "wasm32-wasip2" / "release"
+    missing: list[str] = []
+    for manifest in sorted((REPO_ROOT / "plugins").glob("spark-plugin-*/spark-plugin.toml")):
+        crate_name = manifest.parent.name
+        artifact = f"{crate_name.replace('-', '_')}.wasm"
+        if not (release_dir / artifact).is_file():
+            missing.append(crate_name)
+    return missing
 
 
 def ensure_wasm_plugins() -> None:
-    missing = [plugin for plugin, artifact in WASM_PLUGINS if not _wasm_path(plugin, artifact).is_file()]
+    missing = _missing_wasm_plugins()
     if not missing:
         return
-    for plugin in missing:
-        command = [
-            "cargo",
-            "build",
-            "--manifest-path",
-            str(REPO_ROOT / "plugins" / plugin / "Cargo.toml"),
-            "--target",
-            "wasm32-wasip2",
-            "--release",
-        ]
-        print(f"[spark-bdd] Building WASM plugin {plugin}", flush=True)
-        subprocess.run(command, cwd=REPO_ROOT, check=True)
+    command = [
+        "cargo",
+        "build",
+        "--manifest-path",
+        str(REPO_ROOT / "plugins" / "Cargo.toml"),
+        "--workspace",
+        "--exclude",
+        "spark-plugin-guest",
+        "--target",
+        "wasm32-wasip2",
+        "--release",
+    ]
+    print(f"[spark-bdd] Building {len(missing)} missing WASM plugins", flush=True)
+    subprocess.run(command, cwd=REPO_ROOT, check=True)
 
 
 def cargo_build(binary: str, features: str | None = None) -> None:

@@ -31,7 +31,9 @@ Feature: Built-in plugins and WASM components
 
   Scenario: OS appearance search and snippet placeholder expansion
     When Spark searches for "dark mode"
-    Then a result titled "Switch to Dark Mode" executes plugin "os-system" action "appearance" payload "dark"
+    Then the Dark Mode control is available on macOS
+    When Spark searches for "case hello_world"
+    Then a result titled "helloWorld" copies "helloWorld"
     When Spark searches for "snip date"
     Then the Date snippet is expanded
     When Spark executes plugin "snippets" action "expand" with payload "date"

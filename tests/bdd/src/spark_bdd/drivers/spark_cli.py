@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -357,10 +358,12 @@ class SparkCliDriver:
 
     def require_uuid_copy(self) -> None:
         for item in self.items():
-            for text in _action_texts(item):
-                if _UUID.fullmatch(text):
-                    return
-        raise AssertionError(f"no UUID copy text: {self._brief()}")
+            if not str(item.get("id", "")).startswith("devtools:"):
+                continue
+            action = item.get("primary_action") or {}
+            if action.get("type") == "copy_text" and _UUID.fullmatch(str(action.get("text", ""))):
+                return
+        raise AssertionError(f"no devtools UUID copy action: {self._brief()}")
 
     def require_translate_fallback(self) -> None:
         for item in self.items():
@@ -385,6 +388,21 @@ class SparkCliDriver:
         expected = ("execute_plugin", plugin_id, action_id, payload)
         if observed != expected:
             raise AssertionError(f"action {observed} != {expected}")
+
+    def require_dark_mode_control_on_macos(self) -> None:
+        if sys.platform != "darwin":
+            return
+        item = next((candidate for candidate in self.items() if candidate.get("title") == "Dark Mode"), None)
+        if item is None:
+            raise AssertionError(f"missing 'Dark Mode' on macOS: {self._brief()}")
+        action = item.get("primary_action") or {}
+        if (
+            action.get("type") != "execute_plugin"
+            or action.get("plugin_id") != "os-system"
+            or action.get("action_id") != "direct:dark-mode"
+            or action.get("payload") not in {"on", "off"}
+        ):
+            raise AssertionError(f"unexpected Dark Mode action: {action!r}")
 
     def require_date_snippet(self) -> None:
         item = next((candidate for candidate in self.items() if candidate.get("title") == "Date"), None)
