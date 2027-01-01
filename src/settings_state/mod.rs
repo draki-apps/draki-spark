@@ -1,5 +1,6 @@
 mod defaults;
 mod general;
+mod help;
 mod marks;
 mod permissions;
 mod plugins;
@@ -10,6 +11,8 @@ mod webdav;
 pub(crate) use defaults::default_state;
 #[allow(unused_imports)]
 pub(crate) use general::*;
+#[allow(unused_imports)]
+pub(crate) use help::*;
 #[allow(unused_imports)]
 pub(crate) use marks::*;
 #[allow(unused_imports)]
@@ -25,3 +28,5 @@ pub(crate) use webdav::*;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_help;

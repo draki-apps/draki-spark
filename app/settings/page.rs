@@ -131,6 +131,12 @@ pub struct State {
     pub webdav_last_status: String,
     pub webdav_last_sync: String,
     pub os_permissions: Vec<OsPermissionDisplay>,
+    pub active_tab: String,
+    pub help_topic: String,
+    pub help_title_en: String,
+    pub help_title_zh: String,
+    pub help_trigger: String,
+    pub help_found: bool,
     pub status_toast: String,
 }
 
@@ -149,6 +155,22 @@ impl State {
 
     pub fn close_settings(&mut self) {
         self.do_close_settings()
+    }
+
+    pub fn select_tab(&mut self, tab: String) {
+        self.do_select_tab(tab)
+    }
+
+    pub fn open_help(&mut self, topic: String) {
+        self.do_open_help(topic)
+    }
+
+    pub fn close_help(&mut self) {
+        self.do_close_help()
+    }
+
+    pub fn handle_escape(&mut self) {
+        self.do_handle_escape()
     }
 
     pub fn set_theme_global(&mut self, pref: String) {

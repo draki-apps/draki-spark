@@ -1,0 +1,47 @@
+---
+id: case-converter
+title: Case Converter
+trigger: case
+category: wasm
+summary: Convert text between camelCase, snake_case, PascalCase, kebab-case, and 5 more styles
+---
+
+# Case Converter
+
+Split identifiers and phrases—including acronyms like `HTTPServer`—and instantly convert them across 9 naming styles completely offline.
+
+## Trigger
+
+| Input | Behavior |
+| :--- | :--- |
+| `case <text>` | Generates deduplicated rows for all 9 identifier styles |
+
+### Supported Output Styles
+
+| Style | Example (`HTTP-Server`) |
+| :--- | :--- |
+| `camelCase` | `httpServer` |
+| `snake_case` | `http_server` |
+| `PascalCase` | `HttpServer` |
+| `kebab-case` | `http-server` |
+| `SCREAMING_SNAKE_CASE` | `HTTP_SERVER` |
+| `Title Case` | `Http Server` |
+| `dot.case` | `http.server` |
+| `lowercase` | `http server` |
+| `UPPERCASE` | `HTTP SERVER` |
+
+## Examples
+
+```text
+case helloWorld
+case HTTP-Server
+case my_api_token
+```
+
+## Actions
+
+- **`↩`**: Copies the converted string to your clipboard.
+
+## Permissions
+
+- Fully offline — **no host permissions** required.

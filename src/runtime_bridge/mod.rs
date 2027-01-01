@@ -109,12 +109,14 @@ pub(in crate::runtime_bridge) use types::BoxedFuture;
 pub use settings_host::{
     MessageFuture, QuicklinkCard, UpdateFuture, WebDavDraft, WebDavFeedback, WebDavFuture,
     WebDavView, apply_saved_theme, check_updates_async, close_settings, current_hotkey_view,
-    delete_quicklink, discover_vscode_snippet_sources, effective_locale, github_token_saved,
-    import_vscode_snippets, install_update_async, list_browser_sources, list_plugin_hotkeys,
-    list_plugins, list_quicklinks, list_snippets, load_locale_pref, load_theme_pref,
-    load_webdav_config, open_config_path, open_quicklinks_file, open_settings, reload_index_async,
-    save_locale_pref, save_quicklink, save_webdav_config, set_theme_global, updater_plugin,
-    updater_snapshot, webdav_pull_async, webdav_push_async, webdav_test_async,
+    current_settings_tab, delete_quicklink, discover_vscode_snippet_sources, effective_locale,
+    github_token_saved, import_vscode_snippets, install_update_async, list_browser_sources,
+    list_plugin_hotkeys, list_plugins, list_quicklinks, list_snippets, load_locale_pref,
+    load_theme_pref, load_webdav_config, navigate_settings, open_config_path, open_quicklinks_file,
+    open_settings, reload_index_async, save_locale_pref, save_quicklink, save_settings_tab,
+    save_webdav_config, set_return_to_help_index, set_theme_global, settings_sidebar_counts,
+    take_return_to_help_index, updater_plugin, updater_snapshot, webdav_pull_async,
+    webdav_push_async, webdav_test_async,
 };
 
 #[cfg(test)]

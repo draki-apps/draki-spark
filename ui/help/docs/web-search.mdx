@@ -1,0 +1,50 @@
+---
+id: web-search
+title: Web Search
+trigger: gg / ddg
+category: core
+summary: Instant Google, DuckDuckGo, GitHub, Wikipedia, and YouTube triggers plus direct URL opening and empty-result fallbacks
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Web Search
+
+Launch instant web searches with short keyword triggers, open bare URLs directly from global search, and fall back to web engines automatically whenever local results are empty.
+
+## Built-in Triggers
+
+| Keyword | Engine | Fallback on Empty Results |
+| :--- | :--- | :--- |
+| `gg <query>` | Google | Yes |
+| `ddg <query>` | DuckDuckGo | Yes |
+| `wiki <query>` | Wikipedia | Yes |
+| `gh <query>` | GitHub Search *(also pairs with the GitHub plugin)* | No |
+| `yt <query>` | YouTube | No |
+
+Triggers are case-insensitive and work with or without arguments (`gg` or `gg rust async`).
+
+## Direct URL Opening
+
+Typing any whitespace-free URL starting with `http://`, `https://`, or `www.` (such as `www.rust-lang.org` or `http://localhost:3000`) immediately surfaces an **Open `<host>`** row at the top of global search (`www.` is normalized to `https://`).
+
+## Examples
+
+```text
+gg draki gpui
+ddg rust ownership
+wiki fourier transform
+yt lofi beats
+www.rust-lang.org
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Open URL | `↩` | Opens the search URL in your default browser and hides Spark |
+| Copy URL | `⌘C` | Copies the formatted URL to your clipboard |
+
+<Callout kind="info" title="Fallback Search">
+  When a global or plugin query returns zero matches, Spark automatically offers **Google**, **DuckDuckGo**, and **Wikipedia** fallback rows encoding your entire query.
+</Callout>

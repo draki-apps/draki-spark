@@ -1,0 +1,70 @@
+use std::sync::{Mutex, OnceLock};
+
+#[derive(Debug, Clone)]
+struct SettingsNavState {
+    active_tab: String,
+    return_to_help_index: bool,
+}
+
+impl Default for SettingsNavState {
+    fn default() -> Self {
+        Self {
+            active_tab: "general".to_string(),
+            return_to_help_index: false,
+        }
+    }
+}
+
+fn nav_state() -> &'static Mutex<SettingsNavState> {
+    static STATE: OnceLock<Mutex<SettingsNavState>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(SettingsNavState::default()))
+}
+
+pub fn reset_settings_nav() {
+    let mut guard = crate::runtime_bridge::lock_mutex(nav_state());
+    *guard = SettingsNavState::default();
+}
+
+pub fn save_settings_tab(tab: &str) {
+    let mut guard = crate::runtime_bridge::lock_mutex(nav_state());
+    if !tab.trim().is_empty() {
+        guard.active_tab = tab.trim().to_string();
+    }
+    guard.return_to_help_index = false;
+}
+
+pub fn current_settings_tab() -> String {
+    let guard = crate::runtime_bridge::lock_mutex(nav_state());
+    if guard.active_tab.is_empty() {
+        "general".to_string()
+    } else {
+        guard.active_tab.clone()
+    }
+}
+
+pub fn set_return_to_help_index(flag: bool) {
+    let mut guard = crate::runtime_bridge::lock_mutex(nav_state());
+    guard.return_to_help_index = flag;
+}
+
+pub fn take_return_to_help_index() -> bool {
+    let mut guard = crate::runtime_bridge::lock_mutex(nav_state());
+    let flag = guard.return_to_help_index;
+    guard.return_to_help_index = false;
+    flag
+}
+
+pub fn navigate_settings(route: &str) {
+    if let Some(handle) = crate::runtime_bridge::current_app_handle() {
+        let _ = handle.navigate_window("settings", route);
+    }
+}
+
+pub fn settings_sidebar_counts() -> (usize, usize, usize, usize) {
+    (
+        super::list_plugins().len(),
+        super::list_snippets().len(),
+        super::list_quicklinks().len(),
+        crate::runtime_bridge::list_marks().len(),
+    )
+}

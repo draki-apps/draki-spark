@@ -1,0 +1,39 @@
+---
+id: window-switcher
+title: Window Switcher
+trigger: win
+category: wasm
+summary: Fuzzy-search and focus any open macOS window by title or application name
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Window Switcher
+
+Jump straight to any open macOS window—including minimized windows—by searching its window title or application name.
+
+## Triggers
+
+| Input | Behavior |
+| :--- | :--- |
+| `win` | Lists all open user windows in z-order (system chrome filtered out) |
+| `win <query>` | Fuzzy-matches window title and `<app> <title>` |
+| `<query>` | Global search match (2+ characters) |
+
+Minimized windows are labeled with a `Min` badge and `<App> · Minimized` subtitle.
+
+## Examples
+
+```text
+win
+win safari docs
+win terminal
+```
+
+## Actions
+
+- **`↩`**: Focuses the selected window and closes Spark.
+
+<Callout kind="warning" title="macOS Accessibility Required">
+  Window Switcher is enabled on **macOS** only and requires **Accessibility** permission in **Settings → Permissions** (`ax:read`, `ax:control`).
+</Callout>

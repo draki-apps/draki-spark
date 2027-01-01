@@ -1,0 +1,50 @@
+---
+id: ssh-connect
+title: SSH Connect
+trigger: ssh
+category: wasm
+summary: Search ~/.ssh/config hosts and connect directly in your terminal
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# SSH Connect
+
+Parse hosts from `~/.ssh/config` (including `Include` directives up to 4 levels deep inside `~/.ssh`) and open SSH sessions directly in your active terminal app.
+
+## Triggers
+
+| Input | Behavior |
+| :--- | :--- |
+| `ssh` | Lists all concrete host aliases from `~/.ssh/config` |
+| `ssh <filter>` | Fuzzy-matches alias, `HostName`, `User`, or `ProxyJump` |
+| `连接服务器` / `远程连接` | Global exact-keyword triggers |
+
+Wildcard (`*`, `?`) and negated (`!`) `Host` patterns are skipped as entries while still contributing default `HostName`, `User`, `Port`, `IdentityFile`, and `ProxyJump` values.
+
+## Examples
+
+```text
+ssh
+ssh prod
+ssh bastion
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Connect | `↩` | Launches `ssh <alias>` in your terminal (Ghostty, iTerm2, Terminal, GNOME Terminal, xterm, Windows Terminal, or cmd) |
+| Copy ssh Command | `⌘C` | Copies `ssh <alias>` |
+| Copy HostName | `⇧⌘C` | Copies the resolved `HostName` |
+| Copy scp Template | `⌥⌘C` | Copies `scp ./file <alias>:~/` |
+
+<Callout kind="info" title="Terminal Detection">
+  On macOS, if Ghostty or iTerm2 was the frontmost app before opening Spark, SSH Connect targets that terminal automatically; otherwise it falls back to Apple Terminal.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`, `exec`
+- Allowed paths: `~/.ssh`
+- Commands: `ssh`, `osascript`, `open`, `gnome-terminal`, `xterm`, `wt`, `cmd`

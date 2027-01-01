@@ -3,7 +3,7 @@ import { KitButton } from '@draki/gpui-kit';
 import { WarningCircleIcon } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
-import { onOffToggle } from './bits';
+import { helpButton, onOffToggle } from './bits';
 import { CARD, HINT, SEG, SEG_TRACK, TITLE } from './styles';
 
 type Tx = (english: string, chinese: string) => unknown;
@@ -29,9 +29,19 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
       )}
       <Container class={CARD}>
         <Column class="w-full gap-2.5">
-          <Text style={{ fontFamily: geist }} class={TITLE}>
-            {tx('Launcher Shortcut', '启动器快捷键')}
-          </Text>
+          <Row class="w-full gap-2 items-center">
+            <Text
+              style={{ fontFamily: geist }}
+              class={`${TITLE} flex-1 min-w-0 truncate`}
+            >
+              {tx('Launcher Shortcut', '启动器快捷键')}
+            </Text>
+            {helpButton(
+              'spark-hotkeys-help-btn',
+              tx('Help', '帮助'),
+              actions.openHelp('hotkeys'),
+            )}
+          </Row>
           <Text
             style={{ fontFamily: geistMono }}
             class="text-[13px] text-[#0d0e10] dark:text-[#f2f3f5]"

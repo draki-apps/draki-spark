@@ -1,0 +1,54 @@
+---
+id: process-manager
+title: Process Manager
+trigger: top
+category: wasm
+summary: Monitor CPU and memory usage and signal running processes
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Process Manager
+
+Monitor CPU and memory load across running processes, filter by name or PID, and quit, suspend, resume, or force-kill processes directly from Spark.
+
+## Triggers & Sort Modes
+
+| Input | Effect |
+| :--- | :--- |
+| `top` | List top processes sorted by CPU with system summary |
+| `top mem` / `top ram` | Sort processes by memory (RSS); also `memory` or `内存` |
+| `top cpu` | Sort processes by CPU usage |
+| `top pid` | Sort processes by PID |
+| `top mem chrome` | Filter matching processes sorted by memory |
+
+Also activates globally on exact keywords such as `top`, `cpu`, `mem`, `memory`, `ram`, `processes`, `进程`, `内存`, and `任务管理器`.
+
+## Examples
+
+```text
+top
+top mem chrome
+top cpu rust
+top pid 1234
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Quit (`SIGTERM`) | `↩` | Gracefully stops the process (or resumes if stopped) |
+| Force Kill (`SIGKILL`) | `⌘⌫` | Forcefully terminates the process (`taskkill /F` on Windows) |
+| Suspend / Resume | `⌘.` | Sends `SIGSTOP` or `SIGCONT` (macOS / Linux) |
+| Copy PID | `⌘C` | Copies the numeric PID |
+| Copy Command | `⇧⌘C` | Copies the full command line |
+| Reveal in Finder | `⌘R` | Reveals the executable or `.app` bundle when available |
+
+<Callout kind="info" title="Protected PIDs">
+  System PIDs `<= 1` are protected: pressing `↩` copies the PID instead of sending a termination signal. Signal actions keep Spark open and refresh the process list automatically.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `exec`
+- Commands: `ps`, `kill`, `sysctl`, `vm_stat`, `uptime` (macOS / Linux); `tasklist`, `taskkill` (Windows)

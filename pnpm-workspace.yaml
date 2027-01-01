@@ -6,6 +6,7 @@ minimumReleaseAgeExclude:
   - "@draki/motion@0.2.0 || 0.2.1 || 0.2.2 || 0.2.3"
   - "@draki/tailwind@0.2.0 || 0.2.1 || 0.2.2 || 0.2.3"
   - "@draki/i18n@0.2.1 || 0.2.2 || 0.2.3"
+  - "@draki/mdx@0.2.0 || 0.2.1 || 0.2.2 || 0.2.3"
 
 allowBuilds:
   esbuild: true

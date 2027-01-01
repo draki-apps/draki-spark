@@ -1,0 +1,60 @@
+---
+id: files
+title: File Search, Browsing & Buffer
+trigger: f / ~
+category: core
+summary: Spotlight & Pinyin file search, uncached live directory browsing, Quick Look previews, and 64-item batch File Buffer
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# File Search, Browsing & Buffer
+
+Find files across your home directory with Spotlight and Pinyin matching, browse any directory live with split previews and Quick Look, and stage multiple files in the **File Buffer** for batch actions.
+
+## Triggers & Modes
+
+| Input | Mode | Behavior |
+| :--- | :--- | :--- |
+| `f <query>` | Explicit File Search | Searches files under your home directory (`mdfind` + Pinyin on macOS; bounded walk elsewhere) |
+| `~` / `~/` / `/` / `C:\` | Live Directory Browse | Reads directories live without caching; directories sort before files |
+| `<query>` (2+ chars) | Global Search | Surfaces up to 6 top file matches alongside apps |
+| `buf [filter]` | File Buffer | Opens your staged batch file queue (up to 64 files/folders) |
+
+Hidden dotfiles stay hidden while browsing unless your typed prefix starts with `.`. Press `Tab` / `⇧Tab` while browsing a directory to cycle context tools (`Files` → `rg` → `crate` / `npm`).
+
+## Examples
+
+```text
+f quarterly report
+~/Projects/
+/etc/hosts
+buf
+```
+
+## Navigation & Preview Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `→` / `⌘→` / Normal `l` | Open split preview, then drill into the selected folder |
+| `←` / `⌘←` / Normal `h` | Step up to parent directory or close preview |
+| `⌘Y` | macOS Quick Look on selected or previewed file |
+| `⌘R` / `⇧↩` | Reveal in Finder |
+| `⌘⇧C` | Copy `~`-shortened path |
+| `⌘⇧B` / `Alt+B` | Add or remove the selected file/folder in **File Buffer** |
+
+Secondary file actions also include **Open in VS Code**, **Open in Terminal** (for folders), **Copy Absolute Path**, and **Copy Name**.
+
+## File Buffer (`buf`)
+
+Press `⌘⇧B` (or `Alt+B`) on any file or folder to stage up to **64** items across different directories. Click the orange **`N buffered`** pill (or type `buf`) to run batch operations:
+
+- **Copy Paths** / **Copy Short Paths** (newline-separated)
+- **Open All** / **Open All in VS Code**
+- **Reveal All in Finder**
+- **Compress to Zip** (non-clobbering `Spark Archive.zip`)
+- **Clear Buffer**
+
+<Callout kind="tip" title="Pinyin Search on macOS">
+  ASCII queries of 2+ letters automatically query an in-memory Pinyin index alongside Spotlight (`mdfind`), letting you find Chinese-named files in `Desktop`, `Documents`, `Downloads`, and your home directory by initials or pinyin.
+</Callout>

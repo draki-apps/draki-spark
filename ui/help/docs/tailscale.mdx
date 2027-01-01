@@ -1,0 +1,46 @@
+---
+id: tailscale
+title: Tailscale
+trigger: ts
+category: wasm
+summary: Search Tailscale peers and copy tailnet IPs or MagicDNS names
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Tailscale
+
+Query your running `tailscale` daemon to inspect this device and all tailnet peers, then copy IPv4/IPv6 addresses or open MagicDNS services over HTTPS.
+
+## Triggers
+
+| Input | Behavior |
+| :--- | :--- |
+| `ts` | Lists this device (sorted first) followed by all tailnet peers |
+| `ts <filter>` | Fuzzy-matches hostname, MagicDNS name, IPv4, IPv6, or OS |
+
+## Examples
+
+```text
+ts
+ts nas
+ts 100.64
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Copy IP | `↩` | Copies the peer's IPv4 address (or IPv6 if IPv4 is unavailable) |
+| Copy MagicDNS | `⌘D` | Copies the peer's MagicDNS hostname |
+| Open HTTPS | `⌘O` | Opens `https://<magicdns>` in your browser |
+| Copy IPv6 | `⌘6` | Copies the peer's tailnet IPv6 address |
+
+<Callout kind="warning" title="Prerequisites">
+  Requires the `tailscale` CLI to be installed and connected (`tailscale up`). If the daemon is stopped or needs login, pressing `↩` on the status hint copies `tailscale up`.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `exec`
+- Commands: `tailscale` (`tailscale status --json`)

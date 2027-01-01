@@ -1,0 +1,44 @@
+---
+id: bookmarks
+title: Bookmarks
+trigger: bm
+category: wasm
+summary: Fuzzy-search bookmarks across Chrome, Arc, Brave, Edge, Vivaldi, and Firefox
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Bookmarks
+
+Search saved bookmarks by title, URL, and folder path across Chromium-based browsers and Firefox.
+
+## Triggers
+
+| Input | Behavior |
+| :--- | :--- |
+| `bm <query>` | Fuzzy-matches bookmark titles, URLs, and folder paths |
+| `<query>` | Global search match (2+ characters) |
+
+## Examples
+
+```text
+bm rust docs
+bm github
+bm design system
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Open | `↩` | Opens the bookmark URL in your default browser |
+| Copy URL | `⌘C` | Copies the bookmark URL to the clipboard |
+
+<Callout kind="info" title="Supported Browsers & Filtering">
+  Reads bookmarks from **Chrome**, **Arc**, **Brave**, **Edge**, **Vivaldi**, and **Firefox** on macOS and Linux. Enable or disable specific browsers under **Settings → Plugins → Browser Sources**.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`, `browser:read`
+- Allowed paths: `~/Library/Application Support`, `~/Library/Safari`, `~/.config`, `~/.mozilla`

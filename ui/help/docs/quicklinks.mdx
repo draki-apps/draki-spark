@@ -1,0 +1,64 @@
+---
+id: quicklinks
+title: Quicklinks
+trigger: ql
+category: wasm
+summary: Open saved URL templates, search engines, and local paths with query substitution
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Quicklinks
+
+Quicklinks let you jump straight into parameterized URLs, internal search pages, or local paths using short keywords managed in **Settings → Quicklinks** or `quicklinks.json`.
+
+## Triggers & Syntax
+
+| Input | Behavior |
+| :--- | :--- |
+| `ql` | Lists all saved quicklinks |
+| `ql <keyword> <query>` | Expands placeholders in the matching quicklink |
+| `<keyword> <query>` | Global match (2+ characters) directly from the launcher |
+
+### Built-in Defaults
+
+If `quicklinks.json` has not been customized yet, Spark includes three defaults:
+
+| Keyword | Name | URL Template |
+| :--- | :--- | :--- |
+| `crate` | Crates.io | `https://crates.io/search?q={query}` |
+| `npm` | npm | `https://www.npmjs.com/search?q={query}` |
+| `mdn` | MDN Docs | `https://developer.mozilla.org/en-US/search?q={query}` |
+
+## Template Placeholders
+
+| Token | Behavior |
+| :--- | :--- |
+| `{query}` | Inserts the typed query with URL percent-encoding |
+| `{raw_query}` | Inserts the typed query verbatim without encoding |
+
+Templates starting with `/`, `~`, or `./` open as local filesystem paths instead of browser URLs, and custom app schemes (`<scheme>://...`) are supported. Unsafe schemes (`javascript:`, `data:`, `file:`, `vbscript:`, `blob:`, `filesystem:`) are blocked. Calling a quicklink without arguments opens its base URL.
+
+## Examples
+
+```text
+ql crate serde
+ql mdn fetch api
+ql npm
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Open | `↩` | Opens the expanded URL in your browser or local path in OS handler |
+| Copy URL | `⌘C` | Copies the expanded URL or path |
+
+<Callout kind="info" title="Storage & Sync">
+  Quicklinks are saved in `$CONFIG/quicklinks.json` and can be synced across machines via **Settings → Sync (WebDAV)**.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`
+- Allowed paths: `$CONFIG/quicklinks.json`

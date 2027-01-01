@@ -1,0 +1,50 @@
+---
+id: ai
+title: AI Chat & Models
+trigger: gpt
+category: wasm
+summary: Launch ChatGPT, Grok, Claude, Gemini, or Perplexity sessions with @model selection
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# AI Chat & Models
+
+Start a new chat session directly in **ChatGPT**, **Grok**, **Claude**, **Gemini**, or **Perplexity** from the launcher without needing API keys.
+
+## Triggers & Provider Scoping
+
+| Trigger | Scope |
+| :--- | :--- |
+| `gpt` / `ai` | All providers (your default model appears first) |
+| `claude` | Claude models (`claude-sonnet`, `claude-opus`) |
+| `grok` | Grok models (`grok-4.7`, `grok-4.6`) |
+| `gemini` | Gemini models (`gemini-2.5-pro`, `gemini-2.5-flash`) |
+| `pplx` | Perplexity (`perplexity`) |
+
+Prefix your prompt with `@<model>` to target a specific model, such as `@gpt-5`, `@gpt-4o`, `@o3`, `@o4-mini`, `@grok-4.7`, `@sonnet`, `@opus`, `@gemini-pro`, `@flash`, or `@pplx`.
+
+## Examples
+
+```text
+gpt explain rust lifetimes
+gpt @o3 prove sqrt(2) is irrational
+claude @opus review this diff
+pplx latest rust release notes
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Open Session | `↩` | Opens the selected provider in your browser with the prompt pre-filled |
+| Set as Default AI Model | Action drawer | Pins the selected model first (stored in plugin KV `default_model`) |
+| Copy Prompt | Action drawer | Available on Gemini rows (Gemini web does not accept URL prompt params) |
+
+<Callout kind="tip" title="Autocomplete with Tab">
+  Type `gpt` with no prompt to browse featured models, then press `Tab` on any row to insert `<trigger> @<model> ` into the query bar.
+</Callout>
+
+## Permissions
+
+- Capabilities: `http` (no API keys required; launches web sessions)

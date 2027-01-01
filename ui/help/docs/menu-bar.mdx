@@ -1,0 +1,38 @@
+---
+id: menu-bar
+title: Menu Bar Search
+trigger: menu
+category: wasm
+summary: Fuzzy-search and trigger any menu bar command in the frontmost macOS app
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Menu Bar Search
+
+Search the full menu bar hierarchy of whichever macOS application was active before you summoned Spark, and invoke any enabled command without lifting your hands from the keyboard.
+
+## Trigger
+
+| Input | Behavior |
+| :--- | :--- |
+| `menu` | Flattens up to 800 menu items (depth 5) for the frontmost app |
+| `menu <query>` | Fuzzy-matches breadcrumbs (e.g. `File › Export › PDF...`), leaf title, and app name |
+
+Disabled menu items, separators, and the Apple menu are automatically filtered out. Original keyboard shortcuts (`⌘⇧⌥⌃`) are displayed as badges on each row.
+
+## Examples
+
+```text
+menu
+menu export
+menu new tab
+```
+
+## Actions
+
+- **`↩`**: Invokes the selected menu item in the frontmost app and closes Spark.
+
+<Callout kind="warning" title="macOS Accessibility Required">
+  Enabled on **macOS** only. Requires **Accessibility** permission in **Settings → Permissions** (`ax:read`, `ax:control`). Summon Spark via its global hotkey while the target app is frontmost so Spark captures its PID.
+</Callout>

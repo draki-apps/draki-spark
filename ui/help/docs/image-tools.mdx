@@ -1,0 +1,51 @@
+---
+id: image-tools
+title: Image Tools
+trigger: img
+category: wasm
+summary: Document scan & dewarp, remove red seals, convert formats, resize, strip EXIF, or merge images to PDF
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Image Tools
+
+Run offline batch image operations on 1 to 64 selected `PNG`, `JPG`, `JPEG`, or `WebP` files directly from Finder or your active file selection.
+
+## Triggers & Operations
+
+Select one or more images and type `img` (or global keywords `scan`, `dewarp`, `red seal`, `webp`, `exif`, `扫描件`, `红章`, `去红章`, `转pdf`, `图片转`):
+
+| Operation | Output |
+| :--- | :--- |
+| **Scan (Color Enhanced)** | Perspective quad dewarp + color enhancement (`.jpg`, q85) |
+| **Scan (Crisp B&W)** | Perspective dewarp + high-contrast black & white (`.jpg`, q85) |
+| **Scan (Clean Red Seals)** | Perspective dewarp with red stamp/seal removal (`.jpg`, q85) |
+| **Convert to JPEG / WebP / PNG** | Converts format and strips EXIF/GPS metadata |
+| **Resize to 1920px** | Lanczos3 resize on longest edge (strips EXIF/GPS) |
+| **Strip EXIF / GPS** | Re-encodes without camera or location metadata |
+| **Merge to A4 PDF** | Exports 1–64 selected images into `Images.pdf` (A4, PDF 1.4) |
+
+## Examples
+
+```text
+img
+scan
+exif
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Apply | `↩` | Processes selected image(s) into non-clobbering files in the source folder |
+| Reveal in Finder | Action drawer | Reveals the first selected image |
+
+<Callout kind="info" title="Limits & Safety">
+  Runs completely offline in pure Rust (`max_memory_mb = 256`). Caps inputs at 64 MiB / 64 MP per image and up to 64 images per batch; never overwrites originals.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`, `fs:write`
+- Allowed paths: `$ACTIVE_CONTEXT`

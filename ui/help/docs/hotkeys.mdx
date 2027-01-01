@@ -1,0 +1,87 @@
+---
+id: hotkeys
+title: Hotkeys & Vim / Leap Mode
+trigger: Alt+Space
+category: feature
+summary: Global summon shortcuts, macOS Spotlight replacement, plugin hotkeys, and full Vim/Leap keyboard navigation
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Hotkeys & Vim / Leap Mode
+
+Drive Spark completely from the keyboard—from summoning the launcher and replacing macOS Spotlight to Vim Normal/Insert navigation, Leap labels, and direct plugin hotkeys.
+
+## Global Launcher Shortcut
+
+Saved in `<config_dir>/hotkey.json` (defaults to `Alt+Space`). Choose a preset in **Settings → Hotkeys** (`Cmd+Space`, `Alt+Space`, `Ctrl+Space`, or `Cmd+Shift+Space`), then restart Spark to rebind.
+
+### Replacing macOS Spotlight (`Cmd+Space`)
+
+- Spark checks macOS symbolic hotkeys `64` (Spotlight) and `60`/`61` (Input Sources) for conflicts.
+- Clicking **Use Cmd+Space** disables symbolic hotkey `64` and saves `Cmd+Space` for Spark.
+- Clicking **Restore Spotlight** re-enables Spotlight and resets Spark to `Alt+Space`.
+
+<Callout kind="info" title="Conflict Preemption">
+  If another app or the OS still holds your chosen shortcut on macOS, Spark falls back to a `CGEventTap` preemptive listener (active swallow requires Accessibility permission; otherwise listen-only).
+</Callout>
+
+## Plugin Hotkeys
+
+Configured in `<config_dir>/plugin_hotkeys.json` to jump straight into a plugin trigger from anywhere:
+
+| Plugin | Trigger | Default Shortcut | Default State |
+| :--- | :--- | :--- | :--- |
+| Clipboard History | `cb ` | `Alt+Cmd+V` (`Ctrl+Shift+V`) | Enabled |
+| Snippets | `snip ` | `Alt+Cmd+S` | Disabled |
+| AI Chat | `gpt ` | `Alt+Cmd+G` | Disabled |
+
+## Core Launcher Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `↑` / `↓` | Move selection up / down |
+| `↩` / `⌘↩` | Execute primary action |
+| `→` / `⌘→` | Preview selected item or drill into folder |
+| `←` / `⌘←` | Step back to parent folder / close preview / leave trigger |
+| `Tab` / `⇧Tab` | Cycle directory ring tools (`Files` / `rg` / `crate` / `npm`) or view modes |
+| `Alt+1` … `Alt+5` | Run secondary footer actions 1–5 |
+| `⌘K` | Toggle Action Drawer |
+| `⌘Y` | macOS Quick Look on selected or previewed file |
+| `⌘⇧B` / `Alt+B` | Toggle file/folder in **File Buffer** (`buf`) |
+| `⌘R` / `⇧↩` | Reveal selected item in Finder |
+| `⌘⇧C` | Copy selected path or item text |
+| `⌘,` | Open Spark Settings (`Esc` or `⌘W` closes) |
+
+## Vim / Leap Mode
+
+Enabled by default (`vim_mode` in `preferences.json`; toggle under **Settings → General**). Press `Shift+/` (`?`) in Normal mode anytime to view the in-launcher cheatsheet.
+
+### Insert Mode
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Esc` / `Ctrl+[` | Enter Normal mode |
+| `Ctrl+N` / `Ctrl+J` | Move selection down |
+| `Ctrl+P` / `Ctrl+K` | Move selection up |
+| `Ctrl+U` / `⌘⌫` | Clear query |
+
+### Normal Mode
+
+| Shortcut | Action |
+| :--- | :--- |
+| `i` / `/` | Return to Insert mode |
+| `j` / `k` | Move down / up |
+| `h` / `l` | Step back / open preview or drill in |
+| `0` / `Shift+G` | Jump to first / last item |
+| `Ctrl+F` / `Ctrl+B` | Page down / up (8 rows) |
+| `Ctrl+D` / `Ctrl+U` | Half-page down / up (4 rows) |
+| `Ctrl+O` / `Ctrl+I` | Jump list back / forward (up to 32 entries) |
+| `1`–`9` | Leap directly to visible row 1–9 |
+| `A` `S` `D` `F` `G` | Trigger secondary footer actions 1–5 |
+| `T U O P Z X C V B N` | Leap into items 1–10 in the right-hand directory preview pane |
+| `Space` | Toggle/cycle inline control or toggle preview pane |
+| `y` | Smart yank (path, URL, calc answer, or snippet/clip text) |
+| `Shift+J` / `Shift+K` | Scroll preview pane down / up |
+| `m` / `'` | Enter Mark Set / Mark Jump mode |
+| `Q` `W` `E` `R` | Toggle Live Grep (`rg`) flags (`Aa`, `\b`, `.*`, `.git`) |

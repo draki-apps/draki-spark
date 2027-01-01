@@ -1,0 +1,54 @@
+---
+id: os-system
+title: System
+trigger: sys
+category: wasm
+summary: Live macOS controls for Appearance, Wi-Fi, Sound, Dock, Finder visibility, and Keep Awake
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# System
+
+Inspect and toggle 11 live macOS system settings directly inside Spark with inline toggle switches and multi-choice pills.
+
+## Triggers & Live Controls
+
+Type `sys` to see all 11 controls, or type a keyword directly in global search (e.g. `dark`, `wifi`, `mute`, `volume`, `dock`, `hidden`, `awake`, `深色`, `静音`, `防休眠`):
+
+| Control | Type | Options |
+| :--- | :--- | :--- |
+| **Dark Mode** | Toggle | `on` / `off` |
+| **Appearance** | Choices | `light`, `dark`, `auto` |
+| **Wi-Fi** | Toggle | `on` / `off` |
+| **Mute Sound** | Toggle | `on` / `off` |
+| **Output Volume** | Choices | `mute`, `25`, `50`, `75`, `100` |
+| **Dock Auto-Hide** | Toggle | `on` / `off` |
+| **Dock Position** | Choices | `left`, `bottom`, `right` |
+| **Show Hidden Files** | Toggle | `on` / `off` |
+| **Show File Extensions** | Toggle | `on` / `off` |
+| **Show Desktop Icons** | Toggle | `on` / `off` |
+| **Keep Awake** | Toggle | `on` / `off` (`caffeinate -d -i`) |
+
+## Examples
+
+```text
+sys
+sys dock
+dark mode
+防休眠
+```
+
+## Actions
+
+- **`↩`**: Flips a toggle or cycles to the next choice while keeping Spark open and refreshing live state.
+- **Inline choice pills**: Click any pill directly to jump to that value.
+
+<Callout kind="info" title="macOS Only">
+  Enabled on **macOS** only. Appearance controls use AppleScript (`System Events`), and Dock/Finder toggles reload Dock or Finder cleanly.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `exec`
+- Commands: `osascript`, `defaults`, `networksetup`, `killall`, `caffeinate`, `pmset`, `open`

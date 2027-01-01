@@ -1,0 +1,52 @@
+---
+id: pkg-registry
+title: Package Registry
+trigger: crate
+category: wasm
+summary: Search crates.io and npm, preview Cargo.toml/package.json, and audit or update outdated dependencies
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Package Registry
+
+Search **crates.io** and **npm** registries, preview `Cargo.toml` / `package.json` manifests, and audit or update outdated dependencies in place.
+
+## Triggers & Modes
+
+| Input | Mode | Behavior |
+| :--- | :--- | :--- |
+| `crate <query>` | Search | Searches `crates.io` (up to 8 results) |
+| `npm <query>` | Search | Searches `registry.npmjs.org` (up to 8 results) |
+| `crate` (empty query) | Audit | Audits up to 12 deps in selected or active-dir `Cargo.toml` |
+| `npm` (empty query) | Audit | Audits up to 12 deps in selected or active-dir `package.json` |
+
+Alias: `npm`. Also provides native file preview for `Cargo.toml` and `package.json` in Spark's preview pane.
+
+## Examples
+
+```text
+crate serde
+npm zod
+crate
+npm
+```
+
+## Actions
+
+| Row Type | Primary (`↩`) |
+| :--- | :--- |
+| Search result | Opens the crate or npm package page in your browser |
+| Outdated dependency (Audit) | Updates the version in place while preserving `^`, `~`, or `>=`, then refreshes |
+| **Update N dependencies** | Updates all outdated dependencies in the manifest in one step |
+| Up-to-date dependency | Copies the declared version requirement |
+
+<Callout kind="tip" title="Smart Exclusions">
+  Audit mode automatically skips local `path`, `git`, `workspace = true`, `workspace:`, `file:`, `git+`, and `link:` dependencies.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`, `fs:write`, `http`
+- Allowed domains: `crates.io`, `registry.npmjs.org`
+- Allowed paths: `$ACTIVE_CONTEXT`

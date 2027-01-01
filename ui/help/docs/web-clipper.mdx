@@ -1,0 +1,51 @@
+---
+id: web-clipper
+title: Web Clipper
+trigger: clip
+category: wasm
+summary: Strip tracking parameters from URLs and clip web pages or active browser tabs as Markdown
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Web Clipper
+
+Convert the active browser tab (or any pasted URL) into clean Markdown prefixed with the page title and source link, or copy a tracking-free URL.
+
+## Triggers
+
+| Input | Behavior |
+| :--- | :--- |
+| `clip` | Clips the active browser tab or copies its cleaned URL |
+| `clip <https://...>` | Fetches the URL, strips tracking params, and clips as Markdown |
+| `clean url` / `去追踪` / `剪藏` | Global keyword triggers for the active tab |
+
+Also matches globally on URLs starting with `http://`, `https://`, or `www.` and keywords including `strip tracking`, `干净链接`, `净化链接`, `clip page`, `markdown clip`, `复制md`, and `网页转markdown`.
+
+## Tracking Parameters Removed
+
+Automatically strips all `utm_*` parameters plus 32 common trackers including `fbclid`, `gclid`, `spm`, `spm_id_from`, `vd_source`, `si`, `igsh`, `msclkid`, `ttclid`, `twclid`, `mc_cid`, `mc_eid`, `ref_src`, and `share_*`.
+
+## Examples
+
+```text
+clip
+clip https://example.com/post?utm_source=x&id=42
+去追踪
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Clip Markdown | `↩` on Clip row | Copies `# <Title>` + `> Source: <Clean URL>` + page Markdown |
+| Copy Clean URL | `↩` on Clean URL row | Copies the URL with tracking parameters stripped |
+
+<Callout kind="warning" title="Localhost Safety">
+  Direct URL fetches block `localhost`, `*.localhost`, `127.0.0.1`, and `::1` and cap HTML downloads at 2 MiB.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `browser:read`, `http`
+- Allowed domains: `*`

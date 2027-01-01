@@ -4,13 +4,14 @@ import {
   Column,
   Container,
   Row,
+  Spacer,
   Text,
 } from '@draki/core';
 import { KitButton, KitInput } from '@draki/gpui-kit';
-import { CheckCircleIcon } from '@phosphor-icons/react/ssr';
+import { CheckCircleIcon, QuestionIcon } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
-import { onOffToggle } from './bits';
+import { helpButton, onOffToggle } from './bits';
 import { CARD, FIELD, HINT, SEG, SEG_TRACK, TITLE } from './styles';
 
 type Tx = (english: string, chinese: string) => unknown;
@@ -34,7 +35,7 @@ export function PluginsPanel({
 }) {
   return (
     <Column class="w-full gap-3.5">
-      <Row class="items-center">
+      <Row class="w-full items-center">
         <Container class={SEG_TRACK}>
           <Row class="gap-1 items-center">
             <Button
@@ -75,6 +76,12 @@ export function PluginsPanel({
             </Button>
           </Row>
         </Container>
+        <Spacer />
+        {helpButton(
+          'spark-plugins-all-help-btn',
+          tx('All Guides', '全部指南'),
+          actions.openHelp('index'),
+        )}
       </Row>
       <Container class="w-full rounded-xl overflow-hidden bg-white/84 dark:bg-white/5 border border-[#151618]/8 dark:border-white/10">
         {model.plugins
@@ -144,12 +151,21 @@ export function PluginsPanel({
                               </Text>,
                             )}
                         </Column>
-                        {onOffToggle(
-                          plugin.enabled,
-                          actions.togglePlugin(plugin.id),
-                          'spark-plugin-enabled',
-                          'spark-plugin-disabled',
-                        )}
+                        <Row class="shrink-0 gap-2 items-center">
+                          <Button
+                            data-testid="spark-plugin-help-btn"
+                            class="w-7 h-7 shrink-0 rounded-full bg-[#eef2f6] hover:bg-[#dfe7ee] dark:bg-white/8 dark:hover:bg-white/14 border border-[#151618]/8 dark:border-white/10"
+                            onClick={actions.openHelp(plugin.id)}
+                          >
+                            <QuestionIcon className="size-3.5 text-[#0059c5] dark:text-[#60a5fa]" />
+                          </Button>
+                          {onOffToggle(
+                            plugin.enabled,
+                            actions.togglePlugin(plugin.id),
+                            'spark-plugin-enabled',
+                            'spark-plugin-disabled',
+                          )}
+                        </Row>
                       </Row>
                     </Container>
                   ),

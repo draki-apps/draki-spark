@@ -1,0 +1,48 @@
+---
+id: calculator
+title: Calculator & Units
+trigger: =
+category: core
+summary: Inline arithmetic, unit conversions, currency, and programmer bases powered by Numbat
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Calculator & Units
+
+Evaluate math expressions, physical unit conversions, currencies, percentages, and programmer bases right inside the launcher using **Numbat**.
+
+## Automatic Evaluation
+
+You do **not** need to type a prefix—Calculator evaluates valid expressions automatically in global search and ranks answers above apps and files. Single plain words (like `hello`, `km`, or `pi`) are ignored so normal searches are never hijacked.
+
+### Supported Expressions
+
+| Category | Examples |
+| :--- | :--- |
+| Arithmetic & Functions | `2 + 2 * 10`, `sqrt(144)`, `sin(pi / 2)`, `2^16` |
+| Percentages | `50% of 240`, `199 * 1.08` |
+| Physical Units | `10 km to miles`, `72 degF to degC`, `500 MiB to GB` |
+| Programmer Bases | `0xFF to dec`, `0b1010_1100`, `255 to hex` |
+| Currency | `100 USD to EUR` *(Numbat prelude currency units)* |
+
+## Examples
+
+```text
+(1920 * 1080) / 1e6
+10 km to miles
+0xdeadbeef
+sqrt(2) * 100
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Copy Result | `↩` | Copies the formatted answer to your clipboard |
+| Paste Result | Action drawer | Copies, hides Spark, and pastes directly into the frontmost app (`⌘V` on macOS) |
+| Yank (Vim Normal) | `y` | Copies the formatted result |
+
+<Callout kind="info" title="Isolated Evaluations">
+  Every calculation runs against a fresh Numbat prelude context, so `let` bindings never leak between queries.
+</Callout>

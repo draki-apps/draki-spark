@@ -1,0 +1,52 @@
+---
+id: k8s-manager
+title: Kubernetes
+trigger: k8s
+category: wasm
+summary: Switch kubectl contexts and namespaces, exec into pods, stream logs, and start port-forwarding
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Kubernetes
+
+Navigate clusters, switch contexts and namespaces, open pod shells, tail logs, and start `kubectl port-forward` sessions directly from Spark.
+
+## Triggers & Subcommands
+
+| Input | View / Behavior |
+| :--- | :--- |
+| `k8s [filter]` / `k8s pods [filter]` | Lists pods in the current namespace + quick links to `ctx`, `ns`, and `pf` |
+| `k8s ctx [filter]` | Lists contexts from `~/.kube/config` (`context`, `contexts` also work) |
+| `k8s ns [filter]` | Lists cluster namespaces (`namespace`, `namespaces`, `命名空间`) |
+| `k8s pf [filter] [local:remote]` | Lists services & running pods for port-forwarding (`端口转发`) |
+
+Global exact keywords: `k8s`, `kube`, `kubectl`, `kubernetes`, `k8s ctx`, `k8s ns`, `k8s pf`, `端口转发`, `命名空间`.
+
+## Examples
+
+```text
+k8s
+k8s ctx prod
+k8s ns kube-system
+k8s pf api 8080:80
+```
+
+## Actions
+
+| Row Type | Primary (`↩`) | Secondary Actions |
+| :--- | :--- | :--- |
+| Context | `kubectl config use-context <name>` (stays open) | Copy Context (`⌘C`) |
+| Namespace | `kubectl config set-context --current --namespace=<ns>` | Copy Namespace (`⌘C`) |
+| Pod | Open Shell (`kubectl exec -it <pod> -- sh`) | Logs (`⌘L`), Port Forward (`⌘F`), Copy Pod (`⌘C`) |
+| Port Forward | Launch `kubectl port-forward` & copy `http://127.0.0.1:<local>` | Copy Command (`⌘C`), Open URL (`⌘O`) |
+
+<Callout kind="info" title="Default Local Ports">
+  If you omit `local:remote` in `k8s pf`, remote ports `< 1024` default to `remote + 8000` (e.g. `80 → 8080`), while higher ports map 1:1.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`, `exec`
+- Allowed paths: `~/.kube`
+- Commands: `kubectl`, `osascript`, `open`, `gnome-terminal`, `xterm`, `wt`, `cmd`

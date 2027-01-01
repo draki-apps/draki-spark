@@ -1,0 +1,37 @@
+---
+id: emoji
+title: Emoji
+trigger: em
+category: wasm
+summary: Search Unicode emoji with English and Chinese keywords and copy glyphs or codepoints
+---
+
+# Emoji
+
+Search a bundled offline catalog of Unicode emoji using single or multi-word English and Chinese keywords.
+
+## Triggers
+
+| Input | Behavior |
+| :--- | :--- |
+| `em` | Lists popular emojis (default 12) |
+| `em <keywords...>` | Multi-token AND search across glyph, English name, and EN/ZH keywords |
+
+## Examples
+
+```text
+em rocket
+em 火箭
+em heart red
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Copy Emoji | `↩` | Copies the emoji glyph to your clipboard |
+| Copy Codepoint | `⌘C` | Copies the Unicode codepoints (e.g. `U+1F680`) |
+
+## Permissions
+
+- Fully offline — **no host permissions** required.

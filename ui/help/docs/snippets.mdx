@@ -1,0 +1,60 @@
+---
+id: snippets
+title: Snippets
+trigger: snip
+category: wasm
+summary: Expand reusable text templates with dynamic date tokens and interactive tab-stop placeholders
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Snippets
+
+Snippets let you search, fill, and paste reusable text templates via the `snip` trigger or global search, managed in **Settings → Snippets** or `$CONFIG/snippets.json`.
+
+## Triggers & Defaults
+
+| Input | Behavior |
+| :--- | :--- |
+| `snip` | Lists all saved snippets |
+| `snip <keyword>` | Fuzzy-matches name, keywords, body, and expanded preview |
+| `<keyword>` | Global search match (2+ characters) |
+
+When `snippets.json` does not exist yet, Spark provides three defaults: `date` (`{date}`), `now` (`{datetime}`), and `shrug` (`¯\_(ツ)_/¯`).
+
+## Dynamic Tokens & Placeholders
+
+| Token | Result |
+| :--- | :--- |
+| `{date}` | Current UTC date (`YYYY-MM-DD`) |
+| `{time}` | Current UTC time (`HH:MM:SS`) |
+| `{datetime}` | Current UTC date and time (`YYYY-MM-DD HH:MM:SS`) |
+| `{clipboard}` | Inserts current clipboard text (supported in Settings / host expansion) |
+| `$1`, `${1}`, `${1:Name}` | Interactive tab-stop field (with optional default value) |
+| `$$` | Escapes a literal `$` character |
+
+## Examples
+
+```text
+snip date
+snip standup
+snip shrug
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Paste / Fill | `↩` | Pastes expanded text immediately, or opens the **Fill Snippet** form when `$1` / `${1:default}` placeholders are present |
+| Copy Snippet | `⌘C` | Copies the expanded snippet text to the clipboard |
+
+In the **Fill Snippet** overlay, use `Tab` / `Shift+Tab` to switch fields, `↩` to copy/expand, and `Esc` to cancel.
+
+<Callout kind="tip" title="Import Editor Snippets">
+  Open **Settings → Snippets** to discover and import existing VS Code, Cursor, Windsurf, or Neovim snippet directories in one click.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`
+- Allowed paths: `$CONFIG/snippets.json`

@@ -1,5 +1,36 @@
-import { type BoolExpr, Button, type EventHandler, Text } from '@draki/core';
+import {
+  type BoolExpr,
+  Button,
+  type EventHandler,
+  Row,
+  Text,
+} from '@draki/core';
+import { QuestionIcon } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
+
+export function helpButton(
+  testId: string,
+  label: unknown,
+  onClick: EventHandler,
+) {
+  return (
+    <Button
+      data-testid={testId}
+      class="shrink-0 px-2.5 py-1 rounded-lg bg-[#eef2f6]/90 hover:bg-[#e2e9ee] dark:bg-white/8 dark:hover:bg-white/14 border border-[#151618]/8 dark:border-white/10"
+      onClick={onClick}
+    >
+      <Row class="gap-1.5 items-center">
+        <QuestionIcon className="size-3.5 text-[#0059c5] dark:text-[#60a5fa]" />
+        <Text
+          style={{ fontFamily: geist }}
+          class="text-[11px] font-medium text-[#1d2025] dark:text-[#e6e8ee]"
+        >
+          {label}
+        </Text>
+      </Row>
+    </Button>
+  );
+}
 
 export function onOffToggle(
   checked: BoolExpr,

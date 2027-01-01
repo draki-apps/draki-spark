@@ -1,0 +1,47 @@
+---
+id: translate
+title: Translate
+trigger: tr
+category: wasm
+summary: Translate between English, Chinese, and custom language pairs with English dictionary definitions
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Translate
+
+Translate phrases on the fly with automatic English ↔ Chinese detection, explicit language-pair overrides, single-word English dictionary lookups, and quick links to Google Translate and DeepL.
+
+## Triggers & Syntax
+
+| Input | Behavior |
+| :--- | :--- |
+| `tr <English text>` | Translates `en` → `zh-CN` automatically |
+| `tr <中文文本>` | Detects CJK/Kana/Hangul and translates `zh-CN` → `en` |
+| `tr <src>:<dst> <text>` | Explicit pair such as `en:ja`, `zh:fr`, or `en:zh-TW` |
+
+Single English words (up to 32 letters) also display up to 3 English dictionary definitions alongside up to 3 alternative translations.
+
+## Examples
+
+```text
+tr serendipity
+tr 你好世界
+tr en:ja hello world
+```
+
+## Actions
+
+| Item | Primary (`↩`) | Secondary |
+| :--- | :--- | :--- |
+| Translation / Alternative / Definition | Copies translated text or definition | `⌘C` Copy Source (on primary result) |
+| Open in Google Translate / DeepL | Opens the pre-filled translation page in your browser | — |
+
+<Callout kind="info" title="Network Access">
+  Uses MyMemory (`api.mymemory.translated.net`) for translations and Free Dictionary API (`api.dictionaryapi.dev`) for English word definitions.
+</Callout>
+
+## Permissions
+
+- Capabilities: `http`
+- Allowed domains: `api.mymemory.translated.net`, `api.dictionaryapi.dev`

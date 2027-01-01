@@ -1,0 +1,49 @@
+---
+id: hash-tools
+title: Hash & Base64
+trigger: hash
+category: wasm
+summary: Stream file hashes (SHA-256, MD5, SHA-1, SHA-512, BLAKE2b-256, SM3), verify checksums, and encode/decode Base64
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Hash & Base64
+
+Compute cryptographic digests for text or selected files (streamed in 64 KiB chunks), verify pasted checksums against files, and encode or decode Standard and URL-safe Base64 completely offline.
+
+## Triggers & Syntax
+
+| Input | Behavior |
+| :--- | :--- |
+| `hash` | Computes digests for the selected file (files up to 256 KiB also show Base64) |
+| `hash <text>` / `hash <path>` | Computes `SHA-256`, `MD5`, `SHA-1`, `SHA-512`, `BLAKE2b-256`, and `SM3` |
+| `hash <path> <checksum>` | Verifies a 32/40/64/128-char hex checksum against the file |
+| `hash <checksum>` | Verifies the pasted checksum against the active file selection |
+| `b64 <text>` / `base64 <text>` | Decodes valid Base64, or encodes Standard + URL-safe Base64 |
+
+Alias: `b64`. Also matches globally on algorithm prefixes (`sha256`, `sha512`, `sha1`, `md5`, `blake2`, `sm3`, `b64`, `base64`, `哈希`, `校验`), pasted 32/40/64/128-char hex checksums, or valid Base64 strings (8+ chars).
+
+## Examples
+
+```text
+hash hello world
+hash ~/Downloads/release.tar.gz e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+b64 aGVsbG8gd29ybGQ=
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Copy Digest / Result | `↩` | Copies the hash, verification status, or Base64 output |
+| Recompute | Action drawer | Recomputes the file digest on demand and copies it |
+
+<Callout kind="info" title="Pure-Rust Streaming">
+  Hashes large files in 64 KiB chunks inside the WASI sandbox without invoking external CLI tools.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`
+- Allowed paths: `$ACTIVE_CONTEXT`

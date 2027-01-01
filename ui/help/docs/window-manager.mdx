@@ -1,0 +1,46 @@
+---
+id: window-manager
+title: Window Management
+trigger: wm
+category: wasm
+summary: Snap, center, maximize, and move the frontmost macOS window across layouts and displays
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Window Management
+
+Tile, center, maximize, and move the frontmost macOS window using 12 built-in bilingual presets.
+
+## Triggers & Presets
+
+Type `wm` to list all 12 presets, or type a preset keyword directly in global search:
+
+| Preset | Aliases / Global Keywords |
+| :--- | :--- |
+| Left Half (`left-half`) | `left`, `left half`, `左半屏` |
+| Right Half (`right-half`) | `right`, `right half`, `右半屏` |
+| Top Half (`top-half`) | `top`, `top half`, `上半屏` |
+| Bottom Half (`bottom-half`) | `bottom`, `bottom half`, `下半屏` |
+| Maximize (`maximize`) | `max`, `fullscreen`, `最大化`, `全屏` |
+| Almost Maximize (`almost-maximize`) | `almost`, `85%`, `居中放大` |
+| Center (`center`) | `centre`, `middle`, `居中` |
+| Left / Center / Right Third | `left third`, `center third`, `right third`, `左/中/右三分之一` |
+| Next / Previous Display | `next screen`, `prev`, `下一屏幕`, `上一屏幕` |
+
+## Examples
+
+```text
+wm
+wm left half
+wm next display
+左半屏
+```
+
+## Actions
+
+- **`↩`**: Applies the selected layout preset to the frontmost window and closes Spark.
+
+<Callout kind="warning" title="macOS Accessibility Required">
+  Window Management is enabled on **macOS** only and requires **Accessibility** permission in **Settings → Permissions** (`ax:read`, `ax:control`).
+</Callout>

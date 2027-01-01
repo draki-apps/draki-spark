@@ -1,0 +1,45 @@
+---
+id: devtools
+title: Devtools
+trigger: dev
+category: wasm
+summary: Offline developer utilities for UUID v4, Base64, URL encoding, SHA-256, colors, timestamps, and JSON
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Devtools
+
+Fast, zero-network developer utilities accessible under the `dev` trigger. Type `dev` alone to browse all subcommands and press `Tab` to autocomplete.
+
+## Subcommands
+
+| Command | Output |
+| :--- | :--- |
+| `dev uuid` | Random UUID v4 (lowercase, uppercase, compact) |
+| `dev b64 <text>` | Base64-encoded string |
+| `dev b64d <b64>` | Base64-decoded UTF-8 text (or hex for binary bytes) |
+| `dev url <text>` | Percent-encoded URL component |
+| `dev urld <text>` | Percent-decoded URL component |
+| `dev sha256 <text>` | SHA-256 hex digest (lowercase and uppercase) |
+| `dev color <hex\|rgb>` | Converts `#RGB`, `#RRGGBB`, or `rgb(r,g,b)` to HEX, RGB, HSL, float tuple |
+| `dev ts [epoch]` | Current Unix sec/ms + UTC ISO-8601, or converts an epoch (13+ digits = ms) |
+| `dev json <raw>` | Pretty-printed JSON and minified JSON |
+
+## Examples
+
+```text
+dev uuid
+dev sha256 hello
+dev ts 1700000000
+dev json {"a":1,"b":[2,3]}
+```
+
+## Actions
+
+- **`↩`**: Copies the computed value to your clipboard.
+- **`Tab`** (on command list): Autocompletes the selected subcommand.
+
+<Callout kind="tip" title="Completely Offline">
+  Devtools runs inside the WASI sandbox with **no host permissions**—safe for sensitive tokens, payloads, and JSON snippets.
+</Callout>

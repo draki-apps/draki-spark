@@ -1,0 +1,49 @@
+---
+id: qr-code
+title: QR Code
+trigger: qr
+category: wasm
+summary: Generate scannable QR codes from the active browser tab, URLs, Wi-Fi strings, or text
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# QR Code
+
+Generate scannable QR codes (up to 2,900 bytes) with instant preview in the Spark preview pane and one-click export to Desktop.
+
+## Triggers & Input
+
+| Input | Behavior |
+| :--- | :--- |
+| `qr` | Uses the active browser tab URL automatically |
+| `qr <url or text>` | Generates a QR code for the typed URL or text |
+| `qr WIFI:T:WPA;S:Net;P:pass;;` | Generates a scannable Wi-Fi QR code (`Wi-Fi` badge) |
+
+Also matches globally when typing URLs (`http://`, `https://`, `www.`) or keywords like `qr`, `qrcode`, `qr code`, `二维码`, `生成二维码`, and `扫码`.
+
+## Examples
+
+```text
+qr
+qr https://example.com
+qr WIFI:T:WPA;S:OfficeWiFi;P:secret123;;
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Preview | `↩` | Keeps Spark open and displays the scannable QR in the preview pane |
+| Copy Text / URL | `⌘C` | Copies the encoded payload |
+| Save QR to Desktop | Action drawer | Exports `Spark QR.png` to Desktop (auto-incrementing if present) |
+| Reveal / Open PNG | Action drawer | Reveals or opens the cached PNG file |
+
+<Callout kind="tip" title="Browser Context">
+  With a browser in front, typing `qr` alone immediately encodes the current tab URL without copy-pasting.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:write`
+- Allowed paths: `$CACHE`, `$DESKTOP`

@@ -1,0 +1,59 @@
+---
+id: ocr-qr
+title: OCR & QR
+trigger: ocr
+category: wasm
+summary: Capture a screen region for text recognition or QR scanning, or OCR/scan selected image files
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# OCR & QR
+
+Capture any region of your screen—or process selected image files—to extract text via native OCR and decode QR codes with smart payload routing.
+
+## Triggers
+
+| Input | Behavior |
+| :--- | :--- |
+| `ocr` | Shows **Capture Screen Region** plus **OCR Image** / **Scan QR Code** for selected images |
+| `scan qr` / `qr scan` / `扫码` / `识字` / `截屏识字` | Global exact keywords |
+
+Selected files support `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, and `.gif` (up to 8 files shown).
+
+## Smart QR Routing
+
+When a QR code is detected (from screen capture or an image file):
+
+| Payload Type | Action Taken |
+| :--- | :--- |
+| `otpauth://...` | Keeps Spark open and fills `otp add <payload>` for **TOTP Vault** |
+| `http://` or `https://` | Opens the URL in your browser and copies it |
+| `javascript:` | Copies as plain text without executing |
+| Plain text | Copies decoded text to clipboard |
+
+If no QR code is present in a screen capture, OCR text recognition runs automatically and copies the recognized text.
+
+## Examples
+
+```text
+ocr
+scan qr
+截屏识字
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Capture / OCR / Scan QR | `↩` | Runs screen capture, OCR, or QR decode |
+| Copy | Action drawer | Copies the payload or file path |
+
+<Callout kind="warning" title="Screen Recording Permission">
+  On macOS, **Capture Screen Region** requires **Screen Recording** permission in **Settings → Permissions** (`media:capture`, `media:ocr`).
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`, `media:ocr`, `media:capture`
+- Allowed paths: `$ACTIVE_CONTEXT`, `$CACHE`

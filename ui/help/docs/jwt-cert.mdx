@@ -1,0 +1,47 @@
+---
+id: jwt-cert
+title: JWT & Certificates
+trigger: jwt
+category: wasm
+summary: Decode JWT headers and claims locally and inspect PEM/DER X.509 certificates
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# JWT & Certificates
+
+Decode JSON Web Tokens completely offline and inspect `.pem`, `.crt`, `.cer`, or `.der` X.509 certificates—including full preview-pane rendering.
+
+## Triggers & Input
+
+| Input | Behavior |
+| :--- | :--- |
+| `jwt <eyJ...>` | Decodes JWT header, payload, `alg`, `sub`, `iss`, `aud`, `iat`, `nbf`, `exp`, and expiry status |
+| `cert` (with `.pem`/`.crt`/`.cer`/`.der` selected) | Parses Subject/Issuer DN, serial, key & signature algorithms, SHA-256 fingerprint, validity, and SANs |
+| Paste `eyJ...` or `-----BEGIN CERTIFICATE-----` | Activates automatically via global prefix match |
+
+Alias: `cert`. Also provides native file preview for `.pem`, `.crt`, `.cer`, and `.der` files in Spark's preview pane.
+
+## Examples
+
+```text
+jwt eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig
+cert
+```
+
+## Actions
+
+| Item | Primary (`↩`) | Secondary |
+| :--- | :--- | :--- |
+| JWT summary row | Copies pretty-printed `payload` JSON | — |
+| JWT `sub` / `iss` row | Copies claim value | — |
+| X.509 certificate row | Copies colon-hex SHA-256 fingerprint | Copies normalized PEM text |
+
+<Callout kind="warning" title="Local Decoding Only">
+  JWT decoding runs 100% locally with zero network calls and does **not** cryptographically verify signatures. Unsigned tokens (`alg: none`) are explicitly flagged. Certificate files are capped at 4 MiB.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`
+- Allowed paths: `$ACTIVE_CONTEXT`

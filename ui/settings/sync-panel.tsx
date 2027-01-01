@@ -2,6 +2,7 @@ import { Column, Container, Row, Switch, Text } from '@draki/core';
 import { KitButton, KitInput } from '@draki/gpui-kit';
 import { geist } from '../../app/fonts.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
+import { helpButton } from './bits';
 import { CARD, FIELD, HINT, TITLE } from './styles';
 
 type Tx = (english: string, chinese: string) => unknown;
@@ -11,10 +12,20 @@ export function SyncPanel({ tx }: { tx: Tx }) {
     <Column class="w-full gap-3.5">
       <Container class={CARD}>
         <Column class="w-full gap-3">
-          <Column class="gap-1">
-            <Text style={{ fontFamily: geist }} class={TITLE}>
-              {tx('WebDAV Config Sync', 'WebDAV 配置同步')}
-            </Text>
+          <Column class="w-full gap-1">
+            <Row class="w-full gap-2 items-center">
+              <Text
+                style={{ fontFamily: geist }}
+                class={`${TITLE} flex-1 min-w-0 truncate`}
+              >
+                {tx('WebDAV Config Sync', 'WebDAV 配置同步')}
+              </Text>
+              {helpButton(
+                'spark-sync-help-btn',
+                tx('Help', '帮助'),
+                actions.openHelp('sync'),
+              )}
+            </Row>
             <Text style={{ fontFamily: geist }} class={HINT}>
               {tx(
                 'Encrypted totp_vault.enc.json syncs as ciphertext.',

@@ -1,0 +1,153 @@
+---
+id: marks
+title: Global Single-Letter Marks
+trigger: mk / '
+category: feature
+summary: Pin up to 26 files, folders, apps, and URLs to single-letter slots ('a–'z) for instant keyboard jumps
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Global Single-Letter Marks
+
+Inspired by `marks.nvim` and Harpoon, **Marks** let you pin up to **26** frequently visited folders, files, apps, or URLs to single-letter slots (`'a` through `'z'`) and jump back to them in two keystrokes—from anywhere in Spark.
+
+> **Example:** Pin your main monorepo to `'w`, your notes folder to `'n`, and your CI dashboard to `'c`. Later, press `Esc` then `'w` to browse your monorepo immediately inside Spark.
+
+## What You Can Pin
+
+Spark automatically infers the target kind whenever you pin a selected launcher item:
+
+| Kind | Chip Dot | Jump Behavior |
+| :--- | :--- | :--- |
+| **Folder** (`dir`) | Amber | Keeps Spark open, opens preview, and browses `<dir>/` live (recorded in `Ctrl+O` jump list) |
+| **File** (`file`) | Sky Blue | Expands `~`, opens the file in its default OS app, and hides Spark |
+| **App** (`app`) | Purple | Launches or focuses the `.app` bundle and hides Spark |
+| **URL** (`url`) | Emerald | Opens the `http://` or `https://` link in your browser and hides Spark |
+
+<Callout kind="info" title="What Cannot Be Pinned">
+  Calculator answers, clipboard entries, system commands, settings rows, file-buffer rows, and non-`http(s)` URLs (`javascript:`, `file:`, `ftp:`) cannot be pinned. macOS `.app` bundles are recognized as **App** rather than **Folder**.
+</Callout>
+
+## Pinning & Jumping Workflows
+
+### 1. Pin a Mark (`m` + `a–z`)
+
+1. Search for or browse to any folder, file, app, or URL in Spark.
+2. Press `Esc` (or `Ctrl+[`) to enter **Vim Normal mode**.
+3. Press `m` — the query bar displays an amber **`MARK · a-z`** badge.
+4. Press any letter `a`–`z` (uppercase is normalized to lowercase) to assign that slot.
+
+You can also open the **Action Drawer** (`⌘K`) on any pinnable item and choose **Pin to Mark (m + a-z)**. Re-pinning an existing mark row lets you copy or move it to a different letter slot; assigning an occupied slot overwrites it.
+
+### 2. Instant Jump Mode (`'` + `a–z`)
+
+1. Press `Esc` to enter **Vim Normal mode**.
+2. Press `'` — Spark displays a purple **`MARKS · 'a-z`** badge and snapshots your current list.
+3. Press any letter `a`–`z` to jump immediately, or navigate with `↑` / `↓` and press `↩`.
+4. Press `⌫` (`Backspace` / `Delete`) on a highlighted row to remove that mark in place.
+5. Press `Esc` to cancel and restore your exact prior search results, selection, and preview state.
+
+### 3. Filter Marks by Trigger (`mk` or `'`)
+
+In Insert mode, type `mk` or `'` to search and filter across all pinned marks:
+
+```text
+mk
+mk notes
+'
+'w
+```
+
+- Matches slot letters (`w` or `'w`), labels, targets, and kinds (`Folder`, `File`, `App`, `URL`).
+- A single-letter filter (`mk w` or `'w`) ranks the exact slot match first.
+- Press `↩` to jump, or `Alt+1` (Vim Normal `A`) to run **Remove Mark**.
+- Note: `mk` requires a word boundary (`mkdir` will not trigger Marks); `'` works without a trailing space.
+
+## Query-Bar Mark Chips
+
+![Spark launcher query bar displaying color-coded Mark chips 'a, 'g, 'n, and 'w](assets/help/marks-query-chips.png)
+
+Up to **5** pinned marks (sorted `'a`–`'z'`) appear as clickable color-coded pills right inside the query bar whenever:
+
+- The query bar is empty (no active trigger), **or**
+- You are actively in Mark Set (`m`) or Mark Jump (`'`) mode.
+
+Hover any chip to see `<label> · <target>`, or click it directly to jump without typing.
+
+<Callout kind="tip" title="Alphabetical Chip Priority">
+  Because the query bar shows the first **5** assigned letters in `'a`–`'z'` order, reserve early slots (`'a`–`'e`) for targets you want permanently clickable in an empty launcher, and use semantic letters (`'p` for Projects, `'g` for GitHub) for keyboard jumps.
+</Callout>
+
+## Keyboard Shortcuts Reference
+
+| Context | Shortcut | Action |
+| :--- | :--- | :--- |
+| Vim Normal | `m` then `a–z` | Pin selected item to slot `a–z` |
+| Vim Normal | `'` then `a–z` | Jump directly to mark slot `a–z` |
+| Mark Jump Mode | `↑` / `↓` + `↩` | Highlight and jump to a mark |
+| Mark Jump Mode | `⌫` / `Delete` | Remove the highlighted mark |
+| Mark Set / Jump | `Esc` / `Ctrl+[` | Cancel and restore previous view |
+| Insert Mode | `mk [filter]` / `'[filter]` | Filter pinned marks in the result list |
+| Action Drawer (`⌘K`) | **Pin to Mark** / **Remove Mark** | Pin or unpin the selected item |
+| After Folder Jump | `Ctrl+O` (Normal) | Return to your previous query via jump list |
+
+## Concrete Workflows
+
+### Pin a Project Folder & Browse in 2 Keys
+
+1. Type `~/work/draki-spark` so the folder row is highlighted.
+2. Press `Esc`, then `m`, then `p` → toast confirms `Pinned draki-spark to 'p`.
+3. Later, summon Spark from any app and press `Esc` then `'p` (or type `'p` + `↩`).
+4. Spark stays open, switches straight to `~/work/draki-spark/` with split preview enabled, and records your prior query on the `Ctrl+O` jump list.
+
+### Pin a Live Browser Tab or Bookmark URL
+
+1. Search open tabs (`tab `) or bookmarks (`bm `) for a frequently visited dashboard URL.
+2. Press `⌘K`, choose **Pin to Mark (m + a-z)**, and press `g`.
+3. Jump straight to that dashboard anytime with `Esc` then `'g`, `'g` + `↩`, or by clicking the `'g` chip.
+
+## Storage & `marks.json`
+
+Marks are stored atomically (temp file + rename) in `marks.json` inside your Spark config directory (click **Open JSON** on **Settings → Marks** to inspect or edit labels directly):
+
+- **macOS**: `~/Library/Application Support/spark/marks.json`
+- **Linux**: `~/.config/spark/marks.json` (or `$XDG_CONFIG_HOME/spark/marks.json`)
+- **Windows**: `%APPDATA%\spark\marks.json`
+- **Override**: `$SPARK_CONFIG_DIR/marks.json`
+
+```json title="marks.json"
+{
+  "version": 1,
+  "marks": [
+    {
+      "slot": "w",
+      "label": "workspace",
+      "kind": "dir",
+      "target": "~/dev/workspace",
+      "icon_key": "folder",
+      "pinned_at_ms": 1735689600000
+    }
+  ]
+}
+```
+
+<Callout kind="warning" title="WebDAV Sync Note">
+  `marks.json` is stored locally per machine and is **not** included in WebDAV Config Sync snapshots because absolute paths often differ across machines.
+</Callout>
+
+## Troubleshooting
+
+### Pressing `m` or `'` types into the search box?
+- Make sure **Vim / Leap Mode** is enabled in **Settings → General**.
+- Press `Esc` (or `Ctrl+[`) first so Spark switches from **Insert** to **Normal** mode before pressing `m` or `'`.
+- Even with Vim Mode off, you can always use `mk`, `'`, clickable query-bar chips, and the Action Drawer (`⌘K`).
+
+### Toast says "Select a file, folder, app, or URL to pin"?
+- The currently highlighted item is a non-pinnable row (such as a calculator result, clipboard entry, or notice row). Select a file, directory, `.app`, bookmark, or URL instead.
+
+### Mark chips do not appear?
+- Chips appear only once at least one mark is pinned and when the query bar is empty (or while in Mark Set / Jump mode). Up to 5 slots are shown in `'a`–`'z'` order; all 26 are accessible via `'` or `mk`.
+
+### Jumping says "Could not open '`<slot>`"?
+- The target file, folder, or `.app` bundle was moved or deleted after pinning. Navigate to its new location and pin it to the same slot letter to overwrite the stale path, or remove it in **Settings → Marks**.

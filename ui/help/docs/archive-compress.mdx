@@ -1,0 +1,49 @@
+---
+id: archive-compress
+title: Archive & Compress
+trigger: zip
+category: wasm
+summary: Compress files and folders into ZIP archives (optionally password-encrypted) or extract .zip files
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Archive & Compress
+
+Compress selected files or folders into a `.zip` archive—optionally password-encrypted—or safely extract `.zip` archives with built-in path-traversal protection.
+
+## Triggers & Syntax
+
+| Input | Behavior |
+| :--- | :--- |
+| `zip` | Compresses the active file selection (or offers **Extract** for a single `.zip`) |
+| `zip <output_name> [path...]` | Compresses explicit paths or selection into `<output_name>.zip` |
+| `zip -p <pw> [name] [path...]` | Creates a password-encrypted `.zip` (also `--password`, `--pass`, `pass:<pw>`) |
+
+Global keywords with active selection: `zip`, `unzip`, `compress`, `extract`, `archive`, `压缩`, `解压`.
+
+## Examples
+
+```text
+zip
+zip report-2026 ~/Documents/report
+zip -p s3cr3t backup ~/Desktop/docs
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Compress / Extract | `↩` | Runs the archive job without overwriting existing files (auto-appends `(2)`) |
+| Compress with Password… | `↩` on prompt row | Completes `zip -p ` so you can type a password |
+| Reveal in Finder | Action drawer | Reveals the target path in Finder |
+
+<Callout kind="info" title="Password Privacy & Platform Tools">
+  Passwords are masked as `••••••` in the UI and toasts and are never written to disk. macOS/Linux use `zip` and `unzip`; Windows uses PowerShell for standard ZIPs and `7z` (`AES256`) for encrypted archives.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`, `fs:write`, `exec`
+- Allowed paths: `$ACTIVE_CONTEXT`
+- Commands: `zip`, `unzip`, `tar`, `7z`, `powershell`

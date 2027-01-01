@@ -17,7 +17,7 @@ import {
 } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
-import { chip } from './bits';
+import { chip, helpButton } from './bits';
 import { CARD, FIELD, HINT, MUTED, SNIPPET_PLACEHOLDER, TITLE } from './styles';
 
 type Tx = (english: string, chinese: string) => unknown;
@@ -175,11 +175,16 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
           )}
         </Column>
       </Container>
-      <Row class="w-full px-1 items-center">
+      <Row class="w-full px-1 gap-2 items-center">
         <Text style={{ fontFamily: geist }} class={HINT}>
           {tx('Saved to snippets.json', '已保存到 snippets.json')}
         </Text>
         <Spacer />
+        {helpButton(
+          'spark-snippets-help-btn',
+          tx('Help', '帮助'),
+          actions.openHelp('snippets'),
+        )}
         <KitButton variant="glass" size="sm" onClick={actions.openSnippetsFile}>
           <Row class="gap-1.5 items-center">
             <Text style={{ fontFamily: geist }} class="text-[12px] font-medium">

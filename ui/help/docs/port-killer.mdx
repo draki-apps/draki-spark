@@ -1,0 +1,50 @@
+---
+id: port-killer
+title: Port Killer
+trigger: port
+category: wasm
+summary: Inspect listening TCP/UDP network ports and terminate the owning process
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Port Killer
+
+List listening network sockets across macOS, Linux, and Windows, inspect bind address, protocol, PID, and user in the preview pane, and stop the owning process in one keystroke.
+
+## Triggers
+
+| Input | Behavior |
+| :--- | :--- |
+| `port` | Lists listening sockets (up to 50) |
+| `port 3000` | Filters by port number (exact port matches rank first) |
+| `port postgres` | Filters by process name, user, bind address, protocol (`TCP`/`UDP`), or PID |
+| `端口 8080` / `端口占用` / `杀端口` | Global keyword triggers |
+
+## Examples
+
+```text
+port
+port 3000
+port postgres
+端口 8080
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Terminate (`SIGTERM`) | `↩` | Gracefully stops the owning process, stays open & refreshes |
+| Force Kill (`SIGKILL`) | `⌘⌫` | Forcefully kills the process |
+| Open `http://127.0.0.1:<port>` | `⌘O` | Opens the local service in your browser |
+| Copy Port | `⌘C` | Copies the port number |
+| Copy PID | `⇧⌘C` | Copies the numeric PID |
+
+<Callout kind="info" title="Platform Tools">
+  Discovers ports using `lsof` on macOS, `ss` (with `lsof` fallback) on Linux, and `netstat` + `tasklist` on Windows. System PIDs `<= 1` are protected.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `exec`
+- Commands: `lsof`, `ss`, `kill`, `netstat`, `tasklist`, `taskkill`

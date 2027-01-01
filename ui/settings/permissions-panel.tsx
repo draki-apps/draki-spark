@@ -2,6 +2,7 @@ import { type BoolExpr, Column, Container, Row, Text } from '@draki/core';
 import { KitButton } from '@draki/gpui-kit';
 import { geist, geistMono } from '../../app/fonts.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
+import { helpButton } from './bits';
 import { CARD, HINT, TITLE } from './styles';
 
 type Tx = (english: string, chinese: string) => unknown;
@@ -29,13 +30,18 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
     <Column class="w-full gap-3.5">
       <Container class={CARD}>
         <Column class="w-full gap-1.5">
-          <Row class="w-full gap-3 items-center">
+          <Row class="w-full gap-2 items-center">
             <Text
               style={{ fontFamily: geist }}
               class={`${TITLE} flex-1 min-w-0 truncate`}
             >
               {tx('System Permissions', '系统权限')}
             </Text>
+            {helpButton(
+              'spark-permissions-help-btn',
+              tx('Help', '帮助'),
+              actions.openHelp('permissions'),
+            )}
             <KitButton
               variant="glass"
               size="sm"

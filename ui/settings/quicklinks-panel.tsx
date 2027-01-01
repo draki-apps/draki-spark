@@ -3,7 +3,7 @@ import { KitButton, KitInput } from '@draki/gpui-kit';
 import { PencilSimpleIcon, TrashIcon } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
-import { chip } from './bits';
+import { chip, helpButton } from './bits';
 import { CARD, FIELD, HINT, MUTED, TITLE } from './styles';
 
 type Tx = (english: string, chinese: string) => unknown;
@@ -90,11 +90,16 @@ export function QuicklinksPanel({ tx }: { tx: Tx }) {
           </Row>
         </Column>
       </Container>
-      <Row class="w-full px-1 items-center">
+      <Row class="w-full px-1 gap-2 items-center">
         <Text style={{ fontFamily: geist }} class={HINT}>
           {tx('Saved to quicklinks.json', '已保存到 quicklinks.json')}
         </Text>
         <Spacer />
+        {helpButton(
+          'spark-quicklinks-help-btn',
+          tx('Help', '帮助'),
+          actions.openHelp('quicklinks'),
+        )}
         <KitButton
           variant="glass"
           size="sm"

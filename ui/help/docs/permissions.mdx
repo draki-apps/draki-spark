@@ -1,0 +1,44 @@
+---
+id: permissions
+title: Permissions & Sandbox
+trigger: Settings → Permissions
+category: feature
+summary: macOS privacy permissions (Accessibility, Screen Recording, Automation, Full Disk Access) and default-deny WASM sandboxing
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Permissions & Sandbox
+
+Spark combines non-intrusive macOS privacy probes with a **default-deny** capability sandbox for every WASM plugin.
+
+## macOS Privacy Permissions
+
+Status checks never trigger surprise dialogs and are cached for 2 seconds (refreshed on summon and in **Settings → Permissions**):
+
+| Permission | Required By | Purpose |
+| :--- | :--- | :--- |
+| **Accessibility** | Window Management (`wm`), Window Switcher (`win`), Menu Bar Search (`menu`) | Reads/moves windows, invokes app menus, detects editable text fields, and enables active hotkey preemption |
+| **Screen Recording** | OCR & QR (`ocr`) | Captures screen regions for OCR and QR scanning *(Color Picker uses native `NSColorSampler` without it)* |
+| **Automation** | Browser Tabs (`tab`), Web Clipper (`clip`), Finder selection | Queries active browser tabs, Finder selections, and launches terminal commands |
+| **Full Disk Access** | Optional: Safari Bookmarks & History (`bm`, `hist`) | Allows reading Safari's protected `~/Library/Safari` databases |
+
+<Callout kind="tip" title="Automatic Pre-Flight Guidance">
+  If you invoke a plugin whose **required** OS permission is missing, Spark skips executing the plugin and shows a pinned guidance row—press `↩` to trigger the system prompt and open the exact macOS System Settings pane.
+</Callout>
+
+## WASM Plugin Capability Sandbox
+
+Every bundled and third-party WASM plugin declares its exact host permissions in `spark-plugin.toml`. Anything not declared is denied by the host:
+
+| Capability | Access Granted |
+| :--- | :--- |
+| `http` + `allowed_domains` | Outbound HTTP requests restricted strictly to listed hostnames |
+| `fs:read` / `fs:write` + `allowed_paths` | Filesystem access scoped to explicit directories (`$ACTIVE_CONTEXT`, `$CONFIG`, `$CACHE`, etc.) |
+| `exec` + `allowed_commands` | Spawning only explicitly allowlisted executables (no arbitrary shell) |
+| `context:read` | Reading frontmost app, active directory, file selection, or active browser tab |
+| `ax:read` / `ax:control` | macOS Accessibility window and menu operations |
+| `browser:read` / `browser:control` | Reading browser state and focusing tabs |
+| `media:*` / `secrets` | Native eyedropper, OCR, screen capture, PDF operations, or OS keychain |
+
+Review every enabled plugin's granted badges in **Settings → Permissions → Plugin Capability Permissions**, or disable any plugin in **Settings → Plugins**.

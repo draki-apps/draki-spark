@@ -1,0 +1,46 @@
+---
+id: browser-history
+title: Browser History
+trigger: hist
+category: wasm
+summary: Search recent browsing history across Chrome, Arc, Brave, Edge, Vivaldi, Safari, and Firefox
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Browser History
+
+Search recent browser history deduplicated across enabled browsers and ranked by match quality, recency, and visit count.
+
+## Triggers
+
+| Input | Behavior |
+| :--- | :--- |
+| `hist` | Shows your most recent browsing history entries |
+| `hist <query>` | Fuzzy-matches page titles and URLs across enabled browsers |
+
+Browser History only activates via the explicit `hist` trigger so routine launcher searches stay uncluttered.
+
+## Examples
+
+```text
+hist localhost
+hist docs.rs
+hist pull request
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Open | `↩` | Opens the URL in your default browser |
+| Copy URL | `⌘C` | Copies the URL to the clipboard |
+
+<Callout kind="info" title="Supported Browsers">
+  Reads up to 300 recent rows per profile (capped at 800 deduplicated entries) from **Chrome**, **Arc**, **Brave**, **Edge**, **Vivaldi**, **Firefox** (macOS & Linux), and **Safari** (macOS). Configure active browsers in **Settings → Plugins → Browser Sources**.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`, `browser:read`
+- Allowed paths: `~/Library/Application Support`, `~/Library/Safari`, `~/.config`, `~/.mozilla`

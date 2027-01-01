@@ -1,0 +1,44 @@
+---
+id: clipboard
+title: Clipboard History
+trigger: cb
+category: core
+summary: Local SQLite clipboard history for text and OCR-indexed images with automatic password-manager exclusion
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Clipboard History
+
+Search, pin, and re-paste up to **1,000** recent text clips and screenshots stored locally in `<data_dir>/clipboard.sqlite`—with automatic background OCR on copied images and built-in exclusion for password managers.
+
+## Triggers & Shortcuts
+
+| Way to Open | Input |
+| :--- | :--- |
+| Launcher keyword | `cb` or `cb <search query>` |
+| Global / In-launcher hotkey | `Alt+Cmd+V` (macOS) / `Ctrl+Shift+V` (Linux / Windows) |
+| Menu bar tray | **Clipboard History** |
+| Empty-state promotion | Automatically pinned to Row 1 (`→ Paste`) when summoned inside an editable text field |
+
+Search matches case-insensitively across clip text, image OCR text, and source app name. Pinned clips always sort above unpinned clips and are never pruned.
+
+## Examples
+
+```text
+cb
+cb https
+cb screenshot
+```
+
+## Actions
+
+| Clip Type | Primary (`↩`) | Secondary Actions |
+| :--- | :--- | :--- |
+| **Text** | Paste directly into frontmost app (copies + `⌘V` on macOS) | Copy (`⌘C`) |
+| **Image (with OCR)** | Paste recognized OCR text | Copy OCR Text (`⌘C`), Reveal in Finder (`⌘R`), Pin (`⇧⌘P`) |
+| **Image (no OCR)** | Open stored PNG | Reveal in Finder (`⌘R`), Pin (`⇧⌘P`) |
+
+<Callout kind="info" title="Privacy & Password-Manager Exclusion">
+  Spark automatically skips recording copies from **1Password**, **Keychain Access**, **Passwords**, **Bitwarden**, **KeePassXC**, **Dashlane**, and **LastPass**. Stored images live in `<data_dir>/clipboard-images/` and are cleaned up automatically when deleted or pruned.
+</Callout>

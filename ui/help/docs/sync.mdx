@@ -1,0 +1,50 @@
+---
+id: sync
+title: WebDAV Config Sync
+trigger: Settings → Sync
+category: feature
+summary: Push and pull Spark settings, snippets, quicklinks, and encrypted TOTP vault snapshots over WebDAV
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# WebDAV Config Sync
+
+Back up and restore your Spark configuration across machines using any standard WebDAV server (Nextcloud, OwnCloud, Nutstore, Synology, Caddy, etc.).
+
+## What Gets Synced
+
+Spark bundles an explicit allowlist of **9** configuration files into a single JSON snapshot (`schema_version: 1`, default remote path `spark/spark-config.json`):
+
+| File | Contents |
+| :--- | :--- |
+| `plugins_state.json` | Enabled/disabled plugin toggles |
+| `hotkey.json` | Launcher summon shortcut and Spotlight strategy |
+| `plugin_hotkeys.json` | Direct plugin global hotkeys |
+| `browser_sources.json` | Enabled browsers for Bookmarks & History |
+| `snippets.json` | Saved text snippets |
+| `quicklinks.json` | Saved URL templates |
+| `web_search.json` | Custom web search engine definitions |
+| `preferences.json` | Theme, language, and Vim mode preferences |
+| `totp_vault.enc.json` | Encrypted TOTP vault (synced strictly as ciphertext; restored `0o600`) |
+
+<Callout kind="info" title="Excluded Local-Only Files">
+  `webdav.json` (credentials, stored `0o600` locally), `clipboard.sqlite`, `clipboard-images/`, plugin secret stores, and `marks.json` are **never** uploaded.
+</Callout>
+
+## Setup & Operations
+
+1. Enter your **Server URL** (`https://...`, no embedded credentials or query string), **Username**, **Password**, and **Remote Path** (e.g. `spark/spark-config.json`).
+2. Click **Save**, then **Test Connection** (`PROPFIND` with `OPTIONS`/`HEAD` fallback).
+3. Click **Push Now** to create missing parent folders (`MKCOL`) and upload your snapshot (`PUT`).
+4. On another device, click **Pull & Restore** (`GET`) to restore and hot-reload plugins, hotkeys, theme, and language.
+
+<Callout kind="tip" title="Automatic Local Backup on Pull">
+  Before overwriting any local file during **Pull & Restore**, Spark backs up existing allowlisted files to `<config_dir>/.webdav-backup/` and writes restored files atomically. Passwords are redacted as `[REDACTED]` in status messages.
+</Callout>
+
+## Validation & Limits
+
+- Each local config file must be valid JSON and `<= 8 MiB` (symlinks are rejected).
+- Remote snapshots are capped at `16 MiB` with a `10s` connect / `15s` request timeout.
+- Missing allowlisted files are skipped cleanly; local files absent from a remote snapshot are left untouched.

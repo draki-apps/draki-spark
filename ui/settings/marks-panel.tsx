@@ -3,6 +3,7 @@ import { KitBadge, KitButton } from '@draki/gpui-kit';
 import { BookmarkSimpleIcon, TrashIcon } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
+import { helpButton } from './bits';
 import { CARD, HINT, TITLE } from './styles';
 
 type Tx = (english: string, chinese: string) => unknown;
@@ -14,9 +15,17 @@ export function MarksPanel({ tx }: { tx: Tx }) {
         <Column class="w-full gap-2">
           <Row class="w-full gap-2 items-center">
             <BookmarkSimpleIcon className="size-4 text-[#b45309] dark:text-[#fbbf24]" />
-            <Text style={{ fontFamily: geist }} class={TITLE}>
+            <Text
+              style={{ fontFamily: geist }}
+              class={`${TITLE} flex-1 min-w-0 truncate`}
+            >
               {tx('Global Single-Letter Marks', '全局单字母标记')}
             </Text>
+            {helpButton(
+              'spark-marks-help-btn',
+              tx('Help', '帮助'),
+              actions.openHelp('marks'),
+            )}
           </Row>
           <Text style={{ fontFamily: geist }} class={HINT}>
             {tx(

@@ -84,6 +84,7 @@ pub fn open_settings() {
     open_settings_for(integration_test_session());
 }
 fn open_settings_for(headless: bool) {
+    nav::reset_settings_nav();
     if let Some(handle) = super::current_app_handle() {
         let _ = handle.open_window(settings_open_options());
     }
@@ -313,9 +314,14 @@ fn map_quicklink(entry: spark_core::QuicklinkEntry) -> QuicklinkCard {
     }
 }
 
+mod nav;
 mod permissions;
 mod webdav;
 
+pub use nav::{
+    current_settings_tab, navigate_settings, save_settings_tab, set_return_to_help_index,
+    settings_sidebar_counts, take_return_to_help_index,
+};
 pub use permissions::{OsPermissionView, list_os_permissions, request_os_permission};
 pub use webdav::{
     load_webdav_config, reload_index_async, save_webdav_config, webdav_pull_async,

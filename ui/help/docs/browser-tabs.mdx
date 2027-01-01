@@ -1,0 +1,49 @@
+---
+id: browser-tabs
+title: Browser Tabs
+trigger: tab
+category: wasm
+summary: Search and switch directly to any open tab across running browsers
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Browser Tabs
+
+Find and jump straight to any open tab across running browsers—including **Chrome**, **Arc**, **Brave**, **Edge**, **Vivaldi**, **Safari**, and **Firefox**—with frontmost-browser prioritization.
+
+## Triggers
+
+| Input | Behavior |
+| :--- | :--- |
+| `tab` | Lists all open tabs across running browsers |
+| `tab <query>` | Fuzzy-matches tab title, URL, domain, and browser name |
+| `tabs` / `open tabs` / `标签页` / `切换标签` | Global shortcuts that list all open tabs |
+
+Tabs belonging to the currently focused browser receive a priority boost, and active tabs display an **Active** badge.
+
+## Examples
+
+```text
+tab
+tab github
+tab localhost:3000
+tabs
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Focus Tab | `↩` | Switches directly to that browser window and tab, then closes Spark |
+| Copy URL | `⌘C` | Copies the tab URL |
+| Show QR Code | Action drawer | Completes `qr <url>` to display a scannable QR code |
+| Open URL | Action drawer | Opens the URL in your default browser |
+
+<Callout kind="tip" title="macOS Automation">
+  Focusing tabs in Chromium browsers or Safari may prompt for macOS **Automation** permission the first time Spark controls that browser.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `browser:read`, `browser:control`

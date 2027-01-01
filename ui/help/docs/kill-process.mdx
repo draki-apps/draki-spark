@@ -1,0 +1,44 @@
+---
+id: kill-process
+title: Kill Process
+trigger: kill
+category: wasm
+summary: Find running processes by name or PID and send SIGTERM or SIGKILL
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Kill Process
+
+Quickly search running processes (ranked by CPU usage, memory RSS, and PID) and terminate unresponsive apps or background jobs.
+
+## Trigger
+
+| Input | Behavior |
+| :--- | :--- |
+| `kill` | Lists top running processes (up to 50) sorted by CPU% and RSS |
+| `kill <query>` | Fuzzy-matches process basename, full command line, or PID |
+
+## Examples
+
+```text
+kill
+kill node
+kill 12345
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Terminate (`SIGTERM`) | `↩` | Runs `kill -TERM <pid>` (`taskkill /PID` on Windows), stays open & refreshes |
+| Force Kill (`SIGKILL`) | `⌘⌫` | Runs `kill -KILL <pid>` (`taskkill /F /PID` on Windows), stays open & refreshes |
+
+<Callout kind="info" title="Safety Guard">
+  System PIDs `<= 1` are protected and cannot be signaled.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `exec`
+- Commands: `ps`, `kill`, `tasklist`, `taskkill`

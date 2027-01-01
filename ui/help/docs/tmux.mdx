@@ -1,0 +1,46 @@
+---
+id: tmux
+title: tmux
+trigger: tmux
+category: wasm
+summary: Resolve the focused tmux pane directory as context and jump between tmux panes
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# tmux
+
+List and jump across all running `tmux` panes, browse any pane's working directory directly inside Spark, and automatically supply the active tmux pane's directory to context-aware plugins such as **Live Grep (`rg`)**.
+
+## Triggers
+
+| Input | Behavior |
+| :--- | :--- |
+| `tmux` | Lists all panes across sessions (`session:window.pane`) |
+| `tmux <filter>` | Filters by target, window name, current command, or pane path |
+
+## Examples
+
+```text
+tmux
+tmux dev nvim
+tmux work:1.0
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Browse Directory | `↩` | Opens the pane's working directory directly in Spark's file browser |
+| Switch tmux Client Here | `⌘↩` | Runs `tmux switch-client -t <session:window.pane>` and closes Spark |
+| Open / Reveal | Action drawer | Opens the directory or reveals it in Finder |
+| Copy Path | `⌘C` | Copies the pane's working directory path |
+
+<Callout kind="info" title="Automatic Terminal Context">
+  On macOS and Linux, the tmux context provider inspects the frontmost terminal (Ghostty, iTerm2, Terminal, Warp, WezTerm, Alacritty, kitty, Tabby, Hyper, GNOME Terminal, Ptyxis, Konsole, Rio) and exposes the focused tmux pane's `pane_current_path` as Spark's active directory.
+</Callout>
+
+## Permissions
+
+- Capabilities: `exec`
+- Commands: `ps`, `tmux`

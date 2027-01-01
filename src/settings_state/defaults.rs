@@ -42,6 +42,12 @@ pub(crate) fn default_state() -> super::super::State {
         webdav_last_status: String::new(),
         webdav_last_sync: "Never".to_string(),
         os_permissions: Vec::new(),
+        active_tab: "general".to_string(),
+        help_topic: String::new(),
+        help_title_en: String::new(),
+        help_title_zh: String::new(),
+        help_trigger: String::new(),
+        help_found: false,
         status_toast: String::new(),
     }
 }

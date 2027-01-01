@@ -1,0 +1,47 @@
+---
+id: docker-manager
+title: Docker
+trigger: dk
+category: wasm
+summary: Manage Docker or Podman containers and images, stream logs, and open interactive shells
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Docker
+
+Inspect and control **Docker** or **Podman** containers and images without leaving Spark. Containers are sorted Running → Paused/Restarting → Exited.
+
+## Triggers & Views
+
+| Input | View / Behavior |
+| :--- | :--- |
+| `dk [filter]` / `dk ps [filter]` | Lists containers (`ps -a --no-trunc`), filtered by name, image, ID, status, or ports |
+| `dk img [filter]` | Lists local images (`image` / `images` also work) |
+| `docker` / `podman` / `orbstack` / `容器` | Global exact keywords opening Containers view |
+| `镜像` / `docker img` | Global exact keywords opening Images view |
+
+## Examples
+
+```text
+dk
+dk postgres
+dk img alpine
+```
+
+## Actions
+
+| Target | Primary (`↩`) | Secondary Actions |
+| :--- | :--- | :--- |
+| Running container | Open Shell (`exec -it <id> sh`) | Stop (`⌘.`), Restart (`⇧⌘R`), Stream Logs (`⌘L`), Copy ID (`⌘C`), Force Remove (`⌘⌫`) |
+| Stopped container | Start Container (`start <id>`) | Remove (`⌘⌫`), Stream Logs (`⌘L`), Copy ID (`⌘C`) |
+| Local image | Run Image (`run --rm -it <ref> sh`) | Copy Image Name (`⌘C`), Copy `docker run` (`⇧⌘C`), Remove Image (`⌘⌫`) |
+
+<Callout kind="info" title="Engine Auto-Detection">
+  Spark auto-detects `docker` on `PATH` and falls back to `podman`. Works with Docker Desktop, OrbStack, Colima, Rancher Desktop, and Podman.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `exec`
+- Commands: `docker`, `podman`, `osascript`, `open`, `gnome-terminal`, `xterm`, `wt`, `cmd`

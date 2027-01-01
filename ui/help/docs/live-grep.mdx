@@ -1,0 +1,60 @@
+---
+id: live-grep
+title: Live Grep
+trigger: rg
+category: wasm
+summary: Search file contents in the active directory (or a custom path) using ripgrep
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Live Grep
+
+Search source code and text files in the active directory (Finder, terminal, or focused tmux pane) with `ripgrep` (`rg`), complete with syntax-highlighted inline match previews.
+
+## Trigger & Syntax
+
+```text
+rg [flags] [path_override] <pattern>
+```
+
+Supports quoted strings, backslash escapes, `--` flag termination, and an optional leading path override (`/`, `~/`, or drive path).
+
+### Supported Flags
+
+| Flag | Meaning |
+| :--- | :--- |
+| `-i` / `--ignore-case` | Case-insensitive search |
+| `-s` / `--case-sensitive` | Case-sensitive search |
+| `-F` / `--fixed-strings` | Literal string match (no regex) |
+| `-w` / `--word-regexp` | Whole-word matches only |
+| `-t <type>` / `--type=<type>` | Restrict by ripgrep file type (e.g. `-t rust`, `-t ts`) |
+| `-g <glob>` / `--glob=<glob>` | Include or exclude files by glob |
+| `--hidden` / `--no-ignore` | Include hidden or gitignored files |
+
+## Examples
+
+```text
+rg -t rust -i TODO
+rg -g '*.ts' -F "createContext"
+rg ~/projects/app --hidden unwrap
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Open File | `↩` | Opens the matched file |
+| Copy Path | `⌘C` | Copies the full file path |
+| Copy `file:line` | `⇧⌘C` | Copies `<path>:<line>` for quick editor jumps |
+| Reveal in Finder | Action drawer | Reveals the file in Finder |
+
+<Callout kind="warning" title="Prerequisites & Safety">
+  Requires `rg` (`ripgrep`) on `PATH`. Always runs with `--max-count 5 --max-filesize 1M` and an 8-second timeout; dangerous preprocessor/config flags (`--pre`, `--config`, `-f`) are blocked.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `exec`
+- Allowed commands: `rg`
+- Allowed paths: `$ACTIVE_CONTEXT`, `~`

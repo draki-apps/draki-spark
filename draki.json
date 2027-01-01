@@ -3,6 +3,17 @@
   "appDir": "./app",
   "outDir": "./src/generated",
   "defaultTheme": "system",
+  "plugins": ["mdx"],
+  "mdx": {
+    "prose": {
+      "size": "sm",
+      "color": "slate"
+    },
+    "shiki": {
+      "light": "github-light",
+      "dark": "github-dark"
+    }
+  },
   "window": {
     "title": "Spark",
     "width": 780,

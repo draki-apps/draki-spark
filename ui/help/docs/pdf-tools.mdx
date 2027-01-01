@@ -1,0 +1,49 @@
+---
+id: pdf-tools
+title: PDF Tools
+trigger: pdf
+category: wasm
+summary: Merge selected PDFs, extract text with OCR fallback, and export pages as PNG images
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# PDF Tools
+
+Merge multiple `.pdf` files, extract text (with automatic OCR fallback for scanned PDFs), or render specific pages to PNG images directly from your active file selection.
+
+## Triggers & Page Range Syntax
+
+Select 1 to 64 `.pdf` files and type `pdf` (or global keywords `merge pdf`, `合并pdf`, `提取文字`, `转图片`):
+
+| Input | Behavior |
+| :--- | :--- |
+| `pdf` | Offers **Merge PDFs** (when 2+ selected), **Extract Text**, and **Export Pages (all)** |
+| `pdf 1-3,5` | Exports pages 1, 2, 3, and 5 as PNG into `<stem>_pages/` |
+| `pdf all` | Exports all pages (up to 100 pages per run) |
+
+## Examples
+
+```text
+pdf
+pdf 1-3,5
+merge pdf
+```
+
+## Actions
+
+| Operation | Output Written |
+| :--- | :--- |
+| **Merge PDFs** (`↩`) | Non-clobbering `Merged.pdf` in the source directory |
+| **Extract Text** (`↩`) | `<stem>.txt` (falls back to OCR when extracted text has `< 20` characters) |
+| **Export Pages** (`↩`) | PNG files inside `<stem>_pages/` |
+| **Reveal in Finder** (Secondary) | Reveals the output file or folder |
+
+<Callout kind="info" title="Limits & Safety">
+  Each PDF is capped at 256 MiB, batches at 64 PDFs, and PNG exports at 100 pages. Output names never overwrite existing files.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`, `fs:write`, `media:pdf`, `media:ocr`
+- Allowed paths: `$ACTIVE_CONTEXT`

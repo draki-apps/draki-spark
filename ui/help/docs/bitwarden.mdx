@@ -1,0 +1,47 @@
+---
+id: bitwarden
+title: Bitwarden
+trigger: bw
+category: wasm
+summary: Search your Bitwarden vault and copy login credentials on demand
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Bitwarden
+
+Search login items in your Bitwarden vault with automatic boosting for the active browser website, fetching secrets on demand via the Bitwarden CLI.
+
+## Triggers
+
+| Input | Behavior |
+| :--- | :--- |
+| `bw <query>` | Searches Bitwarden login items matching `<query>` |
+| `login` / `bw` / `bitwarden` / `vault` / `密码` | Global exact keywords (with browser active) |
+
+When a browser tab is active, matching vault items receive a strong boost and display a **Current Site** badge. Passwords are never loaded into search results—they are fetched only when you execute Copy Password.
+
+## Examples
+
+```text
+bw github
+bw aws
+login
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Copy Password | `↩` | Runs `bw get password <id>`, copies to clipboard, and closes Spark |
+| Copy Username | Action drawer | Runs `bw get username <id>` and copies the username |
+| Open URL | Action drawer | Opens the login item's first saved URI |
+
+<Callout kind="warning" title="Bitwarden CLI Required">
+  Install the Bitwarden CLI (`bw`), sign in with `bw login`, and unlock your vault with `BW_SESSION` exported (`bw unlock`) before querying.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `exec`
+- Commands: `bw`

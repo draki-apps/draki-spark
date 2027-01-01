@@ -1,0 +1,55 @@
+---
+id: editor-projects
+title: Editor Projects
+trigger: proj
+category: wasm
+summary: Jump into recent VS Code, Cursor, Windsurf, Zed, and IntelliJ IDEA projects
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Editor Projects
+
+Fuzzy-search recent workspaces across your installed code editors and reopen any project directly in the editor that owns it.
+
+## Triggers
+
+| Input | Behavior |
+| :--- | :--- |
+| `proj` | Lists recent existing projects across detected editors |
+| `proj <filter>` | Substring-matches project folder name or full path |
+| `<query>` | Global search match (2+ characters) |
+
+## Supported Editors
+
+| Editor | Source Read |
+| :--- | :--- |
+| VS Code / Cursor / Windsurf | `User/globalStorage/storage.json` (macOS & Linux) |
+| Zed | `~/Library/Application Support/Zed/db/db.sqlite` (macOS) |
+| JetBrains IntelliJ IDEA | `~/Library/Application Support/JetBrains/Idea/options/recentProjects.xml.json` (macOS) |
+
+## Examples
+
+```text
+proj
+proj spark
+proj web-app
+```
+
+## Actions
+
+| Action | Shortcut | Behavior |
+| :--- | :--- | :--- |
+| Open in Editor | `↩` | Opens the project folder in its matching editor app |
+| Open Path | `⌘O` | Opens the directory with your OS file manager |
+| Reveal in Finder | Action drawer | Reveals the folder in Finder |
+| Copy Path | Action drawer | Copies the project path |
+
+<Callout kind="info" title="Automatic Validation">
+  Only directories that still exist on disk are listed, and duplicate paths are deduplicated automatically.
+</Callout>
+
+## Permissions
+
+- Capabilities: `context:read`, `fs:read`
+- Allowed paths: `~/Library/Application Support`, `~/.config`, `~/.local/share`

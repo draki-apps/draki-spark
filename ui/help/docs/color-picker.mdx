@@ -1,0 +1,49 @@
+---
+id: color-picker
+title: Color Picker
+trigger: color
+category: wasm
+summary: Convert HEX, RGB, HSL, OKLCH, and CSS named colors, or pick any pixel from your screen
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Color Picker
+
+Parse and convert colors between **HEX**, **RGB**, **HSL**, and **OKLCH** with live swatches, look up CSS Color Level 4 named colors, or sample any pixel from your screen using the native eyedropper.
+
+## Triggers & Supported Formats
+
+| Input | Behavior |
+| :--- | :--- |
+| `color #3B82F6` | Converts HEX (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`, `0x...`, or bare hex) |
+| `color rgb(16, 163, 127)` | Parses `rgb()`, `rgba()`, `hsl()`, `hsla()`, and `oklch()` |
+| `color cornflowerblue` | Looks up 148 CSS named colors + `transparent` (with prefix suggestions) |
+| `color pick` | Launches the native screen eyedropper (`eyedropper`, `拾色`, `取色`) |
+
+Also matches globally whenever you type `#...`, `0x...`, `rgb(`, `rgba(`, `hsl(`, `hsla(`, `oklch(`, an exact CSS color name, or eyedropper keywords (`eyedropper`, `color picker`, `拾色`, `取色`, `吸管`).
+
+## Examples
+
+```text
+color #3B82F6
+color oklch(0.65 0.2 250)
+color pick
+#ff6600
+```
+
+## Actions
+
+| Item | Primary (`↩`) | Secondary |
+| :--- | :--- | :--- |
+| HEX / RGB / HSL / OKLCH row | Copies the formatted color string | — |
+| Pick Color from Screen | Opens screen sampler, copies `#RRGGBB`, fills `color #RRGGBB` | — |
+| Named color suggestion | Copies `#HEX` | **Use this color** (`color <name>`) |
+
+<Callout kind="info" title="Screen Sampler">
+  Screen color picking uses the native host eyedropper (`media:eyedropper`) and keeps Spark open with the sampled `#RRGGBB` loaded for immediate format conversion.
+</Callout>
+
+## Permissions
+
+- Capabilities: `media:eyedropper`

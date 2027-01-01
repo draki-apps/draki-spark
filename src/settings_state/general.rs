@@ -4,6 +4,10 @@ use super::quicklinks::map_quicklinks;
 impl State {
     pub(crate) fn do_load_settings(&mut self) {
         self.reload_local();
+        self.active_tab = crate::runtime_bridge::current_settings_tab();
+        if crate::runtime_bridge::take_return_to_help_index() {
+            self.do_open_help("index".to_string());
+        }
         crate::runtime_bridge::apply_saved_theme();
     }
     pub(crate) fn do_close_settings(&mut self) {
