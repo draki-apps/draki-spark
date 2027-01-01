@@ -11,6 +11,7 @@ pub mod files;
 pub mod hotkey_setup;
 pub mod model;
 pub mod ocr;
+pub mod permissions;
 mod pinyin;
 pub mod preferences;
 pub mod system;
@@ -36,7 +37,13 @@ pub use model::{
     ItemKind, NamedAction, PluginActionOutcome, PluginTriggerMeta, QueryContext, QueryResponse,
     SearchItem, TaskScope, TriggerBadge, TriggerKind,
 };
-pub use preferences::{AppPreferences, detect_system_locale, normalize_locale};
+pub use permissions::{
+    OsPermissionCard, OsPermissionStatus, list_os_permissions, request_os_permission,
+};
+pub use preferences::{
+    AppPreferences, detect_system_locale, is_zh_display_locale, normalize_locale,
+    set_display_locale,
+};
 pub use spark_preview::{
     PreviewPlatform, PreviewProvider, PreviewProviderMeta, PreviewProviderStatus, PreviewRegistry,
 };

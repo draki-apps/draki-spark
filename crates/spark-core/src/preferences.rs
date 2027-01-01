@@ -7,11 +7,27 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 const FILE_NAME: &str = "preferences.json";
+static DISPLAY_ZH: AtomicBool = AtomicBool::new(false);
+
+/// Updates the process-wide display locale used by localized system commands and settings.
+pub fn set_display_locale(locale: &str) {
+    let resolved = match normalize_locale(locale) {
+        "system" => detect_system_locale(),
+        other => other,
+    };
+    DISPLAY_ZH.store(resolved == "zh-CN", Ordering::Relaxed);
+}
+
+/// Returns true when user-facing system items should prefer Simplified Chinese titles.
+pub fn is_zh_display_locale() -> bool {
+    DISPLAY_ZH.load(Ordering::Relaxed)
+}
 
 fn default_theme() -> String {
     "system".to_owned()

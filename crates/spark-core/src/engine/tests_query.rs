@@ -234,3 +234,76 @@ async fn partial_plugin_names_complete_into_the_trigger() {
             .all(|item| !item.id.starts_with("plugin-entry:"))
     );
 }
+
+#[test]
+fn global_tiers_enforce_exact_trigger_intent_apps_and_url_ordering() {
+    use super::tiers::{apply_global_tiers, direct_url_item};
+    use crate::context_rank::rank_items_smart;
+    use std::collections::HashMap;
+
+    // 1. Exact trigger (`wm`) beats loose fuzzy app (`WebStorm`) and prefix file.
+    let mut wm_trigger = sample_item("plugin-entry:window-manager", 500);
+    wm_trigger.title = "Window Manager".to_string();
+    wm_trigger.badge = Some("wm".to_string());
+    let mut fuzzy_app = sample_item("app:/Applications/WebStorm.app", 180);
+    fuzzy_app.title = "WebStorm".to_string();
+    fuzzy_app.kind = ItemKind::Application;
+    let mut file = sample_item("file:/tmp/wm_notes.txt", 8_000);
+    file.title = "wm_notes.txt".to_string();
+    file.kind = ItemKind::File;
+    let mut wm_items = vec![file, fuzzy_app, wm_trigger];
+    apply_global_tiers(&mut wm_items, "wm", None);
+    rank_items_smart(&mut wm_items, "wm", None, &HashMap::new());
+    assert_eq!(wm_items[0].id, "plugin-entry:window-manager");
+    assert_eq!(wm_items[1].kind, ItemKind::Application);
+    assert_eq!(wm_items[2].kind, ItemKind::File);
+
+    // 2. Prefix app (`Safari`) beats System Setting and prefix-matching file (`safari_notes.txt`).
+    let mut app = sample_item("app:/Applications/Safari.app", 120);
+    app.title = "Safari".to_string();
+    app.kind = ItemKind::Application;
+    let mut setting = sample_item("setting:network", 120);
+    setting.title = "Safari Settings".to_string();
+    setting.kind = ItemKind::SystemSetting;
+    let mut saf_file = sample_item("file:/tmp/safari_notes.txt", 8_000);
+    saf_file.title = "safari_notes.txt".to_string();
+    saf_file.kind = ItemKind::File;
+    let mut saf_items = vec![saf_file, setting, app];
+    apply_global_tiers(&mut saf_items, "saf", None);
+    rank_items_smart(&mut saf_items, "saf", None, &HashMap::new());
+    assert_eq!(saf_items[0].kind, ItemKind::Application);
+    assert_eq!(saf_items[1].kind, ItemKind::SystemSetting);
+    assert_eq!(saf_items[2].kind, ItemKind::File);
+
+    // 3. Pasted URL orders: Open URL > Clean URL > QR Code.
+    let url = "https://github.com/draki-apps/spark?utm_source=x";
+    let open = direct_url_item(url).expect("direct url item");
+    let mut clean = sample_item("web-clipper:clean", 1_500);
+    clean.title = "Clean URL".to_string();
+    let mut qr = sample_item("qr-code:1", 1_250);
+    qr.title = "QR Code · github.com".to_string();
+    qr.kind = ItemKind::File;
+    qr.icon_key = "qrcode".to_string();
+    let mut url_items = vec![qr, clean, open];
+    apply_global_tiers(&mut url_items, url, None);
+    rank_items_smart(&mut url_items, url, None, &HashMap::new());
+    assert!(url_items[0].id.starts_with("direct-url:"));
+    assert_eq!(url_items[1].id, "web-clipper:clean");
+    assert_eq!(url_items[2].id, "qr-code:1");
+
+    // 4. Bare word `white` stays below prefix app `Whiteboard`, while `#fff` hits T1 above apps.
+    let mut wb = sample_item("app:/Applications/Whiteboard.app", 100);
+    wb.title = "Whiteboard".to_string();
+    wb.kind = ItemKind::Application;
+    let mut css = sample_item("color-picker:white", 1_400);
+    css.title = "#FFFFFF".to_string();
+    let mut word_items = vec![css.clone(), wb.clone()];
+    apply_global_tiers(&mut word_items, "white", None);
+    rank_items_smart(&mut word_items, "white", None, &HashMap::new());
+    assert_eq!(word_items[0].kind, ItemKind::Application);
+
+    let mut hex_items = vec![wb, css];
+    apply_global_tiers(&mut hex_items, "#fff", None);
+    rank_items_smart(&mut hex_items, "#fff", None, &HashMap::new());
+    assert_eq!(hex_items[0].id, "color-picker:white");
+}

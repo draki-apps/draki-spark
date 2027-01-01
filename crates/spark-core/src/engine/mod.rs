@@ -4,6 +4,7 @@ mod discovery;
 mod providers;
 mod route;
 mod search;
+mod tiers;
 
 #[cfg(test)]
 mod test_support;

@@ -154,3 +154,17 @@ fn command_tables_cover_macos_and_linux_without_spawning() {
         assert!(linux_argv(command.id).is_some(), "{}", command.id);
     }
 }
+
+#[test]
+fn system_commands_render_bilingual_titles() {
+    let lock = COMMANDS.iter().find(|cmd| cmd.id == "lock").unwrap();
+    assert_eq!(
+        command_item_for_locale(lock, 10, false).title,
+        "Lock Screen"
+    );
+    assert_eq!(command_item_for_locale(lock, 10, true).title, "锁定屏幕");
+    for cmd in COMMANDS {
+        assert!(!cmd.title_zh.is_empty());
+        assert!(!cmd.subtitle_zh.is_empty());
+    }
+}

@@ -8,9 +8,12 @@ use super::SparkEngine;
 use super::discovery::{ensure_bare_trigger_completes, plugin_discovery_items};
 use super::providers::{app_query, clipboard_query, file_query, plugin_query, system_query};
 use super::route::{QueryRoute, route_for};
+use super::tiers::{apply_global_tiers, direct_url_item};
 use crate::context_rank::{SummonContext, build_lazy_empty_state_items, rank_items_smart};
 use crate::files::{browse_path_with_pin, equivalent_paths};
 use crate::model::{QueryResponse, SearchItem, TriggerBadge};
+
+const GLOBAL_FILE_LIMIT: usize = 6;
 
 pub(super) async fn search_with_context(
     engine: &SparkEngine,
@@ -152,8 +155,11 @@ pub(super) async fn search_with_context(
                 engine.fanout(
                     &mut tasks,
                     cancel.clone(),
-                    file_query(terms.clone(), limit, cancel.clone()),
+                    file_query(terms.clone(), limit.min(GLOBAL_FILE_LIMIT), cancel.clone()),
                 );
+            }
+            if let Some(url_item) = direct_url_item(&terms) {
+                items.push(url_item);
             }
             engine.fanout(
                 &mut tasks,
@@ -212,6 +218,9 @@ pub(super) async fn search_with_context(
             .get(&query_key)
             .cloned()
     };
+    if !cancelled && matches!(route, QueryRoute::Global) {
+        apply_global_tiers(&mut items, &context.terms, latched_id.as_deref());
+    }
     let usage = engine
         .usage_counts
         .lock()

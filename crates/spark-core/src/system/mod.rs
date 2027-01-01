@@ -129,10 +129,19 @@ fn consider_field(
 }
 
 fn command_item(command: &SystemCommand, score: i64) -> SearchItem {
+    command_item_for_locale(command, score, crate::preferences::is_zh_display_locale())
+}
+
+fn command_item_for_locale(command: &SystemCommand, score: i64, zh: bool) -> SearchItem {
     SearchItem {
         id: format!("system:{}", command.id),
-        title: command.title.to_string(),
-        subtitle: command.subtitle.to_string(),
+        title: if zh { command.title_zh } else { command.title }.to_string(),
+        subtitle: if zh {
+            command.subtitle_zh
+        } else {
+            command.subtitle
+        }
+        .to_string(),
         kind: ItemKind::SystemCommand,
         icon_key: command.icon_key.to_string(),
         path: None,

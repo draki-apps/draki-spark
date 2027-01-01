@@ -1,0 +1,223 @@
+//! Unified 7-tier priority ladder for global launcher search.
+//!
+//! Each tier sits at least `10_000` points apart so provider sub-scores (`0..=2_000`)
+//! cannot bleed across intent boundaries. Only an explicit user Keyword Latch
+//! (`GLOBAL_LATCH_TIER_JUMP`) can override the default hierarchy.
+
+use crate::model::{ItemAction, ItemKind, NamedAction, SearchItem};
+
+pub(super) const TIER_EXACT_TRIGGER: i64 = 90_000;
+pub(super) const TIER_STRUCTURED_INTENT: i64 = 80_000;
+pub(super) const TIER_EXACT_APP: i64 = 70_000;
+pub(super) const TIER_PREFIX_APP_OR_TRIGGER: i64 = 60_000;
+pub(super) const TIER_FUZZY_APP_AND_SYSTEM: i64 = 45_000;
+pub(super) const TIER_PASSIVE_PLUGIN: i64 = 30_000;
+pub(super) const TIER_GLOBAL_FILE: i64 = 10_000;
+pub(super) const TIER_WEB_FALLBACK: i64 = 1_000;
+
+/// Extra latch boost applied in global search on top of `rank_items_smart`'s 5_000
+/// so a repeatedly chosen item can jump two tiers (`+25_000` total).
+pub(super) const GLOBAL_LATCH_TIER_JUMP: i64 = 20_000;
+
+const MAX_SUB_SCORE: i64 = 2_000;
+
+/// If `query` is a bare URL (`http://`, `https://`, or `www.`), builds a direct Open URL row.
+pub(super) fn direct_url_item(query: &str) -> Option<SearchItem> {
+    let url = parse_bare_url(query)?;
+    let host = url::Url::parse(&url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(ToOwned::to_owned))
+        .unwrap_or_else(|| url.clone());
+    Some(SearchItem {
+        id: format!("direct-url:{url}"),
+        title: format!("Open {host}"),
+        subtitle: url.clone(),
+        kind: ItemKind::WebSearch,
+        icon_key: "globe".to_string(),
+        path: None,
+        preview_text: None,
+        badge: Some("URL".to_string()),
+        autocomplete: None,
+        score: 800,
+        primary_action: ItemAction::OpenUrl { url: url.clone() },
+        secondary_actions: vec![
+            NamedAction::new(
+                "copy-url",
+                "Copy URL",
+                "⌘C",
+                ItemAction::CopyText { text: url },
+            )
+            .with_icon("copy"),
+        ],
+        control: None,
+    })
+}
+
+/// Re-scores all global search results onto the unified 7-tier ladder.
+pub(super) fn apply_global_tiers(
+    items: &mut [SearchItem],
+    query_terms: &str,
+    latched_id: Option<&str>,
+) {
+    let trimmed = query_terms.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let is_url = parse_bare_url(trimmed).is_some();
+    for item in items.iter_mut() {
+        let mut tiered = classify_global_score(item, trimmed, &lower, is_url);
+        if latched_id == Some(item.id.as_str()) {
+            tiered = tiered.saturating_add(GLOBAL_LATCH_TIER_JUMP);
+        }
+        item.score = tiered;
+    }
+}
+
+pub(super) fn demote_global_file_score(score: i64) -> i64 {
+    score.clamp(0, 8_000) / 10
+}
+
+fn classify_global_score(item: &SearchItem, trimmed: &str, lower: &str, is_url: bool) -> i64 {
+    let sub = clamp_sub_score(item.score);
+    if item.id.starts_with("direct-url:") {
+        return TIER_STRUCTURED_INTENT + 800;
+    }
+    if item.id.starts_with("plugin-entry:") {
+        return classify_plugin_entry(item, lower);
+    }
+    if item.icon_key == "qrcode" {
+        return if is_url {
+            TIER_STRUCTURED_INTENT + 300
+        } else {
+            TIER_EXACT_TRIGGER + 500
+        };
+    }
+    match item.kind {
+        ItemKind::Calculator => TIER_STRUCTURED_INTENT + 900,
+        ItemKind::Application => classify_app(item, trimmed, lower, sub),
+        ItemKind::SystemSetting => TIER_FUZZY_APP_AND_SYSTEM + sub,
+        ItemKind::SystemCommand => classify_system_command(item, lower, sub),
+        ItemKind::Plugin => classify_plugin_item(item, trimmed, lower, is_url, sub),
+        ItemKind::File | ItemKind::Directory => {
+            TIER_GLOBAL_FILE + demote_global_file_score(item.score)
+        }
+        ItemKind::WebSearch => TIER_WEB_FALLBACK + item.score.clamp(0, 5_000),
+        ItemKind::Clipboard => TIER_PASSIVE_PLUGIN + sub,
+    }
+}
+
+fn classify_plugin_entry(item: &SearchItem, lower: &str) -> i64 {
+    let trigger = item
+        .badge
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !trigger.is_empty() && trigger == lower {
+        TIER_EXACT_TRIGGER + 800
+    } else if !trigger.is_empty() && trigger.starts_with(lower) {
+        let tightness =
+            300 - i64::try_from(trigger.len().saturating_sub(lower.len())).unwrap_or(0) * 20;
+        TIER_PREFIX_APP_OR_TRIGGER + tightness.clamp(0, 300)
+    } else {
+        TIER_PASSIVE_PLUGIN + 400
+    }
+}
+
+fn classify_app(item: &SearchItem, trimmed: &str, lower: &str, sub: i64) -> i64 {
+    let title = item.title.trim();
+    if title.eq_ignore_ascii_case(trimmed) {
+        return TIER_EXACT_APP + sub;
+    }
+    let title_lower = title.to_ascii_lowercase();
+    if title_lower.starts_with(lower) || matches_acronym(&title_lower, lower) {
+        return TIER_PREFIX_APP_OR_TRIGGER + 200 + sub;
+    }
+    TIER_FUZZY_APP_AND_SYSTEM + sub
+}
+
+fn classify_system_command(item: &SearchItem, lower: &str, sub: i64) -> i64 {
+    let cmd_id = item.id.strip_prefix("system:").unwrap_or("");
+    if !cmd_id.is_empty() && cmd_id.eq_ignore_ascii_case(lower) {
+        TIER_EXACT_TRIGGER + 700
+    } else {
+        TIER_FUZZY_APP_AND_SYSTEM + sub
+    }
+}
+
+fn classify_plugin_item(
+    item: &SearchItem,
+    trimmed: &str,
+    lower: &str,
+    is_url: bool,
+    sub: i64,
+) -> i64 {
+    if is_url && item.id.starts_with("web-clipper:") {
+        let bonus = if item.id.contains("clean") { 500 } else { 200 };
+        return TIER_STRUCTURED_INTENT + bonus;
+    }
+    if item
+        .badge
+        .as_deref()
+        .is_some_and(|badge| badge.starts_with("Current Site"))
+    {
+        return TIER_STRUCTURED_INTENT + 600 + (sub / 4);
+    }
+    if item.id.starts_with("color-picker:")
+        && (trimmed.starts_with('#')
+            || lower.starts_with("0x")
+            || lower.starts_with("rgb(")
+            || lower.starts_with("hsl("))
+    {
+        return TIER_STRUCTURED_INTENT + 700;
+    }
+    if item.id.starts_with("jwt-cert:")
+        && (trimmed.starts_with("eyJ") || trimmed.starts_with("-----BEGIN"))
+    {
+        return TIER_STRUCTURED_INTENT + 700;
+    }
+    TIER_PASSIVE_PLUGIN + sub
+}
+
+fn clamp_sub_score(raw: i64) -> i64 {
+    if raw <= 0 {
+        return 0;
+    }
+    if raw <= MAX_SUB_SCORE {
+        raw
+    } else {
+        // Compress high raw provider scores monotonically into 1_000..=2_000.
+        1_000 + ((raw - 1_000) / 20).clamp(0, 1_000)
+    }
+}
+
+fn matches_acronym(title_lower: &str, query_lower: &str) -> bool {
+    if query_lower.len() < 2 || !query_lower.is_ascii() {
+        return false;
+    }
+    let initials: String = title_lower
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter_map(|word| word.chars().next())
+        .collect();
+    initials.len() >= 2 && initials.starts_with(query_lower)
+}
+
+pub(super) fn parse_bare_url(query: &str) -> Option<String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let candidate = if lower.starts_with("http://") || lower.starts_with("https://") {
+        trimmed.to_owned()
+    } else if lower.starts_with("www.") {
+        format!("https://{trimmed}")
+    } else {
+        return None;
+    };
+    let parsed = url::Url::parse(&candidate).ok()?;
+    let host = parsed.host_str()?;
+    if host.eq_ignore_ascii_case("localhost") || host.contains('.') {
+        Some(candidate)
+    } else {
+        None
+    }
+}

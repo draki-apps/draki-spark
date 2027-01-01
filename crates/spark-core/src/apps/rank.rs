@@ -97,9 +97,10 @@ pub(super) fn entry_id(entry: &AppEntry) -> String {
 }
 
 pub(super) fn app_item(entry: &AppEntry, score: i64) -> SearchItem {
+    let title = display_title(entry);
     SearchItem {
         id: entry_id(entry),
-        title: entry.name.clone(),
+        title: title.clone(),
         subtitle: if entry.is_setting {
             entry
                 .bundle_id
@@ -117,7 +118,7 @@ pub(super) fn app_item(entry: &AppEntry, score: i64) -> SearchItem {
         path: Some(entry.path.clone()),
         preview_text: None,
         badge: None,
-        autocomplete: Some(entry.name.clone()),
+        autocomplete: Some(title),
         score,
         primary_action: ItemAction::OpenPath {
             path: entry.path.clone(),
@@ -126,6 +127,16 @@ pub(super) fn app_item(entry: &AppEntry, score: i64) -> SearchItem {
 
         control: None,
     }
+}
+
+fn display_title(entry: &AppEntry) -> String {
+    if crate::preferences::is_zh_display_locale()
+        && (entry.is_setting || entry.path.starts_with("/System/"))
+        && let Some(zh) = entry.keywords.iter().find(|keyword| contains_cjk(keyword))
+    {
+        return zh.clone();
+    }
+    entry.name.clone()
 }
 
 fn path_actions(path: &str) -> Vec<NamedAction> {
