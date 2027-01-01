@@ -13,6 +13,8 @@ use crate::stores::MarkEntry;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BddFixture {
+    pub host_os: Option<String>,
+    pub home_dir: Option<String>,
     pub apps: Option<Vec<FixtureApp>>,
     pub active_context: Option<FixtureContext>,
     pub browser_tabs: Option<Vec<FixtureBrowserTab>>,

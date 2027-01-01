@@ -30,7 +30,11 @@ export function GeneralPanel({
       <Container class={CARD}>
         <Row class="w-full gap-4 items-center">
           <Column class="flex-1 min-w-0 gap-1">
-            <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
+            <Text
+              data-testid="spark-settings-appearance-label"
+              style={{ fontFamily: geist }}
+              class={`${TITLE} truncate`}
+            >
               {tx('Appearance', '外观')}
             </Text>
             <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
@@ -167,7 +171,11 @@ export function GeneralPanel({
       <Container class={CARD}>
         <Row class="w-full gap-4 items-center">
           <Column class="flex-1 min-w-0 gap-1">
-            <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
+            <Text
+              data-testid="spark-vim-mode-title"
+              style={{ fontFamily: geist }}
+              class={`${TITLE} truncate`}
+            >
               {tx('Vim / Leap Mode', 'Vim / Leap 模式')}
             </Text>
             <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
@@ -175,7 +183,11 @@ export function GeneralPanel({
             </Text>
           </Column>
           <Container class="shrink-0">
-            <Switch checked={model.vim_mode} onToggle={actions.toggleVimMode} />
+            <Switch
+              data-testid="spark-vim-mode-switch"
+              checked={model.vim_mode}
+              onToggle={actions.toggleVimMode}
+            />
           </Container>
         </Row>
       </Container>

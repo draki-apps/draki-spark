@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build spark_bdd and run one Behave shard, or the full suite, on the host."""
+"""Build the DevTools `spark` binary and run one Behave shard or the full suite."""
 
 from __future__ import annotations
 
@@ -49,27 +49,20 @@ def ensure_wasm_plugins() -> None:
     subprocess.run(command, cwd=REPO_ROOT, check=True)
 
 
-def cargo_build(binary: str, features: str | None = None) -> None:
-    cmd = ["cargo", "build"]
-    if features:
-        cmd.extend(["--features", features])
-    cmd.extend(["--bin", binary])
+def cargo_build_spark() -> None:
+    cmd = ["cargo", "build", "--features", "devtools", "--bin", "spark"]
     print(f"[spark-bdd] {' '.join(cmd)}", flush=True)
     subprocess.run(cmd, cwd=REPO_ROOT, check=True)
 
 
-def codegen(devtools: bool = False) -> None:
-    cmd = ["draki", "build", "--codegen-only"]
-    if devtools:
-        cmd.append("--devtools")
+def codegen_devtools() -> None:
+    cmd = ["draki", "build", "--codegen-only", "--devtools"]
     print(f"[spark-bdd] {' '.join(cmd)}", flush=True)
     subprocess.run(cmd, cwd=REPO_ROOT, check=True)
 
 
-def needs_xvfb(shard: str | None) -> bool:
-    if sys.platform != "linux" or os.environ.get("DISPLAY"):
-        return False
-    return shard in (None, "gui_launcher")
+def needs_xvfb() -> bool:
+    return sys.platform.startswith("linux") and not os.environ.get("DISPLAY")
 
 
 def behave_command(shard: str | None, extra: list[str]) -> list[str]:
@@ -81,9 +74,9 @@ def behave_command(shard: str | None, extra: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run the Draki Spark Behave suite")
+    parser = argparse.ArgumentParser(description="Run the Draki Spark recorded E2E Behave suite")
     parser.add_argument("--shard", choices=config.SHARDS)
-    parser.add_argument("--native", action="store_true", help="Run on the host instead of a container")
+    parser.add_argument("--native", action="store_true", help="Run directly on the host")
     parser.add_argument("--skip-codegen", action="store_true")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--artifacts-dir")
@@ -92,21 +85,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.skip_build:
         ensure_wasm_plugins()
-        cargo_build("spark_bdd")
-        if args.shard in (None, "gui_launcher"):
-            if not args.skip_codegen:
-                codegen(devtools=True)
-            cargo_build("spark", features="devtools")
+        if not args.skip_codegen:
+            codegen_devtools()
+        cargo_build_spark()
 
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONPATH"] = str(SRC) if not env.get("PYTHONPATH") else str(SRC) + os.pathsep + env["PYTHONPATH"]
+    if not env.get("CI"):
+        env.setdefault("SPARK_BDD_UPDATE_STATUS", "1")
     if args.artifacts_dir:
         env["SPARK_BDD_ARTIFACTS_DIR"] = args.artifacts_dir
 
     command = behave_command(args.shard, extra)
-    if needs_xvfb(args.shard):
+    if needs_xvfb():
         command = ["bash", str(BDD_ROOT / "docker" / "xvfb-run-bdd.sh"), *command]
     print(f"[spark-bdd] {' '.join(command)}", flush=True)
     completed = subprocess.run(command, cwd=BDD_ROOT, env=env, check=False)

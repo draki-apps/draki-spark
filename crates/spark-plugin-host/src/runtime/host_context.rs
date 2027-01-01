@@ -1,7 +1,6 @@
 use super::StoreState;
 use super::draki::spark_plugin::types::ActiveContext as WitContext;
-use super::setup::current_os;
-use super::setup::lock;
+use super::setup::{current_os, effective_home_dir, lock};
 
 impl StoreState {
     pub(super) fn read_context(&self) -> Result<WitContext, String> {
@@ -27,7 +26,7 @@ impl StoreState {
             browser_title: tab.as_ref().and_then(|tab| nonempty(tab.title.clone())),
             config_dir: config.display().to_string(),
             cache_dir: self.host.cache_dir.display().to_string(),
-            home_dir: dirs::home_dir().map(|path| path.display().to_string()),
+            home_dir: effective_home_dir().map(|path| path.display().to_string()),
             desktop_dir: dirs::desktop_dir().map(|path| path.display().to_string()),
         })
     }

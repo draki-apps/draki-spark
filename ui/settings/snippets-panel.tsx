@@ -201,6 +201,7 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
                   <Row class="w-full gap-3 items-center">
                     <Column class="flex-1 min-w-0 gap-1">
                       <Text
+                        data-testid="spark-settings-snippet-name"
                         style={{ fontFamily: geist }}
                         class={`${TITLE} truncate`}
                       >

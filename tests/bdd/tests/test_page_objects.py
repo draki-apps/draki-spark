@@ -14,6 +14,7 @@ from spark_bdd.artifacts import ScenarioArtifacts
 from spark_bdd.devtools_client import DevToolsClient
 from spark_bdd.drivers.pages import SparkAppDriver
 from spark_bdd.drivers.pages import spark_app as spark_app_mod
+from spark_bdd.drivers.pages.base_page import _safe_text_chunks
 from spark_bdd.fixture_builder import FixtureWorkspace
 from spark_bdd.platform_backend import DevToolsBackend
 
@@ -301,6 +302,10 @@ class PageObjectTests(unittest.TestCase):
                         "window_label": "main",
                     },
                 )
+                # Named GPUI keys (`tab `, `left`) are split so GPUI shortcuts never swallow them.
+                self.assertEqual(_safe_text_chunks("tab "), ["t", "ab "])
+                self.assertEqual(_safe_text_chunks("left"), ["l", "eft"])
+                self.assertEqual(_safe_text_chunks("dark mode"), ["dark mode"])
             finally:
                 app.stop()
 

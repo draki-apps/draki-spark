@@ -107,19 +107,20 @@ pub(crate) fn split_files_query(query: &str) -> (String, String) {
     if !looks_like_path(trimmed) {
         return (String::new(), trimmed.to_string());
     }
-    if trimmed.ends_with('/') || trimmed == "~" || trimmed == "/" {
-        return (trim_dir_token(trimmed), String::new());
+    let normalized = normalize_slashes(trimmed);
+    if normalized.ends_with('/') || normalized == "~" || normalized == "/" {
+        return (trim_dir_token(&normalized), String::new());
     }
-    if let Some(index) = trimmed.rfind('/') {
+    if let Some(index) = normalized.rfind('/') {
         if index == 0 {
-            return ("/".to_string(), trimmed[1..].to_string());
+            return ("/".to_string(), normalized[1..].to_string());
         }
         return (
-            trim_dir_token(&trimmed[..index]),
-            trimmed[index + 1..].to_string(),
+            trim_dir_token(&normalized[..index]),
+            normalized[index + 1..].to_string(),
         );
     }
-    (trim_dir_token(trimmed), String::new())
+    (trim_dir_token(&normalized), String::new())
 }
 
 pub(crate) fn split_leading_path(argument: &str) -> Option<(String, String)> {
@@ -133,13 +134,13 @@ pub(crate) fn split_leading_path(argument: &str) -> Option<(String, String)> {
 pub(crate) fn files_query(dir: &str, filter: &str) -> String {
     let dir = trim_dir_token(dir);
     if filter.is_empty() {
-        if dir == "/" {
-            "/".to_string()
+        if dir.ends_with('/') {
+            dir
         } else {
             format!("{dir}/")
         }
-    } else if dir == "/" {
-        format!("/{filter}")
+    } else if dir.ends_with('/') {
+        format!("{dir}{filter}")
     } else {
         format!("{dir}/{filter}")
     }
@@ -148,28 +149,43 @@ pub(crate) fn files_query(dir: &str, filter: &str) -> String {
 pub(crate) fn display_dir(raw: &str) -> String {
     let trimmed = trim_dir_token(raw.trim());
     let shortened = spark_core::files::shorten_home_path(&trimmed);
-    let shortened = shortened.trim().trim_end_matches('/');
+    let shortened = trim_dir_token(&shortened);
     if shortened.is_empty() {
         trimmed
     } else {
-        shortened.to_string()
+        shortened
     }
 }
 
 fn looks_like_path(token: &str) -> bool {
-    token.starts_with('/') || token.starts_with('~')
+    spark_core::files::is_path_browse_query(token)
+}
+
+fn normalize_slashes(token: &str) -> String {
+    if spark_core::files::is_windows_drive_path(token) {
+        token.replace('\\', "/")
+    } else {
+        token.to_string()
+    }
 }
 
 fn trim_dir_token(token: &str) -> String {
-    let token = token.trim();
-    if token == "/" || token == "~" || token == "~/" {
-        return if token.starts_with('~') {
+    let normalized = normalize_slashes(token.trim());
+    if normalized == "/" || normalized == "~" || normalized == "~/" {
+        return if normalized.starts_with('~') {
             "~".to_string()
         } else {
             "/".to_string()
         };
     }
-    token.trim_end_matches('/').to_string()
+    let stripped = normalized.trim_end_matches('/');
+    if stripped.len() == 2
+        && stripped.as_bytes()[0].is_ascii_alphabetic()
+        && stripped.as_bytes()[1] == b':'
+    {
+        return format!("{stripped}/");
+    }
+    stripped.to_string()
 }
 
 fn emitted_token(mode_id: &str) -> String {

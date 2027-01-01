@@ -3,6 +3,8 @@ use super::*;
 #[test]
 fn minimal_json_parses_with_all_defaults() {
     let runtime = BddFixtureRuntime::from_json("{}").unwrap();
+    assert!(runtime.host_os().is_none());
+    assert!(runtime.home_dir().is_none());
     assert!(runtime.apps().is_none());
     assert!(runtime.active_context().is_none());
     assert!(runtime.browser_tabs().is_none());
@@ -179,4 +181,36 @@ fn guard_unwinds_cleanly_on_panic_and_isolates_threads() {
     });
     assert!(panicked.is_err());
     assert!(SCOPED_FIXTURE.with(|slot| slot.borrow().is_none()));
+}
+
+#[test]
+fn host_os_and_home_dir_normalize_values() {
+    for (raw, expected) in [
+        ("macos", Some("macos")),
+        ("  Darwin ", Some("macos")),
+        ("MAC", Some("macos")),
+        ("Linux", Some("linux")),
+        ("windows", Some("windows")),
+        ("WIN32", Some("windows")),
+        ("freebsd", None),
+        ("   ", None),
+    ] {
+        let runtime = BddFixtureRuntime::new(BddFixture {
+            host_os: Some(raw.to_owned()),
+            ..BddFixture::default()
+        });
+        assert_eq!(runtime.host_os(), expected, "raw={raw:?}");
+    }
+
+    let with_home =
+        BddFixtureRuntime::from_json(r#"{"host_os":"darwin","home_dir":" /tmp/bdd-home "}"#)
+            .unwrap();
+    assert_eq!(with_home.host_os(), Some("macos"));
+    assert_eq!(
+        with_home.home_dir().as_deref(),
+        Some(std::path::Path::new("/tmp/bdd-home"))
+    );
+
+    let blank_home = BddFixtureRuntime::from_json(r#"{"home_dir":"   "}"#).unwrap();
+    assert!(blank_home.home_dir().is_none());
 }

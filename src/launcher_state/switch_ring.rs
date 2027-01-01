@@ -132,6 +132,11 @@ impl State {
             return;
         }
         if self.is_live_grep() || self.is_package_tool() {
+            if self.internal.ring_dir.is_empty()
+                && let Some(dir) = crate::runtime_bridge::active_directory_display()
+            {
+                self.internal.ring_dir = display_dir(&dir);
+            }
             return;
         }
         self.internal.ring_dir.clear();

@@ -375,3 +375,16 @@ fn tilde_without_home_does_not_spawn() {
     assert_eq!(items[0].title, "No home directory");
     assert!(host.calls.borrow().is_empty());
 }
+
+#[test]
+fn parses_windows_drive_path_override_and_vimgrep_rows() {
+    let query = parse_grep_args("C:/Users/dev/work --ignore-case AlphaNeedle").unwrap();
+    assert_eq!(query.path_override.as_deref(), Some("C:/Users/dev/work"));
+    assert_eq!(query.pattern, "AlphaNeedle");
+
+    let parsed = parse_vimgrep(r"C:\Users\dev\work\src\lib.rs:1:2:AlphaNeedle").unwrap();
+    let item = match_item(&parsed, Path::new("C:/Users/dev/work"), 0);
+    assert_eq!(item.title, "lib.rs:1");
+    assert_eq!(item.path.as_deref(), Some(r"C:\Users\dev\work\src\lib.rs"));
+    assert!(item.subtitle.starts_with("src/lib.rs · "));
+}

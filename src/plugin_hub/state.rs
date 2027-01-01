@@ -123,6 +123,25 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().expect("plugin hub mutex poisoned")
 }
 
+pub(super) fn seed_fixture_context(wasm: Option<&Arc<WasmPluginHost>>) -> ActiveContext {
+    let Some(fixture) = spark_core::bdd_fixture::active() else {
+        return empty_active_context();
+    };
+    if let Some(host) = wasm
+        && let Some(tab) = fixture.active_browser_tab()
+        && let Some(active) = spark_cap_browser::probe_active_tab_for_app(None, Some(&tab.browser))
+    {
+        host.set_active_browser_tab(Some(active));
+    }
+    if let Some(ctx) = fixture.active_context() {
+        if let Some(host) = wasm {
+            host.set_active_context(ctx.clone());
+        }
+        return ctx;
+    }
+    empty_active_context()
+}
+
 pub(super) fn empty_active_context() -> ActiveContext {
     ActiveContext {
         provider_id: String::new(),

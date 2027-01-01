@@ -247,7 +247,7 @@ impl SparkEngine {
         if trimmed.is_empty() {
             return (None, String::new(), None);
         }
-        if trimmed.starts_with('/') || trimmed.starts_with('~') {
+        if is_path_browse_query(trimmed) {
             if !self.is_core_plugin_enabled("files") {
                 return (None, trimmed.to_string(), None);
             }

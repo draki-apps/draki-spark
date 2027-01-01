@@ -14,6 +14,34 @@ from spark_bdd.platform_backend import PlatformBackend, normalize_modifiers
 if TYPE_CHECKING:
     from .spark_app import SparkAppDriver
 
+_GPUI_NAMED_KEYS = frozenset(
+    {
+        "tab",
+        "left",
+        "right",
+        "up",
+        "down",
+        "enter",
+        "return",
+        "escape",
+        "esc",
+        "backspace",
+        "delete",
+        "home",
+        "end",
+        "space",
+        "pageup",
+        "pagedown",
+    }
+)
+
+
+def _safe_text_chunks(text: str) -> list[str]:
+    """Split strings whose trimmed form matches a GPUI named key (e.g. `tab `, `left`)."""
+    if len(text) > 1 and text.strip().lower() in _GPUI_NAMED_KEYS:
+        return [text[:1], text[1:]]
+    return [text]
+
 
 class BasePage:
     """Window-scoped base class for Spark GPUI page objects and view components."""
@@ -146,6 +174,10 @@ class BasePage:
             window_label=node.window_label or self.window_label,
         )
 
+    def insert_safe_text(self, text: str) -> None:
+        for chunk in _safe_text_chunks(text):
+            self.client.insert_text(chunk, window_label=self.window_label, await_frame=True)
+
     def type_into_field(
         self,
         test_id: str,
@@ -154,14 +186,17 @@ class BasePage:
         clear: bool = True,
         input_id: str | None = None,
     ) -> None:
+        chunks = _safe_text_chunks(text) if text else [""]
         try:
             self.client.type_into(
                 test_id,
-                text,
+                chunks[0],
                 clear=clear,
                 window_label=self.window_label,
                 await_frame=True,
             )
+            for rest in chunks[1:]:
+                self.client.insert_text(rest, window_label=self.window_label, await_frame=True)
             return
         except requests.HTTPError:
             pass
@@ -176,7 +211,7 @@ class BasePage:
             self.press_shortcut(self.platform.select_all_combo)
             self.press_key("backspace")
         if text:
-            self.client.insert_text(text, window_label=self.window_label, await_frame=True)
+            self.insert_safe_text(text)
 
     def press_key(self, key: str, *, modifiers: list[str] | None = None) -> None:
         mods = normalize_modifiers(list(modifiers or []), platform_name=self.platform.platform_name)

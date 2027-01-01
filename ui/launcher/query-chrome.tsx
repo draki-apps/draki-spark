@@ -9,12 +9,13 @@ export function QueryPathPill() {
     .branch(
       <Container
         data-testid="spark-path-pill"
-        class="shrink-0 px-2 py-0.5 rounded-full bg-[#f59e0b]/14 border border-[#f59e0b]/35"
+        class="shrink-0 max-w-[170px] overflow-hidden px-2 py-0.5 rounded-full bg-[#f59e0b]/14 border border-[#f59e0b]/35"
       >
-        <Row class="gap-1 items-center">
+        <Row class="w-full min-w-0 gap-1 items-center">
           <Text
+            data-testid="spark-path-pill-text"
             style={{ fontFamily: geist }}
-            class="text-[12px] font-medium whitespace-nowrap text-[#9a5b00] dark:text-[#fbbf24]"
+            class="flex-1 min-w-0 truncate text-[12px] font-medium text-[#9a5b00] dark:text-[#fbbf24]"
           >
             📁 {model.context_path_pill}
           </Text>
@@ -59,6 +60,7 @@ export function QueryToggles() {
                   </Container>,
                 )}
                 <Text
+                  data-testid="spark-query-toggle-label"
                   style={{ fontFamily: geistMono }}
                   class="text-[11px] font-semibold whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
                 >
@@ -91,6 +93,7 @@ export function ModePills() {
               onClick={actions.selectMode(pill.id)}
             >
               <Text
+                data-testid="spark-mode-pill-label"
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
               >

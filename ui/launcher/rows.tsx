@@ -30,7 +30,11 @@ export function footerHint(label: StrInput, hint: string) {
           {hint}
         </Text>
       </Container>
-      <Text style={{ fontFamily: geist }} class={`${HINT} whitespace-nowrap`}>
+      <Text
+        data-testid="spark-footer-hint-label"
+        style={{ fontFamily: geist }}
+        class={`${HINT} whitespace-nowrap`}
+      >
         {label}
       </Text>
     </Row>
@@ -105,7 +109,11 @@ export function resultRow(
             >
               {item.title}
             </Text>
-            <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
+            <Text
+              data-testid="spark-result-subtitle"
+              style={{ fontFamily: geist }}
+              class={`${HINT} truncate`}
+            >
               {item.subtitle}
             </Text>
           </Column>
@@ -123,7 +131,9 @@ export function resultTrailing(badge: StrExpr, selected: BoolExpr) {
     .not()
     .branch(
       <KitBadge variant="glass" className="shrink-0 px-2 py-0.5 text-[10px]">
-        {badge}
+        <Text data-testid="spark-result-badge" class="text-[10px]">
+          {badge}
+        </Text>
       </KitBadge>,
       selected.branch(
         <ArrowRightIcon className="size-3.5 shrink-0 text-[#005cd4] dark:text-[#8ec4ff]" />,

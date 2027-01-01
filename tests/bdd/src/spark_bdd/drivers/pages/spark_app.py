@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -12,6 +13,7 @@ from spark_bdd.artifacts import ScenarioArtifacts
 from spark_bdd.devtools_client import DevToolsClient, LiveNode, LiveWindow
 from spark_bdd.drivers._process import (
     RecordingMetrics,
+    X11FallbackRecorder,
     build_spark_env,
     export_devtools_recording,
     free_port,
@@ -83,6 +85,7 @@ class SparkAppDriver:
         self.window: WindowGeometry | None = None
         self._proc: subprocess.Popen[bytes] | None = None
         self._log_handle: Any = None
+        self._x11_recorder = X11FallbackRecorder()
 
         self.launcher = LauncherPage(self)
         self.drawer = ActionDrawerView(self)
@@ -134,6 +137,8 @@ class SparkAppDriver:
                 client=self.client,
             )
             self.launcher.wait_for_node("spark-shell", timeout=timeout)
+            if self.record:
+                self._x11_recorder.start(self.port)
             return self
         except BaseException:
             self.stop()
@@ -176,13 +181,28 @@ class SparkAppDriver:
             )
         return WindowGeometry(wid=window_label, x=0, y=0, width=720, height=520, label=window_label)
 
+    def all_visible_texts(self) -> list[str]:
+        """Return every visible non-empty text string across all live windows."""
+        return [node.text.strip() for node in self.nodes() if node.is_visible and node.text and node.text.strip()]
+
     def export_recording(self, *, video_path: Path, trace_path: Path) -> RecordingMetrics:
-        return export_devtools_recording(
+        metrics = export_devtools_recording(
             self.client,
             is_running=self.is_running,
             video_path=video_path,
             trace_path=trace_path,
         )
+        if metrics.video_path is None:
+            grabbed = self._x11_recorder.finish()
+            if grabbed is not None and grabbed.is_file() and grabbed.stat().st_size > 0:
+                video_path.parent.mkdir(parents=True, exist_ok=True)
+                if grabbed.resolve() != video_path.resolve():
+                    shutil.move(str(grabbed), video_path)
+                metrics.video_path = video_path
+                metrics.frame_count = max(metrics.frame_count, 1)
+        else:
+            self._x11_recorder.finish(discard=True)
+        return metrics
 
     def export_scenario_artifacts(
         self,
@@ -224,6 +244,7 @@ class SparkAppDriver:
         with _ACTIVE_LOCK:
             if self in _ACTIVE_APPS:
                 _ACTIVE_APPS.remove(self)
+        self._x11_recorder.finish(discard=True)
         if self.client is not None:
             try:
                 self.client.close()

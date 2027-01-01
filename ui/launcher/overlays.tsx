@@ -45,6 +45,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                 class="w-full px-3 py-2 rounded-xl bg-[#f1f4f7]/90 dark:bg-white/6 border border-[#151618]/10 dark:border-white/12"
               >
                 <Text
+                  data-testid="spark-snippet-preview-text"
                   style={{ fontFamily: geistMono }}
                   class="text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
                 >
@@ -61,6 +62,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                   </Text>
                   <KitInput
                     id="spark-snip-0"
+                    data-testid="spark-snip-0"
                     value={model.snip_value_0}
                     onChange={actions.setSnip0}
                     onSubmit={actions.runCommand('submit-snippet')}

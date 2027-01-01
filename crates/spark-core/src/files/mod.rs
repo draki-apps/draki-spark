@@ -54,6 +54,7 @@ pub use search::browse_path_with_pin;
 pub use search::clear_search_cache;
 pub use search::equivalent_paths;
 pub use search::is_path_browse_query;
+pub use search::is_windows_drive_path;
 pub use search::search_files;
 pub use search::shorten_home_path;
 pub use spark_preview::{

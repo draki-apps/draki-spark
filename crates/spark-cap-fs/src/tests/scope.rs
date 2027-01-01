@@ -143,3 +143,35 @@ fn active_context_config_cache_desktop_and_home() {
     let err = fs_stat(&scope, scope.config_dir.join("settings.json")).unwrap_err();
     assert!(err.to_string().contains("path traversal"), "{err}");
 }
+
+#[test]
+fn allows_only_standard_windows_disk_prefixes() {
+    use std::ffi::OsStr;
+    use std::path::{Path, Prefix};
+
+    use crate::pathutil::{is_allowed_disk_prefix, lexical_absolute};
+
+    assert!(is_allowed_disk_prefix(Prefix::Disk(b'C')));
+    assert!(is_allowed_disk_prefix(Prefix::VerbatimDisk(b'D')));
+    assert!(!is_allowed_disk_prefix(Prefix::UNC(
+        OsStr::new("server"),
+        OsStr::new("share"),
+    )));
+    assert!(!is_allowed_disk_prefix(Prefix::VerbatimUNC(
+        OsStr::new("server"),
+        OsStr::new("share"),
+    )));
+    assert!(!is_allowed_disk_prefix(Prefix::DeviceNS(OsStr::new(
+        "COM1"
+    ))));
+    assert!(!is_allowed_disk_prefix(Prefix::Verbatim(OsStr::new(
+        "Volume{1}"
+    ))));
+
+    let dir = tempfile::tempdir().unwrap();
+    let nested = dir.path().join(".").join("sub").join("file.txt");
+    let normalized = lexical_absolute(&nested).unwrap();
+    assert_eq!(normalized, dir.path().join("sub").join("file.txt"));
+    assert!(lexical_absolute(Path::new("relative/file.txt")).is_err());
+    assert!(lexical_absolute(&dir.path().join("..").join("escape")).is_err());
+}

@@ -80,11 +80,23 @@ pub fn parse_grep_args(input: &str) -> Result<GrepQuery, GrepReject> {
     })
 }
 
+pub(crate) fn is_windows_drive_path(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+}
+
 fn looks_like_path(token: &str) -> bool {
     if token.len() > 1024 || token.bytes().any(|byte| matches!(byte, 0 | b'\n' | b'\r')) {
         return false;
     }
-    token == "~" || token.starts_with("~/") || token.starts_with('/')
+    token == "~"
+        || token.starts_with("~/")
+        || token.starts_with("~\\")
+        || token.starts_with('/')
+        || is_windows_drive_path(token)
 }
 
 fn parse_long(

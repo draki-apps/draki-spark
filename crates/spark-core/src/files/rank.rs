@@ -166,11 +166,16 @@ pub(super) fn file_item(name: &str, abs_path: &str, is_dir: bool, score: i64) ->
 }
 
 pub(super) fn directory_autocomplete(shortened: &str) -> String {
-    if shortened == "~" {
-        "~/".to_string()
-    } else if shortened.ends_with('/') {
-        shortened.to_string()
+    let normalized = if is_windows_drive_path(shortened) {
+        shortened.replace('\\', "/")
     } else {
-        format!("{shortened}/")
+        shortened.to_string()
+    };
+    if normalized == "~" {
+        "~/".to_string()
+    } else if normalized.ends_with('/') {
+        normalized
+    } else {
+        format!("{normalized}/")
     }
 }

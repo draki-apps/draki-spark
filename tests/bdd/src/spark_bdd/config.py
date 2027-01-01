@@ -12,10 +12,10 @@ REPO_ROOT = BDD_ROOT.parents[1]
 
 SHARDS = (
     "core_search",
-    "files_and_clipboard",
-    "plugins_and_wasm",
-    "context_and_hotkeys",
-    "gui_launcher",
+    "files_and_grep",
+    "vim_marks_drawer",
+    "plugins_mocked_io",
+    "settings_and_sync",
 )
 
 
@@ -77,10 +77,6 @@ def _binary(env_name: str, stem: str) -> Path:
     target = Path(os.environ.get("CARGO_TARGET_DIR", str(REPO_ROOT / "target")))
     name = f"{stem}.exe" if sys.platform.startswith("win") else stem
     return target / "debug" / name
-
-
-def spark_bdd_binary() -> Path:
-    return _binary("SPARK_BDD_BIN", "spark_bdd")
 
 
 def gui_binary() -> Path:

@@ -163,7 +163,12 @@ impl State {
         &mut self,
         path: String,
     ) -> crate::runtime_bridge::SearchFuture {
-        let shortened = spark_core::files::shorten_home_path(&path);
+        let raw = spark_core::files::shorten_home_path(&path);
+        let shortened = if spark_core::files::is_windows_drive_path(&raw) {
+            raw.replace('\\', "/")
+        } else {
+            raw
+        };
         let next = if shortened.ends_with('/') {
             shortened
         } else {
@@ -220,8 +225,11 @@ impl State {
         if trimmed.is_empty() {
             return crate::runtime_bridge::stale_search();
         }
-        let directory =
-            trimmed == "/" || trimmed == "~" || trimmed == "~/" || trimmed.ends_with('/');
+        let directory = trimmed == "/"
+            || trimmed == "~"
+            || trimmed == "~/"
+            || trimmed.ends_with('/')
+            || trimmed.ends_with('\\');
         if directory {
             let next = if trimmed == "~" {
                 "~/".to_string()

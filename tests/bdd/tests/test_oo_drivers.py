@@ -210,8 +210,14 @@ class FixtureWorkspaceTests(unittest.TestCase):
                 ws.with_marks_seed([{"slot": "9", "label": "Bad", "kind": "dir", "target": "/tmp"}])
             with self.assertRaisesRegex(ValueError, "Mark kind must be one of"):
                 ws.with_marks_seed([{"slot": "a", "label": "Bad", "kind": "bogus", "target": "/tmp"}])
+            with self.assertRaisesRegex(ValueError, "Unsupported host_os"):
+                ws.with_host_os("solaris")
+            with self.assertRaisesRegex(ValueError, "escapes home_dir"):
+                ws.write_home_file("../outside", "nope")
 
-            ws.with_apps(
+            kube_file = ws.write_home_file(".kube/config", "current-context: test\n")
+            self.assertTrue(kube_file.is_file())
+            ws.with_host_os("Darwin").with_apps(
                 [{"name": "Terminal", "path": "/Applications/Terminal.app", "bundle_id": "com.apple.Terminal"}]
             ).with_active_context(
                 frontmost_pid=42,
@@ -251,6 +257,8 @@ class FixtureWorkspaceTests(unittest.TestCase):
             self.assertEqual(
                 set(doc.keys()),
                 {
+                    "host_os",
+                    "home_dir",
                     "apps",
                     "active_context",
                     "browser_tabs",
@@ -266,6 +274,8 @@ class FixtureWorkspaceTests(unittest.TestCase):
                     "recorded_actions",
                 },
             )
+            self.assertEqual(doc["host_os"], "macos")
+            self.assertEqual(doc["home_dir"], str((ws.root / "home").resolve()))
             self.assertEqual(doc["apps"][0]["name"], "Terminal")
             self.assertEqual(doc["active_context"]["active_dir"], str(ws.work_dir))
             self.assertEqual(doc["active_context"]["selected_files"], [str(written)])

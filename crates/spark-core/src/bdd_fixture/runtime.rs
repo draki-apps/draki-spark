@@ -73,6 +73,27 @@ impl BddFixtureRuntime {
         &self.fixture
     }
 
+    /// Normalized fixture host OS (`"macos"`, `"linux"`, or `"windows"`), or `None`.
+    pub fn host_os(&self) -> Option<&'static str> {
+        let raw = self.fixture.host_os.as_deref()?.trim().to_ascii_lowercase();
+        match raw.as_str() {
+            "macos" | "darwin" | "mac" => Some("macos"),
+            "linux" => Some("linux"),
+            "windows" | "win32" => Some("windows"),
+            _ => None,
+        }
+    }
+
+    /// Deterministic fixture home directory for plugins reading `~/...`, or `None`.
+    pub fn home_dir(&self) -> Option<PathBuf> {
+        self.fixture
+            .home_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    }
+
     /// Fixture application entries, or `None` to fall through to OS scanning.
     pub fn apps(&self) -> Option<Vec<AppEntry>> {
         self.fixture.apps.as_ref().map(|apps| {

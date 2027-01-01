@@ -1,35 +1,49 @@
-@bdd_core_search
-Feature: Core web search and calculator
-  Spark routes keyword triggers through the compiled engine, including percent-encoding,
-  Numbat evaluation, empty-result web fallback, and persisted core toggles.
+@bdd_core_search @linux @macos @windows
+Feature: Core search, calculator, and utility previews
+  Spark ranks installed applications ahead of workspace files, morphs web
+  trigger pills, evaluates live Numbat expressions, and renders rich utility
+  previews directly inside the launcher window.
 
-  Scenario: Google and DuckDuckGo triggers percent-encode the query
-    When Spark searches for "gg a b&c"
-    Then the trigger badge kind is "web_google" with keyword "gg" and accent "#4285F4"
-    And the first result opens "https://www.google.com/search?q=a+b%26c"
-    When Spark searches for "ddg privacy"
-    Then the trigger badge kind is "web_duck_duck_go" with keyword "ddg" and accent "#DE5833"
-    And the first result opens "https://duckduckgo.com/?q=privacy"
+  Scenario: App priority beats files and web triggers morph pills
+    Given a fixture with desktop apps and workspace files
+    When I launch Spark
+    And I search for "Terminal"
+    Then the first launcher result is "Terminal"
+    And the launcher shows text "terminal-notes.md"
+    When I search for "gg rust"
+    Then the trigger pill shows "Google"
+    And the launcher shows text "rust"
+    When I search for "ddg privacy"
+    Then the trigger pill shows "DuckDuckGo"
+    And the launcher shows text "privacy"
 
-  Scenario: Numbat evaluates arithmetic, unit conversion, and hex and binary literals
-    When Spark searches for "2+2"
-    Then a calculator result contains "4"
-    When Spark searches for "10 km to miles"
-    Then a calculator result contains "mi"
-    When Spark searches for "0x10"
-    Then a calculator result contains "16"
-    When Spark searches for "0b1010"
-    Then a calculator result contains "10"
+  Scenario: Calculator evaluates arithmetic, units, and hex literals in real time
+    Given a clean Spark fixture
+    When I launch Spark
+    And I search for "2^10 + 18"
+    Then the launcher shows text "1042"
+    When I search for "100 km to miles"
+    Then the launcher shows text "62.137"
+    When I search for "0xff"
+    Then the launcher shows text "255"
 
-  Scenario: Unmatched text falls back to web search
-    When Spark searches for "§"
-    Then a Google fallback encodes "%C2%A7"
-
-  Scenario: Disabling web search or the calculator removes their results
-    When Spark disables plugin "web-search"
-    And Spark searches for "gg rust"
-    Then the trigger badge is absent
-    And no result opens a url containing "google.com/search"
-    When Spark disables plugin "calculator"
-    And Spark searches for "2+2"
-    Then no result has kind "calculator"
+  Scenario: Color, Hash, Case, Emoji, JWT, and QR render in-window previews
+    Given a clean Spark fixture
+    When I launch Spark
+    And I search for "color #38bdf8"
+    Then the launcher shows node "spark-color-swatch"
+    And the launcher shows text "#38BDF8"
+    When I search for "hash hello"
+    Then the launcher shows text "2cf24dba"
+    When I search for "case hello_world"
+    Then the launcher shows text "helloWorld"
+    And the launcher shows text "HelloWorld"
+    When I search for "em rocket"
+    Then the launcher shows text "🚀"
+    When I search for "jwt eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkFkYSJ9.sig"
+    Then the launcher shows text "HS256"
+    And the launcher shows text "1234567890"
+    When I search for "qr https://draki.dev"
+    Then the launcher shows text "QR Code · draki.dev"
+    When I activate the selected launcher item
+    Then the preview pane renders an in-window image with no extra popup window

@@ -22,6 +22,7 @@ _TAB_TEST_IDS: dict[str, str] = {
     "permissions": "spark-tab-permissions",
     "snippets": "spark-tab-snippets",
     "quicklinks": "spark-tab-quicklinks",
+    "marks": "spark-tab-marks",
     "sync": "spark-tab-sync",
 }
 
@@ -97,6 +98,9 @@ class SettingsWindowPage(BasePage):
     def toggle_vim_mode(self) -> None:
         if self.find_node("spark-theme-dark") is None:
             self.select_tab("general")
+        if self.find_node("spark-vim-mode-switch") is not None:
+            self.click_test_id("spark-vim-mode-switch")
+            return
         anchor = next(
             (node for node in self.visible_nodes() if node.text and ("Vim / Leap" in node.text)),
             None,
@@ -112,6 +116,53 @@ class SettingsWindowPage(BasePage):
             raise AssertionError(f"No Switch found near Vim / Leap Mode row (y={anchor.y:.1f})")
         switches.sort(key=lambda item: abs(item.y - anchor.y))
         self.click_node_center(switches[0])
+
+    def mark_slots(self) -> list[str]:
+        slots: list[str] = []
+        for node in sorted(self.visible_nodes(), key=lambda item: item.y):
+            if node.test_id == "spark-settings-mark-slot" and node.text:
+                cleaned = node.text.lstrip("'` ").strip().lower()
+                if cleaned:
+                    slots.append(cleaned[0])
+        return slots
+
+    def delete_mark(self, slot: str) -> None:
+        wanted = slot.strip().lower()
+        visible = self.visible_nodes()
+        slot_node = next(
+            (
+                node
+                for node in visible
+                if node.test_id == "spark-settings-mark-slot"
+                and node.text
+                and node.text.lstrip("'` ").strip().lower().startswith(wanted)
+            ),
+            None,
+        )
+        if slot_node is None:
+            raise AssertionError(f"No visible settings mark row for slot {wanted!r}; saw {self.mark_slots()}")
+        buttons = [
+            node
+            for node in visible
+            if node.test_id == "spark-mark-delete-btn" and abs(node.y - slot_node.y) <= 44.0
+        ]
+        if not buttons:
+            raise AssertionError(f"No delete button near mark slot {wanted!r}")
+        buttons.sort(key=lambda item: abs(item.y - slot_node.y))
+        self.click_node_center(buttons[0])
+        deadline = time.monotonic() + config.UI_TIMEOUT
+        while time.monotonic() < deadline:
+            if wanted not in self.mark_slots():
+                return
+            time.sleep(config.POLL_INTERVAL)
+        raise AssertionError(f"Mark slot {wanted!r} was not deleted within timeout")
+
+    def visible_texts(self) -> list[str]:
+        return [node.text.strip() for node in self.visible_nodes() if node.text and node.text.strip()]
+
+    def close_via_escape(self) -> None:
+        self.press_key("escape")
+        self.wait_closed(timeout=config.UI_TIMEOUT)
 
     def toggle_plugin(self, name: str, *, expected_enabled: bool | None = None) -> None:
         if self.find_node("spark-plugin-name") is None:
@@ -137,8 +188,11 @@ class SettingsWindowPage(BasePage):
         raise AssertionError(f"Plugin {name!r} did not switch to enabled={target_state}")
 
     def permission_rows(self) -> list[dict[str, str]]:
-        self.select_tab("permissions")
         visible = self.visible_nodes()
+        has_status = any(node.text and node.text.strip() in _STATUS_LABELS for node in visible)
+        if not has_status and not any(node.test_id == "spark-permission-title" for node in visible):
+            self.select_tab("permissions")
+            visible = self.visible_nodes()
         status_nodes = [node for node in visible if node.text and node.text.strip() in _STATUS_LABELS]
         status_nodes.sort(key=lambda item: item.y)
         rows: list[dict[str, str]] = []

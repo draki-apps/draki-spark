@@ -41,7 +41,7 @@ pub(crate) fn resolve_trigger(query: &str, triggers: &[PluginTriggerMeta]) -> Tr
     if trimmed.is_empty() {
         return none_trigger();
     }
-    if trimmed.starts_with('/') || trimmed.starts_with('~') {
+    if spark_core::files::is_path_browse_query(trimmed) {
         let keyword = if trimmed.starts_with('~') { "~" } else { "/" };
         return row(
             "files",

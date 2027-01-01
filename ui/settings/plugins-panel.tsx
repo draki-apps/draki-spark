@@ -136,6 +136,7 @@ export function PluginsPanel({
                             .not()
                             .branch(
                               <Text
+                                data-testid="spark-plugin-permissions"
                                 style={{ fontFamily: geistMono }}
                                 class={`${HINT} truncate`}
                               >

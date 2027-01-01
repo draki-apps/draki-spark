@@ -10,6 +10,11 @@ use tokio_util::sync::CancellationToken;
 fn release_wasm() -> PathBuf {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let manifest_dir = manifest_dir.canonicalize().unwrap_or(manifest_dir);
+    let workspace =
+        manifest_dir.join("../../plugins/target/wasm32-wasip2/release/spark_plugin_github.wasm");
+    if workspace.is_file() {
+        return workspace;
+    }
     manifest_dir.join(
         "../../plugins/spark-plugin-github/target/wasm32-wasip2/release/spark_plugin_github.wasm",
     )

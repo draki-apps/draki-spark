@@ -89,6 +89,7 @@ export function ActionDrawer() {
                         </Text>,
                       )}
                       <Text
+                        data-testid="spark-drawer-row-label"
                         style={{ fontFamily: geist }}
                         class="flex-1 min-w-0 truncate text-[12px] font-medium text-[#0d0e10] dark:text-[#f2f3f5]"
                       >

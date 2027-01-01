@@ -39,18 +39,24 @@ use super::triggers::*;
 use super::types::*;
 use super::{commit_after_debounce, debounce_delay_for_query, supersede_debounce};
 
+fn effective_home_dir() -> Option<PathBuf> {
+    spark_core::bdd_fixture::active()
+        .and_then(|fixture| fixture.home_dir())
+        .or_else(dirs::home_dir)
+}
+
 pub(in crate::runtime_bridge) fn expand_browse_path(raw: &str) -> PathBuf {
-    if raw == "~" || raw == "~/" {
-        return dirs::home_dir().unwrap_or_else(|| PathBuf::from("~"));
+    if raw == "~" || raw == "~/" || raw == "~\\" {
+        return effective_home_dir().unwrap_or_else(|| PathBuf::from("~"));
     }
-    if let Some(rest) = raw.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir()
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\"))
+        && let Some(home) = effective_home_dir()
     {
         return home.join(rest);
     }
     PathBuf::from(raw)
 }
-/// Directory a `/` or `~` browse is listing, when that directory exists on disk.
+/// Directory a `/`, `~`, or drive-letter browse is listing, when that directory exists on disk.
 pub(in crate::runtime_bridge) fn resolved_grep_directory(query: &str) -> Option<PathBuf> {
     let trimmed = query.trim();
     if trimmed.is_empty() || !spark_core::files::is_path_browse_query(trimmed) {
@@ -61,6 +67,7 @@ pub(in crate::runtime_bridge) fn resolved_grep_directory(query: &str) -> Option<
         || trimmed == "~/"
         || trimmed == "/"
         || trimmed.ends_with('/')
+        || trimmed.ends_with('\\')
         || expanded.is_dir()
     {
         return expanded.is_dir().then_some(expanded);
@@ -79,7 +86,12 @@ pub(in crate::runtime_bridge) fn selected_files_for_browse(
     dir: &Path,
 ) -> Vec<PathBuf> {
     let trimmed = query.trim();
-    if trimmed == "~" || trimmed == "~/" || trimmed == "/" || trimmed.ends_with('/') {
+    if trimmed == "~"
+        || trimmed == "~/"
+        || trimmed == "/"
+        || trimmed.ends_with('/')
+        || trimmed.ends_with('\\')
+    {
         return Vec::new();
     }
     let expanded = expand_browse_path(trimmed);
@@ -90,7 +102,12 @@ pub(in crate::runtime_bridge) fn selected_files_for_browse(
     }
 }
 pub(in crate::runtime_bridge) fn directory_browse_query(path: &Path) -> String {
-    let shortened = spark_core::files::shorten_home_path(&path.to_string_lossy());
+    let raw = spark_core::files::shorten_home_path(&path.to_string_lossy());
+    let shortened = if spark_core::files::is_windows_drive_path(&raw) {
+        raw.replace('\\', "/")
+    } else {
+        raw
+    };
     if shortened == "/" {
         return "/".to_string();
     }

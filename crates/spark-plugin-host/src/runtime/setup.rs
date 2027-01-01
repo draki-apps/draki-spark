@@ -91,6 +91,9 @@ pub(super) fn build_linker(engine: &Engine) -> anyhow::Result<Linker<StoreState>
 }
 
 pub(super) fn current_os() -> &'static str {
+    if let Some(os) = spark_core::bdd_fixture::active().and_then(|fixture| fixture.host_os()) {
+        return os;
+    }
     if cfg!(target_os = "macos") {
         "macos"
     } else if cfg!(target_os = "windows") {
@@ -98,6 +101,12 @@ pub(super) fn current_os() -> &'static str {
     } else {
         "linux"
     }
+}
+
+pub(crate) fn effective_home_dir() -> Option<PathBuf> {
+    spark_core::bdd_fixture::active()
+        .and_then(|fixture| fixture.home_dir())
+        .or_else(dirs::home_dir)
 }
 
 pub(super) fn wt<T>(result: wasmtime::Result<T>) -> anyhow::Result<T> {
@@ -128,10 +137,10 @@ pub(super) fn prepare_dir(path: PathBuf) -> anyhow::Result<PathBuf> {
 pub(super) fn expand_tilde(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     if text == "~" {
-        return dirs::home_dir().unwrap_or_else(|| path.to_path_buf());
+        return effective_home_dir().unwrap_or_else(|| path.to_path_buf());
     }
     if let Some(rest) = text.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir()
+        && let Some(home) = effective_home_dir()
     {
         return home.join(rest);
     }

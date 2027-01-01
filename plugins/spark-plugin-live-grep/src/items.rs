@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 
 use spark_plugin_guest::{ActionKind, ResultItem, action_reveal, item_action};
 
+use super::parse::is_windows_drive_path;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VimMatch {
     pub path: PathBuf,
@@ -60,17 +62,18 @@ fn take_u32(text: &str) -> Option<(u32, &str)> {
 }
 
 pub fn match_item(parsed: &VimMatch, root: &Path, index: usize) -> ResultItem {
-    let absolute = if parsed.path.is_absolute() {
+    let raw_parsed = parsed.path.to_string_lossy();
+    let absolute = if parsed.path.is_absolute() || is_windows_drive_path(&raw_parsed) {
         parsed.path.clone()
     } else {
         root.join(&parsed.path)
     };
     let abs = absolute.display().to_string();
-    let file_name = absolute
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| abs.clone());
+    let file_name = abs
+        .rsplit(['/', '\\'])
+        .find(|segment| !segment.is_empty())
+        .unwrap_or(&abs)
+        .to_owned();
     let relative = display_relative(root, &absolute);
     let body = truncate_chars(parsed.text.trim(), 180);
     let preview = truncate_chars(
@@ -115,6 +118,16 @@ fn display_relative(root: &Path, path: &Path) -> String {
         && !relative.as_os_str().is_empty()
     {
         return relative.display().to_string();
+    }
+    let root_norm = root.to_string_lossy().replace('\\', "/");
+    let root_trimmed = root_norm.trim_end_matches('/');
+    let path_norm = path.to_string_lossy().replace('\\', "/");
+    if let Some(rest) = path_norm
+        .strip_prefix(root_trimmed)
+        .and_then(|rest| rest.strip_prefix('/'))
+        && !rest.is_empty()
+    {
+        return rest.to_owned();
     }
     path.display().to_string()
 }

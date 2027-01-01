@@ -46,7 +46,9 @@ class PreviewPaneView(BasePage):
     def has_image(self) -> bool:
         for node in self._pane_nodes():
             tag = (node.tag or "").lower()
-            if tag in {"image", "img"} and node.width > 1.0 and node.height > 1.0:
+            if (tag in {"image", "img"} or node.test_id == "spark-preview-image") and (
+                node.width > 1.0 and node.height > 1.0
+            ):
                 return True
         return False
 

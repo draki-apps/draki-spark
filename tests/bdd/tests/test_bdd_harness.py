@@ -1,4 +1,4 @@
-"""Unit tests for Spark BDD artifacts, status tracking, feature tags, and CLI assertions."""
+"""Unit tests for Spark BDD artifacts, status tracking, feature tags, and platform config."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 from spark_bdd import config
 from spark_bdd.artifacts import ScenarioArtifacts, ScenarioRecord, generate_review_html, scenario_slug
-from spark_bdd.drivers.spark_cli import SparkCliDriver
 from spark_bdd.status_tracker import (
     assert_single_shard_tags,
     discover_scenarios,
@@ -19,15 +18,16 @@ from spark_bdd.status_tracker import (
 
 
 class HarnessTests(unittest.TestCase):
-    def test_feature_tags_are_one_shard_each(self) -> None:
+    def test_feature_tags_are_one_shard_and_all_three_platforms_each(self) -> None:
         features = config.BDD_ROOT / "features"
         discovered = discover_scenarios(features)
-        self.assertGreaterEqual(len(discovered), 1)
+        self.assertGreaterEqual(len(discovered), len(config.SHARDS))
         assert_single_shard_tags(features)
-        gui = [item for item in discovered if "bdd_gui_launcher" in item[2]]
-        self.assertGreaterEqual(len(gui), 1)
-        for _feature, _name, tags in gui:
-            self.assertTrue({"linux", "macos", "windows"} <= tags)
+        for feature, name, tags in discovered:
+            self.assertTrue(
+                {"linux", "macos", "windows"} <= tags,
+                f"{feature} :: {name} missing 3-OS tags: {sorted(tags)}",
+            )
         shards = {next(tag for tag in tags if tag.startswith("bdd_")) for _f, _n, tags in discovered}
         self.assertEqual(shards, {f"bdd_{shard}" for shard in config.SHARDS})
 
@@ -45,10 +45,10 @@ class HarnessTests(unittest.TestCase):
             two_dir = Path(tmp) / "two"
             two_dir.mkdir()
             (two_dir / "b.feature").write_text(
-                "@bdd_core_search @bdd_gui_launcher\nFeature: Multi\nScenario: Two shards\n  When x\n",
+                "@bdd_core_search @bdd_settings_and_sync\nFeature: Multi\nScenario: Two shards\n  When x\n",
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(AssertionError, r"bdd_core_search.*bdd_gui_launcher"):
+            with self.assertRaisesRegex(AssertionError, r"bdd_core_search.*bdd_settings_and_sync"):
                 assert_single_shard_tags(two_dir)
 
     def test_status_tables_track_pass_fail_platform_updates_and_skip_tags(self) -> None:
@@ -56,10 +56,10 @@ class HarnessTests(unittest.TestCase):
             root = Path(tmp)
             features = root / "features"
             features.mkdir()
-            (features / "05_gui.feature").write_text(
-                "@bdd_gui_launcher @linux @macos @windows @skip-windows\n"
-                "Feature: GUI\n"
-                "Scenario: Open launcher\n  When something\n",
+            (features / "05_settings.feature").write_text(
+                "@bdd_settings_and_sync @linux @macos @windows @skip-windows\n"
+                "Feature: Settings\n"
+                "Scenario: Open settings\n  When something\n",
                 encoding="utf-8",
             )
             (features / "01_core.feature").write_text(
@@ -73,7 +73,7 @@ class HarnessTests(unittest.TestCase):
             update_status_file(
                 platform="linux",
                 executed={
-                    ("features/05_gui.feature", "Open launcher"): True,
+                    ("features/05_settings.feature", "Open settings"): True,
                     ("features/01_core.feature", "Search google"): True,
                     ("features/01_core.feature", "Broken calc"): False,
                 },
@@ -85,21 +85,21 @@ class HarnessTests(unittest.TestCase):
             self.assertIn("Last updated:", body)
             self.assertIn("## Platform scenarios", body)
             self.assertIn("## Platform-neutral scenarios", body)
-            self.assertIn("| 1 | `features/05_gui.feature` | Open launcher | [x] | [?] | - |", body)
+            self.assertIn("| 1 | `features/05_settings.feature` | Open settings | [x] | [?] | - |", body)
             self.assertIn("| 2 | `features/01_core.feature` | Search google | [x] |", body)
             self.assertIn("| 3 | `features/01_core.feature` | Broken calc | [ ] |", body)
 
             update_status_file(
                 platform="macos",
-                executed={("features/05_gui.feature", "Open launcher"): False},
+                executed={("features/05_settings.feature", "Open settings"): False},
                 summary_note="macos run (0/1 passed)",
                 status_path=status,
                 features_dir=features,
             )
             parsed = parse_existing_statuses(status)
-            self.assertEqual(parsed[("features/05_gui.feature", "Open launcher")]["linux"], "[x]")
-            self.assertEqual(parsed[("features/05_gui.feature", "Open launcher")]["macos"], "[ ]")
-            self.assertEqual(parsed[("features/05_gui.feature", "Open launcher")]["windows"], "-")
+            self.assertEqual(parsed[("features/05_settings.feature", "Open settings")]["linux"], "[x]")
+            self.assertEqual(parsed[("features/05_settings.feature", "Open settings")]["macos"], "[ ]")
+            self.assertEqual(parsed[("features/05_settings.feature", "Open settings")]["windows"], "-")
             self.assertEqual(parsed[("features/01_core.feature", "Search google")]["status"], "[x]")
             self.assertEqual(parsed[("features/01_core.feature", "Broken calc")]["status"], "[ ]")
 
@@ -108,7 +108,7 @@ class HarnessTests(unittest.TestCase):
             root = Path(tmp)
             artifacts = ScenarioArtifacts(
                 root,
-                feature="features/05_gui_launcher.feature",
+                feature="features/01_core_search.feature",
                 scenario="Open launcher",
             )
             src_pass = root / "raw_pass.mp4"
@@ -119,7 +119,6 @@ class HarnessTests(unittest.TestCase):
             self.assertFalse(src_pass.exists())
             self.assertEqual(video.read_bytes(), b"mp4-pass")
 
-            # Routing same scenario to failed removes stale success MP4.
             src_fail = root / "raw_fail.mp4"
             src_fail.write_bytes(b"mp4-fail")
             failed_video = artifacts.route_video(src_fail, passed=False)
@@ -135,14 +134,13 @@ class HarnessTests(unittest.TestCase):
             self.assertFalse(trace.exists())
             self.assertFalse(shot.exists())
 
-            # Re-create artifacts and test review HTML embedding + XSS escaping.
             ok_video = artifacts.video_path(passed=True)
             ok_video.write_bytes(b"mp4")
             artifacts.record_result(
                 ScenarioRecord(
-                    feature="features/05_gui_launcher.feature",
+                    feature="features/01_core_search.feature",
                     scenario="Open launcher",
-                    shard="bdd_gui_launcher",
+                    shard="bdd_core_search",
                     platform="linux",
                     passed=True,
                     duration_s=1.5,
@@ -157,16 +155,16 @@ class HarnessTests(unittest.TestCase):
             )
             xss_artifacts = ScenarioArtifacts(
                 root,
-                feature="features/05_gui_launcher.feature",
+                feature="features/01_core_search.feature",
                 scenario="Broken <script>alert(1)</script>",
             )
             xss_video = xss_artifacts.video_path(passed=False)
             xss_video.write_bytes(b"mp4-fail")
             xss_artifacts.record_result(
                 ScenarioRecord(
-                    feature="features/05_gui_launcher.feature",
+                    feature="features/01_core_search.feature",
                     scenario="Broken <script>alert(1)</script>",
-                    shard="bdd_gui_launcher",
+                    shard="bdd_core_search",
                     platform="linux",
                     passed=False,
                     duration_s=0.9,
@@ -191,23 +189,6 @@ class HarnessTests(unittest.TestCase):
             self.assertNotIn("<script>evil()</script>", rendered)
             self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", rendered)
             self.assertIn("boom &lt;script&gt;evil()&lt;/script&gt;", rendered)
-
-    def test_spotlight_assertion_rejects_a_live_conflict_mismatch(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            driver = SparkCliDriver(Path(tmp), Path(tmp), binary=Path(tmp) / "missing")
-            driver.last_inspect = {
-                "macos_spotlight_enabled": False,
-                "input_source_conflict": True,
-                "active_hotkey": "Alt+Space",
-                "guidance": (
-                    "macOS Spotlight shortcut is not enabled. "
-                    "Input Sources (symbolic hotkeys 60/61) also use Cmd+Space."
-                ),
-            }
-            driver.require_spotlight(enabled=False, conflict=True)
-            driver.last_inspect["input_source_conflict"] = False
-            with self.assertRaises(AssertionError):
-                driver.require_spotlight(enabled=False, conflict=True)
 
     def test_clipboard_shortcut_matches_each_platform(self) -> None:
         cases = (

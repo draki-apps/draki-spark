@@ -11,6 +11,14 @@ from pathlib import Path
 from typing import Any
 
 _VALID_MARK_KINDS = frozenset({"dir", "file", "app", "url"})
+_HOST_OS_MAP = {
+    "macos": "macos",
+    "darwin": "macos",
+    "mac": "macos",
+    "linux": "linux",
+    "windows": "windows",
+    "win32": "windows",
+}
 
 
 def _slug(text: str) -> str:
@@ -41,6 +49,8 @@ class FixtureWorkspace:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.work_dir.mkdir(parents=True, exist_ok=True)
 
+        self._host_os: str | None = None
+        self._home_dir: str | None = None
         self._apps: list[dict[str, Any]] | None = None
         self._active_context: dict[str, Any] | None = None
         self._browser_tabs: list[dict[str, Any]] | None = None
@@ -80,6 +90,34 @@ class FixtureWorkspace:
             workspaces = list(cls._live)
         for workspace in workspaces:
             workspace.cleanup()
+
+    def with_host_os(self, os_name: str) -> FixtureWorkspace:
+        normalized = _HOST_OS_MAP.get(os_name.strip().lower())
+        if normalized is None:
+            raise ValueError(f"Unsupported host_os {os_name!r}; expected macos, linux, or windows")
+        self._host_os = normalized
+        return self
+
+    def with_home_dir(self, path: str | Path) -> FixtureWorkspace:
+        self._home_dir = str(path)
+        return self
+
+    def write_home_file(self, rel_path: str | Path, content: str | bytes) -> Path:
+        """Create a real file inside an isolated `root/home` and wire `home_dir`."""
+        home_root = (self.root / "home").resolve()
+        home_root.mkdir(parents=True, exist_ok=True)
+        self._home_dir = str(home_root)
+        target = (home_root / rel_path).resolve()
+        try:
+            target.relative_to(home_root)
+        except ValueError as exc:
+            raise ValueError(f"Path {rel_path!r} escapes home_dir {home_root}") from exc
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            target.write_bytes(content)
+        else:
+            target.write_text(content, encoding="utf-8")
+        return target
 
     def with_apps(self, apps: list[dict[str, Any]]) -> FixtureWorkspace:
         normalized: list[dict[str, Any]] = []
@@ -321,6 +359,8 @@ class FixtureWorkspace:
     def to_fixture_dict(self) -> dict[str, Any]:
         """Build the exact JSON document deserialized by `spark_core::bdd_fixture::BddFixture`."""
         doc: dict[str, Any] = {
+            "host_os": self._host_os,
+            "home_dir": self._home_dir,
             "apps": self._apps,
             "active_context": self._active_context,
             "browser_tabs": self._browser_tabs,

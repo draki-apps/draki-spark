@@ -180,6 +180,10 @@ impl PermissionGuard {
         );
         scope.active_dir = active_dir.map(Path::to_path_buf);
         scope.active_files = selected_files.to_vec();
+        if let Some(home) = spark_core::bdd_fixture::active().and_then(|fixture| fixture.home_dir())
+        {
+            scope.home_dir = Some(home);
+        }
         scope
     }
 

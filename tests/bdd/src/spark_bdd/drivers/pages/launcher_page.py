@@ -21,7 +21,7 @@ _RG_FLAG_KEYS = ("q", "w", "e", "r")
 _KNOWN_TRIGGERS = frozenset(
     "gg ddg gpt gh cb buf rg em dev tr bm bh hist wm win menu sys dk k8s ts "
     "ssh port kill top zip crate otp qr ocr color pdf clip jwt hash case snip "
-    "ql proj tab f m".split()
+    "ql proj tab f m mk".split()
 )
 
 
@@ -90,7 +90,7 @@ class LauncherPage(BasePage):
             self.type_into_field("spark-query", head + sep, clear=False, input_id="spark-query")
             self.wait_for_node("spark-trigger-pill", timeout=3.0 if trigger_pill else 1.5)
             if tail:
-                self.client.insert_text(tail, window_label="main", await_frame=True)
+                self.insert_safe_text(tail)
         else:
             self.type_into_field("spark-query", query, clear=False, input_id="spark-query")
 
@@ -288,10 +288,31 @@ class LauncherPage(BasePage):
         return [row.text.strip() for row in rows if row.text]
 
     def require_text(self, text: str, *, timeout: float = config.UI_TIMEOUT) -> LiveNode:
-        return self.wait_for_text(text, timeout=timeout)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            match = next(
+                (
+                    node
+                    for node in self.visible_nodes()
+                    if node.test_id != "spark-query" and node.text and text in node.text
+                ),
+                None,
+            )
+            if match is not None:
+                return match
+            time.sleep(config.POLL_INTERVAL)
+        raise AssertionError(f"[main] visible non-input text {text!r} did not appear within {timeout:.1f}s")
 
     def require_absent(self, text: str, *, timeout: float = 5.0) -> None:
-        self.wait_until_text_gone(text, timeout=timeout)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            present = any(
+                node.test_id != "spark-query" and node.text and text in node.text for node in self.visible_nodes()
+            )
+            if not present:
+                return
+            time.sleep(config.POLL_INTERVAL)
+        raise AssertionError(f"[main] visible non-input text {text!r} stayed visible for {timeout:.1f}s")
 
     def require_pill(self, label: str, *, timeout: float = config.UI_TIMEOUT) -> None:
         self.wait_for_node("spark-trigger-pill", timeout=timeout)
@@ -302,6 +323,36 @@ class LauncherPage(BasePage):
                 return
             time.sleep(config.POLL_INTERVAL)
         raise AssertionError(f"Expected trigger pill containing {label!r}, saw {self.trigger_pill_text()!r}")
+
+    def _pill_text(self, test_id: str) -> str | None:
+        pill = self.find_node(test_id)
+        if pill is None:
+            return None
+        inner = self.texts_inside(pill)
+        return " ".join(inner) if inner else (pill.text.strip() if pill.text else "")
+
+    def path_pill_text(self) -> str | None:
+        return self._pill_text("spark-path-pill")
+
+    def buffer_pill_text(self) -> str | None:
+        return self._pill_text("spark-buffer-pill")
+
+    def toggle_buffer_selected(self) -> None:
+        self.press_key("b", modifiers=["alt"])
+
+    def has_option_digit_badges(self) -> bool:
+        return any(
+            node.text and node.text.strip() in {"⌥1", "⌥2", "⌥3", "⌥4", "⌥5"} for node in self.visible_nodes()
+        )
+
+    def fill_snippet_field(self, index: int, value: str) -> None:
+        field_id = f"spark-snip-{index}"
+        self.wait_for_node("spark-snippet-fill")
+        self.type_into_field(field_id, value, clear=True, input_id=field_id)
+
+    def snippet_preview_text(self) -> str:
+        box = self.wait_for_node("spark-snippet-preview")
+        return " ".join(self.texts_inside(box))
 
     def require_path_actions(self, *, timeout: float = config.UI_TIMEOUT) -> None:
         self.wait_for_node("spark-path-bar", timeout=timeout)

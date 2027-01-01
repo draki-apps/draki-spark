@@ -37,6 +37,12 @@ pub fn expand_context_path(raw: &str) -> std::path::PathBuf {
     expand_browse_path(raw)
 }
 
+pub fn active_directory_display() -> Option<String> {
+    let dir = installed()?.hub.active_dir()?;
+    let text = dir.to_string_lossy().into_owned();
+    (!text.trim().is_empty()).then_some(text)
+}
+
 pub fn set_directory_context(raw: &str) {
     let Some(runtime) = installed() else {
         return;

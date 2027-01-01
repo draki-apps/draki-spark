@@ -192,3 +192,62 @@ fn path_actions_fill_five_compact_slots_without_host_vscode() {
         ItemAction::CopyPath { path } if path == "/tmp/Example.app"
     ));
 }
+
+#[test]
+fn windows_drive_paths_are_recognized_for_browsing_and_split_cleanly() {
+    assert!(is_path_browse_query("C:/Users/dev/"));
+    assert!(is_path_browse_query(r"D:\work\notes.txt"));
+    assert!(!is_path_browse_query("c:relative"));
+    assert!(!is_path_browse_query("12:30"));
+
+    assert_eq!(
+        browse_target("C:/Users/dev/"),
+        (PathBuf::from("C:/Users/dev"), String::new(), false)
+    );
+    assert_eq!(
+        browse_target("C:/foo"),
+        (PathBuf::from("C:/"), "foo".to_string(), false)
+    );
+    assert_eq!(
+        browse_target(r"C:\Users\dev\.env"),
+        (PathBuf::from(r"C:\Users\dev"), ".env".to_string(), true)
+    );
+    assert!(equivalent_paths("C:/", r"C:\"));
+    assert!(equivalent_paths("C:/work/", "C:/work"));
+    assert_eq!(
+        directory_autocomplete(r"C:\Users\dev\work"),
+        "C:/Users/dev/work/"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::await_holding_lock)]
+async fn search_files_uses_bdd_fixture_home_dir_without_scanning_host() {
+    use crate::bdd_fixture::{BddFixture, with_test_fixture};
+
+    let _guard = cache_test_lock();
+    clear_search_cache();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("fixture-sentinel-file.md"), b"ok").unwrap();
+
+    let hits = with_test_fixture(
+        BddFixture {
+            home_dir: Some(home.path().to_string_lossy().into_owned()),
+            ..BddFixture::default()
+        },
+        || {
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(search_files(
+                    "fixture-sentinel",
+                    10,
+                    CancellationToken::new(),
+                ))
+            })
+        },
+    );
+    assert!(
+        hits.iter()
+            .any(|item| item.title == "fixture-sentinel-file.md")
+    );
+    clear_search_cache();
+}

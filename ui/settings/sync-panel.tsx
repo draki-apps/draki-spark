@@ -28,6 +28,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
             </Text>
             <KitInput
               id="webdav-url"
+              data-testid="webdav-url"
               value={model.webdav_server_url}
               onChange={actions.setWebdavServerUrl}
               placeholder="https://dav.example.com/remote.php/dav/files/user/"
@@ -41,6 +42,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
               </Text>
               <KitInput
                 id="webdav-user"
+                data-testid="webdav-user"
                 value={model.webdav_username}
                 onChange={actions.setWebdavUsername}
                 className={FIELD}
@@ -65,6 +67,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
             </Text>
             <KitInput
               id="webdav-path"
+              data-testid="webdav-path"
               value={model.webdav_remote_path}
               onChange={actions.setWebdavRemotePath}
               className={FIELD}
@@ -89,22 +92,6 @@ export function SyncPanel({ tx }: { tx: Tx }) {
               />
             </Container>
           </Row>
-          {model.webdav_last_status
-            .isEmpty()
-            .not()
-            .branch(
-              <Text style={{ fontFamily: geist }} class={HINT}>
-                {model.webdav_last_status}
-              </Text>,
-            )}
-          {model.webdav_last_sync
-            .isEmpty()
-            .not()
-            .branch(
-              <Text style={{ fontFamily: geist }} class={HINT}>
-                {model.webdav_last_sync}
-              </Text>,
-            )}
           <Row class="w-full gap-2.5 pt-1 items-center">
             <KitButton
               variant="primary"
@@ -113,6 +100,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
               onClick={actions.saveWebdav}
             >
               <Text
+                data-testid="spark-webdav-save"
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium text-white"
               >
@@ -139,6 +127,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
               onClick={actions.pushWebdav}
             >
               <Text
+                data-testid="spark-webdav-push"
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium"
               >
@@ -152,6 +141,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
               onClick={actions.pullWebdav}
             >
               <Text
+                data-testid="spark-webdav-pull"
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium"
               >
@@ -159,6 +149,26 @@ export function SyncPanel({ tx }: { tx: Tx }) {
               </Text>
             </KitButton>
           </Row>
+          {model.webdav_last_status
+            .isEmpty()
+            .not()
+            .branch(
+              <Text
+                data-testid="spark-webdav-status"
+                style={{ fontFamily: geist }}
+                class={HINT}
+              >
+                {model.webdav_last_status}
+              </Text>,
+            )}
+          {model.webdav_last_sync
+            .isEmpty()
+            .not()
+            .branch(
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {model.webdav_last_sync}
+              </Text>,
+            )}
         </Column>
       </Container>
     </Column>

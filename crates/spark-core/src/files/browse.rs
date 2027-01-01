@@ -42,7 +42,7 @@ pub(super) fn files_badge(keyword: &str) -> TriggerBadge {
 
 pub(super) fn browse_target(raw: &str) -> (PathBuf, String, bool) {
     let expanded = expand_home(raw);
-    if raw == "~" || raw.ends_with('/') {
+    if raw == "~" || raw.ends_with('/') || raw.ends_with('\\') {
         return (normalize_lexical(&expanded), String::new(), false);
     }
     let (parent, prefix) = split_final_component(&expanded);
@@ -53,19 +53,28 @@ pub(super) fn browse_target(raw: &str) -> (PathBuf, String, bool) {
 pub(super) fn split_final_component(expanded: &Path) -> (PathBuf, String) {
     // `Path::components` drops a trailing `.`, which is exactly the hidden-file prefix.
     let text = expanded.to_string_lossy();
-    let Some((parent, name)) = text.rsplit_once('/') else {
+    let Some((parent, name)) = text.rsplit_once(['/', '\\']) else {
         return (PathBuf::from("."), text.into_owned());
     };
-    let parent = if parent.is_empty() { "/" } else { parent };
-    (normalize_lexical(Path::new(parent)), name.to_string())
+    let parent_buf = if parent.is_empty() {
+        PathBuf::from("/")
+    } else if parent.len() == 2
+        && parent.as_bytes()[0].is_ascii_alphabetic()
+        && parent.as_bytes()[1] == b':'
+    {
+        PathBuf::from(format!("{parent}/"))
+    } else {
+        PathBuf::from(parent)
+    };
+    (normalize_lexical(&parent_buf), name.to_string())
 }
 
 pub(super) fn expand_home(raw: &str) -> PathBuf {
     if raw == "~" {
-        return dirs::home_dir().unwrap_or_else(|| PathBuf::from("~"));
+        return effective_home_dir().unwrap_or_else(|| PathBuf::from("~"));
     }
-    if let Some(rest) = raw.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir()
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\"))
+        && let Some(home) = effective_home_dir()
     {
         return home.join(rest);
     }
@@ -184,7 +193,10 @@ pub(super) fn normalize_compare_key(path: &Path) -> PathBuf {
     if text == "/" {
         return PathBuf::from("/");
     }
-    PathBuf::from(text.trim_end_matches('/'))
+    if is_windows_drive_root(&text) {
+        return PathBuf::from(format!("{}:/", text.as_bytes()[0] as char));
+    }
+    PathBuf::from(text.trim_end_matches(['/', '\\']))
 }
 
 pub(super) fn path_matches_pin(path: &Path, keys: &[PathBuf]) -> bool {

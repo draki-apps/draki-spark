@@ -1,13 +1,11 @@
-"""Per-scenario isolation, GUI recording, and BDD_STATUS updates."""
+"""Per-scenario isolation, real GPUI Spark recording, and BDD_STATUS updates."""
 
 from __future__ import annotations
 
 import atexit
 import os
-import shutil
 import signal
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -16,9 +14,8 @@ SRC = BDD_ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-# `{string}` / `{int}` are cucumber expressions. The default parse matcher
-# treats `{string}` as `.+?`, which collides with longer sibling steps.
 from behave.cucumber_expression import use_step_matcher_for_cucumber_expressions  # noqa: E402
+from behave.model_core import Status  # noqa: E402
 
 use_step_matcher_for_cucumber_expressions()
 
@@ -28,38 +25,17 @@ from spark_bdd.artifacts import (  # noqa: E402
     ScenarioRecord,
     generate_review_html,
 )
-from spark_bdd.drivers.gui_launcher import GuiLauncherDriver, cleanup_registered_launchers  # noqa: E402
-from spark_bdd.drivers.spark_cli import SparkCliDriver  # noqa: E402
+from spark_bdd.drivers import cleanup_registered_apps  # noqa: E402
+from spark_bdd.fixture_builder import FixtureWorkspace  # noqa: E402
+from spark_bdd.mock_http import MockHttpServer  # noqa: E402
 from spark_bdd.status_tracker import update_status_file  # noqa: E402
-
-
-class IsolatedWorkspace:
-    """Scratch config and data directories that never outlive the scenario."""
-
-    live: list[IsolatedWorkspace] = []
-
-    def __init__(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="spark-bdd-"))
-        self.config_dir = self.root / "config"
-        self.data_dir = self.root / "data"
-        self.config_dir.mkdir()
-        self.data_dir.mkdir()
-        IsolatedWorkspace.live.append(self)
-
-    def close(self) -> None:
-        shutil.rmtree(self.root, ignore_errors=True)
-        if self in IsolatedWorkspace.live:
-            IsolatedWorkspace.live.remove(self)
-
-    @classmethod
-    def close_all(cls) -> None:
-        for workspace in list(cls.live):
-            workspace.close()
+from spark_bdd.world import ScenarioWorld  # noqa: E402
 
 
 def _force_cleanup(*_args: object) -> None:
-    cleanup_registered_launchers()
-    IsolatedWorkspace.close_all()
+    cleanup_registered_apps()
+    MockHttpServer.stop_all()
+    FixtureWorkspace.cleanup_all()
 
 
 def before_all(context) -> None:
@@ -82,65 +58,41 @@ def before_all(context) -> None:
 
 
 def before_scenario(context, scenario) -> None:
-    context.workspace = IsolatedWorkspace()
     context.feature_rel = _feature_rel(scenario.feature.filename)
     context.scenario_started_at = time.monotonic()
     tags = set(getattr(scenario, "effective_tags", scenario.tags))
-    # Behave tags are `Tag` strings. dataclasses.asdict deep-copies them and
-    # Tag.__new__ requires a source line, so persist a plain str.
     context.shard = str(next((tag for tag in sorted(tags) if str(tag).startswith("bdd_")), "bdd"))
     context.scenario_artifacts = ScenarioArtifacts(
         context.artifacts_root,
         feature=context.feature_rel,
         scenario=scenario.name,
     )
-    context.cli_driver = SparkCliDriver(context.workspace.config_dir, context.workspace.data_dir)
-    context.gui_driver = None
-    if "bdd_gui_launcher" in tags:
-        context.gui_driver = GuiLauncherDriver(
-            context.workspace.config_dir,
-            context.workspace.data_dir,
-            log_path=context.scenario_artifacts.log_path(),
-        )
-        context.gui_driver.launch()
+    context.world = ScenarioWorld(context.scenario_artifacts)
 
 
 def after_scenario(context, scenario) -> None:
     passed = getattr(scenario.status, "name", str(scenario.status)) == "passed"
     started = getattr(context, "scenario_started_at", time.monotonic())
     duration_s = time.monotonic() - started
-    artifacts = getattr(context, "scenario_artifacts", None)
-    gui: GuiLauncherDriver | None = getattr(context, "gui_driver", None)
-    error = None
-    frames = clicks = events = 0
+    artifacts: ScenarioArtifacts | None = getattr(context, "scenario_artifacts", None)
+    world: ScenarioWorld | None = getattr(context, "world", None)
+
+    metrics_frames = metrics_clicks = metrics_events = 0
     saved_video = saved_trace = screenshot = None
-    if artifacts is not None:
-        artifacts.drop_previous()
-    try:
-        if gui is not None and artifacts is not None:
-            video_path = artifacts.video_path(passed=passed)
-            trace_path = artifacts.trace_path(passed=passed)
-            if not passed:
-                screenshot = gui.save_screenshot(artifacts.screenshot_path())
-            try:
-                metrics = gui.export_recording(video_path=video_path, trace_path=trace_path)
-                frames = metrics.frame_count
-                clicks = metrics.click_count
-                events = metrics.event_count
-                saved_video = metrics.video_path
-                saved_trace = metrics.trace_path
-            except Exception as exc:
-                error = f"Recording export failed: {exc}"
-                passed = False
-            if passed and (saved_video is None or not saved_video.is_file()):
-                passed = False
-                error = "screen recording produced no MP4"
-    finally:
-        if gui is not None:
-            gui.stop()
-        workspace = getattr(context, "workspace", None)
-        if workspace is not None:
-            workspace.close()
+    error = None
+
+    if world is not None:
+        metrics, screenshot, final_passed, teardown_error = world.teardown(passed=passed)
+        metrics_frames = metrics.frame_count
+        metrics_clicks = metrics.click_count
+        metrics_events = metrics.event_count
+        saved_video = metrics.video_path
+        saved_trace = metrics.trace_path
+        if not final_passed and passed:
+            scenario.set_status(Status.failed)
+        passed = final_passed
+        error = teardown_error
+
     if artifacts is None:
         return
     if not passed and error is None:
@@ -154,9 +106,9 @@ def after_scenario(context, scenario) -> None:
             platform=config.current_platform(),
             passed=passed,
             duration_s=duration_s,
-            frame_count=frames,
-            click_count=clicks,
-            event_count=events,
+            frame_count=metrics_frames,
+            click_count=metrics_clicks,
+            event_count=metrics_events,
             video_rel=_relative(saved_video, context.artifacts_root),
             trace_rel=_relative(saved_trace, context.artifacts_root),
             screenshot_rel=_relative(screenshot, context.artifacts_root),
@@ -165,6 +117,8 @@ def after_scenario(context, scenario) -> None:
         )
     )
     context.executed[(str(context.feature_rel), str(scenario.name))] = passed
+    if error and scenario.status == Status.failed:
+        print(f"[spark-bdd] FAIL {scenario.name}: {error}", flush=True)
 
 
 def after_all(context) -> None:

@@ -86,6 +86,7 @@ impl PluginHub {
             host.set_config_dir(config_dir.clone());
         }
         let core_and_wasm = load_core_and_wasm_state(&config_dir, wasm.as_ref());
+        let initial_context = seed_fixture_context(wasm.as_ref());
         Self {
             browser_sources: Mutex::new(BrowserSourceStore::new(&config_dir)),
             snippets: SnippetStore::new(&config_dir),
@@ -93,7 +94,7 @@ impl PluginHub {
             config_dir,
             wasm,
             core_and_wasm_state: Mutex::new(core_and_wasm),
-            active_context: Mutex::new(empty_active_context()),
+            active_context: Mutex::new(initial_context),
             #[cfg(test)]
             browser_context: Mutex::new((None, None)),
         }
@@ -248,6 +249,10 @@ impl PluginHub {
         lock(&self.active_context).clone()
     }
 
+    pub fn active_dir(&self) -> Option<PathBuf> {
+        lock(&self.active_context).active_dir.clone()
+    }
+
     /// The active directory, or the working directory / home directory when unset.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn grep_root(&self) -> PathBuf {
@@ -347,7 +352,7 @@ mod state;
 mod surface;
 mod surface_match;
 
-use state::{empty_active_context, load_core_and_wasm_state, lock, persist_state_entry, wasm_card};
+use state::{load_core_and_wasm_state, lock, persist_state_entry, seed_fixture_context, wasm_card};
 pub use surface::{DrawerActionSpec, RingTool};
 
 #[cfg(test)]

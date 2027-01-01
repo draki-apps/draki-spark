@@ -28,7 +28,10 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
         return Ok(Vec::new());
     }
     let context = host.get_context()?;
-    let path = format!("{}/snippets.json", context.config_dir.trim_end_matches('/'));
+    let path = format!(
+        "{}/snippets.json",
+        context.config_dir.trim_end_matches(['/', '\\'])
+    );
     let snippets = match host.fs_read_bytes(&path) {
         Ok(bytes) => decode(&bytes)?,
         Err(_) => defaults(),
@@ -97,7 +100,10 @@ pub fn execute_with(
         return Err(format!("unsupported snippets action `{action_id}`"));
     }
     let context = host.get_context()?;
-    let path = format!("{}/snippets.json", context.config_dir.trim_end_matches('/'));
+    let path = format!(
+        "{}/snippets.json",
+        context.config_dir.trim_end_matches(['/', '\\'])
+    );
     let snippets = match host.fs_read_bytes(&path) {
         Ok(bytes) => decode(&bytes)?,
         Err(_) => defaults(),

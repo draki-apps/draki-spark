@@ -18,7 +18,7 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
     let context = host.get_context()?;
     let path = format!(
         "{}/quicklinks.json",
-        context.config_dir.trim_end_matches('/')
+        context.config_dir.trim_end_matches(['/', '\\'])
     );
     let entries = match host.fs_read_bytes(&path) {
         Ok(bytes) => decode_entries(&bytes)?,

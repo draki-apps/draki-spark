@@ -64,6 +64,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
               class="shrink-0 px-2 py-0.5 rounded-full bg-[#f59e0b]/18 border border-[#f59e0b]/70"
             >
               <Text
+                data-testid="spark-mark-mode-text"
                 style={{ fontFamily: geistMono }}
                 class="text-[10px] font-bold whitespace-nowrap text-[#b45309] dark:text-[#fbbf24]"
               >
@@ -76,6 +77,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
                 class="shrink-0 px-2 py-0.5 rounded-full bg-[#8b5cf6]/18 border border-[#8b5cf6]/70"
               >
                 <Text
+                  data-testid="spark-mark-mode-text"
                   style={{ fontFamily: geistMono }}
                   class="text-[10px] font-bold whitespace-nowrap text-[#6d28d9] dark:text-[#c4b5fd]"
                 >
@@ -97,6 +99,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
                   )}
                 >
                   <Text
+                    data-testid="spark-buffer-pill-text"
                     style={{ fontFamily: geist }}
                     class="text-[11px] font-medium whitespace-nowrap text-[#c46a00] dark:text-[#f5a756]"
                   >
@@ -113,6 +116,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
               class="shrink-0 px-2 py-0.5 rounded-full bg-[#7c3aed]/18 border border-[#f59e0b]/70"
             >
               <Text
+                data-testid="spark-vim-mode-text"
                 style={{ fontFamily: geistMono }}
                 class="text-[10px] font-bold text-[#b45309] dark:text-[#fbbf24]"
               >
@@ -125,6 +129,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
                 class="shrink-0 px-2 py-0.5 rounded-full"
               >
                 <Text
+                  data-testid="spark-vim-mode-text"
                   style={{ fontFamily: geistMono }}
                   class="text-[10px] font-medium text-[#8b8e95] dark:text-[#6f737b]"
                 >

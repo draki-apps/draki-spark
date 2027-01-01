@@ -29,9 +29,28 @@ use crate::pinyin::{MatchClass, MatchMode};
 #[allow(unused_imports)]
 use super::*;
 
+pub(super) fn effective_home_dir() -> Option<PathBuf> {
+    crate::bdd_fixture::active()
+        .and_then(|fixture| fixture.home_dir())
+        .or_else(dirs::home_dir)
+}
+
+/// True when `raw` starts with an ASCII Windows drive prefix like `C:/` or `C:\`.
+pub fn is_windows_drive_path(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+}
+
+pub(super) fn is_windows_drive_root(raw: &str) -> bool {
+    is_windows_drive_path(raw) && raw[2..].bytes().all(|byte| matches!(byte, b'/' | b'\\'))
+}
+
 /// Replaces a home-directory prefix with `~`.
 pub fn shorten_home_path(path: &str) -> String {
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = effective_home_dir() else {
         return path.to_string();
     };
     let input = Path::new(path);
@@ -52,13 +71,13 @@ pub fn shorten_home_path(path: &str) -> String {
     }
 }
 
-/// True when the trimmed query starts a filesystem browse (`/` or `~`).
+/// True when the trimmed query starts a filesystem browse (`/`, `~`, or `C:/`).
 pub fn is_path_browse_query(raw: &str) -> bool {
     let trimmed = raw.trim();
-    trimmed.starts_with('/') || trimmed.starts_with('~')
+    trimmed.starts_with('/') || trimmed.starts_with('~') || is_windows_drive_path(trimmed)
 }
 
-/// Lists one directory level for a `/` or `~` query.
+/// Lists one directory level for a `/`, `~`, or drive-letter query.
 pub fn browse_path(raw: &str, limit: usize) -> (TriggerBadge, Vec<SearchItem>) {
     browse_path_with_pin(raw, limit, None)
 }
@@ -88,6 +107,9 @@ pub fn equivalent_paths(left: &str, right: &str) -> bool {
         if trimmed == "/" {
             return "/".to_string();
         }
+        if is_windows_drive_root(trimmed) {
+            return format!("{}:/", trimmed.as_bytes()[0] as char);
+        }
         trimmed.trim_end_matches(['/', '\\']).to_string()
     }
     let left_key = key(left);
@@ -106,6 +128,10 @@ pub fn equivalent_paths(left: &str, right: &str) -> bool {
 
 /// Searches file names under the home directory without blocking the runtime.
 pub async fn search_files(query: &str, limit: usize, cancel: CancellationToken) -> Vec<SearchItem> {
+    if let Some(fixture_home) = crate::bdd_fixture::active().and_then(|fixture| fixture.home_dir())
+    {
+        return search_file_names(&fixture_home, query, limit, cancel, false).await;
+    }
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
     };

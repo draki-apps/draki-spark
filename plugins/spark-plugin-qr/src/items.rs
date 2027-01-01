@@ -89,7 +89,7 @@ fn render_item(host: &impl HostApi, content: &str, active_tab: bool) -> Result<R
     let context = host.get_context()?;
     let path = format!(
         "{}/spark/qr/{:016x}.png",
-        context.cache_dir.trim_end_matches('/'),
+        context.cache_dir.trim_end_matches(['/', '\\']),
         cache_key(content)
     );
     host.fs_write_bytes(&path, &bytes, false)?;
@@ -157,6 +157,7 @@ fn save_desktop(host: &impl HostApi, payload: &str) -> Result<ActionOutcome, Str
     let desktop = context
         .desktop_dir
         .ok_or_else(|| "desktop is unavailable".to_owned())?;
+    let desktop = desktop.trim_end_matches(['/', '\\']);
     let mut dest = format!("{desktop}/Spark QR.png");
     if host.fs_stat(&dest).map(|stat| stat.exists).unwrap_or(false) {
         for index in 2..100 {
@@ -172,7 +173,7 @@ fn save_desktop(host: &impl HostApi, payload: &str) -> Result<ActionOutcome, Str
         }
     }
     host.fs_write_bytes(&dest, &bytes, false)?;
-    let name = dest.rsplit('/').next().unwrap_or("Spark QR.png");
+    let name = dest.rsplit(['/', '\\']).next().unwrap_or("Spark QR.png");
     Ok(ActionOutcome {
         close_launcher: true,
         toast: Some(format!("Saved {name} to Desktop")),

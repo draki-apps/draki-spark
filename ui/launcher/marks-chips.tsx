@@ -52,6 +52,7 @@ export function MarksChips() {
                 <Row class="gap-1 items-center">
                   {markKindDot(chip.kind)}
                   <Text
+                    data-testid="spark-mark-chip-slot"
                     style={{ fontFamily: geistMono }}
                     class="text-[11px] font-semibold whitespace-nowrap text-[#9a5b00] dark:text-[#fde68a]"
                   >

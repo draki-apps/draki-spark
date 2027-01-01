@@ -8,12 +8,6 @@ on:
   schedule:
     - cron: "0 2 * * *"
   workflow_dispatch:
-    inputs:
-      cross_platform:
-        description: Also run the macOS and Windows BDD suite
-        type: boolean
-        required: false
-        default: true
 
 concurrency:
   group: check-bddtest-${{ github.event_name }}-${{ github.ref }}
@@ -49,8 +43,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install ruff
-        run: python -m pip install --upgrade pip && python -m pip install "ruff>=0.9" "PyYAML>=6"
+      - name: Install lint and unit-test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "behave>=1.2.6" "requests>=2.32" "Pillow>=10.0" "ruff>=0.9" "PyYAML>=6"
 
       - name: Check BDD shards
         run: python3 scripts/check-bdd-shards.py
@@ -58,32 +54,22 @@ jobs:
       - name: Ruff
         run: ruff check tests/bdd
 
-  build-bdd-host:
-    name: build devtools host
+      - name: BDD harness unit tests
+        run: PYTHONPATH=tests/bdd/src python3 -m unittest discover -s tests/bdd/tests -v
+
+  build-wasm-plugins:
+    name: build wasm plugins
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libgtk-3-dev libssl-dev libclang-dev \
-            libpipewire-0.3-dev libspa-0.2-dev \
-            libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev \
-            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libfontconfig1-dev libwayland-dev libvulkan-dev libasound2-dev
-
-      - name: Setup Node.js and pnpm
-        uses: ./.github/actions/setup-node-pnpm
 
       - name: Setup Spark toolchain
         uses: ./.github/actions/setup-spark-toolchain
         with:
           components: rustfmt,clippy
           targets: wasm32-wasip2
-          cache-key: bdd-host
+          cache-key: bdd-wasm
 
       - name: Build WASM plugins
         run: just build-wasm
@@ -97,7 +83,6 @@ jobs:
           shopt -s nullglob
           min_plugins=37
           count=0
-          names=()
           for plugin_dir in plugins/spark-plugin-*; do
             [ -d "$plugin_dir" ] || continue
             dir_name="$(basename "$plugin_dir")"
@@ -136,26 +121,13 @@ jobs:
             dest="${stage}/${dir_name}"
             mkdir -p "$dest"
             cp "$found" "${dest}/${entry}"
-            names+=("$dir_name")
             count=$((count + 1))
-            printf 'staged %s\n' "${dest}/${entry}"
           done
           if [ "$count" -lt "$min_plugins" ]; then
             echo "::error::staged ${count} wasm plugins, expected at least ${min_plugins}"
             exit 1
           fi
-
-      - name: Build devtools host
-        run: |
-          set -euo pipefail
-          draki build --codegen-only --devtools
-          # src/bin/spark_bdd.rs is the cargo target; also stage spark-bdd for the harness.
-          cargo build --features devtools --bin spark --bin spark_bdd
-          test -x target/debug/spark
-          test -x target/debug/spark_bdd
-          cp target/debug/spark_bdd target/debug/spark-bdd
-          mkdir -p dist/bdd-host
-          cp target/debug/spark target/debug/spark_bdd target/debug/spark-bdd dist/bdd-host/
+          echo "staged ${count} wasm plugins"
 
       - name: Upload WASM plugins
         uses: actions/upload-artifact@v7
@@ -164,44 +136,33 @@ jobs:
           path: dist/wasm-plugins
           if-no-files-found: error
 
-      - name: Upload devtools host
-        uses: actions/upload-artifact@v7
-        with:
-          name: bdd-linux-host
-          path: dist/bdd-host
-          if-no-files-found: error
-
-  bddtest-shard:
-    name: bddtest (${{ matrix.shard }})
-    needs: build-bdd-host
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
+  build-bdd-host:
+    name: build devtools host (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        shard:
-          - core_search
-          - files_and_clipboard
-          - plugins_and_wasm
-          - context_and_hotkeys
-          - gui_launcher
+        include:
+          - os: ubuntu-24.04
+            label: linux
+          - os: macos-15
+            label: macos
+          - os: windows-2022
+            label: windows
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install Linux display, input, notification, and Vulkan dependencies
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libclang-dev libpipewire-0.3-dev libspa-0.2-dev \
-            libxcb1-dev libxcb-randr0-dev libxcb-res0-dev \
-            libxcb-shape0-dev libxcb-shm0-dev libxcb-xfixes0-dev \
+            pkg-config libgtk-3-dev libssl-dev libclang-dev \
+            libpipewire-0.3-dev libspa-0.2-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev \
             libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libfontconfig1-dev libwayland-dev libvulkan-dev libvulkan1 libasound2-dev \
-            libdbus-1-dev libgl1 libglx-mesa0 mesa-vulkan-drivers vulkan-tools \
-            xvfb openbox xdotool x11-utils xclip wmctrl dbus-x11 dunst ffmpeg \
-            fonts-dejavu-core fonts-liberation fonts-noto-core
-          fc-cache -f
+            libfontconfig1-dev libwayland-dev libvulkan-dev libasound2-dev
 
       - name: Setup Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
@@ -210,8 +171,57 @@ jobs:
         uses: ./.github/actions/setup-spark-toolchain
         with:
           components: rustfmt,clippy
-          targets: wasm32-wasip2
-          cache-key: bdd-shard
+          cache-key: bdd-host-${{ matrix.label }}
+
+      - name: Build devtools spark binary
+        run: |
+          set -euo pipefail
+          draki build --codegen-only --devtools
+          cargo build --features devtools --bin spark
+          mkdir -p dist/bdd-host
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            test -f target/debug/spark.exe
+            cp target/debug/spark.exe dist/bdd-host/
+          else
+            test -x target/debug/spark
+            cp target/debug/spark dist/bdd-host/
+          fi
+
+      - name: Upload devtools host
+        uses: actions/upload-artifact@v7
+        with:
+          name: bdd-host-${{ matrix.label }}
+          path: dist/bdd-host
+          if-no-files-found: error
+
+  bddtest-shard:
+    name: bddtest linux (${{ matrix.shard }})
+    needs: [build-wasm-plugins, build-bdd-host]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - core_search
+          - files_and_grep
+          - vim_marks_drawer
+          - plugins_mocked_io
+          - settings_and_sync
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Linux runtime, Xvfb, Vulkan, ffmpeg, and ripgrep
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0 libxcb1 libxcb-randr0 libxcb-res0 libxcb-shape0 libxcb-shm0 libxcb-xfixes0 \
+            libx11-6 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libwayland-client0 \
+            libvulkan1 libasound2t64 libdbus-1-3 libgl1 libglx-mesa0 mesa-vulkan-drivers \
+            xvfb openbox xdotool x11-utils xclip wmctrl dbus-x11 dunst ffmpeg ripgrep \
+            fonts-dejavu-core fonts-liberation fonts-noto-core
+          fc-cache -f
 
       - name: Setup Python
         uses: actions/setup-python@v7
@@ -219,7 +229,9 @@ jobs:
           python-version: "3.12"
 
       - name: Install Python BDD dependencies
-        run: python -m pip install --upgrade pip && python -m pip install "behave>=1.2.6" "requests>=2.32" "Pillow>=10.0" "ruff>=0.9"
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "behave>=1.2.6" "requests>=2.32" "Pillow>=10.0"
 
       - name: Download WASM plugins
         uses: actions/download-artifact@v8
@@ -227,13 +239,13 @@ jobs:
           name: bdd-wasm-plugins
           path: dist/wasm-plugins
 
-      - name: Download devtools host
+      - name: Download Linux devtools host
         uses: actions/download-artifact@v8
         with:
-          name: bdd-linux-host
+          name: bdd-host-linux
           path: dist/bdd-host
 
-      - name: Install prebuilt plugins and host
+      - name: Stage prebuilt plugins and host
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -241,69 +253,26 @@ jobs:
           count=0
           host_dir="plugins/target/wasm32-wasip2/release"
           root_dir="target/wasm32-wasip2/release"
-          mkdir -p "$host_dir" "$root_dir"
-          for plugin_dir in plugins/spark-plugin-*; do
-            [ -d "$plugin_dir" ] || continue
-            dir_name="$(basename "$plugin_dir")"
-            manifest="${plugin_dir}/spark-plugin.toml"
-            if [ ! -f "$manifest" ]; then
-              if [ "$dir_name" = "spark-plugin-guest" ]; then
-                continue
-              fi
-              echo "::error::missing ${manifest}"
-              exit 1
-            fi
-            crate_stem="${dir_name//-/_}"
-            entry="$(sed -nE 's/^entry[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$manifest")"
-            entry="${entry%%$'\n'*}"
-            if [ -z "$entry" ] || [ "$entry" != "${crate_stem}.wasm" ]; then
-              echo "::error::${manifest} entry '${entry}' does not match ${crate_stem}.wasm"
-              exit 1
-            fi
-            wasm=""
-            while IFS= read -r candidate; do
-              case "$candidate" in
-                */build/*) continue ;;
-              esac
-              if [ -s "$candidate" ]; then
-                wasm="$candidate"
-                break
-              fi
-            done < <(find dist -type f -name "$entry")
-            if [ -z "$wasm" ]; then
-              echo "::error::missing downloaded wasm for ${dir_name} (${entry})"
-              exit 1
-            fi
-            plugin_dest="${plugin_dir}/target/wasm32-wasip2/release"
-            mkdir -p "$plugin_dest"
+          mkdir -p "$host_dir" "$root_dir" target/debug
+          for wasm in dist/wasm-plugins/*/*.wasm; do
+            entry="$(basename "$wasm")"
+            plugin_dir="plugins/$(basename "$(dirname "$wasm")")"
+            mkdir -p "${plugin_dir}/target/wasm32-wasip2/release"
             cp "$wasm" "${host_dir}/${entry}"
             cp "$wasm" "${root_dir}/${entry}"
-            cp "$wasm" "${plugin_dest}/${entry}"
+            cp "$wasm" "${plugin_dir}/target/wasm32-wasip2/release/${entry}"
             count=$((count + 1))
           done
           if [ "$count" -lt "$min_plugins" ]; then
             echo "::error::installed ${count} wasm plugins, expected at least ${min_plugins}"
             exit 1
           fi
-
           spark="$(find dist/bdd-host -type f -name spark | head -n 1)"
-          bdd="$(find dist/bdd-host -type f -name spark_bdd | head -n 1)"
-          alias="$(find dist/bdd-host -type f -name spark-bdd | head -n 1)"
-          if [ -z "$spark" ] || [ -z "$bdd" ]; then
-            echo "::error::devtools host binaries were not downloaded"
-            exit 1
-          fi
-          mkdir -p target/debug
-          cp "$spark" "$bdd" target/debug/
-          if [ -n "$alias" ]; then
-            cp "$alias" target/debug/spark-bdd
-          else
-            cp "$bdd" target/debug/spark-bdd
-          fi
-          chmod +x target/debug/spark target/debug/spark_bdd target/debug/spark-bdd
+          test -n "$spark"
+          cp "$spark" target/debug/spark
+          chmod +x target/debug/spark
 
-      - name: BDD shard under Xvfb
-        id: bdd
+      - name: Run BDD shard under Xvfb
         run: |
           set -euo pipefail
           export DISPLAY="${DISPLAY:-:99}"
@@ -334,12 +303,10 @@ jobs:
           openbox >/tmp/openbox.log 2>&1 &
           sleep 0.5
           set +e
-          just bdd-shard "${{ matrix.shard }}" --skip-codegen --skip-build
+          python3 tests/bdd/scripts/run_bdd.py --shard "${{ matrix.shard }}" --skip-codegen --skip-build
           rc=$?
           set -e
-          if [ -f tests/bdd/scripts/ci_summary.py ]; then
-            python3 tests/bdd/scripts/ci_summary.py "${DRAKI_BDD_ARTIFACTS_DIR}/results.json" "linux-${{ matrix.shard }}" || true
-          fi
+          python3 tests/bdd/scripts/ci_summary.py "${DRAKI_BDD_ARTIFACTS_DIR}/results.json" "linux-${{ matrix.shard }}" || true
           exit "$rc"
 
       - name: Upload BDD videos and review dashboard
@@ -367,34 +334,113 @@ jobs:
           retention-days: 7
           path: tests/bdd/ci-artifacts/traces
 
-  bddtest-daily:
-    name: bddtest daily (${{ matrix.label }})
-    # bddtest-daily runs when: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cross_platform)
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            label: macos
-          - os: windows-2022
-            label: windows
+  bddtest-macos:
+    name: bddtest macos
+    needs: [build-wasm-plugins, build-bdd-host]
+    runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Ensure ffmpeg (macOS)
-        if: runner.os == 'macOS'
+      - name: Ensure ffmpeg and ripgrep
         run: |
           if ! command -v ffmpeg >/dev/null 2>&1; then
             brew install ffmpeg
           fi
+          if ! command -v rg >/dev/null 2>&1; then
+            brew install ripgrep
+          fi
           ffmpeg -version
+          rg --version
 
-      - name: Ensure ffmpeg and desktop resolution (Windows)
-        if: runner.os == 'Windows'
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Python BDD dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "behave>=1.2.6" "requests>=2.32" "Pillow>=10.0"
+
+      - name: Download WASM plugins
+        uses: actions/download-artifact@v8
+        with:
+          name: bdd-wasm-plugins
+          path: dist/wasm-plugins
+
+      - name: Download macOS devtools host
+        uses: actions/download-artifact@v8
+        with:
+          name: bdd-host-macos
+          path: dist/bdd-host
+
+      - name: Stage prebuilt plugins and host
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          host_dir="plugins/target/wasm32-wasip2/release"
+          root_dir="target/wasm32-wasip2/release"
+          mkdir -p "$host_dir" "$root_dir" target/debug
+          for wasm in dist/wasm-plugins/*/*.wasm; do
+            entry="$(basename "$wasm")"
+            plugin_dir="plugins/$(basename "$(dirname "$wasm")")"
+            mkdir -p "${plugin_dir}/target/wasm32-wasip2/release"
+            cp "$wasm" "${host_dir}/${entry}"
+            cp "$wasm" "${root_dir}/${entry}"
+            cp "$wasm" "${plugin_dir}/target/wasm32-wasip2/release/${entry}"
+          done
+          spark="$(find dist/bdd-host -type f -name spark | head -n 1)"
+          test -n "$spark"
+          cp "$spark" target/debug/spark
+          chmod +x target/debug/spark
+
+      - name: Run full recorded E2E BDD suite
+        run: |
+          set -euo pipefail
+          set +e
+          python3 tests/bdd/scripts/run_bdd.py --native --skip-codegen --skip-build
+          rc=$?
+          set -e
+          python3 tests/bdd/scripts/ci_summary.py "${DRAKI_BDD_ARTIFACTS_DIR}/results.json" "macos" || true
+          exit "$rc"
+
+      - name: Upload BDD videos and review dashboard
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bdd-videos-macos
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
+          path: |
+            tests/bdd/ci-artifacts/videos
+            tests/bdd/ci-artifacts/review.html
+            tests/bdd/ci-artifacts/results.json
+            tests/bdd/ci-artifacts/logs
+            tests/bdd/ci-artifacts/failure_*.png
+
+      - name: Upload failure DevTools traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bdd-traces-macos
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 7
+          path: tests/bdd/ci-artifacts/traces
+
+  bddtest-windows:
+    name: bddtest windows
+    needs: [build-wasm-plugins, build-bdd-host]
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Ensure ffmpeg, ripgrep, and desktop resolution
         shell: pwsh
         run: |
           if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
@@ -402,7 +448,13 @@ jobs:
             "$env:ChocolateyInstall\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
             $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
           }
+          if (-not (Get-Command rg -ErrorAction SilentlyContinue)) {
+            choco install ripgrep -y --no-progress
+            "$env:ChocolateyInstall\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
+          }
           ffmpeg -version
+          rg --version
           Add-Type @"
           using System;
           using System.Runtime.InteropServices;
@@ -455,23 +507,12 @@ jobs:
           "@
           [DisplayHelper]::EnsureResolution(1360, 900)
 
-      - name: Setup Node.js and pnpm
-        uses: ./.github/actions/setup-node-pnpm
-
-      - name: Setup Spark toolchain
-        uses: ./.github/actions/setup-spark-toolchain
-        with:
-          components: rustfmt,clippy
-          targets: wasm32-wasip2
-          cache-key: bdd-daily-${{ matrix.label }}
-
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
       - name: Ensure python3 is on PATH
-        shell: bash
         run: |
           set -euo pipefail
           if ! command -v python3 >/dev/null 2>&1; then
@@ -482,41 +523,56 @@ jobs:
           python3 --version
 
       - name: Install Python BDD dependencies
-        run: python -m pip install --upgrade pip && python -m pip install "behave>=1.2.6" "requests>=2.32" "Pillow>=10.0" "ruff>=0.9"
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "behave>=1.2.6" "requests>=2.32" "Pillow>=10.0"
 
-      - name: Build WASM plugins and devtools host
+      - name: Download WASM plugins
+        uses: actions/download-artifact@v8
+        with:
+          name: bdd-wasm-plugins
+          path: dist/wasm-plugins
+
+      - name: Download Windows devtools host
+        uses: actions/download-artifact@v8
+        with:
+          name: bdd-host-windows
+          path: dist/bdd-host
+
+      - name: Stage prebuilt plugins and host
         run: |
           set -euo pipefail
-          just build-wasm
-          draki build --codegen-only --devtools
-          cargo build --features devtools --bin spark --bin spark_bdd
-          if [ "${RUNNER_OS}" = "Windows" ]; then
-            test -f target/debug/spark.exe
-            test -f target/debug/spark_bdd.exe
-            cp target/debug/spark_bdd.exe target/debug/spark-bdd.exe
-          else
-            test -x target/debug/spark
-            test -x target/debug/spark_bdd
-            cp target/debug/spark_bdd target/debug/spark-bdd
-          fi
+          shopt -s nullglob
+          host_dir="plugins/target/wasm32-wasip2/release"
+          root_dir="target/wasm32-wasip2/release"
+          mkdir -p "$host_dir" "$root_dir" target/debug
+          for wasm in dist/wasm-plugins/*/*.wasm; do
+            entry="$(basename "$wasm")"
+            plugin_dir="plugins/$(basename "$(dirname "$wasm")")"
+            mkdir -p "${plugin_dir}/target/wasm32-wasip2/release"
+            cp "$wasm" "${host_dir}/${entry}"
+            cp "$wasm" "${root_dir}/${entry}"
+            cp "$wasm" "${plugin_dir}/target/wasm32-wasip2/release/${entry}"
+          done
+          spark="$(find dist/bdd-host -type f -name spark.exe | head -n 1)"
+          test -n "$spark"
+          cp "$spark" target/debug/spark.exe
 
-      - name: BDD suite
+      - name: Run full recorded E2E BDD suite
         run: |
           set -euo pipefail
           set +e
-          just test-bdd --native --skip-codegen --skip-build
+          python3 tests/bdd/scripts/run_bdd.py --native --skip-codegen --skip-build
           rc=$?
           set -e
-          if [ -f tests/bdd/scripts/ci_summary.py ]; then
-            python3 tests/bdd/scripts/ci_summary.py "${DRAKI_BDD_ARTIFACTS_DIR}/results.json" "${{ matrix.label }}" || true
-          fi
+          python3 tests/bdd/scripts/ci_summary.py "${DRAKI_BDD_ARTIFACTS_DIR}/results.json" "windows" || true
           exit "$rc"
 
       - name: Upload BDD videos and review dashboard
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: bdd-videos-${{ matrix.label }}
+          name: bdd-videos-windows
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 14
@@ -531,7 +587,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: bdd-traces-${{ matrix.label }}
+          name: bdd-traces-windows
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 7
@@ -540,19 +596,17 @@ jobs:
   bddtest:
     name: bddtest
     runs-on: ubuntu-24.04
-    needs: [check-bdd-shards, bddtest-shard, bddtest-daily]
+    needs: [check-bdd-shards, bddtest-shard, bddtest-macos, bddtest-windows]
     if: ${{ always() }}
     steps:
-      - name: BDD shards passed
+      - name: All 3-OS BDD checks passed
         run: |
           set -euo pipefail
           test "${{ needs.check-bdd-shards.result }}" = "success"
           test "${{ needs.bddtest-shard.result }}" = "success"
-          daily="${{ needs.bddtest-daily.result }}"
-          if [ "$daily" != "success" ] && [ "$daily" != "skipped" ]; then
-            echo "::error::bddtest-daily result is ${daily}"
-            exit 1
-          fi
+          test "${{ needs.bddtest-macos.result }}" = "success"
+          test "${{ needs.bddtest-windows.result }}" = "success"
           echo "check-bdd-shards=success"
           echo "bddtest-shard=success"
-          echo "bddtest-daily=${daily}"
+          echo "bddtest-macos=success"
+          echo "bddtest-windows=success"

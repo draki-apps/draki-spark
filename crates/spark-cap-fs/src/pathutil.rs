@@ -1,6 +1,10 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use anyhow::Context;
+
+pub(crate) fn is_allowed_disk_prefix(prefix: Prefix<'_>) -> bool {
+    matches!(prefix, Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+}
 
 pub(crate) fn has_nul(path: &Path) -> bool {
     #[cfg(unix)]
@@ -25,7 +29,12 @@ pub(crate) fn lexical_absolute(path: &Path) -> anyhow::Result<PathBuf> {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
-            Component::Prefix(_) => anyhow::bail!("unsupported path prefix"),
+            Component::Prefix(prefix) => {
+                if !is_allowed_disk_prefix(prefix.kind()) {
+                    anyhow::bail!("unsupported path prefix");
+                }
+                out.push(component.as_os_str());
+            }
             Component::RootDir => out.push(component.as_os_str()),
             Component::CurDir => {}
             Component::ParentDir => anyhow::bail!("path traversal"),

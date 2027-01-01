@@ -54,6 +54,12 @@ class ActionDrawerView(BasePage):
     def activate(self) -> None:
         self.press_key("enter")
 
+    def require_min_actions(self, minimum: int) -> list[str]:
+        actions = self.visible_actions()
+        if len(actions) < minimum:
+            raise AssertionError(f"Expected at least {minimum} drawer actions, saw {actions!r}")
+        return actions
+
     def close(self) -> None:
         if self.find_node("spark-action-drawer") is None:
             return

@@ -355,6 +355,7 @@ export default function SettingsPage() {
                 .not()
                 .branch(
                   <Text
+                    data-testid="spark-settings-toast"
                     style={{ fontFamily: geist }}
                     class="text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
                   >

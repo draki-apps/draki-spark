@@ -4,6 +4,6 @@ set shell := ["bash", "-cu"]
 bdd *args:
     python3 scripts/run_bdd.py {{args}}
 
-# Run one CI shard: core_search, files_and_clipboard, plugins_and_wasm, context_and_hotkeys, gui_launcher.
+# Run one CI shard: core_search, files_and_grep, vim_marks_drawer, plugins_mocked_io, settings_and_sync.
 shard name *args:
     python3 scripts/run_bdd.py --shard {{name}} {{args}}

@@ -176,6 +176,59 @@ fn maps_new_actions_controls_outcome_and_priority() {
 }
 
 #[test]
+fn bdd_fixture_host_os_overrides_enabled_on_defaults() {
+    use spark_core::AsyncPluginProvider;
+    use spark_core::bdd_fixture::{BddFixture, with_test_fixture};
+
+    let host = host_with(&[("linux-tools", LINUX_PLUGIN), ("notes", ALWAYS)]);
+    with_test_fixture(
+        BddFixture {
+            host_os: Some("macos".to_owned()),
+            ..BddFixture::default()
+        },
+        || {
+            assert!(!host.is_enabled("linux-tools"));
+            assert!(host.is_enabled("notes"));
+            let triggers: Vec<_> = host
+                .static_triggers()
+                .into_iter()
+                .map(|meta| meta.trigger)
+                .collect();
+            assert!(!triggers.iter().any(|trigger| trigger == "lt"));
+            assert!(triggers.iter().any(|trigger| trigger == "notes"));
+
+            // Explicit user override still beats `host_os` platform default.
+            host.set_enabled("linux-tools", true);
+            assert!(host.is_enabled("linux-tools"));
+            assert!(
+                host.static_triggers()
+                    .iter()
+                    .any(|meta| meta.trigger == "lt")
+            );
+            host.clear_override("linux-tools");
+        },
+    );
+    for os in ["linux", "windows"] {
+        with_test_fixture(
+            BddFixture {
+                host_os: Some(os.to_owned()),
+                ..BddFixture::default()
+            },
+            || {
+                assert!(host.is_enabled("linux-tools"), "expected enabled on {os}");
+                assert!(host.is_enabled("notes"));
+                assert!(
+                    host.static_triggers()
+                        .iter()
+                        .any(|meta| meta.trigger == "lt"),
+                    "expected static trigger `lt` on {os}"
+                );
+            },
+        );
+    }
+}
+
+#[test]
 fn totp_vault_reads_through_the_legacy_secret_service() {
     assert_eq!(
         secret_service("totp-vault"),

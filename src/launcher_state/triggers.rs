@@ -23,11 +23,21 @@ pub(crate) fn strip_keyword(query: &str, keyword: &str) -> String {
 
 pub(crate) fn parent_browse_query(query: &str) -> Option<String> {
     let trimmed = query.trim();
-    if !trimmed.starts_with('/') && !trimmed.starts_with('~') {
+    if !spark_core::files::is_path_browse_query(trimmed) {
         return None;
     }
-    let without_trailing = trimmed.trim_end_matches('/');
-    if without_trailing.is_empty() || without_trailing == "~" {
+    let normalized = if spark_core::files::is_windows_drive_path(trimmed) {
+        trimmed.replace('\\', "/")
+    } else {
+        trimmed.to_string()
+    };
+    let without_trailing = normalized.trim_end_matches('/');
+    if without_trailing.is_empty()
+        || without_trailing == "~"
+        || (without_trailing.len() == 2
+            && without_trailing.as_bytes()[0].is_ascii_alphabetic()
+            && without_trailing.as_bytes()[1] == b':')
+    {
         return None;
     }
     let slash = without_trailing.rfind('/')?;

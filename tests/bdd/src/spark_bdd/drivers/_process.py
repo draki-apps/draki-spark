@@ -36,6 +36,15 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def x11_screen_size() -> str:
+    """Parse `WxH` from `DRAKI_BDD_SCREEN` (e.g. `1360x900x24` -> `1360x900`)."""
+    raw = os.environ.get("DRAKI_BDD_SCREEN", "1360x900x24").strip()
+    parts = [part for part in raw.lower().split("x") if part.isdigit()]
+    if len(parts) >= 2:
+        return f"{parts[0]}x{parts[1]}"
+    return "1360x900"
+
+
 def build_spark_env(
     *,
     port: int,
@@ -46,7 +55,7 @@ def build_spark_env(
     extra_env: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Assemble the isolated environment for launching `spark` under Draki DevTools."""
-    export_dir = config.ensure_private_artifacts_dir(config.ARTIFACTS_DIR)
+    export_dir = config.ensure_private_artifacts_dir(config.resolve_artifacts_dir())
     env = dict(os.environ)
     env.update(
         {
@@ -201,7 +210,7 @@ class X11FallbackRecorder:
             return
         if shutil.which("ffmpeg") is None:
             return
-        path = config.ARTIFACTS_DIR / "videos" / f"x11grab-{port}.mp4"
+        path = config.resolve_artifacts_dir() / "videos" / f"x11grab-{port}.mp4"
         path.parent.mkdir(parents=True, exist_ok=True)
         display = os.environ.get("DISPLAY", ":99")
         command = [
@@ -214,7 +223,7 @@ class X11FallbackRecorder:
             "-framerate",
             str(config.RECORD_FPS),
             "-video_size",
-            "1360x900",
+            x11_screen_size(),
             "-i",
             display,
             "-pix_fmt",

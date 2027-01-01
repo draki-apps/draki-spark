@@ -168,6 +168,7 @@ export function resultIconWithLeap(
           class="w-4 h-4 rounded-md bg-[#4f46e5] border border-[#f59e0b] items-center content-center"
         >
           <Text
+            data-testid="spark-leap-index-text"
             style={{ fontFamily: geistMono }}
             class="text-[10px] font-bold text-white"
           >
@@ -294,7 +295,11 @@ export function secondaryChip(
             {model.vim_mode.and(model.vim_normal).branch(
               leapLetterBadge(action.letter),
               <Container class={KBD_CHIP}>
-                <Text style={{ fontFamily: geistMono }} class={KBD_TEXT}>
+                <Text
+                  data-testid="spark-kbd-chip-text"
+                  style={{ fontFamily: geistMono }}
+                  class={KBD_TEXT}
+                >
                   {hint}
                 </Text>
               </Container>,

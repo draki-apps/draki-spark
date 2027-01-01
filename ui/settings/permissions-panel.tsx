@@ -64,6 +64,7 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
             <Column class="w-full gap-2">
               <Row class="w-full gap-2 items-center">
                 <Text
+                  data-testid="spark-permission-title"
                   style={{ fontFamily: geist }}
                   class={`${TITLE} flex-1 min-w-0 truncate`}
                 >
@@ -172,6 +173,7 @@ function statusPill(status: StatusExpr, tx: Tx) {
   return status.eq('granted').branch(
     <Container class={GRANTED}>
       <Text
+        data-testid="spark-permission-status"
         style={{ fontFamily: geist }}
         class="text-[10px] font-semibold text-[#137333] dark:text-[#8ee0aa]"
       >
@@ -181,6 +183,7 @@ function statusPill(status: StatusExpr, tx: Tx) {
     status.eq('not_applicable').branch(
       <Container class={MANAGED}>
         <Text
+          data-testid="spark-permission-status"
           style={{ fontFamily: geist }}
           class="text-[10px] font-semibold text-[#5a5c60] dark:text-[#a1a5ae]"
         >
@@ -189,6 +192,7 @@ function statusPill(status: StatusExpr, tx: Tx) {
       </Container>,
       <Container class={DENIED}>
         <Text
+          data-testid="spark-permission-status"
           style={{ fontFamily: geist }}
           class="text-[10px] font-semibold text-[#9a6200] dark:text-[#f5c16c]"
         >

@@ -181,7 +181,7 @@ fn expand_home(raw_path: &str, home_dir: Option<&str>) -> Result<String, RootErr
 }
 
 fn trim_trailing_slash(path: &str) -> &str {
-    let trimmed = path.trim_end_matches('/');
+    let trimmed = path.trim_end_matches(['/', '\\']);
     if trimmed.is_empty() { "/" } else { trimmed }
 }
 

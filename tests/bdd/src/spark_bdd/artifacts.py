@@ -74,7 +74,7 @@ class ScenarioArtifacts:
         """Move `source` into `videos/success/<slug>.mp4` or `videos/failed/<slug>.mp4`."""
         opposite = FAILED_SUBDIR if passed else SUCCESS_SUBDIR
         stale = self.root / VIDEOS_DIR / opposite / f"{self.slug}.mp4"
-        if stale.exists():
+        if stale.exists() and stale.resolve() != source.resolve():
             stale.unlink()
         destination = self.video_path(passed=passed)
         if source.resolve() != destination.resolve():

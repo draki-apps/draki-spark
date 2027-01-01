@@ -160,8 +160,8 @@ fn infer_dir_target(source: &MarkSource<'_>, raw_path: &str) -> Option<String> {
     }
     let ac = source.autocomplete.trim();
     if source.primary_action == "complete_query"
-        && ac.ends_with('/')
-        && (ac.starts_with('/') || ac.starts_with('~'))
+        && (ac.ends_with('/') || ac.ends_with('\\'))
+        && spark_core::files::is_path_browse_query(ac)
     {
         return Some(normalize_dir_target(ac));
     }
@@ -188,10 +188,17 @@ fn normalize_dir_target(raw: &str) -> String {
     if trimmed == "/" {
         return "/".to_string();
     }
-    if trimmed == "~/" || trimmed == "~" {
+    if trimmed == "~/" || trimmed == "~" || trimmed == "~\\" {
         return "~".to_string();
     }
-    trimmed.trim_end_matches('/').to_string()
+    if spark_core::files::is_windows_drive_path(trimmed)
+        && trimmed[2..]
+            .bytes()
+            .all(|byte| matches!(byte, b'/' | b'\\'))
+    {
+        return format!("{}:/", trimmed.as_bytes()[0] as char);
+    }
+    trimmed.trim_end_matches(['/', '\\']).to_string()
 }
 
 fn is_app_bundle(path: &str) -> bool {

@@ -98,8 +98,8 @@ pub(in crate::runtime_bridge) use catalog::{
 };
 pub(in crate::runtime_bridge) use mapping::{map_browser_source, map_snippet};
 pub use surface::{
-    RingTool, clear_directory_context, context_actions_for_item, directory_ring_tools,
-    execute_context_action_async, expand_context_path, set_directory_context,
+    RingTool, active_directory_display, clear_directory_context, context_actions_for_item,
+    directory_ring_tools, execute_context_action_async, expand_context_path, set_directory_context,
     view_modes_for_trigger,
 };
 pub(in crate::runtime_bridge) use triggers::lock_mutex;
