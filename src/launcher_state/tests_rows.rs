@@ -53,22 +53,29 @@ fn quicklink_window_menu_and_buffer_triggers_have_their_own_pills() {
     assert_eq!(quick.tone, "blue");
 
     let windows = pill("win Safari");
-    assert_eq!(windows.kind, "window-switcher");
-    assert_eq!(windows.label, "Window Switcher");
-    assert_eq!(windows.icon_key, "display");
-    assert_eq!(windows.tone, "blue");
-
     let menu = pill("menu Save");
-    assert_eq!(menu.kind, "menu-bar");
-    assert_eq!(menu.label, "Menu Bar Search");
-    assert_eq!(menu.icon_key, "command");
-    assert_eq!(menu.tone, "purple");
-
     let window = pill("wm left");
-    assert_eq!(window.kind, "window-manager");
-    assert_eq!(window.label, "Window Management");
-    assert_eq!(window.icon_key, "display");
-    assert_ne!(window.kind, windows.kind);
+    if cfg!(target_os = "macos") {
+        assert_eq!(windows.kind, "window-switcher");
+        assert_eq!(windows.label, "Window Switcher");
+        assert_eq!(windows.icon_key, "display");
+        assert_eq!(windows.tone, "blue");
+
+        assert_eq!(menu.kind, "menu-bar");
+        assert_eq!(menu.label, "Menu Bar Search");
+        assert_eq!(menu.icon_key, "command");
+        assert_eq!(menu.tone, "purple");
+
+        assert_eq!(window.kind, "window-manager");
+        assert_eq!(window.label, "Window Management");
+        assert_eq!(window.icon_key, "display");
+        assert_ne!(window.kind, windows.kind);
+    } else {
+        // macOS-only AX plugins declare `enabled_on = ["macos"]` and stay off by default elsewhere.
+        assert_eq!(windows.kind, "none");
+        assert_eq!(menu.kind, "none");
+        assert_eq!(window.kind, "none");
+    }
 
     let buffer = pill("buf notes");
     assert_eq!(buffer.kind, "buffer");

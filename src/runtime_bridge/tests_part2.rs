@@ -297,27 +297,40 @@ fn file_buffer_search_toggle_and_batch_execution() {
 fn new_trigger_keywords_use_distinct_pills() {
     let _guard = launcher_test_guard();
     let rows = [
-        ("ql", "quicklinks", "Quicklinks", "globe", "blue"),
+        ("ql", "quicklinks", "Quicklinks", "globe", "blue", false),
         (
             "win",
             "window-switcher",
             "Window Switcher",
             "display",
             "blue",
+            true,
         ),
-        ("menu", "menu-bar", "Menu Bar Search", "command", "purple"),
+        (
+            "menu",
+            "menu-bar",
+            "Menu Bar Search",
+            "command",
+            "purple",
+            true,
+        ),
         (
             "wm",
             "window-manager",
             "Window Management",
             "display",
             "blue",
+            true,
         ),
-        ("buf", "buffer", "Buffer", "stack", "orange"),
+        ("buf", "buffer", "Buffer", "stack", "orange", false),
     ];
     let mut seen = Vec::new();
-    for (keyword, kind, label, icon, tone) in rows {
+    for (keyword, kind, label, icon, tone, macos_only) in rows {
         let pill = lookup_trigger_meta(&format!("{keyword} sample"));
+        if macos_only && !cfg!(target_os = "macos") {
+            assert_eq!(pill.kind, "none", "{keyword} is macOS-only by default");
+            continue;
+        }
         assert_eq!(pill.kind, kind, "{keyword}");
         assert_eq!(pill.label, label, "{keyword}");
         assert_eq!(pill.icon_key, icon, "{keyword}");
@@ -327,5 +340,6 @@ fn new_trigger_keywords_use_distinct_pills() {
     }
     seen.sort();
     seen.dedup();
-    assert_eq!(seen.len(), 5);
+    let expected = if cfg!(target_os = "macos") { 5 } else { 2 };
+    assert_eq!(seen.len(), expected);
 }

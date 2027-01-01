@@ -27,7 +27,7 @@ pub fn read_active_tab_page_html(
     platform::page_html(*spec)
 }
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn split_extraction(raw: &str) -> ActiveTabPage {
     use crate::parse::FIELD_SEP;
     match raw.split_once(FIELD_SEP) {

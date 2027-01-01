@@ -1,5 +1,5 @@
 //! AppleScript sources. Application names are allowlisted literals, never user text.
-#![cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use crate::catalog::{BrowserEngine, BrowserSpec, allowed_app_name};
 
@@ -204,5 +204,15 @@ mod tests {
         assert!(safari.contains("do JavaScript"));
         assert!(safari.contains("document.body"));
         assert!(!safari.contains("https://"));
+        assert!(
+            active_script(chrome)
+                .unwrap()
+                .contains("tell application \"Google Chrome\"")
+        );
+        assert!(
+            active_script(BROWSERS[5])
+                .unwrap()
+                .contains("tell application \"Safari\"")
+        );
     }
 }

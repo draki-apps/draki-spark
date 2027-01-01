@@ -1,5 +1,5 @@
 //! Parsers for the AppleScript record format. They never spawn a process.
-#![cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use crate::catalog::{ActiveBrowserTab, BrowserTab};
 
