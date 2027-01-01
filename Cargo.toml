@@ -5,6 +5,7 @@ members = [
   "crates/spark-core",
   "crates/spark-plugin-host",
   "crates/spark-plugins-builtin",
+  "crates/spark-web-preview",
 ]
 exclude = [
   "plugins/spark-plugin-github",
@@ -141,3 +142,10 @@ spark-core.workspace = true
 spark-plugin-host.workspace = true
 spark-plugins-builtin.workspace = true
 raw-window-handle = "0.6.2"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+debug = false

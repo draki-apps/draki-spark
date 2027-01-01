@@ -1,0 +1,43 @@
+---
+interface Props {
+  size?: number;
+}
+
+const { size = 26 } = Astro.props;
+---
+
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width={size}
+  height={size}
+  viewBox="0 0 64 64"
+  fill="none"
+  aria-hidden="true"
+  class="shrink-0"
+>
+  <rect width="64" height="64" rx="16" fill="#0f1420" />
+  <rect
+    x="1.5"
+    y="1.5"
+    width="61"
+    height="61"
+    rx="14.5"
+    stroke="#2b8cff"
+    stroke-opacity="0.48"
+    stroke-width="3"
+  />
+  <circle cx="32" cy="32" r="19" stroke="#2b8cff" stroke-width="3.4" />
+  <path
+    d="M21 23L30 32L21 41"
+    stroke="#f8fafc"
+    stroke-width="3.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M40.5 22L34.5 42"
+    stroke="#60a5fa"
+    stroke-width="3.8"
+    stroke-linecap="round"
+  />
+</svg>

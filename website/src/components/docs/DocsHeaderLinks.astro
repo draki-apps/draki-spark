@@ -1,0 +1,27 @@
+---
+import { SPARK_RELEASE } from '../../data/site';
+import { withBase } from '../../lib/urls';
+---
+
+<div class="flex items-center gap-3 text-xs font-medium">
+  <a
+    href={withBase('/preview/')}
+    class="text-[var(--sl-color-gray-2)] no-underline transition-colors hover:text-[var(--sl-color-white)]"
+  >
+    Live Preview
+  </a>
+  <a
+    href={withBase('/download/')}
+    class="text-[var(--sl-color-gray-2)] no-underline transition-colors hover:text-[var(--sl-color-white)]"
+  >
+    Download
+  </a>
+  <a
+    href={SPARK_RELEASE.repoUrl}
+    target="_blank"
+    rel="noopener noreferrer"
+    class="text-[var(--sl-color-gray-2)] no-underline transition-colors hover:text-[var(--sl-color-white)]"
+  >
+    GitHub
+  </a>
+</div>

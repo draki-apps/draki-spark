@@ -1,0 +1,75 @@
+---
+import SparkWasmWorkbench from '../components/preview/SparkWasmWorkbench';
+import { PREVIEW_CHEAT_SHEET, SPARK_RELEASE } from '../data/site';
+import PortalLayout from '../layouts/PortalLayout.astro';
+import { withBase } from '../lib/urls';
+---
+
+<PortalLayout
+  title="Live GPUI WebAssembly Preview — Spark"
+  description="Interact with Draki Spark compiled ahead-of-time to GPUI 0.3 WebAssembly (WebGPU / WebGL2) with real Numbat calculator, Crown hashes, fuzzy pinyin search, virtual files, and Vim mode."
+  currentPath="/preview"
+>
+  <div class="sp-seamless-canvas relative min-h-[85vh] overflow-x-clip">
+    <section class="relative pt-10 pb-20 sm:pt-12 sm:pb-24">
+      <div class="sp-container space-y-10">
+        <div class="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
+          <div class="max-w-3xl space-y-3">
+            <p class="font-mono text-[0.74rem] tracking-[0.08em] text-[#6ee7b7]">
+              LIVE BROWSER SANDBOX · WASM32-UNKNOWN-UNKNOWN
+            </p>
+            <h1 class="sp-display text-[clamp(2rem,4.4vw,3.2rem)] leading-[1.08] font-semibold text-[#f8f9fc]">
+              Spark GPUI 0.3 WebAssembly Preview
+            </h1>
+            <p class="text-[0.96rem] leading-[1.7] text-[#9ea4b8]">
+              Compiled directly from Draki TSX and pure-Rust engines (<code class="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[0.84em] text-[#dce2f0]">nucleo-matcher</code>, <code class="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[0.84em] text-[#dce2f0]">numbat</code>, <code class="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[0.84em] text-[#dce2f0]">crown</code>, <code class="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[0.84em] text-[#dce2f0]">qrcode</code>, and <code class="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[0.84em] text-[#dce2f0]">pinyin.bin</code>) running locally in your browser via WebGPU / WebGL2.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2.5">
+            <a href={withBase('/download/')} class="sp-btn-primary">
+              Download Desktop {SPARK_RELEASE.tag}
+            </a>
+            <a href={withBase('/docs/web-preview/')} class="sp-btn-secondary">
+              How It Works
+            </a>
+          </div>
+        </div>
+
+        <!-- Auto-launched real GPUI 0.3 WASM Canvas -->
+        <SparkWasmWorkbench
+          client:load
+          baseUrl={import.meta.env.BASE_URL}
+          autoStart
+        />
+
+        <!-- Queries Running Live Inside WebAssembly -->
+        <div class="sp-surface rounded-2xl p-6">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-4">
+            <h2 class="text-base font-semibold text-[#f8f9fc]">
+              Queries running natively inside this WASM canvas
+            </h2>
+            <span class="font-mono text-xs text-[#6ee7b7]">
+              100% client-side · zero backend calls
+            </span>
+          </div>
+
+          <div class="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            {
+              PREVIEW_CHEAT_SHEET.map(item => (
+                <div class="rounded-xl border border-white/[0.07] bg-[#0b0e15] p-3.5">
+                  <div class="font-mono text-xs font-semibold text-[#93c5fd]">
+                    {item.cmd}
+                  </div>
+                  <div class="mt-1.5 text-xs leading-relaxed text-[#9ea4b8]">
+                    {item.desc}
+                  </div>
+                </div>
+              ))
+            }
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</PortalLayout>

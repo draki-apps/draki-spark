@@ -4,6 +4,16 @@ set windows-shell := ["bash", "-euo", "pipefail", "-c"]
 # Compile TSX views into native GPUI Rust
 codegen:
     draki build --codegen-only
+    draki build --codegen-only --config crates/spark-web-preview/draki.json
+
+# Compile the browser GPUI 0.3 WebAssembly preview bundle
+build-web-preview:
+    bash scripts/build-web-preview.sh
+
+# Typecheck and build the Astro + Starlight + GPUI WASM website
+build-website: build-web-preview
+    pnpm --dir website check
+    pnpm --dir website build
 
 # Build all bundled wasm32-wasip2 plugins
 [script("bash")]

@@ -4,6 +4,8 @@
 exclude: >-
   (?x)(
     ^src/generated/
+    |^crates/spark-web-preview/src/generated/
+    |^website/public/wasm-preview/
     |^\.stitch/
     |^crates/spark-core/src/pinyin\.bin$
     |(^|/)package-lock\.json$

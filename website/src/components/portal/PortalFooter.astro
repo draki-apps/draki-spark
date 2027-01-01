@@ -1,0 +1,133 @@
+---
+import { SPARK_RELEASE } from '../../data/site';
+import { withBase } from '../../lib/urls';
+import BrandMark from '../BrandMark.astro';
+
+const footerColumns = [
+  {
+    title: 'Product',
+    links: [
+      { label: 'Overview', href: withBase('/') },
+      { label: 'Live Preview', href: withBase('/preview/') },
+      { label: 'Download v0.1.1', href: withBase('/download/') },
+      { label: 'WASM Sandbox', href: withBase('/docs/web-preview/') },
+    ],
+  },
+  {
+    title: 'Guides',
+    links: [
+      {
+        label: 'Install & Setup',
+        href: withBase('/docs/getting-started/install/'),
+      },
+      {
+        label: 'Vim & Shortcuts',
+        href: withBase('/docs/getting-started/shortcuts/'),
+      },
+      {
+        label: 'Files & Preview',
+        href: withBase('/docs/features/files-and-preview/'),
+      },
+      {
+        label: 'Context Providers',
+        href: withBase('/docs/features/context-providers/'),
+      },
+    ],
+  },
+  {
+    title: 'Architecture',
+    links: [
+      {
+        label: '32 Built-in Plugins',
+        href: withBase('/docs/features/plugins/'),
+      },
+      {
+        label: 'WebDAV & TOTP',
+        href: withBase('/docs/features/sync-and-security/'),
+      },
+      {
+        label: 'Draki Framework',
+        href: SPARK_RELEASE.drakiUrl,
+        external: true,
+      },
+      { label: 'Releases', href: SPARK_RELEASE.releaseUrl, external: true },
+    ],
+  },
+  {
+    title: 'Community',
+    links: [
+      { label: 'GitHub Repo', href: SPARK_RELEASE.repoUrl, external: true },
+      {
+        label: 'Issue Tracker',
+        href: `${SPARK_RELEASE.repoUrl}/issues`,
+        external: true,
+      },
+      {
+        label: 'Changelog',
+        href: `${SPARK_RELEASE.repoUrl}/blob/main/CHANGELOG.md`,
+        external: true,
+      },
+      {
+        label: 'GPL-2.0 License',
+        href: `${SPARK_RELEASE.repoUrl}/blob/main/LICENSE`,
+        external: true,
+      },
+    ],
+  },
+];
+---
+
+<footer class="border-t border-white/[0.06] bg-[#09090b]">
+  <div class="sp-container py-12 sm:py-16">
+    <div class="grid gap-10 lg:grid-cols-[1.3fr_2.7fr] lg:gap-12">
+      <div class="max-w-sm space-y-4">
+        <a
+          href={withBase('/')}
+          class="inline-flex items-center gap-2.5 text-[#f4f4f6] no-underline"
+        >
+          <BrandMark size={24} />
+          <span class="text-[0.95rem] font-semibold tracking-[-0.02em]" translate="no">
+            Spark
+          </span>
+        </a>
+        <p class="text-[0.84rem] leading-relaxed text-[#7c8194]">
+          Native GPUI desktop launcher built with Draki. Pure Rust speed, 32 toggleable built-in plugins, and sandboxed WASM extensions.
+        </p>
+        <p class="whitespace-nowrap font-mono text-[0.72rem] text-[#585d70]">
+          macOS · Linux · Windows · WebAssembly
+        </p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4 sm:gap-x-8">
+        {
+          footerColumns.map(column => (
+            <div class="space-y-3">
+              <h2 class="text-[0.8rem] font-medium text-[#d4d7e2]">{column.title}</h2>
+              <ul class="m-0 list-none space-y-2.5 p-0">
+                {column.links.map(link => (
+                  <li>
+                    <a
+                      href={link.href}
+                      target={link.external ? '_blank' : undefined}
+                      rel={link.external ? 'noopener noreferrer' : undefined}
+                      class="text-[0.81rem] text-[#7c8194] no-underline transition-colors hover:text-[#eceef4]"
+                    >
+                      {link.label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+
+    <div class="mt-10 flex flex-col gap-3 border-t border-white/[0.06] pt-6 text-[0.78rem] text-[#585d70] sm:mt-14 sm:flex-row sm:items-center sm:justify-between sm:pt-7">
+      <p>GPL-2.0-only · Built with Astro, React, and Draki GPUI 0.3 WASM.</p>
+      <p class="font-mono text-[0.73rem] text-[#585d70]">
+        Zero Electron · Pure Rust GPUI
+      </p>
+    </div>
+  </div>
+</footer>

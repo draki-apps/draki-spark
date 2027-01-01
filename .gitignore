@@ -2,9 +2,15 @@
 /node_modules
 /src/generated
 /app/**/.draki
+/crates/spark-web-preview/src/generated
+/crates/spark-web-preview/app/**/.draki
 /plugins/**/target
 /dist
 /release
+/website/node_modules
+/website/.astro
+/website/dist
+/website/public/wasm-preview
 tests/bdd/.tmp
 tests/bdd/.ruff_cache
 tests/bdd/ci-artifacts

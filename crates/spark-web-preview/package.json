@@ -1,0 +1,19 @@
+{
+  "name": "spark-web-preview-ui",
+  "private": true,
+  "license": "GPL-2.0-only",
+  "type": "module",
+  "dependencies": {
+    "@draki/core": "^0.2.2",
+    "@draki/gpui-core": "^0.2.2",
+    "@draki/gpui-kit": "^0.2.2",
+    "@draki/motion": "^0.2.2",
+    "@draki/tailwind": "^0.2.2"
+  },
+  "devDependencies": {
+    "@fontsource/geist": "^5.3.1",
+    "@fontsource/geist-mono": "^5.3.1",
+    "@phosphor-icons/react": "^2.1.10",
+    "react": "^19.3.1"
+  }
+}

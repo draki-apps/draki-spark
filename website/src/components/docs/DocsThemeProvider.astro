@@ -1,0 +1,25 @@
+---
+// Default Starlight docs to dark theme matching the Spark portal canvas,
+// while still respecting explicit user selection in localStorage.
+---
+
+<script is:inline>
+  window.StarlightThemeProvider = (() => {
+    const storedTheme =
+      typeof localStorage !== 'undefined' && localStorage.getItem('starlight-theme');
+    const theme = storedTheme === 'light' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = theme;
+    return {
+      updatePickers(newTheme = theme) {
+        document.querySelectorAll('starlight-theme-select').forEach(picker => {
+          const select = picker.querySelector('select');
+          if (select) select.value = newTheme;
+          const tmpl = document.querySelector(`template[data-theme-icon="${newTheme}"]`);
+          const newSvg = tmpl && tmpl.content.firstElementChild;
+          const oldSvg = picker.querySelector('svg.label-icon');
+          if (newSvg && oldSvg) oldSvg.replaceWith(newSvg.cloneNode(true));
+        });
+      },
+    };
+  })();
+</script>
