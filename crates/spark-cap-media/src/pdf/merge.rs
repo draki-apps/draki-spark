@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use tokio_util::sync::CancellationToken;
 
-use super::args::{gs_args, join_args, path_has_percent, pdfunite_args, qpdf_args};
+#[cfg(target_os = "macos")]
+use super::args::join_args;
+use super::args::{gs_args, path_has_percent, pdfunite_args, qpdf_args};
 use super::limits::{MAX_MERGE_FILES, has_pdf_header, validate_pdf_file};
 use super::process::{find_tool, is_cancelled, merge_install_hint, missing_tool, run_tool};
 

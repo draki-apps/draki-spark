@@ -50,6 +50,7 @@ fn sample_screen_color() -> impl std::future::Future<Output = anyhow::Result<Opt
     )))
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(crate) fn srgb_components_to_hex(red: f64, green: f64, blue: f64) -> String {
     fn channel(value: f64) -> u8 {
         if value.is_nan() {

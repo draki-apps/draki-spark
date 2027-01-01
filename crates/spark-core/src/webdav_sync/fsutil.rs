@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::Write;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -91,6 +91,7 @@ fn restrict_owner_permissions(path: &Path) -> anyhow::Result<()> {
 fn fsync_dir(dir: &Path) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
+        use std::io::ErrorKind;
         let file = File::open(dir).with_context(|| format!("open directory {}", dir.display()))?;
         if let Err(err) = file.sync_all() {
             match err.kind() {

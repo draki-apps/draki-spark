@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -212,6 +213,7 @@ pub(super) fn read_focused_ax_document(pid: i32) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
     use std::fs;
 
     #[cfg(target_os = "macos")]

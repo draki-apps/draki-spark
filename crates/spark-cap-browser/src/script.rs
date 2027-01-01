@@ -1,4 +1,5 @@
 //! AppleScript sources. Application names are allowlisted literals, never user text.
+#![cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 
 use crate::catalog::{BrowserEngine, BrowserSpec, allowed_app_name};
 

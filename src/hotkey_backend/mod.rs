@@ -29,6 +29,7 @@ const CHANNEL_CAPACITY: usize = 64;
 pub struct PreemptingHotkeyBackend {
     inner: Arc<dyn HotkeyBackend>,
     next_synthetic_id: AtomicU32,
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     preempt_tx: flume::Sender<RawHotkeyEvent>,
     preempt_rx: flume::Receiver<RawHotkeyEvent>,
     preempted: Arc<Mutex<Vec<(u32, Shortcut)>>>,

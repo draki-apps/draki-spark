@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BrowserEngine {
     Chromium,
@@ -15,6 +16,7 @@ pub(crate) struct BrowserSpec {
     pub bundle_id: &'static str,
     pub app_name: &'static str,
     pub aliases: &'static [&'static str],
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     pub engine: BrowserEngine,
 }
 
@@ -120,6 +122,7 @@ fn cleaned(value: Option<&str>) -> Option<&str> {
 }
 
 /// Static AppleScript application name. Callers cannot substitute another string.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(crate) fn allowed_app_name(spec: &BrowserSpec) -> Option<&'static str> {
     match spec.id {
         "chrome" => Some("Google Chrome"),

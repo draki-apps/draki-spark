@@ -1,4 +1,5 @@
 //! macOS virtual keycode and modifier flag matching for preempted shortcuts.
+#![cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 
 use draki_plugin_global_hotkey::{KeyCode, Shortcut, ShortcutModifiers};
 

@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use super::header_dimensions;
 
+#[cfg(target_os = "macos")]
 fn hold_preview_cache() -> (tempfile::TempDir, super::PreviewCacheDirGuard) {
     let root = tempfile::tempdir().expect("preview cache dir");
     let guard = super::PreviewCacheDirGuard::set(root.path().join("spark").join("previews"));

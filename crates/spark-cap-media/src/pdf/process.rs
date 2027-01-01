@@ -26,6 +26,7 @@ pub(crate) fn find_tool(name: &str) -> Option<PathBuf> {
     util::find_executable(&[name], &[], &absolute)
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn bundled_executable(name: &str) -> Option<PathBuf> {
     let bundled = PathBuf::from(format!("/usr/bin/{name}"));
     if util::is_executable(&bundled) {
