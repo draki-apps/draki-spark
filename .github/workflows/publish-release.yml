@@ -304,7 +304,7 @@ jobs:
           fi
           if [ "${RUNNER_OS}" = "Windows" ]; then
             mkdir -p dist/rg-tmp/extract
-            tar -xf "dist/rg-tmp/${rg_asset}" -C dist/rg-tmp/extract
+            powershell.exe -NoProfile -Command "Expand-Archive -Force -Path 'dist/rg-tmp/${rg_asset}' -DestinationPath 'dist/rg-tmp/extract'"
             rg_bin="$(find dist/rg-tmp/extract -type f -name 'rg.exe' | head -n 1)"
             test -s "$rg_bin"
             cp "$rg_bin" dist/bundle-resources/bin/rg.exe
