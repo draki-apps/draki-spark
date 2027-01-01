@@ -14,7 +14,6 @@ use spark_core::{
     SummonContext,
 };
 use spark_plugin_host::{PluginManifest, WasmPluginHost};
-use spark_plugins_builtin::BuiltinPluginRegistry;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 

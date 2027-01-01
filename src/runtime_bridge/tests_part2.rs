@@ -110,8 +110,9 @@ fn finder_directory_browse_pins_the_selected_file() {
     replace_pending(&runtime, PendingSummon::ActiveContext(handle));
     let snapshot = runtime.tokio.block_on(take_pending_summon_async());
     assert_same_dir(&runtime.hub.grep_root(), root.path());
-    let (dir, files) = runtime.hub.active_context_for_test();
-    let dir = dir.expect("summon directory");
+    let active = runtime.hub.active_context_for_test();
+    let dir = active.active_dir.expect("summon directory");
+    let files = active.selected_files;
     assert_same_dir(&dir, root.path());
     assert_eq!(files.len(), 2);
     assert!(spark_core::files::equivalent_paths(

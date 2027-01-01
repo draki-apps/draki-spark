@@ -233,7 +233,7 @@ pub(in crate::runtime_bridge) fn map_item(item: SearchItem) -> SnapshotItem {
     }
 }
 pub(in crate::runtime_bridge) fn map_browser_source(
-    card: spark_plugins_builtin::BrowserSourceCard,
+    card: spark_cap_browser::BrowserSourceCard,
 ) -> BrowserSourceCard {
     BrowserSourceCard {
         id: card.id,
@@ -241,9 +241,7 @@ pub(in crate::runtime_bridge) fn map_browser_source(
         enabled: card.enabled,
     }
 }
-pub(in crate::runtime_bridge) fn map_snippet(
-    entry: spark_plugins_builtin::SnippetEntry,
-) -> SnippetCard {
+pub(in crate::runtime_bridge) fn map_snippet(entry: spark_core::SnippetEntry) -> SnippetCard {
     SnippetCard {
         id: entry.id,
         name: entry.name,

@@ -44,10 +44,10 @@ impl SparkRuntime {
         let Some(snippet) = self.hub.get_snippet(id) else {
             return ActionFeedback::toast("Snippet was not found");
         };
-        if !spark_plugins_builtin::has_snippet_placeholders(&snippet.body) {
+        if !spark_core::has_snippet_placeholders(&snippet.body) {
             return ActionFeedback::toast(format!("Snippet {} has no fields", snippet.name));
         }
-        let fields = spark_plugins_builtin::parse_snippet_placeholders(&snippet.body)
+        let fields = spark_core::parse_snippet_placeholders(&snippet.body)
             .into_iter()
             .take(6)
             .map(|field| SnippetFillField {

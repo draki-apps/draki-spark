@@ -14,7 +14,6 @@ use spark_core::{
     SummonContext,
 };
 use spark_plugin_host::{PluginManifest, WasmPluginHost};
-use spark_plugins_builtin::BuiltinPluginRegistry;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
@@ -42,7 +41,7 @@ impl Session {
 }
 impl PluginRuntime {
     pub(crate) fn new(config_dir: PathBuf, wasm: Arc<WasmPluginHost>) -> Self {
-        let builtins = Arc::new(BuiltinPluginRegistry::new(config_dir.clone()));
+        wasm.set_config_dir(config_dir.clone());
         let persisted = read_state_map(&config_dir.join(STATE_FILE));
         let mut core_and_wasm = BTreeMap::new();
         for capability in CORE_CAPABILITIES {
@@ -56,7 +55,6 @@ impl PluginRuntime {
         }
         Self {
             config_dir,
-            builtins,
             wasm,
             core_and_wasm: Mutex::new(core_and_wasm),
         }
@@ -77,9 +75,6 @@ impl PluginRuntime {
         {
             lock(&self.core_and_wasm).insert(id.to_string(), enabled);
             return persist_state_entry(&self.config_dir.join(STATE_FILE), id, enabled);
-        }
-        if self.owns_builtin(id) {
-            return self.builtins.set_enabled(id, enabled);
         }
         if self
             .wasm
@@ -120,25 +115,7 @@ impl PluginRuntime {
                 .unwrap_or_else(|| self.wasm.is_enabled(&manifest.id));
             plugins.push(wasm_info(&manifest, enabled));
         }
-        for builtin in self.builtins.list_plugins() {
-            plugins.push(PluginInfo {
-                id: builtin.id.clone(),
-                name: builtin.name,
-                description: builtin.description,
-                trigger: builtin.trigger.clone(),
-                triggers: vec![builtin.trigger],
-                category: builtin.category,
-                enabled: builtin.enabled,
-            });
-        }
         plugins
-    }
-
-    pub(crate) fn owns_builtin(&self, plugin_id: &str) -> bool {
-        self.builtins
-            .list_plugins()
-            .iter()
-            .any(|plugin| plugin.id.eq_ignore_ascii_case(plugin_id))
     }
 }
 impl AsyncPluginProvider for PluginRuntime {
@@ -146,11 +123,6 @@ impl AsyncPluginProvider for PluginRuntime {
         let mut triggers = Vec::new();
         let mut seen = HashSet::new();
         for meta in self.wasm.static_triggers() {
-            if seen.insert(meta.trigger.to_ascii_lowercase()) {
-                triggers.push(meta);
-            }
-        }
-        for meta in self.builtins.static_triggers() {
             if seen.insert(meta.trigger.to_ascii_lowercase()) {
                 triggers.push(meta);
             }
@@ -163,22 +135,12 @@ impl AsyncPluginProvider for PluginRuntime {
         ctx: QueryContext,
         cancel: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Vec<SearchItem>> + Send + 'a>> {
-        let builtins = Arc::clone(&self.builtins);
         let wasm = Arc::clone(&self.wasm);
         Box::pin(async move {
             if cancel.is_cancelled() {
                 return Vec::new();
             }
             let mut tasks = JoinSet::new();
-            let builtin_ctx = ctx.clone();
-            let builtin_cancel = cancel.clone();
-            tasks.spawn(async move {
-                tokio::select! {
-                    biased;
-                    _ = builtin_cancel.cancelled() => Vec::new(),
-                    items = builtins.query(builtin_ctx, builtin_cancel.clone()) => items,
-                }
-            });
             let wasm_ctx = ctx;
             let wasm_cancel = cancel.clone();
             tasks.spawn(async move {
@@ -216,20 +178,13 @@ impl AsyncPluginProvider for PluginRuntime {
         payload: &'a str,
         cancel: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<PluginActionOutcome>> + Send + 'a>> {
-        let builtins = Arc::clone(&self.builtins);
         let wasm = Arc::clone(&self.wasm);
         let plugin_id = plugin_id.to_owned();
         let action_id = action_id.to_owned();
         let payload = payload.to_owned();
-        let builtin = self.owns_builtin(&plugin_id);
         Box::pin(async move {
             if cancel.is_cancelled() {
                 bail!("cancelled");
-            }
-            if builtin {
-                return builtins
-                    .execute(&plugin_id, &action_id, &payload, cancel)
-                    .await;
             }
             wasm.execute(&plugin_id, &action_id, &payload, cancel).await
         })

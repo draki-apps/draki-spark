@@ -162,7 +162,7 @@ fn preview_registry_includes_wasm_providers() {
 }
 
 #[test]
-fn compiled_wasm_replaces_builtin_and_missing_wasm_does_not() {
+fn wasm_plugins_have_no_builtin_fallback() {
     let dir = TestTemp::new("spark-hub-dedupe");
     let config = dir.join("config");
     write_plugin(&config, "case-converter", CASE_PLUGIN, false);
@@ -173,8 +173,7 @@ fn compiled_wasm_replaces_builtin_and_missing_wasm_does_not() {
         .filter(|card| card.id == "case-converter")
         .collect::<Vec<_>>();
     assert_eq!(builtin.len(), 1);
-    assert_ne!(builtin[0].category, "wasm");
-    assert!(missing.wasm_backed_ids().is_empty());
+    assert_eq!(builtin[0].category, "wasm");
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -195,8 +194,8 @@ fn compiled_wasm_replaces_builtin_and_missing_wasm_does_not() {
     assert!(
         builtin_items
             .iter()
-            .any(|item| item.id.starts_with("case-converter:")),
-        "missing wasm must keep the built-in converter"
+            .all(|item| !item.id.starts_with("case-converter:")),
+        "retired builtins must not answer when the wasm binary is missing"
     );
     let outcome = runtime
         .block_on(AsyncPluginProvider::execute(
@@ -206,8 +205,11 @@ fn compiled_wasm_replaces_builtin_and_missing_wasm_does_not() {
             "",
             CancellationToken::new(),
         ))
-        .expect_err("builtin rejects unknown actions");
-    assert!(outcome.to_string().contains("unsupported case action"));
+        .expect_err("missing wasm rejects execute");
+    assert!(
+        !outcome.to_string().contains("unsupported case action"),
+        "execute should reach the wasm host, got {outcome}"
+    );
 
     write_plugin(&config, "case-converter", CASE_PLUGIN, true);
     let hub = PluginHub::new(config.clone(), Some(host(&config)));
@@ -253,5 +255,39 @@ fn compiled_wasm_replaces_builtin_and_missing_wasm_does_not() {
         "execute should reach the wasm host, got {err}"
     );
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn frontmost_target_and_active_context_are_forwarded_together() {
+    let dir = TestTemp::new("spark-hub-frontmost");
+    let config = dir.join("config");
+    let project = dir.join("project");
+    let file = project.join("Cargo.toml");
+    std::fs::create_dir_all(&project).expect("project");
+    let hub = PluginHub::new(config, Some(host(&dir.join("config"))));
+    hub.set_frontmost_target(
+        Some(42),
+        Some("Safari".to_string()),
+        Some("com.apple.Safari".to_string()),
+    );
+    hub.set_active_context(Some(project.clone()), vec![file.clone()]);
+    let ctx = hub.active_context_for_test();
+    assert_eq!(ctx.source_pid, Some(42));
+    assert_eq!(ctx.source_app, "Safari");
+    assert_eq!(ctx.source_bundle_id, "com.apple.Safari");
+    assert_eq!(ctx.active_dir, Some(project));
+    assert_eq!(ctx.selected_files, vec![file]);
+    hub.set_frontmost_target(None, None, None);
+    let cleared = hub.active_context_for_test();
+    assert_eq!(cleared.source_pid, None);
+    assert!(cleared.source_app.is_empty());
+    assert_eq!(
+        cleared
+            .active_dir
+            .as_ref()
+            .map(|path| path.ends_with("project")),
+        Some(true)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

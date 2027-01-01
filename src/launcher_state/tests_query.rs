@@ -282,7 +282,16 @@ fn explicit_trigger_refresh_closes_onboarding_and_beats_finder() {
     };
     let future = state.refresh_summon();
     assert!(!state.show_onboarding);
-    let snapshot = poll_search(future);
+    let mut snapshot = poll_search(future);
+    // Parallel tests share one search generation. A summon that lost the race is stale
+    // even though this explicit trigger is still the newest query on this task.
+    for _ in 0..4 {
+        if !snapshot.stale {
+            break;
+        }
+        crate::runtime_bridge::stage_explicit_summon_for_test("cb ");
+        snapshot = poll_search(state.refresh_summon());
+    }
     assert!(!snapshot.stale);
     assert_eq!(snapshot.query, "cb ");
     assert!(snapshot.select_path.is_none());

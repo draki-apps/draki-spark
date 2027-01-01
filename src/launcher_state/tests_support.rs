@@ -120,7 +120,7 @@ pub(crate) fn footer_item(
     }
 }
 pub(crate) fn snippet_fill_feedback(body: &str) -> crate::runtime_bridge::ActionFeedback {
-    let fields = spark_plugins_builtin::parse_snippet_placeholders(body)
+    let fields = spark_core::parse_snippet_placeholders(body)
         .into_iter()
         .map(|field| crate::runtime_bridge::SnippetFillField {
             index: field.index,

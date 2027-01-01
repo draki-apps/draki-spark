@@ -161,10 +161,7 @@ impl State {
         } else {
             Some(clipboard.as_str())
         };
-        self.snippet_fill_preview = spark_plugins_builtin::render_snippet_with_values(
-            &self.internal.snippet_fill_body,
-            &values,
-            clip,
-        );
+        self.snippet_fill_preview =
+            spark_core::render_snippet_with_values(&self.internal.snippet_fill_body, &values, clip);
     }
 }

@@ -109,14 +109,14 @@ fn browser_sources_and_snippets_round_trip() {
 }
 
 #[test]
-fn grep_root_is_forwarded_to_live_grep() {
+fn grep_root_follows_the_active_directory() {
     let dir = TestTemp::new("spark-hub-grep");
     let hub = PluginHub::new(dir.join("config"), None);
     let root = dir.join("project");
     std::fs::create_dir_all(&root).expect("grep root");
-    hub.set_grep_root(Some(root.clone()));
+    hub.set_active_context(Some(root.clone()), Vec::new());
     assert_eq!(hub.grep_root(), root);
-    hub.set_grep_root(None);
+    hub.set_active_context(None, Vec::new());
     assert_ne!(hub.grep_root(), root);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -145,11 +145,20 @@ fn quicklinks_and_frontmost_targets_are_forwarded() {
     let deleted = hub.delete_quicklink(&saved.id).expect("delete");
     assert_eq!(deleted.len(), before.len());
     assert!(deleted.iter().all(|entry| entry.id != saved.id));
-    hub.set_menu_bar_target(Some(42), Some("Safari".to_string()));
-    hub.set_window_manager_target(Some(42));
-    hub.set_menu_bar_target(None, None);
-    hub.set_window_manager_target(Some(0));
-    hub.set_window_manager_target(None);
+    hub.set_frontmost_target(
+        Some(42),
+        Some("Safari".to_string()),
+        Some("com.apple.Safari".to_string()),
+    );
+    let frontmost = hub.active_context_for_test();
+    assert_eq!(frontmost.source_pid, Some(42));
+    assert_eq!(frontmost.source_app, "Safari");
+    assert_eq!(frontmost.source_bundle_id, "com.apple.Safari");
+    hub.set_frontmost_target(None, None, None);
+    let cleared = hub.active_context_for_test();
+    assert_eq!(cleared.source_pid, None);
+    assert!(cleared.source_app.is_empty());
+    assert!(cleared.source_bundle_id.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -161,54 +170,37 @@ fn active_context_and_snippet_lookup_are_forwarded() {
     let file = root.join("notes.txt");
     std::fs::create_dir_all(&root).expect("project");
     std::fs::write(&file, b"n").expect("file");
+    hub.set_frontmost_target(
+        Some(7),
+        Some("Code".to_string()),
+        Some("com.microsoft.VSCode".to_string()),
+    );
     hub.set_active_context(Some(root.clone()), vec![file.clone()]);
     assert_eq!(hub.grep_root(), root);
-    assert_eq!(hub.active_context_for_test(), (Some(root), vec![file]));
+    let active = hub.active_context_for_test();
+    assert_eq!(active.active_dir, Some(root));
+    assert_eq!(active.selected_files, vec![file]);
+    assert_eq!(active.source_pid, Some(7));
+    assert_eq!(active.source_app, "Code");
+    assert_eq!(active.source_bundle_id, "com.microsoft.VSCode");
     let date = hub.get_snippet("date").expect("default date snippet");
     assert_eq!(date.body, "{date}");
     assert!(hub.get_snippet("missing-snippet").is_none());
     hub.set_active_context(None, Vec::new());
-    assert_eq!(hub.active_context_for_test(), (None, Vec::new()));
+    let cleared = hub.active_context_for_test();
+    assert_eq!(cleared.active_dir, None);
+    assert!(cleared.selected_files.is_empty());
+    assert_eq!(cleared.source_pid, Some(7));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn active_browser_context_and_vscode_imports_are_forwarded() {
-    use spark_core::{AsyncPluginProvider, QueryContext};
-    use spark_plugins_builtin::ActiveBrowserTab;
-    use tokio_util::sync::CancellationToken;
+    use spark_cap_browser::ActiveBrowserTab;
 
     let dir = TestTemp::new("spark-hub-browser");
     std::fs::create_dir_all(dir.path().join("config")).expect("temp config dir");
     let hub = PluginHub::new(dir.join("config"), None);
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("hub test runtime");
-    let clip_query = QueryContext {
-        generation: 1,
-        raw_query: "clip ".to_string(),
-        trigger: Some("clip".to_string()),
-        terms: String::new(),
-        limit: 8,
-    };
-    let query = |context: QueryContext| {
-        runtime.block_on(async {
-            tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                AsyncPluginProvider::query(&hub, context, CancellationToken::new()),
-            )
-            .await
-            .expect("clip query")
-        })
-    };
-    let before = query(clip_query.clone());
-    assert!(
-        before.iter().any(|item| item.id == "web-clipper:hint"),
-        "empty browser context should ask for a tab"
-    );
-    assert!(before.iter().all(|item| item.id != "web-clipper:clean-url"));
-
     let url = "https://example.com/spark-tab";
     hub.set_active_browser_context(
         Some("com.apple.Safari".to_string()),
@@ -220,22 +212,11 @@ fn active_browser_context_and_vscode_imports_are_forwarded() {
             url: url.to_string(),
         }),
     );
-    let active = query(clip_query.clone());
-    assert!(
-        active
-            .iter()
-            .any(|item| { item.id == "web-clipper:clean-url" && item.subtitle == url }),
-        "active tab should be forwarded to the clipper"
-    );
-
+    let (bundle, tab) = hub.browser_context_for_test();
+    assert_eq!(bundle.as_deref(), Some("com.apple.Safari"));
+    assert_eq!(tab.expect("tab").url, url);
     hub.set_active_browser_context(None, None);
-    let cleared = query(clip_query);
-    assert!(cleared.iter().any(|item| item.id == "web-clipper:hint"));
-    assert!(
-        cleared
-            .iter()
-            .all(|item| item.id != "web-clipper:clean-url")
-    );
+    assert!(hub.browser_context_for_test().1.is_none());
 
     let source = dir.join("vscode");
     std::fs::create_dir_all(source.join("lang")).expect("snippet dir");
@@ -285,7 +266,7 @@ fn reload_from_disk_refreshes_core_builtins_and_browser_sources() {
     assert!(
         hub.list_cards()
             .iter()
-            .any(|card| card.id == "snippets" && !card.enabled)
+            .any(|card| card.id == "clipboard" && !card.enabled)
     );
     assert!(
         hub.list_browser_sources()

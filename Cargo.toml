@@ -12,7 +12,6 @@ members = [
   "crates/spark-cap-media",
   "crates/spark-cap-ax",
   "crates/spark-plugin-host",
-  "crates/spark-plugins-builtin",
   "crates/spark-web-preview",
 ]
 exclude = ["plugins"]
@@ -26,12 +25,6 @@ repository = "https://github.com/draki-apps/spark"
 [workspace.dependencies]
 ab_glyph = "0.2"
 anyhow = "1"
-crown = { version = "0.36.1", features = [
-  "legacy",
-  "password",
-  "asymmetric",
-  "pki",
-] }
 dirs = "6"
 flate2 = "1.2"
 image = { version = "0.25", default-features = false, features = [
@@ -50,7 +43,6 @@ reqwest = { version = "0.13", default-features = false, features = [
   "rustls",
   "json",
 ] }
-rqrr = "0.11"
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -110,7 +102,6 @@ spark-cap-browser = { path = "crates/spark-cap-browser" }
 spark-cap-media = { path = "crates/spark-cap-media" }
 spark-cap-ax = { path = "crates/spark-cap-ax" }
 spark-plugin-host = { path = "crates/spark-plugin-host" }
-spark-plugins-builtin = { path = "crates/spark-plugins-builtin" }
 
 [package]
 name = "spark"
@@ -152,7 +143,6 @@ spark-core.workspace = true
 spark-preview.workspace = true
 spark-cap-browser.workspace = true
 spark-plugin-host.workspace = true
-spark-plugins-builtin.workspace = true
 raw-window-handle = "0.6.2"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]

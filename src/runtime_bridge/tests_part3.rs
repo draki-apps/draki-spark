@@ -100,16 +100,12 @@ fn builtin_provider_triggers_use_distinct_pills() {
 }
 #[test]
 fn non_browser_summon_clears_stale_browser_context() {
-    use spark_core::{AsyncPluginProvider, QueryContext};
-
-    use tokio_util::sync::CancellationToken;
-
     let _guard = launcher_test_guard();
     let runtime = install();
     let hub = std::sync::Arc::clone(&runtime.hub);
     hub.set_active_browser_context(
         Some("com.apple.Safari".to_string()),
-        Some(spark_plugins_builtin::ActiveBrowserTab {
+        Some(spark_cap_browser::ActiveBrowserTab {
             browser_id: "safari".to_string(),
             browser_name: "Safari".to_string(),
             bundle_id: "com.apple.Safari".to_string(),
@@ -124,26 +120,12 @@ fn non_browser_summon_clears_stale_browser_context() {
     };
     queue_browser_context(&runtime, Some(&finder));
     assert!(lock_mutex(&runtime.pending_browser).is_none());
-    let items = runtime.tokio.block_on(async move {
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            AsyncPluginProvider::query(
-                hub.as_ref(),
-                QueryContext {
-                    generation: 1,
-                    raw_query: "clip ".to_string(),
-                    trigger: Some("clip".to_string()),
-                    terms: String::new(),
-                    limit: 8,
-                },
-                CancellationToken::new(),
-            ),
-        )
-        .await
-        .expect("clip query")
-    });
-    assert!(items.iter().any(|item| item.id == "web-clipper:hint"));
-    assert!(items.iter().all(|item| item.id != "web-clipper:clean-url"));
+    let (bundle, tab) = hub.browser_context_for_test();
+    assert!(bundle.is_none());
+    assert!(
+        tab.is_none(),
+        "a non-browser summon must clear the active tab"
+    );
     queue_browser_context(&runtime, None);
 }
 #[test]

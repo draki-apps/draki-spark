@@ -214,9 +214,7 @@ pub fn discover_vscode_snippet_sources() -> Vec<SnippetSourceCard> {
         })
         .collect()
 }
-pub fn import_vscode_snippets(
-    path: &Path,
-) -> anyhow::Result<spark_plugins_builtin::SnippetImportReport> {
+pub fn import_vscode_snippets(path: &Path) -> anyhow::Result<spark_core::SnippetImportReport> {
     let report = install().hub.import_vscode_snippets(path)?;
     super::emit_host_config_changed();
     Ok(report)
@@ -307,7 +305,7 @@ fn mutate_preferences(
     Ok(())
 }
 
-fn map_quicklink(entry: spark_plugins_builtin::QuicklinkEntry) -> QuicklinkCard {
+fn map_quicklink(entry: spark_core::QuicklinkEntry) -> QuicklinkCard {
     QuicklinkCard {
         id: entry.id,
         name: entry.name,

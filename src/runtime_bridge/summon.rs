@@ -49,7 +49,7 @@ pub(in crate::runtime_bridge) struct PendingBrowserProbe {
     epoch: u64,
     bundle_id: Option<String>,
     cancel: CancellationToken,
-    handle: tokio::task::JoinHandle<Option<spark_plugins_builtin::ActiveBrowserTab>>,
+    handle: tokio::task::JoinHandle<Option<spark_cap_browser::ActiveBrowserTab>>,
 }
 impl PendingBrowserProbe {
     pub(in crate::runtime_bridge) fn abort(self) {
@@ -60,7 +60,7 @@ impl PendingBrowserProbe {
 pub(in crate::runtime_bridge) struct ResolvedBrowserProbe {
     epoch: u64,
     bundle_id: Option<String>,
-    tab: Option<spark_plugins_builtin::ActiveBrowserTab>,
+    tab: Option<spark_cap_browser::ActiveBrowserTab>,
 }
 pub(in crate::runtime_bridge) struct BrowserSummonTarget {
     bundle_id: Option<String>,
@@ -150,8 +150,7 @@ pub(in crate::runtime_bridge) fn remember_external_frontmost(
     app: Option<&crate::window_focus::FrontmostApp>,
 ) {
     let Some(app) = app else {
-        runtime.hub.set_menu_bar_target(None, None);
-        runtime.hub.set_window_manager_target(None);
+        runtime.hub.set_frontmost_target(None, None, None);
         return;
     };
     if let Some(name) = app.name.clone().filter(|name| !name.is_empty()) {
@@ -159,8 +158,7 @@ pub(in crate::runtime_bridge) fn remember_external_frontmost(
     }
     runtime
         .hub
-        .set_menu_bar_target(Some(app.pid), app.name.clone());
-    runtime.hub.set_window_manager_target(Some(app.pid));
+        .set_frontmost_target(Some(app.pid), app.name.clone(), app.bundle_id.clone());
 }
 pub(in crate::runtime_bridge) fn queue_plain_summon(
     runtime: &SparkRuntime,
@@ -184,11 +182,12 @@ pub(in crate::runtime_bridge) fn browser_summon_target(
     let app = app?;
     let bundle_id = app.bundle_id.clone();
     let app_name = app.name.clone();
-    spark_plugins_builtin::is_supported_browser(bundle_id.as_deref(), app_name.as_deref())
-        .then_some(BrowserSummonTarget {
+    spark_cap_browser::is_supported_browser(bundle_id.as_deref(), app_name.as_deref()).then_some(
+        BrowserSummonTarget {
             bundle_id,
             app_name,
-        })
+        },
+    )
 }
 /// Supported browsers start a bounded active-tab read. Anything else drops the previous tab
 /// immediately so a Finder, terminal, or editor summon cannot keep a stale URL.
@@ -214,10 +213,7 @@ pub(in crate::runtime_bridge) fn queue_browser_context(
     let task_cancel = cancel.clone();
     let handle = runtime.tokio.spawn(async move {
         let mut probe = tokio::task::spawn_blocking(move || {
-            spark_plugins_builtin::probe_active_tab_for_app(
-                bundle_id.as_deref(),
-                app_name.as_deref(),
-            )
+            spark_cap_browser::probe_active_tab_for_app(bundle_id.as_deref(), app_name.as_deref())
         });
         tokio::select! {
             biased;

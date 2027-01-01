@@ -123,60 +123,13 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().expect("plugin hub mutex poisoned")
 }
 
-pub(super) fn wasm_active_context(
-    active_dir: Option<PathBuf>,
-    selected_files: Vec<PathBuf>,
-) -> ActiveContext {
+pub(super) fn empty_active_context() -> ActiveContext {
     ActiveContext {
         provider_id: String::new(),
         source_app: String::new(),
         source_bundle_id: String::new(),
         source_pid: None,
-        active_dir,
-        selected_files,
+        active_dir: None,
+        selected_files: Vec::new(),
     }
-}
-
-pub(super) fn wasm_browser_tab(tab: &ActiveBrowserTab) -> spark_cap_browser::ActiveBrowserTab {
-    spark_cap_browser::ActiveBrowserTab {
-        browser_id: tab.browser_id.clone(),
-        browser_name: tab.browser_name.clone(),
-        bundle_id: tab.bundle_id.clone(),
-        title: tab.title.clone(),
-        url: tab.url.clone(),
-    }
-}
-
-pub(super) fn wasm_backed_ids(
-    wasm: Option<&Arc<WasmPluginHost>>,
-    config_dir: &Path,
-) -> HashSet<String> {
-    let Some(host) = wasm else {
-        return HashSet::new();
-    };
-    let ready = compiled_wasm_ids(config_dir);
-    host.loaded_manifests()
-        .into_iter()
-        .map(|manifest| manifest.id.to_ascii_lowercase())
-        .filter(|id| ready.contains(id))
-        .collect()
-}
-
-fn compiled_wasm_ids(config_dir: &Path) -> HashSet<String> {
-    let mut directories = vec![config_dir.join("plugins")];
-    directories.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugins"));
-    #[cfg(not(test))]
-    {
-        if let Some(home) = dirs::home_dir() {
-            directories.push(home.join(".config").join("spark").join("plugins"));
-        }
-        if let Some(data) = dirs::data_dir() {
-            directories.push(data.join("spark").join("plugins"));
-        }
-    }
-    spark_plugin_host::discover_plugins(&directories)
-        .into_iter()
-        .filter(|record| record.wasm_path.is_file())
-        .map(|record| record.manifest.id.to_ascii_lowercase())
-        .collect()
 }

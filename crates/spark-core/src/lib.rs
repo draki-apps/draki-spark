@@ -14,6 +14,7 @@ pub mod ocr;
 pub mod permissions;
 mod pinyin;
 pub mod preferences;
+pub mod stores;
 pub mod system;
 pub mod web_search;
 pub mod webdav_sync;
@@ -51,4 +52,11 @@ pub use webdav_sync::{
     ConfigSnapshot, ConnectionReport, SYNCABLE_CONFIG_FILES, SyncOutcome, WebDavClient,
     WebDavConfig, apply_snapshot_to_local, collect_local_snapshot, pull_and_record,
     push_and_record,
+};
+
+pub use stores::{
+    QuicklinkEntry, QuicklinkStore, SnippetEntry, SnippetImportReport, SnippetImportSource,
+    SnippetPlaceholder, SnippetStore, discover_vscode_snippet_sources, has_snippet_placeholders,
+    import_vscode_snippets, parse_snippet_placeholders, parse_vscode_snippets_jsonc,
+    render_snippet_with_values,
 };

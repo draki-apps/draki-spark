@@ -166,8 +166,9 @@ fn browsing_a_directory_updates_live_grep_root() {
         .block_on(search_async("rg spark-marker".to_string()));
     assert!(!grep.stale);
     assert_eq!(runtime.hub.grep_root(), pinned);
-    let (dir, files) = runtime.hub.active_context_for_test();
-    let dir = dir.expect("browse directory");
+    let active = runtime.hub.active_context_for_test();
+    let dir = active.active_dir.expect("browse directory");
+    let files = active.selected_files;
     assert_same_dir(&dir, root.path());
     assert!(files.is_empty(), "a directory browse clears the selection");
 
@@ -176,8 +177,9 @@ fn browsing_a_directory_updates_live_grep_root() {
         .tokio
         .block_on(search_async(marker.to_string_lossy().into_owned()));
     assert!(!selected.stale);
-    let (dir, files) = runtime.hub.active_context_for_test();
-    let dir = dir.expect("file parent");
+    let active = runtime.hub.active_context_for_test();
+    let dir = active.active_dir.expect("file parent");
+    let files = active.selected_files;
     assert_same_dir(&dir, root.path());
     assert_eq!(files, vec![marker]);
 }
@@ -200,11 +202,11 @@ fn context_provider_summon_plan_covers_finder_terminals_and_editors() {
     }
     assert_eq!(plan_plain_summon(&safari, true), PlainSummonPlan::Context);
     assert_eq!(plan_plain_summon(&safari, false), PlainSummonPlan::Context);
-    assert!(spark_plugins_builtin::is_supported_browser(
+    assert!(spark_cap_browser::is_supported_browser(
         safari.bundle_id.as_deref(),
         safari.name.as_deref(),
     ));
-    assert!(!spark_plugins_builtin::is_supported_browser(
+    assert!(!spark_cap_browser::is_supported_browser(
         finder.bundle_id.as_deref(),
         finder.name.as_deref(),
     ));
