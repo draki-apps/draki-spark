@@ -25,6 +25,7 @@ import {
   SpeakerHighIcon,
   TerminalWindowIcon,
   TextAaIcon,
+  TrashIcon,
   WifiHighIcon,
 } from '@phosphor-icons/react/ssr';
 import { model } from '../../app/.draki/page.gen';
@@ -255,7 +256,12 @@ export function secondaryGlyph(iconKey: StrExpr, iconPath: StrExpr) {
                             .eq('filename')
                             .branch(
                               <TextAaIcon className="size-4 text-[#6d5efc] dark:text-[#a78bfa]" />,
-                              <CopyIcon className="size-4 text-[#5a5c60] dark:text-[#c7cad1]" />,
+                              iconKey
+                                .eq('trash')
+                                .branch(
+                                  <TrashIcon className="size-4 text-[#c81e2a] dark:text-[#ff7b7f]" />,
+                                  <CopyIcon className="size-4 text-[#5a5c60] dark:text-[#c7cad1]" />,
+                                ),
                             ),
                         ),
                     ),

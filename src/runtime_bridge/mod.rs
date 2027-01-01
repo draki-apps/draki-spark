@@ -8,6 +8,8 @@ mod clipboard;
 mod grep_preview;
 mod launcher;
 mod mapping;
+mod marks;
+mod marks_infer;
 mod pasteboard;
 mod plugin_actions;
 mod preview;
@@ -38,6 +40,8 @@ pub use crate::plugin_hub::PluginCard;
 
 #[allow(unused_imports)]
 pub(crate) use activate::claim_secondary_slot_at;
+#[cfg(test)]
+pub(crate) use activate::reset_secondary_slot_guard;
 pub use activate::{activate_async, activate_control_async, activate_secondary_async, idle_action};
 #[cfg(test)]
 pub(crate) use browse::{
@@ -59,6 +63,14 @@ pub use launcher::{
     install_app_handle, launcher_is_visible, pending_summon_is_explicit, safe_startup_hotkey,
     show_launcher, summon_launcher, summon_with_trigger, take_pending_summon_async,
     toggle_buffered_path, toggle_launcher, trigger_for_hotkey_id,
+};
+#[cfg(test)]
+pub(crate) use marks::{ClearMarksGuard, clear_marks_for_test, take_mark_open_log};
+pub use marks::{
+    MAX_STACKED_MARK_CHIPS, MarkJumpResult, MarkSource, activate_mark, display_mark_label,
+    display_mark_target, find_mark_slot, get_mark, infer_mark_candidate, list_marks,
+    mark_kind_label, marks_snapshot_items, open_marks_file, remove_mark, save_mark,
+    stacked_mark_chips,
 };
 #[cfg(test)]
 pub(crate) use preview::take_quick_look_log;

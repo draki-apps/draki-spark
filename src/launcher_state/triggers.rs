@@ -65,7 +65,7 @@ pub(crate) fn format_preview_duration(duration_ms: u64) -> String {
 
 /// Argument after a committed `keyword ` alias. `None` until the separator is typed.
 pub(crate) fn collapsed_argument(raw: &str, kind: &str, keyword: &str) -> Option<String> {
-    if kind == "none" || keyword.is_empty() || keyword == "/" || keyword == "~" {
+    if kind == "none" || keyword.is_empty() || keyword == "/" || keyword == "~" || keyword == "'" {
         return None;
     }
     let (head, rest) = raw.trim_start().split_once(char::is_whitespace)?;
@@ -84,7 +84,8 @@ pub(crate) fn join_keyword(keyword: &str, visible: &str) -> String {
 }
 
 pub(crate) fn is_path_trigger(kind: &str, keyword: &str) -> bool {
-    kind == "files" && (keyword.is_empty() || keyword == "/" || keyword == "~")
+    (kind == "files" && (keyword.is_empty() || keyword == "/" || keyword == "~"))
+        || (kind == "marks" && keyword == "'")
 }
 
 pub(crate) fn query_chrome(

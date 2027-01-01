@@ -13,10 +13,13 @@ import { useDrawerShortcuts } from './drawer-shortcuts';
 import { useVimNormalShortcuts } from './vim-shortcuts';
 
 export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
+  const markModeIdle = model.mark_mode.isEmpty();
+  const markModeActive = markModeIdle.not();
   useShortcut('Backspace', actions.leaveTrigger(false), {
     allowInInput: true,
     repeat: true,
     when: mainLauncherActive
+      .and(markModeIdle)
       .and(model.query_input.isEmpty())
       .and(model.trigger_kind.eq('none').not()),
   });
@@ -32,23 +35,23 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   });
   useShortcut('ArrowRight', actions.previewSelected, {
     allowInInput: true,
-    when: mainLauncherActive.and(model.can_preview_right),
+    when: mainLauncherActive.and(markModeIdle).and(model.can_preview_right),
   });
   useShortcut('ArrowRight', actions.drillIntoSelected, {
     allowInInput: true,
-    when: mainLauncherActive.and(model.can_drill_right),
+    when: mainLauncherActive.and(markModeIdle).and(model.can_drill_right),
   });
   useShortcut('CmdOrCtrl+ArrowRight', actions.previewSelected, {
     allowInInput: true,
-    when: mainLauncherActive.and(model.can_preview_right),
+    when: mainLauncherActive.and(markModeIdle).and(model.can_preview_right),
   });
   useShortcut('CmdOrCtrl+ArrowRight', actions.drillIntoSelected, {
     allowInInput: true,
-    when: mainLauncherActive.and(model.can_drill_right),
+    when: mainLauncherActive.and(markModeIdle).and(model.can_drill_right),
   });
   useShortcut('ArrowLeft', actions.stepBack, {
     allowInInput: true,
-    when: mainLauncherActive.and(model.can_step_left),
+    when: mainLauncherActive.and(markModeIdle).and(model.can_step_left),
   });
   useShortcut('Enter', actions.runCommand('submit-snippet'), {
     allowInInput: true,
@@ -56,11 +59,15 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   });
   useShortcut('Enter', actions.activateSelected(false), {
     allowInInput: true,
-    when: mainLauncherActive.and(model.show_action_drawer.not()),
+    when: mainLauncherActive
+      .and(markModeIdle)
+      .and(model.show_action_drawer.not()),
   });
   useShortcut('CmdOrCtrl+Enter', actions.activateSelected(false), {
     allowInInput: true,
-    when: mainLauncherActive.and(model.show_action_drawer.not()),
+    when: mainLauncherActive
+      .and(markModeIdle)
+      .and(model.show_action_drawer.not()),
   });
   useShortcut('Tab', focusNext(), {
     allowInInput: true,
@@ -70,7 +77,7 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
     allowInInput: true,
     when: model.show_snippet_fill,
   });
-  const drawerClosed = model.show_action_drawer.not();
+  const drawerClosed = model.show_action_drawer.not().and(markModeIdle);
   useShortcut('Tab', actions.cycleMode(1), {
     allowInInput: true,
     when: mainLauncherActive.and(drawerClosed),
@@ -82,27 +89,27 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   useShortcut('Alt+1', actions.activateSecondary(0), {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive.and(model.show_action_drawer.not()),
+    when: mainLauncherActive.and(drawerClosed),
   });
   useShortcut('Alt+2', actions.activateSecondary(1), {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive.and(model.show_action_drawer.not()),
+    when: mainLauncherActive.and(drawerClosed),
   });
   useShortcut('Alt+3', actions.activateSecondary(2), {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive.and(model.show_action_drawer.not()),
+    when: mainLauncherActive.and(drawerClosed),
   });
   useShortcut('Alt+4', actions.activateSecondary(3), {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive.and(model.show_action_drawer.not()),
+    when: mainLauncherActive.and(drawerClosed),
   });
   useShortcut('Alt+5', actions.activateSecondary(4), {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive.and(model.show_action_drawer.not()),
+    when: mainLauncherActive.and(drawerClosed),
   });
   useShortcuts(
     {
@@ -127,16 +134,18 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
 
   const insertVimActive = model.vim_mode
     .and(model.vim_normal.not())
+    .and(markModeIdle)
     .and(mainLauncherActive);
   useShortcut('CmdOrCtrl+P', actions.previewSelected, {
     allowInInput: true,
-    when: mainLauncherActive.and(insertVimActive.not()),
+    when: mainLauncherActive.and(markModeIdle).and(insertVimActive.not()),
   });
   const normalModeActive = model.vim_mode
     .and(model.vim_normal)
     .and(mainLauncherActive)
     .and(model.show_cheatsheet.not());
   const cheatToggle = mainLauncherActive
+    .and(markModeIdle)
     .and(model.vim_mode)
     .and(model.vim_normal.or(model.show_cheatsheet));
   const drawerOpen = model.show_action_drawer;
@@ -149,10 +158,12 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   const enterNormalGuard = model.vim_mode
     .and(model.vim_normal.not())
     .and(mainLauncherActive)
-    .and(drawerOpen.not());
+    .and(drawerOpen.not())
+    .and(markModeIdle);
   const blurOnEscape = enterNormalGuard
     .or(drawerInsertVim)
-    .or(drawerNormal.and(model.vim_normal));
+    .or(drawerNormal.and(model.vim_normal))
+    .or(markModeActive.and(model.vim_normal));
   const focusOnEscape = blurOnEscape.not();
 
   useShortcut('Escape', batch(actions.handleEscape, blur()), {
@@ -226,5 +237,5 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
     when: toggles,
   });
 
-  useVimNormalShortcuts(normalModeActive, cheatToggle);
+  useVimNormalShortcuts(mainLauncherActive, normalModeActive, cheatToggle);
 }

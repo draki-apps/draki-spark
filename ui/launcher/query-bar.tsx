@@ -13,6 +13,7 @@ import { Motion, springs } from '@draki/motion';
 import { GearSixIcon, XIcon } from '@phosphor-icons/react/ssr';
 import { actions, model } from '../../app/.draki/page.gen';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { MarksChips } from './marks-chips';
 import { ModePills, QueryPathPill, QueryToggles } from './query-chrome';
 import { ICON_BTN, INK_ICON, MUTED_ICON } from './styles';
 import { TriggerPills } from './trigger-pills';
@@ -40,7 +41,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
                 id="spark-query"
                 data-testid="spark-query"
                 style={{ fontFamily: geist }}
-                disabled={model.vim_normal}
+                disabled={model.vim_normal.or(model.mark_mode.isEmpty().not())}
                 placeholder={model.trigger_placeholder
                   .isEmpty()
                   .select(
@@ -56,6 +57,33 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
             </MouseArea>
           </Container>
 
+          <MarksChips />
+          {model.mark_mode.eq('set').branch(
+            <Container
+              data-testid="spark-mark-mode"
+              class="shrink-0 px-2 py-0.5 rounded-full bg-[#f59e0b]/18 border border-[#f59e0b]/70"
+            >
+              <Text
+                style={{ fontFamily: geistMono }}
+                class="text-[10px] font-bold whitespace-nowrap text-[#b45309] dark:text-[#fbbf24]"
+              >
+                MARK · a-z
+              </Text>
+            </Container>,
+            model.mark_mode.eq('jump').branch(
+              <Container
+                data-testid="spark-mark-mode"
+                class="shrink-0 px-2 py-0.5 rounded-full bg-[#8b5cf6]/18 border border-[#8b5cf6]/70"
+              >
+                <Text
+                  style={{ fontFamily: geistMono }}
+                  class="text-[10px] font-bold whitespace-nowrap text-[#6d28d9] dark:text-[#c4b5fd]"
+                >
+                  MARKS · 'a-z
+                </Text>
+              </Container>,
+            ),
+          )}
           <QueryToggles />
           {model.buffer_count.gt(0).branch(
             <Container class="shrink-0">

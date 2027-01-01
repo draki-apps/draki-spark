@@ -1,6 +1,7 @@
 mod actions;
 mod defaults;
 mod drawer;
+mod marks;
 mod navigation;
 mod preview;
 mod preview_sync;
@@ -14,6 +15,8 @@ mod types;
 mod vim;
 
 #[allow(unused_imports)]
+pub(crate) use marks::*;
+#[allow(unused_imports)]
 pub(crate) use rows::*;
 #[allow(unused_imports)]
 pub(crate) use triggers::*;
@@ -22,6 +25,10 @@ pub(crate) use types::*;
 
 #[cfg(test)]
 mod tests_drawer;
+#[cfg(test)]
+mod tests_marks;
+#[cfg(test)]
+mod tests_marks_edge;
 #[cfg(test)]
 mod tests_navigation;
 #[cfg(test)]

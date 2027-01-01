@@ -82,6 +82,8 @@ pub(crate) fn default_state() -> super::super::State {
         action_drawer_query: String::new(),
         action_drawer_index: 0,
         drawer_actions: Vec::new(),
+        mark_chips: Vec::new(),
+        mark_mode: String::new(),
         internal: super::types::InternalState {
             keyword_expanded: false,
             trigger_keyword: String::new(),
@@ -115,6 +117,7 @@ pub(crate) fn default_state() -> super::super::State {
             grep_ignored: false,
             clean_query: String::new(),
             engine_query: String::new(),
+            marks_restore: None,
         },
     }
 }

@@ -26,6 +26,7 @@ impl State {
         self.show_onboarding = snapshot.show_onboarding;
         self.vim_mode = crate::runtime_bridge::load_vim_mode();
         self.effective_locale = crate::runtime_bridge::effective_locale();
+        self.refresh_mark_chips();
         crate::runtime_bridge::apply_saved_theme();
         self.apply_search_snapshot(snapshot.search);
     }
@@ -58,6 +59,8 @@ impl State {
         crate::runtime_bridge::take_pending_summon_async()
     }
     pub(crate) fn prepare_summon(&mut self, explicit: bool) -> bool {
+        self.cancel_mark_mode();
+        self.refresh_mark_chips();
         self.vim_normal = false;
         self.show_cheatsheet = false;
         self.close_snippet_fill();
@@ -117,6 +120,7 @@ impl State {
             && !self.internal.trigger_keyword.is_empty()
             && self.internal.trigger_keyword != "/"
             && self.internal.trigger_keyword != "~"
+            && self.internal.trigger_keyword != "'"
             && self.trigger_kind != "none"
         {
             let restored = format!("{} ", self.internal.trigger_keyword);
@@ -127,6 +131,8 @@ impl State {
         crate::runtime_bridge::stale_search()
     }
     pub(crate) fn commit_query(&mut self, next: String) -> crate::runtime_bridge::SearchFuture {
+        self.mark_mode.clear();
+        self.internal.marks_restore = None;
         let next = self.prepare_committed_query(next);
         let resolved: crate::runtime_bridge::TriggerPresentation =
             crate::runtime_bridge::lookup_trigger_meta(&next);
@@ -232,10 +238,11 @@ impl State {
             return crate::runtime_bridge::stale_search();
         }
         self.clear_preview();
-        if self.trigger_kind == "files"
+        if (self.trigger_kind == "files"
             && (self.internal.trigger_keyword.is_empty()
                 || self.internal.trigger_keyword == "/"
-                || self.internal.trigger_keyword == "~")
+                || self.internal.trigger_keyword == "~"))
+            || (self.trigger_kind == "marks" && self.internal.trigger_keyword == "'")
         {
             self.internal.keyword_expanded = false;
             return self.commit_query(String::new());
@@ -250,6 +257,7 @@ impl State {
             self.show_cheatsheet = false;
         }
         self.effective_locale = crate::runtime_bridge::effective_locale();
+        self.refresh_mark_chips();
         if crate::runtime_bridge::launcher_is_visible() {
             self.searching = true;
             crate::runtime_bridge::search_async(self.compose_engine_query())

@@ -26,6 +26,10 @@ impl State {
         let Some(item) = self.items.get(self.selected_index).cloned() else {
             return crate::runtime_bridge::idle_action("Nothing selected");
         };
+        if !self.mark_mode.is_empty() {
+            self.mark_mode.clear();
+            self.internal.marks_restore = None;
+        }
         if item.icon_key == "qrcode" && !item.path.is_empty() {
             self.preview_open = true;
             self.preview_loading = false;
@@ -51,6 +55,7 @@ impl State {
         if feedback.refresh {
             self.apply_search_snapshot(feedback.search);
         }
+        self.refresh_mark_chips();
         if !feedback.toast.is_empty() {
             self.status_toast = feedback.toast;
         }
@@ -214,6 +219,9 @@ impl State {
         }
         if self.show_onboarding {
             self.show_onboarding = false;
+            return crate::runtime_bridge::stale_search();
+        }
+        if self.cancel_mark_mode() {
             return crate::runtime_bridge::stale_search();
         }
         if self.vim_mode && !self.vim_normal {

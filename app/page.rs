@@ -97,6 +97,15 @@ pub struct DrawerActionDisplay {
     pub entry_id: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MarkChipDisplay {
+    pub slot: String,
+    pub label: String,
+    pub kind: String,
+    pub target: String,
+    pub icon_key: String,
+}
+
 #[draki_model]
 #[derive(Debug)]
 pub struct State {
@@ -174,6 +183,8 @@ pub struct State {
     pub action_drawer_query: String,
     pub action_drawer_index: usize,
     pub drawer_actions: Vec<DrawerActionDisplay>,
+    pub mark_chips: Vec<MarkChipDisplay>,
+    pub mark_mode: String,
     internal: launcher_state::InternalState,
 }
 
@@ -296,10 +307,6 @@ impl State {
     pub fn jump_history(&mut self, delta: i32) -> rb::SearchFuture {
         self.do_jump_history(delta)
     }
-    #[draki(then = "apply_leap")]
-    pub fn activate_leap_action(&mut self, slot: usize) -> rb::LeapFuture {
-        self.do_activate_leap_action(slot)
-    }
     #[draki(then = "apply_action_feedback")]
     pub fn activate_secondary(&mut self, slot: usize) -> rb::ActionFuture {
         self.do_activate_secondary(slot)
@@ -319,14 +326,6 @@ impl State {
     #[draki(then = "apply_leap")]
     pub fn expand_preview_or_drill(&mut self) -> rb::LeapFuture {
         self.do_expand_preview_or_drill()
-    }
-    #[draki(then = "apply_search_results")]
-    pub fn collapse_preview_or_parent(&mut self) -> rb::SearchFuture {
-        self.do_collapse_preview_or_parent()
-    }
-    #[draki(then = "apply_preview")]
-    pub fn toggle_preview_pane(&mut self) -> rb::PreviewFuture {
-        self.do_toggle_preview_pane()
     }
     #[draki(then = "apply_preview")]
     pub fn page_move(&mut self, delta: i32) -> rb::PreviewFuture {
@@ -381,5 +380,16 @@ impl State {
     }
     pub fn onboarding_action(&mut self, action: String) {
         self.do_onboarding_action(action)
+    }
+    #[draki(then = "apply_search_results")]
+    pub fn mark_key(&mut self, key: String) -> rb::SearchFuture {
+        self.do_mark_key(key)
+    }
+    #[draki(then = "apply_search_results")]
+    pub fn jump_mark_slot(&mut self, slot: String) -> rb::SearchFuture {
+        self.do_jump_mark_slot(slot)
+    }
+    pub fn delete_mark_slot(&mut self, slot: String) {
+        self.do_delete_mark_slot(slot)
     }
 }

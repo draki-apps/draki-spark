@@ -1,5 +1,6 @@
 mod defaults;
 mod general;
+mod marks;
 mod permissions;
 mod plugins;
 mod quicklinks;
@@ -9,6 +10,8 @@ mod webdav;
 pub(crate) use defaults::default_state;
 #[allow(unused_imports)]
 pub(crate) use general::*;
+#[allow(unused_imports)]
+pub(crate) use marks::*;
 #[allow(unused_imports)]
 pub(crate) use permissions::*;
 #[allow(unused_imports)]

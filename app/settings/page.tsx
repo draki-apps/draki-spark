@@ -15,6 +15,7 @@ import {
 } from '@draki/core';
 import { useI18n } from '@draki/i18n';
 import {
+  BookmarkSimpleIcon,
   CloudArrowUpIcon,
   CodeIcon,
   KeyboardIcon,
@@ -27,6 +28,7 @@ import {
 } from '@phosphor-icons/react/ssr';
 import { GeneralPanel } from '../../ui/settings/general-panel';
 import { HotkeysPanel } from '../../ui/settings/hotkeys-panel';
+import { MarksPanel } from '../../ui/settings/marks-panel';
 import { PermissionsPanel } from '../../ui/settings/permissions-panel';
 import { PluginsPanel } from '../../ui/settings/plugins-panel';
 import { QuicklinksPanel } from '../../ui/settings/quicklinks-panel';
@@ -210,6 +212,29 @@ export default function SettingsPage() {
                   </Row>
                 </Button>
                 <Button
+                  data-testid="spark-tab-marks"
+                  data-active={settingsTab.eq('marks')}
+                  class={NAV_ITEM}
+                  onClick={setSettingsTab('marks')}
+                >
+                  <Row class="w-full items-center gap-2">
+                    <BookmarkSimpleIcon className="size-4 text-[#586065] dark:text-[#b4b7be]" />
+                    <Text
+                      style={{ fontFamily: geist }}
+                      class="text-[13px] font-medium"
+                    >
+                      {tx('Marks', '标记')}
+                    </Text>
+                    <Spacer />
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[10px] text-[#586065]"
+                    >
+                      {model.mark_count}
+                    </Text>
+                  </Row>
+                </Button>
+                <Button
                   data-testid="spark-tab-sync"
                   data-active={settingsTab.eq('sync')}
                   class={NAV_ITEM}
@@ -271,7 +296,12 @@ export default function SettingsPage() {
                                       .eq('quicklinks')
                                       .select(
                                         tx('Quicklinks', '快速链接'),
-                                        tx('Sync', '同步'),
+                                        settingsTab
+                                          .eq('marks')
+                                          .select(
+                                            tx('Marks', '标记'),
+                                            tx('Sync', '同步'),
+                                          ),
                                       ),
                                   ),
                               ),
@@ -313,6 +343,9 @@ export default function SettingsPage() {
               </Show>
               <Show when={settingsTab.eq('quicklinks')}>
                 <QuicklinksPanel tx={tx} />
+              </Show>
+              <Show when={settingsTab.eq('marks')}>
+                <MarksPanel tx={tx} />
               </Show>
               <Show when={settingsTab.eq('sync')}>
                 <SyncPanel tx={tx} />

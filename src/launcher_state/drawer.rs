@@ -4,6 +4,8 @@ use super::super::{
     PreviewDirEntryDisplay, SecondaryActionDisplay, State,
 };
 #[allow(unused_imports)]
+use super::marks::{infer_mark_from_display_item, mark_slot_from_item_id};
+#[allow(unused_imports)]
 use super::switch_plan::display_dir;
 #[allow(unused_imports)]
 use super::types::*;
@@ -74,6 +76,14 @@ impl State {
         if action.kind == "secondary" {
             let slot = action.entry_id.parse().unwrap_or(usize::MAX);
             return crate::runtime_bridge::leap_action(self.activate_secondary(slot));
+        }
+        if action.kind == "mark-pin" {
+            self.enter_mark_set_mode();
+            return crate::runtime_bridge::leap_idle();
+        }
+        if action.kind == "mark-remove" {
+            self.do_delete_mark_slot(action.payload);
+            return crate::runtime_bridge::leap_idle();
         }
         if action.action_id.is_empty() {
             let future = self.open_grep_at(&action.payload);
@@ -155,6 +165,30 @@ impl State {
                 payload: item.path.clone(),
                 entry_id: spec.entry_id,
             });
+        }
+        if let Some((_, _, target, _)) = infer_mark_from_display_item(item) {
+            rows.push(DrawerActionDisplay {
+                label: "Pin to Mark (m + a-z)".to_string(),
+                hint: String::new(),
+                kind: "mark-pin".to_string(),
+                plugin_id: String::new(),
+                action_id: String::new(),
+                payload: String::new(),
+                entry_id: "mark-pin".to_string(),
+            });
+            if mark_slot_from_item_id(&item.id).is_none()
+                && let Some(slot) = crate::runtime_bridge::find_mark_slot(&target)
+            {
+                rows.push(DrawerActionDisplay {
+                    label: format!("Remove Mark '{slot}"),
+                    hint: String::new(),
+                    kind: "mark-remove".to_string(),
+                    plugin_id: String::new(),
+                    action_id: String::new(),
+                    payload: slot.to_string(),
+                    entry_id: format!("mark-remove-{slot}"),
+                });
+            }
         }
         rows
     }

@@ -12,6 +12,7 @@ use super::types::*;
 
 impl State {
     pub(crate) fn do_enter_insert(&mut self) {
+        self.cancel_mark_mode();
         self.vim_normal = false;
         self.show_cheatsheet = false;
     }
@@ -33,7 +34,8 @@ impl State {
             self.status_toast = format!("Could not save Vim mode: {err}");
         }
     }
-    pub(crate) fn do_activate_leap_action(
+    #[cfg(test)]
+    pub(crate) fn activate_leap_action(
         &mut self,
         slot: usize,
     ) -> crate::runtime_bridge::LeapFuture {
@@ -62,10 +64,10 @@ impl State {
     }
     pub(crate) fn do_vim_space(&mut self) -> crate::runtime_bridge::LeapFuture {
         let Some(item) = self.items.get(self.selected_index).cloned() else {
-            return crate::runtime_bridge::leap_preview(self.toggle_preview_pane());
+            return crate::runtime_bridge::leap_preview(self.do_toggle_preview_pane());
         };
         if item.control_kind.is_empty() {
-            return crate::runtime_bridge::leap_preview(self.toggle_preview_pane());
+            return crate::runtime_bridge::leap_preview(self.do_toggle_preview_pane());
         }
         let value = if item.control_kind == "choices" {
             next_control_value(&item.control_options, &item.control_value)
@@ -73,7 +75,7 @@ impl State {
             String::new()
         };
         if item.control_kind == "choices" && value.is_empty() {
-            return crate::runtime_bridge::leap_preview(self.toggle_preview_pane());
+            return crate::runtime_bridge::leap_preview(self.do_toggle_preview_pane());
         }
         self.status_toast = "Working…".to_string();
         crate::runtime_bridge::leap_action(crate::runtime_bridge::activate_control_async(
@@ -115,7 +117,8 @@ impl State {
         }
         crate::runtime_bridge::leap_idle()
     }
-    pub(crate) fn do_collapse_preview_or_parent(&mut self) -> crate::runtime_bridge::SearchFuture {
+    #[cfg(test)]
+    pub(crate) fn collapse_preview_or_parent(&mut self) -> crate::runtime_bridge::SearchFuture {
         self.step_back()
     }
     pub(crate) fn do_toggle_preview_pane(&mut self) -> crate::runtime_bridge::PreviewFuture {

@@ -30,6 +30,7 @@ use super::catalog::*;
 use super::clipboard::*;
 use super::launcher::*;
 use super::mapping::*;
+use super::marks::*;
 use super::pasteboard::*;
 use super::plugin_actions::*;
 use super::preview::*;
@@ -171,6 +172,9 @@ impl SparkRuntime {
         if parse_buffer_query(query).is_some() {
             return self.finish_buffer_search(generation, query);
         }
+        if parse_marks_query(query).is_some() {
+            return self.finish_marks_search(generation, query);
+        }
         sync_active_browse_context(&self.hub, query);
         let response = self
             .engine
@@ -223,6 +227,49 @@ impl SparkRuntime {
             },
             select_path: None,
             buffer_count: count,
+        }
+    }
+}
+impl SparkRuntime {
+    pub(in crate::runtime_bridge) fn finish_marks_search(
+        &self,
+        generation: u64,
+        query: &str,
+    ) -> SearchSnapshot {
+        let Some(parsed) = parse_marks_query(query) else {
+            return SearchSnapshot::stale();
+        };
+        let marks = list_marks();
+        let count = marks.len();
+        let items = marks_result_items(&marks, parsed.filter);
+        let buffer_count = lock_mutex(&self.file_buffer).len();
+        {
+            let mut latest = lock_mutex(&self.latest);
+            if latest.generation != generation {
+                return SearchSnapshot::stale();
+            }
+            latest.query = query.to_string();
+            latest.items = items.clone();
+        }
+        let mut trigger = super::lookup_trigger_meta(query);
+        trigger.keyword = parsed.keyword.to_string();
+        SearchSnapshot {
+            stale: false,
+            query: query.to_string(),
+            trigger_kind: trigger.kind,
+            trigger_label: trigger.label,
+            trigger_keyword: trigger.keyword,
+            trigger_placeholder: trigger.placeholder,
+            trigger_icon_key: trigger.icon_key,
+            trigger_tone: trigger.tone,
+            items: items.into_iter().map(map_item).collect(),
+            status_hint: if count == 0 {
+                "No marks pinned yet".to_string()
+            } else {
+                format!("{count} marks")
+            },
+            select_path: None,
+            buffer_count,
         }
     }
 }

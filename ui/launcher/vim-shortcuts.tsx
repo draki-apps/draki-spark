@@ -4,14 +4,24 @@ import {
   focus,
   snapToEnd,
   useShortcut,
+  useShortcuts,
 } from '@draki/core';
 import { actions, model } from '../../app/.draki/page.gen';
 
 export function useVimNormalShortcuts(
+  mainLauncherActive: BoolExpr,
   normalModeActive: BoolExpr,
   cheatToggle: BoolExpr,
 ) {
-  const nav = normalModeActive.and(model.show_action_drawer.not());
+  const markModeIdle = model.mark_mode.isEmpty();
+  const markModeActive = mainLauncherActive
+    .and(model.show_action_drawer.not())
+    .and(model.show_cheatsheet.not())
+    .and(markModeIdle.not());
+  const markJumpActive = markModeActive.and(model.mark_mode.eq('jump'));
+  const nav = normalModeActive
+    .and(model.show_action_drawer.not())
+    .and(markModeIdle);
   const dirPreviewLeap = nav
     .and(model.preview_open)
     .and(model.preview_kind.eq('directory'));
@@ -127,27 +137,74 @@ export function useVimNormalShortcuts(
     allowInInput: true,
     when: dirPreviewLeap,
   });
-  useShortcut('M', actions.jumpPreviewEntry(10), {
-    allowInInput: true,
-    when: dirPreviewLeap,
-  });
-  useShortcut('A', actions.activateLeapAction(0), {
+  useShortcut('M', actions.markKey('m'), {
     allowInInput: true,
     when: nav,
   });
-  useShortcut('S', actions.activateLeapAction(1), {
+  useShortcut("'", actions.markKey("'"), {
     allowInInput: true,
     when: nav,
   });
-  useShortcut('D', actions.activateLeapAction(2), {
+  useShortcuts(
+    {
+      A: actions.markKey('a'),
+      B: actions.markKey('b'),
+      C: actions.markKey('c'),
+      D: actions.markKey('d'),
+      E: actions.markKey('e'),
+      F: actions.markKey('f'),
+      G: actions.markKey('g'),
+      H: actions.markKey('h'),
+      I: actions.markKey('i'),
+      J: actions.markKey('j'),
+      K: actions.markKey('k'),
+      L: actions.markKey('l'),
+      M: actions.markKey('m'),
+      N: actions.markKey('n'),
+      O: actions.markKey('o'),
+      P: actions.markKey('p'),
+      Q: actions.markKey('q'),
+      R: actions.markKey('r'),
+      S: actions.markKey('s'),
+      T: actions.markKey('t'),
+      U: actions.markKey('u'),
+      V: actions.markKey('v'),
+      W: actions.markKey('w'),
+      X: actions.markKey('x'),
+      Y: actions.markKey('y'),
+      Z: actions.markKey('z'),
+    },
+    { allowInInput: true, when: markModeActive },
+  );
+  useShortcut('Enter', actions.markKey('Enter'), {
+    allowInInput: true,
+    when: markJumpActive,
+  });
+  useShortcut('Backspace', actions.markKey('Backspace'), {
+    allowInInput: true,
+    when: markJumpActive,
+  });
+  useShortcut('Delete', actions.markKey('Delete'), {
+    allowInInput: true,
+    when: markJumpActive,
+  });
+  useShortcut('A', actions.activateSecondary(0), {
     allowInInput: true,
     when: nav,
   });
-  useShortcut('F', actions.activateLeapAction(3), {
+  useShortcut('S', actions.activateSecondary(1), {
     allowInInput: true,
     when: nav,
   });
-  useShortcut('G', actions.activateLeapAction(4), {
+  useShortcut('D', actions.activateSecondary(2), {
+    allowInInput: true,
+    when: nav,
+  });
+  useShortcut('F', actions.activateSecondary(3), {
+    allowInInput: true,
+    when: nav,
+  });
+  useShortcut('G', actions.activateSecondary(4), {
     allowInInput: true,
     when: nav,
   });
@@ -161,7 +218,7 @@ export function useVimNormalShortcuts(
     repeat: true,
     when: nav,
   });
-  useShortcut('H', actions.collapsePreviewOrParent, {
+  useShortcut('H', actions.stepBack, {
     allowInInput: true,
     when: nav,
   });

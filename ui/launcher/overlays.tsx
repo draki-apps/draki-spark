@@ -195,7 +195,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                     Jump: 1–9 left list
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Jump: T–M right dir preview
+                    Jump: T–N right dir preview · m / ' marks
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
                     Instant: Q–R query toggles

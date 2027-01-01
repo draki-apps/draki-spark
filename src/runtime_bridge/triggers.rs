@@ -52,6 +52,16 @@ pub(crate) fn resolve_trigger(query: &str, triggers: &[PluginTriggerMeta]) -> Tr
             "orange",
         );
     }
+    if trimmed.starts_with('\'') {
+        return row(
+            "marks",
+            "Marks",
+            "'",
+            "Filter marks or press Enter to jump…",
+            "bookmark",
+            "orange",
+        );
+    }
     let (head, rest) = trimmed
         .split_once(char::is_whitespace)
         .unwrap_or((trimmed, ""));
@@ -72,6 +82,7 @@ fn core_trigger(keyword: &str) -> Option<TriggerPresentation> {
         "yt" | "youtube" => "youtube|YouTube|Search YouTube|youtube|red",
         "cb" => "clipboard|Clipboard|Search clipboard history|clipboard|green",
         "buf" => "buffer|Buffer|Filter buffered files|stack|orange",
+        "mk" => "marks|Marks|Filter marks or press Enter to jump…|bookmark|orange",
         _ => return None,
     };
     let mut parts = spec.split('|');
@@ -145,7 +156,15 @@ fn normalize_kind(value: &str) -> String {
 fn is_reserved_kind(kind: &str) -> bool {
     matches!(
         kind,
-        "none" | "google" | "duckduckgo" | "github" | "wiki" | "youtube" | "files" | "clipboard"
+        "none"
+            | "google"
+            | "duckduckgo"
+            | "github"
+            | "wiki"
+            | "youtube"
+            | "files"
+            | "clipboard"
+            | "marks"
     )
 }
 

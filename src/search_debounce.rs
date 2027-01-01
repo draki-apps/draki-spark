@@ -17,7 +17,7 @@ pub const BASE_INPUT_DEBOUNCE: Duration = Duration::from_millis(90);
 /// Built-in keywords that are not plugin manifests. A bare keyword opens immediately;
 /// text after the keyword uses [`BASE_INPUT_DEBOUNCE`]. Plugin metadata wins when the
 /// same keyword is also declared there (`gh` is 180ms once the GitHub plugin is loaded).
-const INSTANT_BUILTIN_TRIGGERS: &[&str] = &["cb", "gg", "ddg", "gh", "wiki", "yt"];
+const INSTANT_BUILTIN_TRIGGERS: &[&str] = &["cb", "gg", "ddg", "gh", "wiki", "yt", "mk", "'"];
 
 /// Active debounce wait for one search generation.
 pub(super) struct DebouncePermit {

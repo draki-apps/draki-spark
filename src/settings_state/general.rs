@@ -119,6 +119,7 @@ impl State {
             .collect();
         self.quicklinks = map_quicklinks(crate::runtime_bridge::list_quicklinks());
         self.quicklink_count = self.quicklinks.len();
+        self.reload_marks();
         self.apply_webdav_view(crate::runtime_bridge::load_webdav_config());
         self.do_refresh_permissions();
     }

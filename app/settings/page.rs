@@ -64,6 +64,15 @@ pub struct QuicklinkDisplay {
     pub url_template: String,
 }
 
+/// Pinned global single-letter mark shown in Settings.
+#[derive(Debug, Clone, Default)]
+pub struct MarkDisplay {
+    pub slot: String,
+    pub label: String,
+    pub kind: String,
+    pub target: String,
+}
+
 /// OS privacy permission shown on the Permissions tab.
 #[derive(Debug, Clone, Default)]
 pub struct OsPermissionDisplay {
@@ -112,6 +121,8 @@ pub struct State {
     pub quicklink_name: String,
     pub quicklink_keyword: String,
     pub quicklink_url: String,
+    pub marks: Vec<MarkDisplay>,
+    pub mark_count: usize,
     pub webdav_server_url: String,
     pub webdav_username: String,
     pub webdav_password: String,
@@ -174,6 +185,19 @@ impl State {
     #[draki(on_plugin_event = "spark-host:locale-changed")]
     pub fn on_locale_changed(&mut self, payload: String) {
         self.do_on_locale_changed(payload)
+    }
+
+    #[draki(on_plugin_event = "spark-host:config-changed")]
+    pub fn on_config_changed(&mut self) {
+        self.do_on_config_changed()
+    }
+
+    pub fn delete_mark(&mut self, slot: String) {
+        self.do_delete_mark(slot)
+    }
+
+    pub fn open_marks_file(&mut self) {
+        self.do_open_marks_file()
     }
 
     pub fn toggle_plugin(&mut self, plugin_id: String) {

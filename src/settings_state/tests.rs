@@ -202,3 +202,89 @@ fn assert_permission_cards(cards: &[OsPermissionDisplay]) {
         ));
     }
 }
+
+#[test]
+fn settings_lists_reloads_and_deletes_marks() {
+    let _guard = crate::runtime_bridge::launcher_test_guard();
+    let _marks = crate::runtime_bridge::ClearMarksGuard::new();
+    crate::runtime_bridge::save_mark(
+        'b',
+        "Docs".to_string(),
+        spark_core::MarkKind::Url,
+        "https://docs.rs".to_string(),
+        "globe".to_string(),
+    )
+    .unwrap();
+    crate::runtime_bridge::save_mark(
+        'a',
+        "Tmp".to_string(),
+        spark_core::MarkKind::Dir,
+        "/tmp".to_string(),
+        "folder".to_string(),
+    )
+    .unwrap();
+
+    let mut state = State::default();
+    state.load_settings();
+    assert_eq!(state.mark_count, 2);
+    assert_eq!(state.marks[0].slot, "a");
+    assert_eq!(state.marks[0].label, "Tmp");
+    assert_eq!(state.marks[0].kind, "Folder");
+    assert_eq!(state.marks[0].target, "/tmp");
+    assert_eq!(state.marks[1].slot, "b");
+    assert_eq!(state.marks[1].label, "Docs");
+    assert_eq!(state.marks[1].kind, "URL");
+    assert_eq!(state.marks[1].target, "https://docs.rs");
+
+    crate::runtime_bridge::save_mark(
+        'c',
+        "App".to_string(),
+        spark_core::MarkKind::App,
+        "/Applications/Demo.app".to_string(),
+        "app".to_string(),
+    )
+    .unwrap();
+    state.on_config_changed();
+    assert_eq!(state.mark_count, 3);
+    assert_eq!(state.marks[2].slot, "c");
+    assert_eq!(state.marks[2].label, "App");
+    assert_eq!(state.marks[2].kind, "App");
+    assert_eq!(state.marks[2].target, "/Applications/Demo.app");
+
+    state.delete_mark("a".to_string());
+    assert_eq!(state.mark_count, 2);
+    assert_eq!(state.status_toast, "Removed mark 'a");
+    assert!(state.marks.iter().all(|mark| mark.slot != "a"));
+
+    // Uppercase slot normalizes to lowercase and removes `'b`.
+    state.delete_mark("B".to_string());
+    assert_eq!(state.mark_count, 1);
+    assert_eq!(state.status_toast, "Removed mark 'b");
+    assert_eq!(state.marks[0].slot, "c");
+
+    // Unassigned slot reports clear toast without mutating remaining marks.
+    state.delete_mark("z".to_string());
+    assert_eq!(state.mark_count, 1);
+    assert_eq!(state.status_toast, "No mark set on 'z");
+
+    // Invalid slot inputs are ignored without mutating marks or toast.
+    for invalid in ["1", "", "ab"] {
+        state.delete_mark(invalid.to_string());
+        assert_eq!(state.mark_count, 1);
+        assert_eq!(state.status_toast, "No mark set on 'z");
+    }
+
+    // Missing `marks.json` is created on disk and opened via host opener.
+    crate::runtime_bridge::clear_marks_for_test();
+    state.open_marks_file();
+    assert_eq!(state.status_toast, "Opened marks.json");
+    let opened = crate::runtime_bridge::take_mark_open_log();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].0, spark_core::MarkKind::File);
+    assert!(
+        opened[0].1.ends_with("marks.json"),
+        "expected marks.json path, got {}",
+        opened[0].1
+    );
+    assert!(std::path::Path::new(&opened[0].1).is_file());
+}

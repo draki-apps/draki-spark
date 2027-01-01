@@ -29,6 +29,7 @@ use super::catalog::*;
 use super::clipboard::*;
 use super::launcher::*;
 use super::mapping::*;
+use super::marks::*;
 use super::pasteboard::*;
 use super::plugin_actions::*;
 use super::preview::*;
@@ -72,7 +73,7 @@ pub(in crate::runtime_bridge) fn claim_secondary_slot(slot: usize) -> bool {
     claim_secondary_slot_at(slot, std::time::Instant::now())
 }
 #[cfg(test)]
-pub(in crate::runtime_bridge) fn reset_secondary_slot_guard() {
+pub(crate) fn reset_secondary_slot_guard() {
     *lock_mutex(secondary_slot_guard()) = None;
 }
 /// Runs one plugin-declared footer slot. A repeat of the same slot inside 400ms
@@ -154,6 +155,12 @@ impl SparkRuntime {
 }
 impl SparkRuntime {
     pub(in crate::runtime_bridge) async fn perform_activation(&self, id: &str) -> ActionFeedback {
+        if let Some(slot) = parse_mark_slot_item_id(id) {
+            let query = lock_mutex(&self.latest).query.clone();
+            return self
+                .execute_marks_action(&query, "jump", &slot.to_string())
+                .await;
+        }
         let Some((query, item)) = self.lookup(id) else {
             return ActionFeedback::toast("That result is no longer available");
         };
@@ -168,6 +175,14 @@ impl SparkRuntime {
         item_id: &str,
         slot: usize,
     ) -> ActionFeedback {
+        if slot == 0
+            && let Some(mark_slot) = parse_mark_slot_item_id(item_id)
+        {
+            let query = lock_mutex(&self.latest).query.clone();
+            return self
+                .execute_marks_action(&query, "remove", &mark_slot.to_string())
+                .await;
+        }
         let Some((query, item)) = self.lookup(item_id) else {
             return ActionFeedback::toast("That result is no longer available");
         };
@@ -254,6 +269,8 @@ impl SparkRuntime {
                 if plugin_id == file_buffer::FILE_BUFFER_PLUGIN_ID {
                     self.execute_file_buffer(query, item_id, action_id, payload)
                         .await
+                } else if plugin_id == MARKS_PLUGIN_ID {
+                    self.execute_marks_action(query, action_id, payload).await
                 } else if plugin_id == "snippets" && action_id == "fill" {
                     self.snippet_fill_feedback(payload)
                 } else {

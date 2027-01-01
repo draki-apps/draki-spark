@@ -32,6 +32,8 @@ pub(crate) fn default_state() -> super::super::State {
         quicklink_name: String::new(),
         quicklink_keyword: String::new(),
         quicklink_url: String::new(),
+        marks: Vec::new(),
+        mark_count: 0,
         webdav_server_url: String::new(),
         webdav_username: String::new(),
         webdav_password: String::new(),
