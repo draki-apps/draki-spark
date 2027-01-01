@@ -78,6 +78,8 @@ pub struct TriggerBadge {
     pub icon_key: String,
     pub accent_hex: String,
     pub placeholder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_id: Option<String>,
 }
 
 /// Concrete host action triggered by activating an item or secondary shortcut.

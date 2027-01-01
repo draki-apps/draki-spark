@@ -1,6 +1,8 @@
 use std::sync::Mutex;
 
-use spark_core::{AsyncPluginProvider, PluginTriggerMeta, SpotlightConflictStatus};
+use spark_core::{
+    AsyncPluginProvider, PluginTriggerMeta, SpotlightConflictStatus, TriggerBadge, TriggerKind,
+};
 
 use super::types::{HotkeyView, tone_for_accent_hex};
 
@@ -31,9 +33,82 @@ pub struct TriggerPresentation {
     pub tone: String,
 }
 
-/// Resolves the launcher pill for `query` from core triggers, then `hub.static_triggers()`.
+/// Resolves the launcher pill for `query` from core triggers, then cached plugin triggers.
 pub fn lookup_trigger_meta(query: &str) -> TriggerPresentation {
-    resolve_trigger(query, &super::launcher::install().hub.static_triggers())
+    let triggers = super::launcher::install().hub.cached_static_triggers();
+    resolve_trigger(query, &triggers)
+}
+
+/// Derives [`TriggerPresentation`] directly from `QueryResponse::trigger_badge` without
+/// re-scanning plugin manifests.
+pub(in crate::runtime_bridge) fn trigger_from_badge(
+    query: &str,
+    badge: Option<&TriggerBadge>,
+    web_search_enabled: bool,
+) -> TriggerPresentation {
+    let trimmed = query.trim_start();
+    if trimmed.is_empty() {
+        return none_trigger();
+    }
+    let (head, _) = trimmed
+        .split_once(char::is_whitespace)
+        .unwrap_or((trimmed, ""));
+    let Some(badge) = badge else {
+        if web_search_enabled && head.eq_ignore_ascii_case("youtube") {
+            return core_trigger(head).unwrap_or_else(none_trigger);
+        }
+        return none_trigger();
+    };
+    match badge.kind {
+        TriggerKind::None | TriggerKind::Calculator => none_trigger(),
+        TriggerKind::Files
+        | TriggerKind::Clipboard
+        | TriggerKind::WebGoogle
+        | TriggerKind::WebDuckDuckGo
+        | TriggerKind::WebGitHub
+        | TriggerKind::WebWiki
+        | TriggerKind::WebYoutube => resolve_trigger(query, &[]),
+        TriggerKind::WebCustom => {
+            let icon_key = if badge.icon_key.trim().is_empty() {
+                "globe"
+            } else {
+                badge.icon_key.as_str()
+            };
+            let kind = normalize_kind(&badge.keyword);
+            row(
+                if kind.is_empty() { "web" } else { &kind },
+                &badge.label,
+                head,
+                &badge.placeholder,
+                icon_key,
+                tone_for_accent_hex(&badge.accent_hex),
+            )
+        }
+        TriggerKind::Plugin => {
+            if let Some(core) = core_trigger(head) {
+                return core;
+            }
+            let plugin_id = badge.plugin_id.as_deref().unwrap_or(&badge.keyword);
+            let placeholder = if badge.placeholder.trim().is_empty() {
+                default_placeholder()
+            } else {
+                badge.placeholder.clone()
+            };
+            let icon_key = if badge.icon_key.trim().is_empty() {
+                "plugin"
+            } else {
+                badge.icon_key.as_str()
+            };
+            row(
+                &plugin_kind(plugin_id, &badge.keyword),
+                &badge.label,
+                head,
+                &placeholder,
+                icon_key,
+                tone_for_accent_hex(&badge.accent_hex),
+            )
+        }
+    }
 }
 
 pub(crate) fn resolve_trigger(query: &str, triggers: &[PluginTriggerMeta]) -> TriggerPresentation {
@@ -199,4 +274,51 @@ fn none_trigger() -> TriggerPresentation {
 
 fn default_placeholder() -> String {
     "Search apps, files, math, or gg · ddg · gpt · gh · cb · /".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trigger_from_badge_matches_resolve_trigger_without_manifest_scan() {
+        let meta = PluginTriggerMeta {
+            plugin_id: "hash-tools".to_string(),
+            name: "Hash & Base64".to_string(),
+            trigger: "b64".to_string(),
+            icon_key: "hash".to_string(),
+            accent_hex: "#8B5CF6".to_string(),
+            placeholder: "Encode or decode Base64".to_string(),
+            debounce_ms: 0,
+        };
+        let badge = TriggerBadge {
+            kind: TriggerKind::Plugin,
+            keyword: "b64".to_string(),
+            label: "Hash & Base64".to_string(),
+            icon_key: "hash".to_string(),
+            accent_hex: "#8B5CF6".to_string(),
+            placeholder: "Encode or decode Base64".to_string(),
+            plugin_id: Some("hash-tools".to_string()),
+        };
+        assert_eq!(
+            trigger_from_badge("B64 hello", Some(&badge), true),
+            resolve_trigger("B64 hello", &[meta])
+        );
+
+        let files = TriggerBadge {
+            kind: TriggerKind::Files,
+            keyword: "~".to_string(),
+            label: "Files".to_string(),
+            icon_key: "folder".to_string(),
+            accent_hex: "#0A84FF".to_string(),
+            placeholder: "Search files".to_string(),
+            plugin_id: None,
+        };
+        assert_eq!(
+            trigger_from_badge("~/src", Some(&files), true),
+            resolve_trigger("~/src", &[])
+        );
+        assert_eq!(trigger_from_badge("/tmp", None, true).kind, "none");
+        assert_eq!(trigger_from_badge("hello", None, true).kind, "none");
+    }
 }

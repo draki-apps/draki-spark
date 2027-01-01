@@ -23,8 +23,9 @@ pub fn rank_items_smart(
     latched_id: Option<&str>,
     usage_counts: &HashMap<String, u32>,
 ) {
+    let trimmed_query = query.trim();
     for item in items.iter_mut() {
-        let mut boost = title_boost(&item.title, query);
+        let mut boost = title_boost(&item.title, trimmed_query);
         if latched_id == Some(item.id.as_str()) {
             boost = boost.saturating_add(LATCH_BOOST);
         }
@@ -33,19 +34,40 @@ pub fn rank_items_smart(
         }
         item.score = item.score.saturating_add(boost);
     }
-    items.sort_by(cmp_ranked_items);
+    sort_ranked_items(items);
 }
 
-pub(super) fn cmp_ranked_items(left: &SearchItem, right: &SearchItem) -> std::cmp::Ordering {
-    right
-        .score
-        .cmp(&left.score)
-        .then_with(|| left.title.chars().count().cmp(&right.title.chars().count()))
-        .then_with(|| left.title.cmp(&right.title))
+pub(super) fn sort_ranked_items(items: &mut [SearchItem]) {
+    if items.len() <= 1 {
+        return;
+    }
+    let mut order: Vec<(usize, usize)> = items
+        .iter()
+        .enumerate()
+        .map(|(idx, item)| (idx, item.title.chars().count()))
+        .collect();
+    order.sort_by(|&(li, lc), &(ri, rc)| {
+        items[ri]
+            .score
+            .cmp(&items[li].score)
+            .then_with(|| lc.cmp(&rc))
+            .then_with(|| items[li].title.cmp(&items[ri].title))
+    });
+    for start in 0..items.len() {
+        let mut dst = start;
+        loop {
+            let src = order[dst].0;
+            order[dst].0 = dst;
+            if src == start {
+                break;
+            }
+            items.swap(dst, src);
+            dst = src;
+        }
+    }
 }
 
 fn title_boost(title: &str, query: &str) -> i64 {
-    let query = query.trim();
     if query.is_empty() {
         return 0;
     }
@@ -53,8 +75,9 @@ fn title_boost(title: &str, query: &str) -> i64 {
     if title.eq_ignore_ascii_case(query) {
         EXACT_TITLE_BOOST
     } else if title
-        .to_ascii_lowercase()
-        .starts_with(&query.to_ascii_lowercase())
+        .as_bytes()
+        .get(..query.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(query.as_bytes()))
     {
         PREFIX_TITLE_BOOST
     } else {
@@ -73,6 +96,7 @@ mod tests {
 
     use super::{
         EXACT_TITLE_BOOST, LATCH_BOOST, PREFIX_TITLE_BOOST, USAGE_BOOST_CAP, rank_items_smart,
+        title_boost,
     };
     use crate::model::{ItemAction, ItemKind, SearchItem};
 
@@ -156,5 +180,22 @@ mod tests {
         let order: Vec<_> = tied.iter().map(|item| item.id.as_str()).collect();
         assert_eq!(order, vec!["3", "2", "5", "1", "4"]);
         assert!(tied.iter().all(|item| item.score == 5));
+    }
+
+    #[test]
+    fn title_boost_handles_multibyte_utf8_and_char_length_ties() {
+        assert_eq!(title_boost("日历", "ab"), 0);
+        assert_eq!(title_boost("日历导出", "日历"), PREFIX_TITLE_BOOST);
+        assert_eq!(title_boost("  SparkApp  ", "spark"), PREFIX_TITLE_BOOST);
+        assert_eq!(title_boost("Spark", "SPARK"), EXACT_TITLE_BOOST);
+
+        // "日" is 3 UTF-8 bytes (1 char), "aa" is 2 UTF-8 bytes (2 chars): shorter char count wins.
+        let mut items = vec![
+            ranked_item("ascii2", "aa", 10),
+            ranked_item("cjk1", "日", 10),
+        ];
+        rank_items_smart(&mut items, "", None, &HashMap::new());
+        assert_eq!(items[0].id, "cjk1");
+        assert_eq!(items[1].id, "ascii2");
     }
 }

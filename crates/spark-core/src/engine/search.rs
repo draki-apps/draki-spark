@@ -1,4 +1,5 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -38,7 +39,7 @@ pub(super) async fn search_with_context(
                 },
             };
         }
-        let triggers = engine.plugins.static_triggers();
+        let triggers = engine.plugins.cached_static_triggers();
         let snippets_enabled = triggers
             .iter()
             .any(|meta| meta.plugin_id == "snippets" || meta.trigger.eq_ignore_ascii_case("snip"));
@@ -76,17 +77,12 @@ pub(super) async fn search_with_context(
     let (context, mut badge) = engine.parse_query(raw_query, generation, limit);
     let route = route_for(context.trigger.as_deref(), badge.as_ref());
     if limit == 0 || cancel.is_cancelled() {
-        return finish(FinishSearch {
+        return QueryResponse {
             generation,
             trigger_badge: badge,
             items: Vec::new(),
-            limit,
-            cancelled: cancel.is_cancelled(),
-            route,
-            query_terms: &context.terms,
-            latched_id: None,
-            usage_counts: &HashMap::new(),
-        });
+            status_hint: status_hint(route, 0, cancel.is_cancelled()),
+        };
     }
 
     if let Some(items) = permission_guidance(engine, context.trigger.as_deref()) {
@@ -118,10 +114,24 @@ pub(super) async fn search_with_context(
         }
         QueryRoute::Browse => {
             if engine.is_core_plugin_enabled("files") {
-                let pin = summon_ctx.pin_path.as_deref().map(std::path::Path::new);
-                let (browse_badge, browsed) = browse_path_with_pin(&context.terms, limit, pin);
-                badge = Some(browse_badge);
-                items.extend(browsed);
+                let terms = context.terms.clone();
+                let pin = summon_ctx.pin_path.as_deref().map(PathBuf::from);
+                let fixture = crate::bdd_fixture::active();
+                let blocking = tokio::task::spawn_blocking(move || {
+                    crate::bdd_fixture::run_with_fixture(fixture, move || {
+                        browse_path_with_pin(&terms, limit, pin.as_deref())
+                    })
+                });
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => {}
+                    joined = blocking => {
+                        if let Ok((browse_badge, browsed)) = joined {
+                            badge = Some(browse_badge);
+                            items.extend(browsed);
+                        }
+                    }
+                }
             }
         }
         QueryRoute::FileSearch => {
@@ -201,10 +211,8 @@ pub(super) async fn search_with_context(
             QueryRoute::Global => {
                 let query = context.terms.trim();
                 if query.chars().count() >= 2 {
-                    items.extend(plugin_discovery_items(
-                        &engine.plugins.static_triggers(),
-                        query,
-                    ));
+                    let triggers = engine.plugins.cached_static_triggers();
+                    items.extend(plugin_discovery_items(&triggers, query));
                 }
             }
             QueryRoute::Plugin if context.terms.is_empty() && !context.raw_query.ends_with(' ') => {
@@ -236,11 +244,6 @@ pub(super) async fn search_with_context(
     if !cancelled && matches!(route, QueryRoute::Global) {
         apply_global_tiers(&mut items, &context.terms, latched_id.as_deref());
     }
-    let usage = engine
-        .usage_counts
-        .lock()
-        .expect("spark-engine usage_counts mutex poisoned")
-        .clone();
     let pinned_item = summon_ctx.pin_path.as_deref().and_then(|pin| {
         items
             .iter()
@@ -251,17 +254,23 @@ pub(super) async fn search_with_context(
             })
             .cloned()
     });
-    let mut response = finish(FinishSearch {
-        generation,
-        trigger_badge: badge,
-        items,
-        limit,
-        cancelled,
-        route,
-        query_terms: &context.terms,
-        latched_id: latched_id.as_deref(),
-        usage_counts: &usage,
-    });
+    let mut response = {
+        let usage = engine
+            .usage_counts
+            .lock()
+            .expect("spark-engine usage_counts mutex poisoned");
+        finish(FinishSearch {
+            generation,
+            trigger_badge: badge,
+            items,
+            limit,
+            cancelled,
+            route,
+            query_terms: &context.terms,
+            latched_id: latched_id.as_deref(),
+            usage_counts: &usage,
+        })
+    };
     if let Some(pinned_item) = pinned_item {
         let kept = response.items.iter().any(|item| {
             item.path.as_deref().is_some_and(|path| {
@@ -356,25 +365,29 @@ fn status_hint(route: QueryRoute, count: usize, cancelled: bool) -> String {
 }
 
 fn rank_and_dedupe(
-    mut items: Vec<SearchItem>,
+    items: Vec<SearchItem>,
     limit: usize,
     query_terms: &str,
     latched_id: Option<&str>,
     usage_counts: &HashMap<String, u32>,
 ) -> Vec<SearchItem> {
-    items.sort_by(|left, right| {
-        right
-            .score
-            .cmp(&left.score)
-            .then_with(|| left.id.cmp(&right.id))
-    });
-    let mut seen = HashSet::new();
-    items.retain(|item| seen.insert(item.id.clone()));
-    rank_items_smart(&mut items, query_terms, latched_id, usage_counts);
-    if limit == 0 {
-        items.clear();
-    } else {
-        items.truncate(limit);
+    if limit == 0 || items.is_empty() {
+        return Vec::new();
     }
-    items
+    let mut unique: Vec<SearchItem> = Vec::with_capacity(items.len());
+    let mut index_by_id: HashMap<String, usize> = HashMap::with_capacity(items.len());
+    for item in items {
+        if let Some(&idx) = index_by_id.get(&item.id) {
+            if item.score > unique[idx].score {
+                unique[idx] = item;
+            }
+        } else {
+            let idx = unique.len();
+            index_by_id.insert(item.id.clone(), idx);
+            unique.push(item);
+        }
+    }
+    rank_items_smart(&mut unique, query_terms, latched_id, usage_counts);
+    unique.truncate(limit);
+    unique
 }

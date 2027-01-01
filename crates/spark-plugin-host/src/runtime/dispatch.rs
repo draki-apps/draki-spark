@@ -143,7 +143,7 @@ pub(super) async fn epoch_pump(engine: Engine) {
 
 async fn invoke_query(
     inner: Arc<HostInner>,
-    entry: PluginEntry,
+    entry: Arc<PluginEntry>,
     ctx: QueryContext,
     cancel: CancellationToken,
 ) -> Vec<(i32, SearchItem)> {
@@ -181,7 +181,7 @@ async fn invoke_query(
 
 async fn invoke_execute(
     inner: Arc<HostInner>,
-    entry: PluginEntry,
+    entry: Arc<PluginEntry>,
     action_id: String,
     payload: String,
     cancel: CancellationToken,
@@ -198,20 +198,21 @@ async fn invoke_execute(
 }
 
 impl HostInner {
-    pub(super) fn matching(&self, ctx: &QueryContext) -> Vec<PluginEntry> {
-        let overrides = lock(&self.user_overrides).clone();
+    pub(super) fn matching(&self, ctx: &QueryContext) -> Vec<Arc<PluginEntry>> {
         let os = current_os();
-        let active = lock(&self.active_context).clone();
-        let browser = lock(&self.active_browser_tab).clone();
+        let has_browser = lock(&self.active_browser_tab).is_some();
+        let active = lock(&self.active_context);
         let env = MatchEnv {
             active_dir: active.active_dir.as_deref(),
             selected_files: &active.selected_files,
-            browser: browser.is_some(),
+            browser: has_browser,
             window: active.source_pid.is_some()
                 || !active.source_app.trim().is_empty()
                 || !active.source_bundle_id.trim().is_empty(),
         };
-        lock(&self.plugins)
+        let plugins = lock(&self.plugins);
+        let overrides = lock(&self.user_overrides);
+        plugins
             .iter()
             .filter(|entry| entry_enabled(entry, &overrides, os))
             .filter(|entry| trigger_matches(&entry.record.manifest, ctx.trigger.as_deref()))

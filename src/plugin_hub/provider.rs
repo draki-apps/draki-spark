@@ -4,17 +4,33 @@ use super::*;
 
 impl AsyncPluginProvider for PluginHub {
     fn static_triggers(&self) -> Vec<PluginTriggerMeta> {
+        (*self.cached_static_triggers()).clone()
+    }
+
+    fn cached_static_triggers(&self) -> Arc<Vec<PluginTriggerMeta>> {
         let Some(host) = &self.wasm else {
-            return Vec::new();
+            return Arc::new(Vec::new());
         };
-        let mut triggers = Vec::new();
-        let mut seen = HashSet::new();
-        for meta in host.static_triggers() {
+        let raw = host.cached_static_triggers();
+        if let Some((cached_raw, deduped)) = lock(&self.triggers_cache).as_ref()
+            && Arc::ptr_eq(cached_raw, &raw)
+        {
+            return Arc::clone(deduped);
+        }
+        let mut triggers = Vec::with_capacity(raw.len());
+        let mut seen = HashSet::with_capacity(raw.len());
+        for meta in raw.iter() {
             if seen.insert(meta.trigger.to_ascii_lowercase()) {
-                triggers.push(meta);
+                triggers.push(meta.clone());
             }
         }
-        triggers
+        let deduped = if triggers.len() == raw.len() {
+            Arc::clone(&raw)
+        } else {
+            Arc::new(triggers)
+        };
+        *lock(&self.triggers_cache) = Some((raw, Arc::clone(&deduped)));
+        deduped
     }
 
     fn query<'a>(

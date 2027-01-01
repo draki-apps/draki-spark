@@ -4,7 +4,6 @@ use spark_plugin_sdk::macos_ax::AxCallError;
 
 use super::cf::{self, AutoreleasePool, CfType};
 use super::link::{self, CgPoint, CgSize};
-use super::on_main;
 use crate::types::AxRect;
 
 const AX_CGPOINT: u32 = 1;
@@ -12,12 +11,14 @@ const AX_CGSIZE: u32 = 2;
 const AX_API_DISABLED: i32 = -25211;
 const AX_TIMEOUT_SECONDS: f32 = 1.5;
 
+/// Reads the frontmost window frame directly on the caller thread (macOS AX IPC is thread-safe).
 pub(crate) fn front_window_frame(pid: i32) -> Result<AxRect, AxCallError> {
-    on_main(move || read_front(pid))
+    read_front(pid)
 }
 
+/// Writes the frontmost window frame directly on the caller thread without hopping to main.
 pub(crate) fn assign_window_frame(pid: i32, rect: AxRect) -> Result<(), AxCallError> {
-    on_main(move || write_front(pid, rect))
+    write_front(pid, rect)
 }
 
 fn read_front(pid: i32) -> Result<AxRect, AxCallError> {
@@ -285,4 +286,36 @@ enum Set {
     Ok,
     Untrusted,
     Failed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ax_frame_calls_execute_directly_on_background_thread() {
+        let worker = std::thread::spawn(|| {
+            assert!(
+                !super::super::is_main_thread(),
+                "spawned worker must not be the main thread"
+            );
+            let read = front_window_frame(-1);
+            assert!(matches!(
+                read,
+                Err(AxCallError::Untrusted | AxCallError::Failed(_))
+            ));
+            let rect = AxRect {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 300.0,
+            };
+            let write = assign_window_frame(-1, rect);
+            assert!(matches!(
+                write,
+                Err(AxCallError::Untrusted | AxCallError::Failed(_))
+            ));
+        });
+        worker.join().expect("ax background worker panicked");
+    }
 }

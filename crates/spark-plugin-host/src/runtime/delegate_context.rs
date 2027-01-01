@@ -28,7 +28,7 @@ impl WasmPluginHost {
         self.inner
             .context_candidates(app)
             .into_iter()
-            .map(|entry| entry.record.manifest.id)
+            .map(|entry| entry.record.manifest.id.clone())
             .collect()
     }
 
@@ -96,10 +96,11 @@ impl WasmPluginHost {
 }
 
 impl HostInner {
-    fn enabled_context_entries(&self) -> Vec<PluginEntry> {
-        let overrides = lock(&self.user_overrides).clone();
+    fn enabled_context_entries(&self) -> Vec<Arc<PluginEntry>> {
         let os = current_os();
-        lock(&self.plugins)
+        let plugins = lock(&self.plugins);
+        let overrides = lock(&self.user_overrides);
+        plugins
             .iter()
             .filter(|entry| {
                 entry
@@ -115,9 +116,9 @@ impl HostInner {
             .collect()
     }
 
-    pub(super) fn context_candidates(&self, app: &FrontmostAppRef) -> Vec<PluginEntry> {
+    pub(super) fn context_candidates(&self, app: &FrontmostAppRef) -> Vec<Arc<PluginEntry>> {
         let os = current_os();
-        let mut matched: Vec<(i32, PluginEntry)> = self
+        let mut matched: Vec<(i32, Arc<PluginEntry>)> = self
             .enabled_context_entries()
             .into_iter()
             .filter_map(|entry| {
@@ -154,12 +155,12 @@ impl HostInner {
 /// Runs `invoke` over `candidates` in order and returns the first context that survives
 /// [`validate_provided`]. `Ok(None)` and errors both fall through.
 pub(super) async fn first_valid_context<F, Fut>(
-    candidates: Vec<PluginEntry>,
+    candidates: Vec<Arc<PluginEntry>>,
     app: &FrontmostAppRef,
     mut invoke: F,
 ) -> Option<ActiveContext>
 where
-    F: FnMut(PluginEntry) -> Fut,
+    F: FnMut(Arc<PluginEntry>) -> Fut,
     Fut: Future<Output = anyhow::Result<Option<ProvidedContext>>>,
 {
     for entry in candidates {

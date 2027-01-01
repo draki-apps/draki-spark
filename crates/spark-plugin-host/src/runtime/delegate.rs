@@ -92,7 +92,7 @@ impl HostInner {
     async fn prepare_call(
         self: &Arc<Self>,
         plugin_id: &str,
-    ) -> anyhow::Result<(PluginEntry, CompiledPlugin)> {
+    ) -> anyhow::Result<(Arc<PluginEntry>, CompiledPlugin)> {
         let entry = self
             .find_entry(plugin_id)
             .ok_or_else(|| anyhow::anyhow!("unknown plugin `{plugin_id}`"))?;

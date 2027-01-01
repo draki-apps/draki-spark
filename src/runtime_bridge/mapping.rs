@@ -202,11 +202,16 @@ pub(in crate::runtime_bridge) fn map_secondary_actions(
         .enumerate()
         .map(|(slot, action)| {
             let icon_key = action.icon_key.clone().unwrap_or_default();
+            let icon_path = if icon_key.is_empty() {
+                String::new()
+            } else {
+                crate::app_icons::resolve_action_icon_path(&icon_key)
+            };
             SecondaryActionSnapshot {
                 id: action.id.clone(),
                 label: action.label.clone(),
                 shortcut_hint: action.shortcut_hint.clone(),
-                icon_path: crate::app_icons::resolve_action_icon_path(&icon_key),
+                icon_path,
                 tooltip: secondary_tooltip(&action.label, slot, &action.shortcut_hint),
                 icon_key,
             }
@@ -247,7 +252,11 @@ pub(in crate::runtime_bridge) fn map_item(item: SearchItem) -> SnapshotItem {
         item.icon_key
     };
     let path = item.path.unwrap_or_default();
-    let icon_path = if kind == "app" || path.to_ascii_lowercase().ends_with(".app") {
+    let is_app_bundle = path
+        .as_bytes()
+        .get(path.len().wrapping_sub(4)..)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(b".app"));
+    let icon_path = if kind == "app" || is_app_bundle {
         crate::app_icons::cached_app_icon(&path)
     } else {
         String::new()

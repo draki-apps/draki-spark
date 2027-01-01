@@ -307,3 +307,34 @@ fn global_tiers_enforce_exact_trigger_intent_apps_and_url_ordering() {
     rank_items_smart(&mut hex_items, "#fff", None, &HashMap::new());
     assert_eq!(hex_items[0].id, "color-picker:white");
 }
+
+#[tokio::test]
+async fn browse_route_runs_off_blocking_pool_and_preserves_pin() {
+    use crate::context_rank::SummonContext;
+
+    let root = tempfile::tempdir().unwrap();
+    let hidden = root.path().join(".pinned_env");
+    std::fs::write(&hidden, b"KEY=1").unwrap();
+    std::fs::write(root.path().join("visible.txt"), b"ok").unwrap();
+
+    let engine = empty_engine(Arc::new(DummyPluginProvider));
+    let query = format!("{}/", root.path().display());
+    let ctx = SummonContext {
+        pin_path: Some(hidden.to_string_lossy().into_owned()),
+        ..SummonContext::default()
+    };
+    let response = engine.search_with_context(&query, 10, &ctx).await;
+    assert_eq!(response.trigger_badge.unwrap().kind, TriggerKind::Files);
+    assert!(
+        response
+            .items
+            .iter()
+            .any(|item| item.title == "visible.txt")
+    );
+    assert!(
+        response
+            .items
+            .iter()
+            .any(|item| item.title == ".pinned_env")
+    );
+}

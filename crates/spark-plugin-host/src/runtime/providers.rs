@@ -59,6 +59,7 @@ impl HostInner {
     }
 
     pub(super) fn invalidate_registries(&self) {
+        *lock(&self.triggers_cache) = None;
         *lock(&self.preview_cache) = None;
         *lock(&self.ocr_cache) = None;
     }
@@ -95,7 +96,7 @@ impl HostInner {
             .collect()
     }
 
-    pub(super) fn find_entry(&self, plugin_id: &str) -> Option<PluginEntry> {
+    pub(super) fn find_entry(&self, plugin_id: &str) -> Option<Arc<PluginEntry>> {
         lock(&self.plugins)
             .iter()
             .find(|entry| entry.record.manifest.id.eq_ignore_ascii_case(plugin_id))

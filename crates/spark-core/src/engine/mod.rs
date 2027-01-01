@@ -238,6 +238,11 @@ impl SparkEngine {
         self.plugins.static_triggers()
     }
 
+    /// Shared cached static plugin triggers, avoiding per-keystroke vector clones.
+    pub fn cached_plugin_triggers(&self) -> Arc<Vec<PluginTriggerMeta>> {
+        self.plugins.cached_static_triggers()
+    }
+
     /// Shared clipboard history owned by the engine.
     pub fn clipboard(&self) -> &Arc<ClipboardStore> {
         &self.clipboard
@@ -303,9 +308,10 @@ impl SparkEngine {
 
     fn plugin_for(&self, keyword: &str) -> Option<PluginTriggerMeta> {
         self.plugins
-            .static_triggers()
-            .into_iter()
+            .cached_static_triggers()
+            .iter()
             .find(|meta| meta.trigger.eq_ignore_ascii_case(keyword))
+            .cloned()
     }
 
     fn supersede(&self, cancel: CancellationToken) {

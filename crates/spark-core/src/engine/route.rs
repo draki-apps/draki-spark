@@ -61,6 +61,7 @@ pub(super) fn files_badge(keyword: &str) -> TriggerBadge {
         icon_key: "folder".to_string(),
         accent_hex: "#0A84FF".to_string(),
         placeholder: "Search files".to_string(),
+        plugin_id: None,
     }
 }
 
@@ -72,6 +73,7 @@ pub(super) fn clipboard_badge() -> TriggerBadge {
         icon_key: "clipboard".to_string(),
         accent_hex: "#FF9F0A".to_string(),
         placeholder: "Search clipboard history".to_string(),
+        plugin_id: None,
     }
 }
 
@@ -83,5 +85,6 @@ pub(super) fn plugin_badge(meta: &PluginTriggerMeta) -> TriggerBadge {
         icon_key: meta.icon_key.clone(),
         accent_hex: meta.accent_hex.clone(),
         placeholder: meta.placeholder.clone(),
+        plugin_id: Some(meta.plugin_id.clone()),
     }
 }

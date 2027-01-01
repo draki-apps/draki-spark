@@ -37,6 +37,11 @@ pub trait AsyncPluginProvider: Send + Sync {
     /// Returns static manifest triggers for zero-wakeup routing.
     fn static_triggers(&self) -> Vec<PluginTriggerMeta>;
 
+    /// Shared snapshot of static manifest triggers when backed by an internal cache.
+    fn cached_static_triggers(&self) -> std::sync::Arc<Vec<PluginTriggerMeta>> {
+        std::sync::Arc::new(self.static_triggers())
+    }
+
     /// Executes matching plugins asynchronously and returns pure-data [`SearchItem`]s.
     fn query<'a>(
         &'a self,

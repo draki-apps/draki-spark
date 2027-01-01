@@ -37,6 +37,7 @@ pub(super) fn files_badge(keyword: &str) -> TriggerBadge {
         icon_key: "folder".to_string(),
         accent_hex: "#0A84FF".to_string(),
         placeholder: "Search files".to_string(),
+        plugin_id: None,
     }
 }
 

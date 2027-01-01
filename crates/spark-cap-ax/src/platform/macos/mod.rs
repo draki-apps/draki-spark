@@ -22,7 +22,7 @@ pub(super) fn on_main<T: Send>(work: impl FnOnce() -> T + Send + 'static) -> T {
     }
 }
 
-fn is_main_thread() -> bool {
+pub(super) fn is_main_thread() -> bool {
     unsafe { link::pthread_main_np() != 0 }
 }
 

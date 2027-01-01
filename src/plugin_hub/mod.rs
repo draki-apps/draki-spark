@@ -68,12 +68,15 @@ const CORE_CAPABILITIES: &[CoreCapability] = &[
     },
 ];
 
+type TriggerCachePair = (Arc<Vec<PluginTriggerMeta>>, Arc<Vec<PluginTriggerMeta>>);
+
 pub struct PluginHub {
     config_dir: PathBuf,
     browser_sources: Mutex<BrowserSourceStore>,
     snippets: SnippetStore,
     quicklinks: QuicklinkStore,
     pub(in crate::plugin_hub) wasm: Option<Arc<WasmPluginHost>>,
+    pub(in crate::plugin_hub) triggers_cache: Mutex<Option<TriggerCachePair>>,
     core_and_wasm_state: Mutex<BTreeMap<String, bool>>,
     active_context: Mutex<ActiveContext>,
     #[cfg(test)]
@@ -93,6 +96,7 @@ impl PluginHub {
             quicklinks: QuicklinkStore::new(&config_dir),
             config_dir,
             wasm,
+            triggers_cache: Mutex::new(None),
             core_and_wasm_state: Mutex::new(core_and_wasm),
             active_context: Mutex::new(initial_context),
             #[cfg(test)]

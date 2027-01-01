@@ -54,7 +54,8 @@ pub fn search_async(query: String) -> SearchFuture {
         generation,
     );
     runtime.engine.cancel_active_search();
-    let delay = debounce_delay_for_query(&query, &runtime.engine.plugin_triggers());
+    let triggers = runtime.engine.cached_plugin_triggers();
+    let delay = debounce_delay_for_query(&query, &triggers);
     let cancel = super::debounce_cancel_token(&permit);
     Box::pin(async move {
         let task_runtime = Arc::clone(&runtime);
@@ -208,7 +209,7 @@ impl SparkRuntime {
             latest.query = query.to_string();
             latest.items = items.clone();
         }
-        let mut trigger = super::lookup_trigger_meta(query);
+        let mut trigger = resolve_trigger(query, &[]);
         trigger.keyword = parsed.keyword.to_string();
         SearchSnapshot {
             stale: false,
@@ -252,7 +253,7 @@ impl SparkRuntime {
             latest.query = query.to_string();
             latest.items = items.clone();
         }
-        let mut trigger = super::lookup_trigger_meta(query);
+        let mut trigger = resolve_trigger(query, &[]);
         trigger.keyword = parsed.keyword.to_string();
         SearchSnapshot {
             stale: false,
@@ -292,7 +293,11 @@ impl SparkRuntime {
             latest.items = response.items.clone();
         }
 
-        let trigger = super::lookup_trigger_meta(query);
+        let trigger = trigger_from_badge(
+            query,
+            response.trigger_badge.as_ref(),
+            self.engine.is_core_plugin_enabled("web-search"),
+        );
         SearchSnapshot {
             stale: false,
             generation,

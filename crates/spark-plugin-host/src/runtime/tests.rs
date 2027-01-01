@@ -273,3 +273,64 @@ fn host_with(plugins: &[(&str, &str)]) -> WasmPluginHost {
     }
     WasmPluginHost::new(dirs, root.path().join("cache"), root.path().join("data")).unwrap()
 }
+
+#[test]
+fn triggers_cache_reuses_arc_and_invalidates_on_mutations() {
+    use spark_core::AsyncPluginProvider;
+    use std::sync::Arc;
+
+    let extra = r##"
+id = "extra"
+name = "Extra"
+version = "0.1.0"
+description = "Extra"
+entry = "extra.wasm"
+trigger = "ext"
+aliases = ["ex"]
+icon_key = "plugin"
+accent_hex = "#336699"
+placeholder = "extra"
+"##;
+
+    let host = host_with(&[("notes", ALWAYS)]);
+    let first = host.cached_static_triggers();
+    let second = host.cached_static_triggers();
+    assert!(
+        Arc::ptr_eq(&first, &second),
+        "repeated lookups without mutation must share the cached Arc"
+    );
+    assert_eq!(*first, host.static_triggers());
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].trigger, "notes");
+
+    // Toggling `set_enabled` invalidates the cache immediately.
+    host.set_enabled("notes", false);
+    let disabled = host.cached_static_triggers();
+    assert!(!Arc::ptr_eq(&first, &disabled));
+    assert!(disabled.is_empty());
+    assert!(host.static_triggers().is_empty());
+
+    // `clear_override` invalidates and restores the default enabled state.
+    host.clear_override("notes");
+    let restored = host.cached_static_triggers();
+    assert!(!Arc::ptr_eq(&disabled, &restored));
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].trigger, "notes");
+    let restored_hit = host.cached_static_triggers();
+    assert!(Arc::ptr_eq(&restored, &restored_hit));
+
+    // `register_plugin_dir` invalidates and includes new triggers + aliases sorted by id.
+    let tmp = tempfile::tempdir().unwrap();
+    let extra_dir = tmp.path().join("extra");
+    fs::create_dir_all(&extra_dir).unwrap();
+    fs::write(extra_dir.join("spark-plugin.toml"), extra).unwrap();
+    host.register_plugin_dir(&extra_dir).unwrap();
+
+    let after_register = host.cached_static_triggers();
+    assert!(!Arc::ptr_eq(&restored, &after_register));
+    let names: Vec<_> = after_register
+        .iter()
+        .map(|meta| meta.trigger.as_str())
+        .collect();
+    assert_eq!(names, vec!["ext", "ex", "notes"]);
+}

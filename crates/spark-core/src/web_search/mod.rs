@@ -216,6 +216,7 @@ fn badge_for(engine: &WebSearchEngine) -> TriggerBadge {
         icon_key: engine.icon_key.clone(),
         accent_hex: engine.accent_hex.clone(),
         placeholder: format!("Search {}", engine.name),
+        plugin_id: None,
     }
 }
 

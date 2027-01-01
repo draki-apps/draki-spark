@@ -67,8 +67,9 @@ struct HostInner {
     engine: Engine,
     linker: Linker<StoreState>,
     http: reqwest::Client,
-    plugins: Mutex<Vec<PluginEntry>>,
+    plugins: Mutex<Vec<Arc<PluginEntry>>>,
     user_overrides: Mutex<HashMap<String, bool>>,
+    triggers_cache: Mutex<Option<Arc<Vec<PluginTriggerMeta>>>>,
     components: Mutex<HashMap<PathBuf, Arc<tokio::sync::OnceCell<cache::CompiledPlugin>>>>,
     compiles: AtomicUsize,
     preview_cache: Mutex<Option<Arc<spark_preview::PreviewRegistry>>>,
@@ -85,7 +86,6 @@ struct HostInner {
     tasks: TaskScope,
 }
 
-#[derive(Clone)]
 struct PluginEntry {
     record: PluginRecord,
     guard: PermissionGuard,
@@ -130,7 +130,7 @@ impl WasmPluginHost {
         let http = build_http()?;
         let plugins = discover_plugins(&plugin_dirs)
             .into_iter()
-            .map(PluginEntry::from_record)
+            .map(|record| Arc::new(PluginEntry::from_record(record)))
             .collect();
         let scope = TaskScope::new();
         let inner = Arc::new(HostInner {
@@ -139,6 +139,7 @@ impl WasmPluginHost {
             http,
             plugins: Mutex::new(plugins),
             user_overrides: Mutex::new(HashMap::new()),
+            triggers_cache: Mutex::new(None),
             components: Mutex::new(HashMap::new()),
             compiles: AtomicUsize::new(0),
             preview_cache: Mutex::new(None),
@@ -165,17 +166,19 @@ impl WasmPluginHost {
     pub fn register_plugin_dir(&self, manifest_path: &Path) -> anyhow::Result<()> {
         let record = load_plugin_path(manifest_path).map_err(anyhow::Error::msg)?;
         lock(&self.inner.components).remove(&record.wasm_path);
-        self.inner.invalidate_registries();
-        let entry = PluginEntry::from_record(record);
-        let mut plugins = lock(&self.inner.plugins);
-        if let Some(existing) = plugins
-            .iter_mut()
-            .find(|item| item.record.manifest.id == entry.record.manifest.id)
+        let entry = Arc::new(PluginEntry::from_record(record));
         {
-            *existing = entry;
-        } else {
-            plugins.push(entry);
+            let mut plugins = lock(&self.inner.plugins);
+            if let Some(existing) = plugins
+                .iter_mut()
+                .find(|item| item.record.manifest.id == entry.record.manifest.id)
+            {
+                *existing = entry;
+            } else {
+                plugins.push(entry);
+            }
         }
+        self.inner.invalidate_registries();
         Ok(())
     }
 
@@ -186,6 +189,11 @@ impl WasmPluginHost {
             .collect();
         manifests.sort_by(|left, right| left.id.cmp(&right.id));
         manifests
+    }
+
+    /// Shared cached static triggers computed in O(P) and invalidated on plugin mutations.
+    pub fn cached_static_triggers(&self) -> Arc<Vec<PluginTriggerMeta>> {
+        self.inner.cached_static_triggers()
     }
 
     pub fn set_plugin_kv(&self, plugin_id: &str, key: &str, value: &str) -> anyhow::Result<()> {
@@ -253,12 +261,51 @@ impl WasmPluginHost {
         });
     }
 
-    fn matching(&self, ctx: &QueryContext) -> Vec<PluginEntry> {
+    fn matching(&self, ctx: &QueryContext) -> Vec<Arc<PluginEntry>> {
         self.inner.matching(ctx)
     }
 
-    fn find_plugin(&self, plugin_id: &str) -> Option<PluginEntry> {
+    fn find_plugin(&self, plugin_id: &str) -> Option<Arc<PluginEntry>> {
         self.inner.find_entry(plugin_id)
+    }
+}
+
+impl HostInner {
+    pub(super) fn cached_static_triggers(&self) -> Arc<Vec<PluginTriggerMeta>> {
+        if spark_core::bdd_fixture::active()
+            .and_then(|fixture| fixture.host_os())
+            .is_some()
+        {
+            return Arc::new(self.compute_static_triggers());
+        }
+        if let Some(cached) = lock(&self.triggers_cache).as_ref() {
+            return Arc::clone(cached);
+        }
+        let built = Arc::new(self.compute_static_triggers());
+        let mut slot = lock(&self.triggers_cache);
+        if let Some(cached) = slot.as_ref() {
+            return Arc::clone(cached);
+        }
+        *slot = Some(Arc::clone(&built));
+        built
+    }
+
+    fn compute_static_triggers(&self) -> Vec<PluginTriggerMeta> {
+        let os = current_os();
+        let mut enabled: Vec<Arc<PluginEntry>> = {
+            let plugins = lock(&self.plugins);
+            let overrides = lock(&self.user_overrides);
+            plugins
+                .iter()
+                .filter(|entry| entry_enabled(entry, &overrides, os))
+                .cloned()
+                .collect()
+        };
+        enabled.sort_by(|left, right| left.record.manifest.id.cmp(&right.record.manifest.id));
+        enabled
+            .iter()
+            .flat_map(|entry| entry.record.manifest.to_trigger_metas())
+            .collect()
     }
 }
 
@@ -298,11 +345,11 @@ impl AsyncClose for WasmPluginHost {
 
 impl AsyncPluginProvider for WasmPluginHost {
     fn static_triggers(&self) -> Vec<PluginTriggerMeta> {
-        self.loaded_manifests()
-            .iter()
-            .filter(|manifest| self.is_enabled(&manifest.id))
-            .flat_map(PluginManifest::to_trigger_metas)
-            .collect()
+        (*self.cached_static_triggers()).clone()
+    }
+
+    fn cached_static_triggers(&self) -> Arc<Vec<PluginTriggerMeta>> {
+        self.inner.cached_static_triggers()
     }
 
     fn query<'a>(

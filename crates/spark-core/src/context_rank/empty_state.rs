@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use super::SummonContext;
-use super::rank::cmp_ranked_items;
+use super::rank::sort_ranked_items;
 use crate::model::{ItemAction, ItemKind, PluginTriggerMeta, SearchItem};
 
 const SCORE_CLIPBOARD_FOCUSED: i64 = 20_000;
@@ -160,7 +160,7 @@ pub fn build_lazy_empty_state_items(
         plugin_score = plugin_score.saturating_sub(SCORE_PLUGIN_STEP);
     }
 
-    items.sort_by(cmp_ranked_items);
+    sort_ranked_items(&mut items);
     items
 }
 

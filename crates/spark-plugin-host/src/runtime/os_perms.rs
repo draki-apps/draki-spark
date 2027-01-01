@@ -1,9 +1,10 @@
 //! Enabled-plugin views over [`PluginManifest::effective_os_permissions`].
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use super::WasmPluginHost;
-use super::setup::trigger_matches;
+use super::setup::{current_os, lock, trigger_matches};
+use super::{PluginEntry, WasmPluginHost, entry_enabled};
 
 impl WasmPluginHost {
     /// Enabled plugin whose trigger or alias matches, plus the required OS permissions.
@@ -17,23 +18,47 @@ impl WasmPluginHost {
         if trigger.is_empty() {
             return None;
         }
-        let manifest = self.loaded_manifests().into_iter().find(|manifest| {
-            self.is_enabled(&manifest.id) && trigger_matches(manifest, Some(trigger))
-        })?;
-        let (required, _) = manifest.effective_os_permissions();
+        let os = current_os();
+        let mut matched: Vec<Arc<PluginEntry>> = {
+            let plugins = lock(&self.inner.plugins);
+            let overrides = lock(&self.inner.user_overrides);
+            plugins
+                .iter()
+                .filter(|entry| {
+                    entry_enabled(entry, &overrides, os)
+                        && trigger_matches(&entry.record.manifest, Some(trigger))
+                })
+                .cloned()
+                .collect()
+        };
+        matched.sort_by(|left, right| left.record.manifest.id.cmp(&right.record.manifest.id));
+        let entry = matched.into_iter().next()?;
+        let (required, _) = entry.record.manifest.effective_os_permissions();
         if required.is_empty() {
             return None;
         }
-        Some((manifest.id, manifest.name, required))
+        Some((
+            entry.record.manifest.id.clone(),
+            entry.record.manifest.name.clone(),
+            required,
+        ))
     }
 
     /// Permission id to sorted plugin names of enabled consumers (required or optional).
     pub fn os_permission_consumers(&self) -> HashMap<String, Vec<String>> {
+        let os = current_os();
+        let enabled: Vec<Arc<PluginEntry>> = {
+            let plugins = lock(&self.inner.plugins);
+            let overrides = lock(&self.inner.user_overrides);
+            plugins
+                .iter()
+                .filter(|entry| entry_enabled(entry, &overrides, os))
+                .cloned()
+                .collect()
+        };
         let mut map: HashMap<String, Vec<String>> = HashMap::new();
-        for manifest in self.loaded_manifests() {
-            if !self.is_enabled(&manifest.id) {
-                continue;
-            }
+        for entry in enabled {
+            let manifest = &entry.record.manifest;
             let (required, optional) = manifest.effective_os_permissions();
             for permission in required.into_iter().chain(optional) {
                 map.entry(permission)
