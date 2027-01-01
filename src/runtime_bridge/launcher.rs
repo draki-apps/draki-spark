@@ -60,15 +60,12 @@ pub fn install_app_handle(handle: AppHandle) {
 pub fn current_app_handle() -> Option<AppHandle> {
     APP_HANDLE.get().cloned()
 }
-/// Returns a safe startup shortcut that will not crash `GlobalHotkeyPlugin::on_boot`
-/// if macOS Spotlight currently still owns `Cmd+Space`.
+/// Returns the user's configured startup shortcut directly. Conflicting OS
+/// shortcuts (such as `Ctrl+Space` or `Cmd+Space`) are preempted by
+/// [`crate::hotkey_backend::PreemptingHotkeyBackend`] instead of aborting boot.
 pub fn safe_startup_hotkey() -> String {
     let runtime = install();
     let status = runtime.with_hotkeys(|manager| manager.inspect_status());
-    let wants_cmd_space = status.active_hotkey.eq_ignore_ascii_case("Cmd+Space");
-    if wants_cmd_space && (status.macos_spotlight_enabled || status.input_source_conflict) {
-        return "Alt+Space".to_string();
-    }
     status.active_hotkey
 }
 pub fn enabled_plugin_hotkeys() -> Vec<PluginHotkeyBinding> {

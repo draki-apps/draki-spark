@@ -1,6 +1,7 @@
 mod allocator;
 mod app_icons;
 mod generated;
+mod hotkey_backend;
 mod plugin_hub;
 mod results_scroll;
 mod runtime_bridge;
@@ -100,7 +101,10 @@ fn main() {
 
     if !disable_os_integrations {
         let shortcut = runtime_bridge::safe_startup_hotkey();
-        let mut hotkey_plugin = GlobalHotkeyPlugin::new().with_listener(Arc::new(LauncherHotkey));
+        let mut hotkey_plugin = GlobalHotkeyPlugin::with_backend(Arc::new(
+            hotkey_backend::PreemptingHotkeyBackend::new(),
+        ))
+        .with_listener(Arc::new(LauncherHotkey));
         if let Err(err) = hotkey_plugin.register(TOGGLE_HOTKEY_ID, &shortcut) {
             eprintln!("spark: global hotkey `{shortcut}` was not registered: {err}");
         }

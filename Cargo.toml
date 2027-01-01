@@ -118,6 +118,7 @@ devtools = ["draki-gpui-core/devtools-capture"]
 [dependencies]
 anyhow.workspace = true
 dirs.workspace = true
+flume = { version = "0.12", default-features = false, features = ["select"] }
 reqwest.workspace = true
 semver = "1"
 serde.workspace = true

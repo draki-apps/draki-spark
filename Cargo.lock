@@ -7809,6 +7809,7 @@ dependencies = [
  "draki-plugin-tray",
  "draki-plugin-updater",
  "draki-runtime",
+ "flume",
  "gpui",
  "gpui-component",
  "libmimalloc-sys",
