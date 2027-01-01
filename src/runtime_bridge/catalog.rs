@@ -274,3 +274,5 @@ pub fn plugin_directories() -> Vec<PathBuf> {
     });
     directories
 }
+
+pub use super::settings_host::{OsPermissionView, list_os_permissions, request_os_permission};

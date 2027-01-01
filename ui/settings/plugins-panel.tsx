@@ -141,6 +141,17 @@ export function PluginsPanel({
                                 {plugin.domains}
                               </Text>,
                             )}
+                          {plugin.permissions
+                            .isEmpty()
+                            .not()
+                            .branch(
+                              <Text
+                                style={{ fontFamily: geistMono }}
+                                class={HINT}
+                              >
+                                {plugin.permissions}
+                              </Text>,
+                            )}
                         </Column>
                         <Spacer />
                         {onOffToggle(

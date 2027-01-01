@@ -21,6 +21,7 @@ pub(crate) fn map_plugins(plugins: Vec<crate::runtime_bridge::PluginCard>) -> Ve
             trigger: plugin.trigger,
             description: plugin.description,
             domains: plugin.domains,
+            permissions: plugin.permissions,
             category: plugin.category,
             enabled: plugin.enabled,
         })

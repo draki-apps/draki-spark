@@ -79,7 +79,9 @@ fn reload_after_webdav_pull(runtime: &super::super::SparkRuntime) {
         spark_core::PluginHotkeyStore::load_or_default(&dir);
     let theme = load_theme_pref();
     let _ = set_theme_global(&theme);
-    super::super::emit_host_event("locale-changed", &effective_locale());
+    let locale = effective_locale();
+    spark_core::set_display_locale(&locale);
+    super::super::emit_host_event("locale-changed", &locale);
     super::super::emit_host_config_changed();
 }
 pub fn reload_index_async() -> MessageFuture {

@@ -4,9 +4,20 @@ impl AsyncPluginProvider for PluginHub {
     fn static_triggers(&self) -> Vec<PluginTriggerMeta> {
         let mut triggers = Vec::new();
         let mut seen = HashSet::new();
+        let backed = self.wasm_backed_ids();
+        let builtin_ids: HashSet<String> = self
+            .builtin_plugins()
+            .list_plugins()
+            .iter()
+            .map(|plugin| plugin.id.to_ascii_lowercase())
+            .collect();
 
         if let Some(host) = &self.wasm {
             for meta in host.static_triggers() {
+                let id = meta.plugin_id.to_ascii_lowercase();
+                if builtin_ids.contains(&id) && !backed.contains(&id) {
+                    continue;
+                }
                 if seen.insert(meta.trigger.to_ascii_lowercase()) {
                     triggers.push(meta);
                 }
@@ -14,6 +25,9 @@ impl AsyncPluginProvider for PluginHub {
         }
 
         for meta in self.builtin_plugins().static_triggers() {
+            if backed.contains(&meta.plugin_id.to_ascii_lowercase()) {
+                continue;
+            }
             if seen.insert(meta.trigger.to_ascii_lowercase()) {
                 triggers.push(meta);
             }
@@ -33,15 +47,20 @@ impl AsyncPluginProvider for PluginHub {
             }
 
             let mut tasks = JoinSet::new();
+            let shadowed = self.wasm_backed_ids();
             let builtins = self.builtin_plugins();
             let builtin_ctx = ctx.clone();
             let builtin_cancel = cancel.clone();
             tasks.spawn(async move {
-                tokio::select! {
+                let mut batch = tokio::select! {
                     biased;
                     _ = builtin_cancel.cancelled() => Vec::new(),
                     items = builtins.query(builtin_ctx, builtin_cancel.clone()) => items,
+                };
+                if !shadowed.is_empty() {
+                    batch.retain(|item| !shadowed_builtin_item(&shadowed, &item.id));
                 }
+                batch
             });
 
             if let Some(wasm) = &self.wasm {
@@ -105,6 +124,12 @@ impl AsyncPluginProvider for PluginHub {
         })
     }
 }
+fn shadowed_builtin_item(ids: &HashSet<String>, item_id: &str) -> bool {
+    let item_id = item_id.to_ascii_lowercase();
+    ids.iter()
+        .any(|id| item_id == *id || item_id.starts_with(&format!("{id}:")))
+}
+
 impl AsyncClose for PluginHub {
     fn close(&self) -> impl Future<Output = ()> + Send {
         let wasm = self.wasm.clone();

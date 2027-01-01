@@ -39,6 +39,7 @@ pub(crate) fn default_state() -> super::super::State {
         webdav_auto_sync: false,
         webdav_last_status: String::new(),
         webdav_last_sync: "Never".to_string(),
+        os_permissions: Vec::new(),
         status_toast: String::new(),
     }
 }

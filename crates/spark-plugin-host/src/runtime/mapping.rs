@@ -7,8 +7,14 @@ use spark_preview::{FilePreview, PreviewDirEntry};
 use super::draki::spark_plugin::types::{self, ActionKind};
 
 pub(super) fn map_result(plugin_id: &str, item: types::ResultItem) -> SearchItem {
+    let prefix = format!("{plugin_id}:");
+    let id = if item.id.starts_with(&prefix) {
+        item.id
+    } else {
+        format!("{prefix}{}", item.id)
+    };
     SearchItem {
-        id: format!("{plugin_id}:{}", item.id),
+        id,
         title: item.title,
         subtitle: item.subtitle,
         kind: ItemKind::Plugin,

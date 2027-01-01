@@ -169,6 +169,7 @@ pub fn save_locale_pref(pref: &str) -> anyhow::Result<(String, String)> {
         );
     })?;
     let effective = effective_locale();
+    spark_core::set_display_locale(&effective);
     super::emit_host_event("locale-changed", &effective);
     Ok((saved, effective))
 }
@@ -315,8 +316,10 @@ fn map_quicklink(entry: spark_plugins_builtin::QuicklinkEntry) -> QuicklinkCard 
     }
 }
 
+mod permissions;
 mod webdav;
 
+pub use permissions::{OsPermissionView, list_os_permissions, request_os_permission};
 pub use webdav::{
     load_webdav_config, reload_index_async, save_webdav_config, webdav_pull_async,
     webdav_push_async, webdav_test_async,

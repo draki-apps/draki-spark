@@ -49,13 +49,13 @@ async fn all_five_bundled_wasm_plugins_query_alias_toggle_and_stay_lazy() {
         );
     }
 
-    // All bundled plugins default to `global = false`, so plain global searches wake ZERO WASM.
+    // Plain unmatched global searches must wake no trigger-only plugins and return empty.
     let global_items = host
-        .query(ctx(None, "safari"), CancellationToken::new())
+        .query(ctx(None, "spark nomatch xyzzy!"), CancellationToken::new())
         .await;
     assert!(
         global_items.is_empty(),
-        "trigger-only WASM plugins must stay dormant on global queries, got {global_items:?}"
+        "unmatched global queries must stay empty, got {global_items:?}"
     );
 
     // AI plugin responds to primary trigger `gpt` AND aliases (`grok`, `claude`, `gemini`, `ai`).

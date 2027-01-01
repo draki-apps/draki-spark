@@ -21,11 +21,13 @@ import {
   LightningIcon,
   LinkSimpleIcon,
   PlugIcon,
+  ShieldCheckIcon,
   SlidersHorizontalIcon,
   XIcon,
 } from '@phosphor-icons/react/ssr';
 import { GeneralPanel } from '../../ui/settings/general-panel';
 import { HotkeysPanel } from '../../ui/settings/hotkeys-panel';
+import { PermissionsPanel } from '../../ui/settings/permissions-panel';
 import { PluginsPanel } from '../../ui/settings/plugins-panel';
 import { QuicklinksPanel } from '../../ui/settings/quicklinks-panel';
 import { SnippetsPanel } from '../../ui/settings/snippets-panel';
@@ -151,6 +153,22 @@ export default function SettingsPage() {
                   </Row>
                 </Button>
                 <Button
+                  data-testid="spark-tab-permissions"
+                  data-active={settingsTab.eq('permissions')}
+                  class={NAV_ITEM}
+                  onClick={setSettingsTab('permissions')}
+                >
+                  <Row class="w-full items-center gap-2">
+                    <ShieldCheckIcon className="size-4 text-[#586065] dark:text-[#b4b7be]" />
+                    <Text
+                      style={{ fontFamily: geist }}
+                      class="text-[13px] font-medium"
+                    >
+                      {tx('Permissions', '权限')}
+                    </Text>
+                  </Row>
+                </Button>
+                <Button
                   data-testid="spark-tab-snippets"
                   data-active={settingsTab.eq('snippets')}
                   class={NAV_ITEM}
@@ -244,14 +262,19 @@ export default function SettingsPage() {
                           .select(
                             tx('Plugins', '插件'),
                             settingsTab
-                              .eq('snippets')
+                              .eq('permissions')
                               .select(
-                                tx('Snippets', '片段'),
+                                tx('Permissions', '权限'),
                                 settingsTab
-                                  .eq('quicklinks')
+                                  .eq('snippets')
                                   .select(
-                                    tx('Quicklinks', '快速链接'),
-                                    tx('Sync', '同步'),
+                                    tx('Snippets', '片段'),
+                                    settingsTab
+                                      .eq('quicklinks')
+                                      .select(
+                                        tx('Quicklinks', '快速链接'),
+                                        tx('Sync', '同步'),
+                                      ),
                                   ),
                               ),
                           ),
@@ -284,6 +307,9 @@ export default function SettingsPage() {
                   setTokenDraft={setTokenDraft}
                   pluginMatches={pluginMatches}
                 />
+              </Show>
+              <Show when={settingsTab.eq('permissions')}>
+                <PermissionsPanel tx={tx} />
               </Show>
               <Show when={settingsTab.eq('snippets')}>
                 <SnippetsPanel tx={tx} />

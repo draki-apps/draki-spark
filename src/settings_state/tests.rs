@@ -68,6 +68,25 @@ fn snippet_save_refreshes_the_list_and_clears_the_draft() {
 }
 
 #[test]
+fn plugin_cards_keep_permission_badges() {
+    let mapped = map_plugins(vec![crate::runtime_bridge::PluginCard {
+        id: "linux-tools".to_string(),
+        name: "Linux Tools".to_string(),
+        trigger: "lt".to_string(),
+        description: "Preview".to_string(),
+        domains: "wasm · offline".to_string(),
+        permissions: "http (api.github.com) · preview (Cargo.toml)".to_string(),
+        category: "wasm".to_string(),
+        enabled: true,
+    }]);
+    assert_eq!(
+        mapped[0].permissions,
+        "http (api.github.com) · preview (Cargo.toml)"
+    );
+    assert!(mapped[0].enabled);
+}
+
+#[test]
 fn browser_source_cards_keep_their_enabled_flag() {
     let mapped = map_browser_sources(vec![
         crate::runtime_bridge::BrowserSourceCard {
@@ -133,4 +152,53 @@ fn locale_event_switches_between_english_and_chinese() {
     assert_eq!(state.effective_locale, "zh-CN");
     state.on_locale_changed("en".to_string());
     assert_eq!(state.effective_locale, "en");
+}
+
+#[test]
+fn os_permissions_load_and_refresh() {
+    let _guard = crate::runtime_bridge::launcher_test_guard();
+    let mut state = State::default();
+    assert!(state.os_permissions.is_empty());
+    state.load_settings();
+    assert_permission_cards(&state.os_permissions);
+    let ids: Vec<String> = state
+        .os_permissions
+        .iter()
+        .map(|card| card.id.clone())
+        .collect();
+    state.os_permissions.clear();
+    state.refresh_permissions();
+    let refreshed: Vec<String> = state
+        .os_permissions
+        .iter()
+        .map(|card| card.id.clone())
+        .collect();
+    assert_eq!(ids, refreshed);
+    state.request_os_permission("does-not-exist".to_string());
+    assert!(state.status_toast.contains("does-not-exist"));
+    assert_eq!(
+        state
+            .os_permissions
+            .iter()
+            .map(|card| card.id.as_str())
+            .collect::<Vec<_>>(),
+        refreshed.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+}
+
+fn assert_permission_cards(cards: &[OsPermissionDisplay]) {
+    assert!(!cards.is_empty());
+    for card in cards {
+        assert!(!card.id.is_empty());
+        assert!(!card.title_en.is_empty());
+        assert!(!card.title_zh.is_empty());
+        assert!(!card.description_en.is_empty());
+        assert!(!card.description_zh.is_empty());
+        assert!(!card.features_en.is_empty());
+        assert!(!card.features_zh.is_empty());
+        assert!(matches!(
+            card.status.as_str(),
+            "granted" | "denied" | "unknown" | "not_applicable"
+        ));
+    }
 }

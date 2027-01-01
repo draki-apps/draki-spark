@@ -89,6 +89,8 @@ impl SparkRuntime {
         let data_dir = spark_data_dir();
         let _ = std::fs::create_dir_all(&config_dir);
         let _ = std::fs::create_dir_all(&data_dir);
+        let locale = spark_core::AppPreferences::load_or_default(&config_dir).effective_locale();
+        spark_core::set_display_locale(locale);
 
         let clipboard = match ClipboardStore::open(&data_dir.join("clipboard.sqlite")) {
             Ok(store) => Arc::new(store),

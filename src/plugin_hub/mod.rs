@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::Context;
 use spark_core::{
-    AsyncClose, AsyncPluginProvider, PluginActionOutcome, PluginTriggerMeta, QueryContext,
-    SearchItem, SparkEngine,
+    ActiveContext, AsyncClose, AsyncPluginProvider, PluginActionOutcome, PluginTriggerMeta,
+    QueryContext, SearchItem, SparkEngine,
 };
 use spark_plugin_host::{PluginManifest, WasmPluginHost};
 use spark_plugins_builtin::{
@@ -31,6 +31,8 @@ pub struct PluginCard {
     pub trigger: String,
     pub description: String,
     pub domains: String,
+    /// Host permission badges, or `"Built-in"` for a native plugin.
+    pub permissions: String,
     pub category: String,
     pub enabled: bool,
 }
@@ -80,6 +82,9 @@ pub struct PluginHub {
 
 impl PluginHub {
     pub fn new(config_dir: PathBuf, wasm: Option<Arc<WasmPluginHost>>) -> Self {
+        if let Some(host) = &wasm {
+            host.set_config_dir(config_dir.clone());
+        }
         let builtins = Arc::new(BuiltinPluginRegistry::new(config_dir.clone()));
         let core_and_wasm = load_core_and_wasm_state(&config_dir, wasm.as_ref());
 
@@ -117,6 +122,14 @@ impl PluginHub {
         self.wasm.as_ref()
     }
 
+    /// Preview providers from enabled WASM plugins plus the built-in defaults.
+    pub fn preview_registry(&self) -> spark_core::PreviewRegistry {
+        match &self.wasm {
+            Some(host) => host.build_preview_registry(),
+            None => spark_core::PreviewRegistry::with_builtin_defaults(),
+        }
+    }
+
     pub fn is_core_enabled(&self, id: &str) -> bool {
         lock(&self.core_and_wasm_state)
             .get(id)
@@ -142,12 +155,7 @@ impl PluginHub {
             return Ok(());
         }
 
-        if self
-            .builtin_plugins()
-            .list_plugins()
-            .iter()
-            .any(|plugin| plugin.id == id)
-        {
+        if self.owns_live_builtin(id) {
             return self.builtin_plugins().set_enabled(id, enabled);
         }
 
@@ -180,28 +188,44 @@ impl PluginHub {
                 trigger: cap.trigger.to_string(),
                 description: cap.description.to_string(),
                 domains: "local".to_string(),
+                permissions: String::new(),
                 category: "core".to_string(),
                 enabled: state.get(cap.id).copied().unwrap_or(true),
             });
         }
 
+        let shadowed = self.wasm_backed_ids();
+        let builtin_ids: HashSet<String> = self
+            .builtin_plugins()
+            .list_plugins()
+            .iter()
+            .map(|plugin| plugin.id.to_ascii_lowercase())
+            .collect();
         if let Some(host) = &self.wasm {
             for manifest in host.loaded_manifests() {
+                let id = manifest.id.to_ascii_lowercase();
+                if builtin_ids.contains(&id) && !shadowed.contains(&id) {
+                    continue;
+                }
                 let enabled = state
                     .get(&manifest.id)
                     .copied()
                     .unwrap_or_else(|| host.is_enabled(&manifest.id));
-                cards.push(wasm_card(manifest, enabled));
+                cards.push(wasm_card(&manifest, enabled));
             }
         }
 
         for builtin in self.builtin_plugins().list_plugins() {
+            if shadowed.contains(&builtin.id.to_ascii_lowercase()) {
+                continue;
+            }
             cards.push(PluginCard {
                 id: builtin.id,
                 name: builtin.name,
                 trigger: builtin.trigger,
                 description: builtin.description,
                 domains: "local / cli".to_string(),
+                permissions: "Built-in".to_string(),
                 category: builtin.category,
                 enabled: builtin.enabled,
             });
@@ -228,7 +252,7 @@ impl PluginHub {
         self.builtin_plugins().set_grep_root(root);
     }
 
-    /// Push the frontmost directory and selection into grep, hash, and archive.
+    /// Push the frontmost directory and selection into grep, hash, archive, and WASM plugins.
     pub fn set_active_context(&self, active_dir: Option<PathBuf>, selected_files: Vec<PathBuf>) {
         if let Some(dir) = active_dir.clone() {
             self.set_grep_root(Some(dir));
@@ -238,7 +262,10 @@ impl PluginHub {
             *lock(&self.active_context) = (active_dir.clone(), selected_files.clone());
         }
         self.builtin_plugins()
-            .set_active_context(active_dir, selected_files);
+            .set_active_context(active_dir.clone(), selected_files.clone());
+        if let Some(host) = &self.wasm {
+            host.set_active_context(wasm_active_context(active_dir, selected_files));
+        }
     }
 
     #[cfg(test)]
@@ -285,6 +312,9 @@ impl PluginHub {
         bundle_id: Option<String>,
         active_tab: Option<ActiveBrowserTab>,
     ) {
+        if let Some(host) = &self.wasm {
+            host.set_active_browser_tab(active_tab.as_ref().map(wasm_browser_tab));
+        }
         self.builtin_plugins()
             .set_active_browser_context(bundle_id, active_tab);
     }
@@ -331,6 +361,18 @@ impl PluginHub {
     }
 
     pub(in crate::plugin_hub) fn owns_builtin(&self, plugin_id: &str) -> bool {
+        self.owns_live_builtin(plugin_id)
+    }
+
+    pub(in crate::plugin_hub) fn wasm_backed_ids(&self) -> HashSet<String> {
+        wasm_backed_ids(self.wasm.as_ref(), &self.config_dir)
+    }
+
+    fn owns_live_builtin(&self, plugin_id: &str) -> bool {
+        let key = plugin_id.trim().to_ascii_lowercase();
+        if self.wasm_backed_ids().contains(&key) {
+            return false;
+        }
         self.builtin_plugins()
             .list_plugins()
             .iter()
@@ -341,7 +383,12 @@ impl PluginHub {
 mod provider;
 mod state;
 
-use state::{load_core_and_wasm_state, lock, persist_state_entry, wasm_card};
+use state::{
+    load_core_and_wasm_state, lock, persist_state_entry, wasm_active_context, wasm_backed_ids,
+    wasm_browser_tab, wasm_card,
+};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_host;

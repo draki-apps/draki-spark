@@ -120,6 +120,7 @@ impl State {
         self.quicklinks = map_quicklinks(crate::runtime_bridge::list_quicklinks());
         self.quicklink_count = self.quicklinks.len();
         self.apply_webdav_view(crate::runtime_bridge::load_webdav_config());
+        self.do_refresh_permissions();
     }
     pub(crate) fn apply_hotkey_view(
         &mut self,

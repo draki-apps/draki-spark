@@ -58,6 +58,7 @@ pub(in crate::runtime_bridge) fn load_preview_page_async(path: String, page: u32
         return stale_preview();
     }
     let runtime = install();
+    let hub = Arc::clone(&runtime.hub);
     let generation = PREVIEW_GEN.fetch_add(1, Ordering::AcqRel) + 1;
     let cancel = runtime.scope.token().child_token();
     {
@@ -68,10 +69,12 @@ pub(in crate::runtime_bridge) fn load_preview_page_async(path: String, page: u32
     }
     Box::pin(async move {
         let joined = runtime.tokio.spawn(async move {
+            let registry = hub.preview_registry();
+            let path = PathBuf::from(trimmed);
             let preview = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => None,
-                preview = preview_path_page_async(PathBuf::from(trimmed), page, cancel.clone()) => preview,
+                preview = spark_preview::preview_path_page_with_registry_async(&registry, path, page, cancel.clone()) => preview,
             };
             if cancel.is_cancelled() || PREVIEW_GEN.load(Ordering::Acquire) != generation {
                 return PreviewSnapshot::stale();

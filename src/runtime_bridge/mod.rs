@@ -43,10 +43,11 @@ pub(crate) use browse::{
 };
 #[allow(unused_imports)]
 pub use catalog::{
-    choose_custom_hotkey, delete_snippet, disable_spotlight_and_bind_cmd_space, dismiss_onboarding,
-    load_vim_mode, open_keyboard_settings, open_snippets_file, plugin_directories,
-    restore_spotlight_hotkey, save_github_token, save_snippet, save_vim_mode,
-    toggle_browser_source, toggle_plugin, toggle_plugin_hotkey,
+    OsPermissionView, choose_custom_hotkey, delete_snippet, disable_spotlight_and_bind_cmd_space,
+    dismiss_onboarding, list_os_permissions, load_vim_mode, open_keyboard_settings,
+    open_snippets_file, plugin_directories, request_os_permission, restore_spotlight_hotkey,
+    save_github_token, save_snippet, save_vim_mode, toggle_browser_source, toggle_plugin,
+    toggle_plugin_hotkey,
 };
 #[cfg(test)]
 pub(crate) use launcher::clear_file_buffer_for_test;

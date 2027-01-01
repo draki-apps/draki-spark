@@ -11,6 +11,8 @@ pub struct PluginDisplay {
     pub trigger: String,
     pub description: String,
     pub domains: String,
+    /// Permission badges and preview/OCR capabilities. Empty for core toggles.
+    pub permissions: String,
     pub category: String,
     pub enabled: bool,
 }
@@ -62,6 +64,19 @@ pub struct QuicklinkDisplay {
     pub url_template: String,
 }
 
+/// OS privacy permission shown on the Permissions tab.
+#[derive(Debug, Clone, Default)]
+pub struct OsPermissionDisplay {
+    pub id: String,
+    pub title_en: String,
+    pub title_zh: String,
+    pub description_en: String,
+    pub description_zh: String,
+    pub features_en: String,
+    pub features_zh: String,
+    pub status: String,
+}
+
 #[draki_model]
 #[derive(Debug)]
 pub struct State {
@@ -104,6 +119,7 @@ pub struct State {
     pub webdav_auto_sync: bool,
     pub webdav_last_status: String,
     pub webdav_last_sync: String,
+    pub os_permissions: Vec<OsPermissionDisplay>,
     pub status_toast: String,
 }
 
@@ -162,6 +178,14 @@ impl State {
 
     pub fn toggle_plugin(&mut self, plugin_id: String) {
         self.do_toggle_plugin(plugin_id)
+    }
+
+    pub fn refresh_permissions(&mut self) {
+        self.do_refresh_permissions()
+    }
+
+    pub fn request_os_permission(&mut self, id: String) {
+        self.do_request_os_permission(id)
     }
 
     pub fn toggle_plugin_hotkey(&mut self, plugin_id: String) {
