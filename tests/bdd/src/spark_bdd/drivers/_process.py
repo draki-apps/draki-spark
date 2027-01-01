@@ -59,6 +59,7 @@ def build_spark_env(
     env = dict(os.environ)
     env.update(
         {
+            "SPARK_HEADLESS_TEST": "1",
             "DRAKI_DEVTOOLS": "1",
             "DRAKI_DEVTOOLS_PORT": str(port),
             "DRAKI_DEVTOOLS_RECORD": "1" if record else "0",

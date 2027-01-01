@@ -163,6 +163,8 @@ class ScenarioWorldTests(unittest.TestCase):
                     config_dir=Path(tmp) / "cfg",
                     data_dir=Path(tmp) / "data",
                 )
+                self.assertEqual(env["SPARK_HEADLESS_TEST"], "1")
+                self.assertEqual(env["DRAKI_DEVTOOLS"], "1")
                 self.assertEqual(Path(env["DRAKI_DEVTOOLS_EXPORT_DIR"]).resolve(), custom_art.resolve())
                 self.assertEqual(process_mod.x11_screen_size(), "1440x960")
             with patch.dict(os.environ, {"DRAKI_BDD_SCREEN": "invalid"}, clear=False):

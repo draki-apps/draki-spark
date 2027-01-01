@@ -81,7 +81,9 @@ pub fn settings_open_options() -> WindowOpenOptions {
         .focus_if_exists(true)
 }
 pub fn open_settings() {
-    open_settings_for(integration_test_session());
+    open_settings_for(
+        crate::session_mode::SessionPolicy::from_env().keep_launcher_open_with_settings,
+    );
 }
 fn open_settings_for(headless: bool) {
     nav::reset_settings_nav();
@@ -93,7 +95,9 @@ fn open_settings_for(headless: bool) {
     }
 }
 pub fn close_settings() {
-    close_settings_for(integration_test_session());
+    close_settings_for(
+        crate::session_mode::SessionPolicy::from_env().keep_launcher_open_with_settings,
+    );
 }
 fn close_settings_for(headless: bool) {
     if let Some(handle) = super::current_app_handle() {
@@ -147,7 +151,10 @@ pub fn load_locale_pref() -> String {
     spark_core::normalize_locale(&prefs.locale).to_string()
 }
 pub fn effective_locale() -> String {
-    resolve_effective_locale(&load_locale_pref(), integration_test_session())
+    resolve_effective_locale(
+        &load_locale_pref(),
+        crate::session_mode::SessionPolicy::from_env().lock_system_locale_to_english,
+    )
 }
 fn resolve_effective_locale(pref: &str, lock_system_to_english: bool) -> String {
     if pref == "system" && lock_system_to_english {
@@ -269,15 +276,7 @@ pub fn open_quicklinks_file() -> anyhow::Result<()> {
 pub fn open_config_path(path: &Path) -> anyhow::Result<()> {
     install().open_path(&path.to_string_lossy())
 }
-fn integration_test_session() -> bool {
-    devtools_session() || headless_test_session()
-}
-fn devtools_session() -> bool {
-    std::env::var_os("DRAKI_DEVTOOLS").is_some()
-}
-fn headless_test_session() -> bool {
-    std::env::var_os("SPARK_HEADLESS_TEST").is_some()
-}
+
 fn normalize_theme(raw: &str) -> &'static str {
     match raw.trim().to_ascii_lowercase().as_str() {
         "light" => "light",

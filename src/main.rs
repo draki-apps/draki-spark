@@ -6,6 +6,7 @@ mod generated;
 mod hotkey_backend;
 mod plugin_hub;
 mod runtime_bridge;
+mod session_mode;
 mod updater;
 mod window_focus;
 
@@ -77,8 +78,7 @@ impl SecondInstanceListener for LauncherSecondInstance {
 fn main() {
     allocator::DesktopAllocator::configure();
     let _runtime = runtime_bridge::install();
-    let disable_os_integrations =
-        std::env::var("SPARK_HEADLESS_TEST").is_ok() || std::env::var("DRAKI_DEVTOOLS").is_ok();
+    let disable_os_integrations = session_mode::SessionPolicy::from_env().disable_os_integrations;
     let start_hidden = !disable_os_integrations && autostart::should_start_hidden_from_os_args();
     window_focus::set_auto_hide_enabled(!disable_os_integrations);
 

@@ -27,12 +27,10 @@ ab_glyph = "0.2"
 anyhow = "1"
 dirs = "6"
 flate2 = "1.2"
+# `spark-preview` passes PNG/JPEG/WebP/GIF/BMP directly to GPUI (parsing headers in pure Rust)
+# and only uses `image` to decode ICO/TIFF/TGA thumbnails and encode PNG specimen/preview files.
 image = { version = "0.25", default-features = false, features = [
   "png",
-  "jpeg",
-  "webp",
-  "gif",
-  "bmp",
   "ico",
   "tiff",
   "tga",

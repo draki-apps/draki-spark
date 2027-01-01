@@ -253,12 +253,38 @@ impl SparkRuntime {
 }
 
 fn build_runtime_autostart() -> crate::autostart::SparkAutostart {
-    let use_in_memory = cfg!(test)
-        || std::env::var_os("SPARK_HEADLESS_TEST").is_some()
-        || std::env::var_os("DRAKI_DEVTOOLS").is_some();
-    if use_in_memory {
+    build_runtime_autostart_for(crate::session_mode::SessionPolicy::from_env())
+}
+
+pub(crate) fn build_runtime_autostart_for(
+    policy: crate::session_mode::SessionPolicy,
+) -> crate::autostart::SparkAutostart {
+    if policy.use_in_memory_autostart {
         crate::autostart::SparkAutostart::in_memory()
     } else {
         crate::autostart::SparkAutostart::system()
+    }
+}
+
+#[cfg(test)]
+mod runtime_autostart_tests {
+    use super::build_runtime_autostart_for;
+    use crate::session_mode::{DEVTOOLS_ENV, HEADLESS_TEST_ENV, SessionPolicy};
+
+    #[test]
+    fn devtools_alone_selects_system_autostart_while_headless_selects_in_memory() {
+        let devtools_only =
+            SessionPolicy::from_lookup(false, |key| (key == DEVTOOLS_ENV).then(|| "1".to_string()));
+        let system_autostart = build_runtime_autostart_for(devtools_only);
+        assert!(!system_autostart.is_in_memory());
+
+        let headless_only = SessionPolicy::from_lookup(false, |key| {
+            (key == HEADLESS_TEST_ENV).then(|| "1".to_string())
+        });
+        let hermetic_autostart = build_runtime_autostart_for(headless_only);
+        assert!(hermetic_autostart.is_in_memory());
+
+        let unit_test_default = SessionPolicy::from_lookup(true, |_| None);
+        assert!(build_runtime_autostart_for(unit_test_default).is_in_memory());
     }
 }

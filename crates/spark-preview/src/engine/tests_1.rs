@@ -66,6 +66,27 @@ fn raster_headers_report_size_without_a_full_decode() {
 }
 
 #[test]
+fn decoded_ico_tiff_and_tga_previews_render_to_png_with_trimmed_image_features() {
+    let root = tempfile::tempdir().unwrap();
+    let src = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        4,
+        3,
+        image::Rgba([0x12, 0x78, 0xDE, 0xFF]),
+    ));
+    for (name, fmt) in [
+        ("app.ico", image::ImageFormat::Ico),
+        ("scan.tiff", image::ImageFormat::Tiff),
+        ("sprite.tga", image::ImageFormat::Tga),
+    ] {
+        let path = root.path().join(name);
+        src.save_with_format(&path, fmt).unwrap();
+        let png = super::decode_image_png(&path).unwrap_or_else(|| panic!("decode {name}"));
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "{name}");
+        assert_eq!(header_dimensions(&png), Some((4, 3)), "{name}");
+    }
+}
+
+#[test]
 fn legacy_preview_json_defaults_the_new_fields() {
     let json = r#"{"path":"a","name":"b","kind":"code","language":"rust","summary":"s","markdown":"m","entries":[],"truncated":false}"#;
     let preview: crate::FilePreview = serde_json::from_str(json).unwrap();

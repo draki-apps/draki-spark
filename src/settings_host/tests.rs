@@ -56,7 +56,7 @@ impl Drop for VisibilityRestore {
 }
 
 #[test]
-fn locale_roundtrip_preserves_unknown_keys_and_locks_system_under_devtools() {
+fn locale_roundtrip_preserves_unknown_keys_and_locks_system_under_headless_test() {
     let _guard = super::super::launcher_test_guard();
     let path = super::super::spark_config_dir().join("preferences.json");
     let _cleanup = ConfigCleanup::clean(vec![path.clone()]);
@@ -136,22 +136,38 @@ fn format_unix_ms_handles_epoch_leap_days_rollovers_and_pre_epoch() {
 }
 
 #[test]
-fn open_and_close_settings_do_not_panic_without_a_window() {
+fn open_and_close_settings_decouple_devtools_from_headless_test_mode() {
+    use crate::session_mode::{DEVTOOLS_ENV, HEADLESS_TEST_ENV, SessionPolicy};
+
     let _guard = super::super::launcher_test_guard();
     let _restore = VisibilityRestore::capture();
     assert!(super::super::current_app_handle().is_none());
+
+    let devtools_only =
+        SessionPolicy::from_lookup(false, |key| (key == DEVTOOLS_ENV).then(|| "1".to_string()));
+    assert!(!devtools_only.keep_launcher_open_with_settings);
+    assert!(!devtools_only.lock_system_locale_to_english);
     super::super::show_launcher();
-    assert!(super::super::launcher_is_visible());
-    open_settings_for(true);
+    open_settings_for(devtools_only.keep_launcher_open_with_settings);
+    assert!(!super::super::launcher_is_visible());
+    close_settings_for(devtools_only.keep_launcher_open_with_settings);
+    assert!(!super::super::launcher_is_visible());
+
+    let headless = SessionPolicy::from_lookup(false, |key| {
+        (key == HEADLESS_TEST_ENV).then(|| "1".to_string())
+    });
+    assert!(headless.keep_launcher_open_with_settings);
+    assert!(headless.lock_system_locale_to_english);
+    assert_eq!(
+        resolve_effective_locale("system", headless.lock_system_locale_to_english),
+        "en"
+    );
+    super::super::show_launcher();
+    open_settings_for(headless.keep_launcher_open_with_settings);
     assert!(super::super::launcher_is_visible());
     super::super::hide_launcher();
-    assert!(!super::super::launcher_is_visible());
-    close_settings_for(true);
+    close_settings_for(headless.keep_launcher_open_with_settings);
     assert!(super::super::launcher_is_visible());
-    open_settings_for(false);
-    assert!(!super::super::launcher_is_visible());
-    close_settings_for(false);
-    assert!(!super::super::launcher_is_visible());
 }
 
 struct FailingToggleBackend {

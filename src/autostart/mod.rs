@@ -61,6 +61,8 @@ pub struct SparkAutostart {
     config: AutostartConfig,
     backend: Arc<dyn AutostartBackend>,
     app_handle: Mutex<Option<AppHandle>>,
+    #[cfg(test)]
+    in_memory: bool,
 }
 
 impl SparkAutostart {
@@ -69,6 +71,8 @@ impl SparkAutostart {
             config,
             backend,
             app_handle: Mutex::new(None),
+            #[cfg(test)]
+            in_memory: false,
         }
     }
 
@@ -93,11 +97,25 @@ impl SparkAutostart {
         )
     }
 
-    /// Hermetic in-memory controller used when OS integrations are disabled (headless / DevTools).
+    /// Hermetic in-memory controller used in unit tests and headless test sessions (`SPARK_HEADLESS_TEST=1`).
     pub fn in_memory() -> Self {
         let config =
             resolve_spark_autostart_config().unwrap_or_else(|_| fallback_autostart_config());
-        Self::new(config, Arc::new(InMemoryAutostartBackend::new()))
+        #[cfg(test)]
+        {
+            let mut controller = Self::new(config, Arc::new(InMemoryAutostartBackend::new()));
+            controller.in_memory = true;
+            controller
+        }
+        #[cfg(not(test))]
+        {
+            Self::new(config, Arc::new(InMemoryAutostartBackend::new()))
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_in_memory(&self) -> bool {
+        self.in_memory
     }
 
     pub fn config(&self) -> &AutostartConfig {
