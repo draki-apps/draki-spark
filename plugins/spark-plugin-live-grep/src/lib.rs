@@ -7,12 +7,12 @@ mod parse;
 mod tests;
 
 use spark_plugin_guest::{
-    ActionOutcome, ExecRequest, HostApi, PluginInfo, QueryInput, ResultItem, SparkGuestPlugin,
-    WasmHost,
+    ActionOutcome, ActiveContext, ExecRequest, HostApi, PluginInfo, QueryInput, ResultItem,
+    SparkGuestPlugin, WasmHost,
 };
 
 use items::{hint_item, match_item, truncate_chars, usage_hint};
-use parse::{parse_grep_args, rg_command_args};
+use parse::{GrepQuery, parse_grep_args, rg_command_args};
 
 const READ_CAP_FLOOR: usize = 20;
 
@@ -73,23 +73,15 @@ pub fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultIt
             )]);
         }
     };
-    let Some(root) = context
-        .active_dir
-        .as_deref()
-        .map(str::trim)
-        .filter(|root| !root.is_empty())
-    else {
-        return Ok(vec![hint_item(
-            "live-grep:hint:root",
-            "No active directory",
-            "Open a folder, then search its contents",
-        )]);
+    let root = match resolve_search_root(&query, &context) {
+        Ok(root) => root,
+        Err(err) => return Ok(vec![root_hint(err)]),
     };
-    let args = rg_command_args(&query, root);
+    let args = rg_command_args(&query, &root);
     let response = match host.exec_command(&ExecRequest {
         program: "rg".to_owned(),
         args,
-        cwd: Some(root.to_owned()),
+        cwd: Some(root.clone()),
         env: Vec::new(),
         stdin: None,
         timeout_ms: Some(8_000),
@@ -114,7 +106,7 @@ pub fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultIt
         .unwrap_or(READ_CAP_FLOOR)
         .max(READ_CAP_FLOOR);
     let stdout = String::from_utf8_lossy(&response.stdout);
-    let root_path = std::path::Path::new(root);
+    let root_path = std::path::Path::new(&root);
     let mut items = Vec::new();
     for line in stdout.lines() {
         let Some(parsed) = items::parse_vimgrep(line) else {
@@ -133,7 +125,7 @@ pub fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultIt
         return Ok(vec![hint_item(
             "live-grep:hint:empty",
             "No matches",
-            "Nothing in this folder matched",
+            &format!("Nothing in {root} matched"),
         )]);
     }
     let detail = String::from_utf8_lossy(&response.stderr);
@@ -147,6 +139,65 @@ pub fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultIt
         "ripgrep failed",
         &detail,
     )])
+}
+
+enum RootError {
+    NoActiveDir,
+    NoHome,
+}
+
+fn resolve_search_root(query: &GrepQuery, context: &ActiveContext) -> Result<String, RootError> {
+    if let Some(raw_path) = query.path_override.as_deref() {
+        return expand_home(raw_path, context.home_dir.as_deref());
+    }
+    context
+        .active_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|root| !root.is_empty())
+        .map(str::to_owned)
+        .ok_or(RootError::NoActiveDir)
+}
+
+fn expand_home(raw_path: &str, home_dir: Option<&str>) -> Result<String, RootError> {
+    let raw_path = raw_path.trim();
+    let rest = if raw_path == "~" {
+        Some("")
+    } else {
+        raw_path.strip_prefix("~/")
+    };
+    let Some(rest) = rest else {
+        return Ok(raw_path.to_owned());
+    };
+    let Some(home) = home_dir.map(str::trim).filter(|home| !home.is_empty()) else {
+        return Err(RootError::NoHome);
+    };
+    let home = trim_trailing_slash(home);
+    if rest.is_empty() {
+        Ok(home.to_owned())
+    } else {
+        Ok(format!("{home}/{rest}"))
+    }
+}
+
+fn trim_trailing_slash(path: &str) -> &str {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() { "/" } else { trimmed }
+}
+
+fn root_hint(err: RootError) -> ResultItem {
+    match err {
+        RootError::NoActiveDir => hint_item(
+            "live-grep:hint:root",
+            "No active directory",
+            "Open a folder, then search its contents",
+        ),
+        RootError::NoHome => hint_item(
+            "live-grep:hint:home",
+            "No home directory",
+            "Cannot expand ~ without a home directory",
+        ),
+    }
 }
 
 fn missing_rg_item() -> ResultItem {

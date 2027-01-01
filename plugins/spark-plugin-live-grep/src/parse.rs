@@ -4,6 +4,7 @@
 pub struct GrepQuery {
     pub pattern: String,
     pub args: Vec<String>,
+    pub path_override: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +52,20 @@ pub fn parse_grep_args(input: &str) -> Result<GrepQuery, GrepReject> {
         positionals.push(token);
         index += 1;
     }
+    if positionals.len() == 1 && looks_like_path(&positionals[0]) {
+        return Err(GrepReject {
+            title: "Enter a search pattern".to_owned(),
+            subtitle: format!(
+                "Searching inside {} — type text after a space",
+                positionals[0]
+            ),
+        });
+    }
+    let path_override = if positionals.len() >= 2 && looks_like_path(&positionals[0]) {
+        Some(positionals.remove(0))
+    } else {
+        None
+    };
     let pattern = positionals.join(" ");
     if pattern.trim().is_empty() {
         return Err(GrepReject {
@@ -58,7 +73,18 @@ pub fn parse_grep_args(input: &str) -> Result<GrepQuery, GrepReject> {
             subtitle: "Flags are optional, for example -t rust -i TODO".to_owned(),
         });
     }
-    Ok(GrepQuery { pattern, args })
+    Ok(GrepQuery {
+        pattern,
+        args,
+        path_override,
+    })
+}
+
+fn looks_like_path(token: &str) -> bool {
+    if token.len() > 1024 || token.bytes().any(|byte| matches!(byte, 0 | b'\n' | b'\r')) {
+        return false;
+    }
+    token == "~" || token.starts_with("~/") || token.starts_with('/')
 }
 
 fn parse_long(
@@ -78,7 +104,8 @@ fn parse_long(
         return Err(dangerous_flag(token));
     }
     match name {
-        "ignore-case" | "case-sensitive" | "fixed-strings" | "word-regexp" => {
+        "ignore-case" | "case-sensitive" | "fixed-strings" | "word-regexp" | "no-ignore"
+        | "hidden" => {
             if inline.is_some() {
                 return Err(unsupported_flag(token));
             }
@@ -195,7 +222,9 @@ fn dangerous_flag(flag: &str) -> GrepReject {
 fn unsupported_flag(flag: &str) -> GrepReject {
     GrepReject {
         title: "Unsupported flag".to_owned(),
-        subtitle: format!("`{flag}` is not supported; use -t, -g, -i, -s, -F, or -w"),
+        subtitle: format!(
+            "`{flag}` is not supported; use -t, -g, -i, -s, -F, -w, --no-ignore, or --hidden"
+        ),
     }
 }
 

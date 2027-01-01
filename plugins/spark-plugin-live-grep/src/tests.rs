@@ -10,6 +10,7 @@ use spark_plugin_guest::QueryInput;
 struct MockHost {
     canceled: bool,
     active_dir: Option<String>,
+    home_dir: Option<String>,
     response: Result<ExecResponse, String>,
     calls: std::cell::RefCell<Vec<ExecRequest>>,
 }
@@ -20,7 +21,7 @@ impl HostApi for MockHost {
     }
 
     fn get_context(&self) -> Result<ActiveContext, String> {
-        Ok(context(self.active_dir.clone()))
+        Ok(context(self.active_dir.clone(), self.home_dir.clone()))
     }
 
     fn exec_command(&self, req: &ExecRequest) -> Result<ExecResponse, String> {
@@ -29,7 +30,7 @@ impl HostApi for MockHost {
     }
 }
 
-fn context(active_dir: Option<String>) -> ActiveContext {
+fn context(active_dir: Option<String>, home_dir: Option<String>) -> ActiveContext {
     ActiveContext {
         os: "macos".to_owned(),
         active_dir,
@@ -42,7 +43,7 @@ fn context(active_dir: Option<String>) -> ActiveContext {
         browser_title: None,
         config_dir: "/tmp/config".to_owned(),
         cache_dir: "/tmp/cache".to_owned(),
-        home_dir: Some("/Users/dev".to_owned()),
+        home_dir,
         desktop_dir: None,
     }
 }
@@ -148,6 +149,7 @@ fn query_uses_active_dir_and_does_not_spawn_for_blocked_flags() {
     let host = MockHost {
         canceled: false,
         active_dir: Some("/work/app".to_owned()),
+        home_dir: Some("/Users/dev".to_owned()),
         response: Ok(ExecResponse {
             exit_code: 0,
             stdout: b"/work/app/src/main.rs:3:1:fn spark() {}\n".to_vec(),
@@ -192,6 +194,7 @@ fn missing_directory_empty_pattern_and_cancel() {
     let host = MockHost {
         canceled: false,
         active_dir: None,
+        home_dir: Some("/Users/dev".to_owned()),
         response: Err("not found".to_owned()),
         calls: std::cell::RefCell::new(Vec::new()),
     };
@@ -206,6 +209,7 @@ fn missing_directory_empty_pattern_and_cancel() {
     let host = MockHost {
         canceled: true,
         active_dir: Some("/work".to_owned()),
+        home_dir: Some("/Users/dev".to_owned()),
         response: Err("not found".to_owned()),
         calls: std::cell::RefCell::new(Vec::new()),
     };
@@ -217,6 +221,7 @@ fn exec_errors_and_no_matches() {
     let host = MockHost {
         canceled: false,
         active_dir: Some("/work".to_owned()),
+        home_dir: Some("/Users/dev".to_owned()),
         response: Err("rg: no such file or directory".to_owned()),
         calls: std::cell::RefCell::new(Vec::new()),
     };
@@ -228,6 +233,7 @@ fn exec_errors_and_no_matches() {
     let host = MockHost {
         canceled: false,
         active_dir: Some("/work".to_owned()),
+        home_dir: Some("/Users/dev".to_owned()),
         response: Ok(ExecResponse {
             exit_code: 1,
             stdout: Vec::new(),
@@ -243,6 +249,7 @@ fn exec_errors_and_no_matches() {
     let host = MockHost {
         canceled: false,
         active_dir: Some("/work".to_owned()),
+        home_dir: Some("/Users/dev".to_owned()),
         response: Ok(ExecResponse {
             exit_code: 2,
             stdout: Vec::new(),
@@ -254,4 +261,117 @@ fn exec_errors_and_no_matches() {
         query_with(&host, input("needle")).unwrap()[0].subtitle,
         "bad regex"
     );
+}
+
+#[test]
+fn accepts_hidden_flags_and_leading_path_override() {
+    let query = parse_grep_args("--no-ignore --hidden needle").unwrap();
+    assert_eq!(query.pattern, "needle");
+    assert_eq!(query.path_override, None);
+    assert_eq!(query.args, vec!["--no-ignore", "--hidden"]);
+
+    let query = parse_grep_args("~/src fn main").unwrap();
+    assert_eq!(query.path_override.as_deref(), Some("~/src"));
+    assert_eq!(query.pattern, "fn main");
+    assert!(query.args.is_empty());
+
+    let query = parse_grep_args("/tmp/repo --ignore-case --no-ignore needle").unwrap();
+    assert_eq!(query.path_override.as_deref(), Some("/tmp/repo"));
+    assert_eq!(query.pattern, "needle");
+    assert_eq!(query.args, vec!["--ignore-case", "--no-ignore"]);
+
+    let dotted = parse_grep_args("/tmp/../etc needle").unwrap();
+    assert_eq!(dotted.path_override.as_deref(), Some("/tmp/../etc"));
+    assert_eq!(dotted.pattern, "needle");
+
+    let only_path = parse_grep_args("~/src").unwrap_err();
+    assert_eq!(only_path.title, "Enter a search pattern");
+    assert_eq!(
+        only_path.subtitle,
+        "Searching inside ~/src — type text after a space"
+    );
+
+    assert_eq!(
+        parse_grep_args("--no-ignore=1 needle").unwrap_err().title,
+        "Unsupported flag"
+    );
+    assert_eq!(
+        parse_grep_args("--hidden=yes needle").unwrap_err().title,
+        "Unsupported flag"
+    );
+    assert!(
+        parse_grep_args("--json needle")
+            .unwrap_err()
+            .subtitle
+            .contains("--no-ignore, or --hidden")
+    );
+    for sample in [
+        "--pre cat",
+        "--file names",
+        "--files",
+        "--config cfg",
+        "-f names.txt",
+    ] {
+        let err = parse_grep_args(sample).unwrap_err();
+        assert_eq!(err.title, "Flag not allowed", "{sample}");
+    }
+}
+
+#[test]
+fn query_expands_tilde_and_names_the_search_root() {
+    let host = MockHost {
+        canceled: false,
+        active_dir: Some("/work".to_owned()),
+        home_dir: Some("/Users/dev".to_owned()),
+        response: Ok(ExecResponse {
+            exit_code: 1,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        }),
+        calls: std::cell::RefCell::new(Vec::new()),
+    };
+    let empty = query_with(&host, input("~/src --hidden fn main")).unwrap();
+    assert_eq!(empty[0].title, "No matches");
+    assert_eq!(empty[0].subtitle, "Nothing in /Users/dev/src matched");
+    let call = host.calls.borrow()[0].clone();
+    assert_eq!(call.program, "rg");
+    assert_eq!(call.cwd.as_deref(), Some("/Users/dev/src"));
+    assert!(call.args.iter().any(|arg| arg == "--hidden"));
+    let split = call.args.iter().position(|arg| arg == "--").unwrap();
+    assert_eq!(call.args[split + 1], "fn main");
+    assert_eq!(call.args[split + 2], "/Users/dev/src");
+    assert!(!call.args[..split].iter().any(|arg| arg == "/Users/dev/src"));
+
+    let host = MockHost {
+        canceled: false,
+        active_dir: None,
+        home_dir: Some("/Users/dev".to_owned()),
+        response: Ok(ExecResponse {
+            exit_code: 0,
+            stdout: b"/tmp/demo/lib.rs:2:1:needle here\n".to_vec(),
+            stderr: Vec::new(),
+        }),
+        calls: std::cell::RefCell::new(Vec::new()),
+    };
+    let items = query_with(&host, input("/tmp/demo --no-ignore needle")).unwrap();
+    assert_eq!(items[0].title, "lib.rs:2");
+    let call = host.calls.borrow()[0].clone();
+    assert_eq!(call.cwd.as_deref(), Some("/tmp/demo"));
+    assert!(call.args.iter().any(|arg| arg == "--no-ignore"));
+    assert_eq!(call.args[call.args.len() - 2], "needle");
+    assert_eq!(call.args.last().map(String::as_str), Some("/tmp/demo"));
+}
+
+#[test]
+fn tilde_without_home_does_not_spawn() {
+    let host = MockHost {
+        canceled: false,
+        active_dir: Some("/work".to_owned()),
+        home_dir: None,
+        response: Err("should not run".to_owned()),
+        calls: std::cell::RefCell::new(Vec::new()),
+    };
+    let items = query_with(&host, input("~ needle")).unwrap();
+    assert_eq!(items[0].title, "No home directory");
+    assert!(host.calls.borrow().is_empty());
 }
