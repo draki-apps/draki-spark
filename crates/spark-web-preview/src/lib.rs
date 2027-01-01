@@ -1,4 +1,5 @@
 pub mod engine;
+#[rustfmt::skip]
 pub mod generated;
 pub mod pinyin;
 pub mod virtual_fs;

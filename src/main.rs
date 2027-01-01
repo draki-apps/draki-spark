@@ -1,6 +1,7 @@
 mod allocator;
 mod app_icons;
 mod autostart;
+#[rustfmt::skip]
 mod generated;
 mod hotkey_backend;
 mod plugin_hub;
