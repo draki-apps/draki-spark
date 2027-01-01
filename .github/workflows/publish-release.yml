@@ -303,7 +303,8 @@ jobs:
             exit 1
           fi
           if [ "${RUNNER_OS}" = "Windows" ]; then
-            unzip -q "dist/rg-tmp/${rg_asset}" -d dist/rg-tmp/extract
+            mkdir -p dist/rg-tmp/extract
+            tar -xf "dist/rg-tmp/${rg_asset}" -C dist/rg-tmp/extract
             rg_bin="$(find dist/rg-tmp/extract -type f -name 'rg.exe' | head -n 1)"
             test -s "$rg_bin"
             cp "$rg_bin" dist/bundle-resources/bin/rg.exe

@@ -161,7 +161,8 @@ class GuiLauncherDriver:
             head, sep, tail = text.partition(" ")
             if sep and head.isalpha() and len(head) <= 5:
                 self.platform.type_text(head + sep, client=self.client, delay_ms=30)
-                time.sleep(0.12)
+                self.wait_for_node("spark-trigger-pill", timeout=5.0)
+                time.sleep(0.1)
                 if tail:
                     self.platform.type_text(tail, client=self.client, delay_ms=30)
             else:

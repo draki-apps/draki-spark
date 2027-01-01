@@ -105,7 +105,7 @@ pub(super) fn mock_server_installs_differential_and_full_packages() {
     files.insert(
         "/manifest-diff.json".to_owned(),
         manifest_bytes(
-            "0.2.0",
+            "99.0.0",
             "Faster differential updates",
             release_value(
                 &diff_name,
@@ -119,7 +119,7 @@ pub(super) fn mock_server_installs_differential_and_full_packages() {
     files.insert(
         "/manifest-full.json".to_owned(),
         manifest_bytes(
-            "0.2.0",
+            "99.0.0",
             "Full package",
             release_value(
                 &full_name,
@@ -152,10 +152,10 @@ pub(super) fn mock_server_installs_differential_and_full_packages() {
         diff_state.total_bytes,
         u64::try_from(artifact.len()).expect("len")
     );
-    assert_eq!(diff_state.available_version, "0.2.0");
+    assert_eq!(diff_state.available_version, "99.0.0");
     assert_eq!(diff_state.release_notes, "Faster differential updates");
     assert_eq!(diff_state.progress_percent, 100);
-    let diff_path = diff_dir.path().join("0.2.0").join(&diff_name);
+    let diff_path = diff_dir.path().join("99.0.0").join(&diff_name);
     let installed = std::fs::read(&diff_path).expect("diff package");
     assert_eq!(installed, artifact);
     assert_eq!(compute_sha256_hex(&installed), artifact_sha);
@@ -183,7 +183,7 @@ pub(super) fn mock_server_installs_differential_and_full_packages() {
     );
     assert_eq!(full_state.total_bytes, full_state.downloaded_bytes);
     assert_eq!(full_state.release_notes, "Full package");
-    let full_path = full_dir.path().join("0.2.0").join(&full_name);
+    let full_path = full_dir.path().join("99.0.0").join(&full_name);
     let installed_full = std::fs::read(&full_path).expect("full package");
     assert_eq!(installed_full, full);
     assert_eq!(compute_sha256_hex(&installed_full), full_sha);
@@ -221,7 +221,7 @@ pub(super) fn sha256_mismatch_is_rejected_before_install() {
     files.insert(
         "/manifest.json".to_owned(),
         manifest_bytes(
-            "0.2.0",
+            "99.0.0",
             "tampered",
             release_value(
                 &name,
