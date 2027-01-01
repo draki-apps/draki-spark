@@ -1,3 +1,4 @@
+mod allocator;
 mod app_icons;
 mod generated;
 mod plugin_hub;
@@ -72,6 +73,7 @@ impl SecondInstanceListener for LauncherSecondInstance {
 }
 
 fn main() {
+    allocator::DesktopAllocator::configure();
     let _runtime = runtime_bridge::install();
     let disable_os_integrations =
         std::env::var("SPARK_HEADLESS_TEST").is_ok() || std::env::var("DRAKI_DEVTOOLS").is_ok();

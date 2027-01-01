@@ -1,0 +1,284 @@
+import {
+  Button,
+  batch,
+  Column,
+  Container,
+  Progress,
+  Row,
+  Spacer,
+  Switch,
+  Text,
+} from '@draki/core';
+import { KitButton } from '@draki/gpui-kit';
+import { MonitorIcon, MoonIcon, SunIcon } from '@phosphor-icons/react/ssr';
+import { geist, geistMono } from '../../app/fonts.ts';
+import { actions, model } from '../../app/settings/.draki/page.gen';
+import { CARD, HINT, INK, SEG, TITLE } from './styles';
+
+type Tx = (english: string, chinese: string) => unknown;
+
+export function GeneralPanel({
+  tx,
+  theme,
+  i18n,
+}: {
+  tx: Tx;
+  theme: { set: (value: string) => unknown };
+  i18n: { setLocale: (locale: string) => unknown };
+}) {
+  return (
+    <>
+      <Container class={CARD}>
+        <Row class="w-full gap-3 items-center">
+          <Column class="gap-0.5">
+            <Text style={{ fontFamily: geist }} class={TITLE}>
+              {tx('Appearance', '外观')}
+            </Text>
+            <Text style={{ fontFamily: geist }} class={HINT}>
+              {tx(
+                'Match the system or lock a theme',
+                '跟随系统，或固定一种主题',
+              )}
+            </Text>
+          </Column>
+          <Spacer />
+          <Row class="items-center">
+            <Button
+              data-testid="spark-theme-light"
+              data-active={model.theme_pref.eq('light')}
+              class={SEG}
+              onClick={batch(
+                actions.setThemeGlobal('light'),
+                theme.set('light'),
+              )}
+            >
+              <Row class="gap-1.5 items-center">
+                <SunIcon className="size-3.5 text-[#D97706]" />
+                <Text
+                  style={{ fontFamily: geist }}
+                  class="text-[12px] font-medium"
+                >
+                  {tx('Light', '浅色')}
+                </Text>
+              </Row>
+            </Button>
+            <Button
+              data-testid="spark-theme-dark"
+              data-active={model.theme_pref.eq('dark')}
+              class={SEG}
+              onClick={batch(actions.setThemeGlobal('dark'), theme.set('dark'))}
+            >
+              <Row class="gap-1.5 items-center">
+                <MoonIcon className="size-3.5 text-[#6d5efc]" />
+                <Text
+                  style={{ fontFamily: geist }}
+                  class="text-[12px] font-medium"
+                >
+                  {tx('Dark', '深色')}
+                </Text>
+              </Row>
+            </Button>
+            <Button
+              data-testid="spark-theme-system"
+              data-active={model.theme_pref.eq('system')}
+              class={SEG}
+              onClick={batch(
+                actions.setThemeGlobal('system'),
+                theme.set('system'),
+              )}
+            >
+              <Row class="gap-1.5 items-center">
+                <MonitorIcon className={`size-3.5 ${INK}`} />
+                <Text
+                  style={{ fontFamily: geist }}
+                  class="text-[12px] font-medium"
+                >
+                  {tx('System', '跟随系统')}
+                </Text>
+              </Row>
+            </Button>
+          </Row>
+        </Row>
+      </Container>
+      <Container class={CARD}>
+        <Row class="w-full gap-3 items-center">
+          <Column class="gap-0.5">
+            <Text style={{ fontFamily: geist }} class={TITLE}>
+              {tx('Language', '语言')}
+            </Text>
+            <Text style={{ fontFamily: geist }} class={HINT}>
+              {tx('Choose the language Spark uses', '选择 Spark 使用的语言')}
+            </Text>
+          </Column>
+          <Spacer />
+          <Row class="items-center">
+            <Button
+              data-testid="spark-lang-system"
+              data-active={model.locale_pref.eq('system')}
+              class={SEG}
+              onClick={actions.setLocalePref('system')}
+            >
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[12px] font-medium"
+              >
+                {tx('System', '跟随系统')}
+              </Text>
+            </Button>
+            <Button
+              data-testid="spark-lang-en"
+              data-active={model.locale_pref.eq('en')}
+              class={SEG}
+              onClick={batch(actions.setLocalePref('en'), i18n.setLocale('en'))}
+            >
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[12px] font-medium"
+              >
+                English
+              </Text>
+            </Button>
+            <Button
+              data-testid="spark-lang-zh"
+              data-active={model.locale_pref.eq('zh-CN')}
+              class={SEG}
+              onClick={batch(
+                actions.setLocalePref('zh-CN'),
+                i18n.setLocale('zh-CN'),
+              )}
+            >
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[12px] font-medium"
+              >
+                简体中文
+              </Text>
+            </Button>
+          </Row>
+        </Row>
+      </Container>
+      <Container class={CARD}>
+        <Row class="w-full gap-3 items-center">
+          <Column class="gap-0.5">
+            <Text style={{ fontFamily: geist }} class={TITLE}>
+              {tx('Vim / Leap Mode', 'Vim / Leap 模式')}
+            </Text>
+            <Text style={{ fontFamily: geist }} class={HINT}>
+              {tx('Drive the launcher from the keyboard', '用键盘驱动启动器')}
+            </Text>
+          </Column>
+          <Spacer />
+          <Switch checked={model.vim_mode} onToggle={actions.toggleVimMode} />
+        </Row>
+      </Container>
+      <Container data-testid="spark-updater-card" class={CARD}>
+        <Column class="w-full gap-2.5">
+          <Row class="w-full items-center">
+            <Column class="gap-0.5">
+              <Text style={{ fontFamily: geist }} class={TITLE}>
+                {tx('Software Updates', '软件更新')}
+              </Text>
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {tx(
+                  'Download & verify Spark release',
+                  '有新版本时下载并校验 Spark 更新',
+                )}
+              </Text>
+            </Column>
+            <Spacer />
+            <Text
+              style={{ fontFamily: geistMono }}
+              class="text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
+            >
+              {model.updater_current_version}
+            </Text>
+          </Row>
+          <Text style={{ fontFamily: geist }} class={HINT}>
+            {model.updater_message}
+          </Text>
+          {model.updater_available_version
+            .isEmpty()
+            .not()
+            .branch(
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[12px] text-[#0d0e10] dark:text-[#f2f3f5]"
+              >
+                {model.updater_available_version}
+              </Text>,
+            )}
+          {model.updater_status.eq('downloading').branch(
+            <Column class="w-full gap-1">
+              <Progress
+                value={model.updater_progress}
+                max={100}
+                class="w-full"
+              />
+              <Text style={{ fontFamily: geistMono }} class={HINT}>
+                {model.updater_progress}%
+              </Text>
+            </Column>,
+          )}
+          {model.updater_notes
+            .isEmpty()
+            .not()
+            .branch(
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {model.updater_notes}
+              </Text>,
+            )}
+          <Row class="w-full gap-2 items-center">
+            <KitButton
+              data-testid="spark-check-updates-btn"
+              variant="glass"
+              size="sm"
+              onClick={actions.checkForUpdates}
+            >
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[12px] font-medium"
+              >
+                {tx('Check for Updates', '检查更新')}
+              </Text>
+            </KitButton>
+            {model.updater_status.eq('available').branch(
+              <KitButton
+                variant="primary"
+                size="sm"
+                onClick={actions.installUpdate}
+              >
+                <Text
+                  style={{ fontFamily: geist }}
+                  class="text-[12px] font-medium text-white"
+                >
+                  {tx('Download & Install', '下载并安装')}
+                </Text>
+              </KitButton>,
+            )}
+          </Row>
+        </Column>
+      </Container>
+      <Container class={CARD}>
+        <Row class="w-full items-center">
+          <Column class="gap-0.5">
+            <Text style={{ fontFamily: geist }} class={TITLE}>
+              {tx('Application Index', '应用索引')}
+            </Text>
+            <Text style={{ fontFamily: geist }} class={HINT}>
+              {tx(
+                'Rescan installed apps and system preferences',
+                '重新扫描已安装应用和系统偏好设置',
+              )}
+            </Text>
+          </Column>
+          <Spacer />
+          <KitButton variant="glass" size="sm" onClick={actions.reloadIndex}>
+            <Text style={{ fontFamily: geist }} class="text-[12px] font-medium">
+              {tx('Reload Index', '重新索引')}
+            </Text>
+          </KitButton>
+        </Row>
+      </Container>
+    </>
+  );
+}

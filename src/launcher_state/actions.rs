@@ -1,0 +1,266 @@
+#[allow(unused_imports)]
+use super::super::{
+    ControlChoiceDisplay, DisplayItem, PathBreadcrumbDisplay, PreviewDirEntryDisplay,
+    SecondaryActionDisplay, State,
+};
+#[allow(unused_imports)]
+use super::rows::*;
+#[allow(unused_imports)]
+use super::triggers::*;
+#[allow(unused_imports)]
+use super::types::*;
+
+impl State {
+    pub(crate) fn do_activate_selected(&mut self) -> crate::runtime_bridge::ActionFuture {
+        let Some(item) = self.items.get(self.selected_index) else {
+            return crate::runtime_bridge::idle_action("Nothing selected");
+        };
+        let id = item.id.clone();
+        self.status_toast = "Working…".to_string();
+        crate::runtime_bridge::activate_async(id)
+    }
+    pub(crate) fn do_apply_action_feedback(
+        &mut self,
+        feedback: crate::runtime_bridge::ActionFeedback,
+    ) {
+        if !feedback.snippet_fill_id.is_empty() {
+            self.open_snippet_fill(&feedback);
+        }
+        if feedback.refresh {
+            self.apply_search_snapshot(feedback.search);
+        }
+        if !feedback.toast.is_empty() {
+            self.status_toast = feedback.toast;
+        }
+        self.searching = false;
+    }
+    /// Right-arrow drill handler (`→` / `⌘→`):
+    /// Drills into an already-previewed directory (`~/Downloads/`) or a lazy sub-list
+    /// (`Clipboard History →`, `Snippets →`, `AI Chat →`).
+    pub(crate) fn do_drill_into_selected(&mut self) -> crate::runtime_bridge::SearchFuture {
+        let Some(item) = self.items.get(self.selected_index).cloned() else {
+            return crate::runtime_bridge::stale_search();
+        };
+        if !item.path.is_empty()
+            && matches!(item.kind.as_str(), "folder" | "directory")
+            && !item.autocomplete.is_empty()
+        {
+            self.remember_current();
+            self.preview_open = true;
+            return self.set_query(item.autocomplete);
+        }
+        if !item.path.is_empty() {
+            return crate::runtime_bridge::stale_search();
+        }
+        if item.autocomplete.is_empty() || item.autocomplete == self.query {
+            return crate::runtime_bridge::stale_search();
+        }
+        self.remember_current();
+        self.set_query(item.autocomplete)
+    }
+    /// Left-arrow handler (`←` / `⌘←`):
+    /// - Steps up one directory when browsing `/` or `~`
+    /// - Or closes the preview pane if opened on a global search
+    /// - Or returns from a sub-list (`cb `) back to the empty quick actions.
+    pub(crate) fn do_step_back(&mut self) -> crate::runtime_bridge::SearchFuture {
+        if self.trigger_kind == "files"
+            && let Some(parent) = parent_browse_query(&self.query)
+        {
+            self.remember_current();
+            return self.set_query(parent);
+        }
+        if self.preview_open && self.trigger_kind != "files" {
+            self.clear_preview();
+            return crate::runtime_bridge::stale_search();
+        }
+        if self.trigger_kind == "none" {
+            return crate::runtime_bridge::stale_search();
+        }
+        self.remember_current();
+        self.clear_preview();
+        self.set_query(String::new())
+    }
+    pub(crate) fn do_reveal_selected_in_finder(&mut self) {
+        let target = if !self.preview_path.is_empty() && self.preview_open {
+            self.preview_path.clone()
+        } else {
+            self.selected_path.clone()
+        };
+        if target.is_empty() {
+            self.status_toast = "Nothing to reveal".to_string();
+            return;
+        }
+        match crate::runtime_bridge::reveal_path(&target) {
+            Ok(()) => self.status_toast = "Revealed in Finder".to_string(),
+            Err(err) => self.status_toast = format!("Reveal failed: {err}"),
+        }
+    }
+    pub(crate) fn do_toggle_buffer_selected(&mut self) {
+        let Some(item) = self.items.get(self.selected_index) else {
+            return;
+        };
+        let kind = item.kind.as_str();
+        if !matches!(kind, "file" | "folder" | "directory") || item.path.is_empty() {
+            return;
+        }
+        let path = item.path.clone();
+        let (toast, count) = crate::runtime_bridge::toggle_buffered_path(&path);
+        self.buffer_count = count;
+        self.status_toast = toast;
+    }
+    pub(crate) fn do_copy_selected_path(&mut self) {
+        let text = if !self.preview_path.is_empty() && self.preview_open {
+            self.preview_path.clone()
+        } else if !self.selected_path.is_empty() {
+            self.selected_path.clone()
+        } else if let Some(item) = self.items.get(self.selected_index) {
+            if !item.preview_text.is_empty() {
+                item.preview_text.clone()
+            } else if !item.subtitle.is_empty() {
+                item.subtitle.clone()
+            } else {
+                item.title.clone()
+            }
+        } else {
+            String::new()
+        };
+        if text.is_empty() {
+            self.status_toast = "Nothing to copy".to_string();
+            return;
+        }
+        match crate::runtime_bridge::copy_text(&text) {
+            Ok(()) => {
+                if self.selected_path.is_empty() && self.preview_path.is_empty() {
+                    self.status_toast = format!("Copied: {text}");
+                } else {
+                    self.status_toast = format!("Copied path: {text}");
+                }
+            }
+            Err(err) => self.status_toast = format!("Copy failed: {err}"),
+        }
+    }
+    pub(crate) fn do_autocomplete_selected(&mut self) -> crate::runtime_bridge::SearchFuture {
+        let next = self
+            .items
+            .get(self.selected_index)
+            .map(|item| item.autocomplete.clone())
+            .unwrap_or_default();
+        if next.is_empty() || next == self.query {
+            return crate::runtime_bridge::stale_search();
+        }
+        self.set_query(next)
+    }
+    pub(crate) fn do_handle_escape(&mut self) -> crate::runtime_bridge::SearchFuture {
+        if self.show_snippet_fill {
+            self.close_snippet_fill();
+            return crate::runtime_bridge::stale_search();
+        }
+        if self.show_cheatsheet {
+            self.show_cheatsheet = false;
+            return crate::runtime_bridge::stale_search();
+        }
+        if self.show_onboarding {
+            self.show_onboarding = false;
+            return crate::runtime_bridge::stale_search();
+        }
+        if self.vim_mode && !self.vim_normal {
+            self.vim_normal = true;
+            self.capture_visible_origin();
+            return crate::runtime_bridge::stale_search();
+        }
+        self.vim_normal = false;
+        self.show_cheatsheet = false;
+        crate::runtime_bridge::hide_launcher();
+        crate::runtime_bridge::stale_search()
+    }
+    pub(crate) fn do_yank_selected(&mut self) {
+        let Some(yanked) = self.selected_yank() else {
+            self.status_toast = "Nothing to copy".to_string();
+            return;
+        };
+        match crate::runtime_bridge::copy_text(&yanked.text) {
+            Ok(()) => self.status_toast = yanked.toast,
+            Err(err) => self.status_toast = format!("Copy failed: {err}"),
+        }
+    }
+    pub(crate) fn do_open_settings(&mut self) {
+        self.show_onboarding = false;
+        crate::runtime_bridge::open_settings();
+    }
+    pub(crate) fn do_open_keyboard_settings(&mut self) {
+        match crate::runtime_bridge::open_keyboard_settings() {
+            Ok(view) => self.apply_hotkey_view(view, "Opened Keyboard settings".to_string()),
+            Err(err) => self.status_toast = format!("Could not open Keyboard settings: {err}"),
+        }
+    }
+    pub(crate) fn do_disable_spotlight_and_bind_cmd_space(&mut self) {
+        match crate::runtime_bridge::disable_spotlight_and_bind_cmd_space() {
+            Ok(view) => {
+                self.apply_hotkey_view(
+                    view,
+                    "Cmd+Space saved. Restart Spark to bind it.".to_string(),
+                );
+                self.show_onboarding = false;
+            }
+            Err(err) => self.status_toast = format!("Could not disable Spotlight: {err}"),
+        }
+    }
+    pub(crate) fn do_restore_spotlight_hotkey(&mut self) {
+        match crate::runtime_bridge::restore_spotlight_hotkey() {
+            Ok(view) => self.apply_hotkey_view(view, "Spotlight hotkey restored".to_string()),
+            Err(err) => self.status_toast = format!("Could not restore Spotlight: {err}"),
+        }
+    }
+    pub(crate) fn do_choose_custom_hotkey(&mut self, shortcut: String) {
+        match crate::runtime_bridge::choose_custom_hotkey(&shortcut) {
+            Ok(view) => {
+                self.apply_hotkey_view(
+                    view,
+                    format!("Hotkey saved as {shortcut}. Restart Spark to bind it."),
+                );
+                self.show_onboarding = false;
+            }
+            Err(err) => self.status_toast = format!("Hotkey not applied: {err}"),
+        }
+    }
+    pub(crate) fn do_dismiss_onboarding(&mut self) {
+        match crate::runtime_bridge::dismiss_onboarding() {
+            Ok(view) => {
+                self.apply_hotkey_view(view, String::new());
+                self.show_onboarding = false;
+            }
+            Err(err) => {
+                self.show_onboarding = false;
+                self.status_toast = format!("Could not save onboarding choice: {err}");
+            }
+        }
+    }
+    pub(crate) fn selected_yank(&self) -> Option<crate::runtime_bridge::YankedValue> {
+        let item = self.items.get(self.selected_index)?;
+        crate::runtime_bridge::yank_selected_value(&crate::runtime_bridge::YankSource {
+            kind: &item.kind,
+            title: &item.title,
+            subtitle: &item.subtitle,
+            path: &item.path,
+            preview_text: &item.preview_text,
+            badge: &item.badge,
+            icon_key: &item.icon_key,
+        })
+    }
+    pub(crate) fn apply_hotkey_view(
+        &mut self,
+        view: crate::runtime_bridge::HotkeyView,
+        toast: String,
+    ) {
+        self.active_hotkey = view.active_hotkey;
+        self.spotlight_conflict = view.spotlight_conflict;
+        self.spotlight_disabled_by_spark = view.spotlight_disabled_by_spark;
+        self.hotkey_guidance = view.hotkey_guidance;
+        if !view.show_onboarding {
+            self.show_onboarding = false;
+        }
+        if !toast.is_empty() {
+            self.status_toast = toast;
+        }
+    }
+}

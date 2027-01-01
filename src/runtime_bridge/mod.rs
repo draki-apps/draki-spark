@@ -1,0 +1,108 @@
+//! Race-free host facade for Spark search, unified plugins, clipboard history, and launcher hotkeys.
+
+mod activate;
+mod browse;
+mod buffer;
+mod catalog;
+mod clipboard;
+mod launcher;
+mod mapping;
+mod pasteboard;
+mod plugin_actions;
+mod preview;
+mod runtime;
+mod search;
+mod summon;
+mod triggers;
+mod types;
+
+#[path = "../search_debounce.rs"]
+mod search_debounce;
+
+#[path = "../settings_host/mod.rs"]
+mod settings_host;
+
+pub(in crate::runtime_bridge) use search_debounce::{
+    commit_after_debounce, debounce_delay_for_query, supersede_debounce,
+};
+
+pub(in crate::runtime_bridge) fn debounce_cancel_token(
+    permit: &search_debounce::DebouncePermit,
+) -> tokio_util::sync::CancellationToken {
+    permit.cancel.clone()
+}
+
+pub use crate::plugin_hub::PluginCard;
+
+#[allow(unused_imports)]
+pub(crate) use activate::claim_secondary_slot_at;
+pub use activate::{activate_async, activate_control_async, activate_secondary_async, idle_action};
+#[cfg(test)]
+pub(crate) use browse::{
+    launcher_test_guard, stage_explicit_summon_for_test, stage_plain_summon_for_test,
+};
+#[allow(unused_imports)]
+pub use catalog::{
+    choose_custom_hotkey, delete_snippet, disable_spotlight_and_bind_cmd_space, dismiss_onboarding,
+    load_vim_mode, open_keyboard_settings, open_snippets_file, plugin_directories,
+    restore_spotlight_hotkey, save_github_token, save_snippet, save_vim_mode,
+    toggle_browser_source, toggle_plugin, toggle_plugin_hotkey,
+};
+#[cfg(test)]
+pub(crate) use launcher::clear_file_buffer_for_test;
+pub use launcher::{
+    current_app_handle, discard_pending_summon, enabled_plugin_hotkeys, hide_launcher, install,
+    install_app_handle, launcher_is_visible, pending_summon_is_explicit, safe_startup_hotkey,
+    show_launcher, summon_launcher, summon_with_trigger, take_pending_summon_async,
+    toggle_buffered_path, toggle_launcher, trigger_for_hotkey_id,
+};
+#[cfg(test)]
+pub(crate) use preview::take_quick_look_log;
+pub use preview::{
+    YankSource, YankedValue, copy_text, load_preview_async, preview_file_page_async,
+    quick_look_file, reveal_path, stale_preview, yank_selected_value,
+};
+pub use runtime::SparkRuntime;
+pub use search::{bootstrap_async, search_async, stale_search};
+pub(crate) use summon::cancel_runtime;
+#[allow(unused_imports)]
+pub use types::{
+    ActionFeedback, ActionFuture, BootstrapFuture, BootstrapSnapshot, BrowserSourceCard,
+    ControlChoiceSnapshot, FilePreviewSnapshot, HotkeyView, LeapFuture, LeapOutcome,
+    PluginHotkeyCard, PreviewDirEntrySnapshot, PreviewFuture, PreviewSnapshot, SearchFuture,
+    SearchSnapshot, SecondaryActionSnapshot, SnapshotItem, SnippetCard, SnippetFillField,
+    leap_action, leap_idle, leap_preview,
+};
+
+#[cfg(test)]
+pub(in crate::runtime_bridge) use browse::isolate_test_runtime_dirs;
+pub(in crate::runtime_bridge) use catalog::{
+    PREFERENCES_FILE, emit_host_config_changed, emit_host_event, spark_config_dir,
+};
+pub(in crate::runtime_bridge) use mapping::{map_browser_source, map_snippet};
+pub(in crate::runtime_bridge) use triggers::lock_mutex;
+pub(in crate::runtime_bridge) use types::BoxedFuture;
+
+pub use settings_host::{
+    MessageFuture, QuicklinkCard, UpdateFuture, WebDavDraft, WebDavFeedback, WebDavFuture,
+    WebDavView, apply_saved_theme, check_updates_async, close_settings, current_hotkey_view,
+    delete_quicklink, discover_vscode_snippet_sources, effective_locale, github_token_saved,
+    import_vscode_snippets, install_update_async, list_browser_sources, list_plugin_hotkeys,
+    list_plugins, list_quicklinks, list_snippets, load_locale_pref, load_theme_pref,
+    load_webdav_config, open_config_path, open_quicklinks_file, open_settings, reload_index_async,
+    save_locale_pref, save_quicklink, save_webdav_config, set_theme_global, updater_plugin,
+    updater_snapshot, webdav_pull_async, webdav_push_async, webdav_test_async,
+};
+
+#[cfg(test)]
+mod tests_part1;
+#[cfg(test)]
+mod tests_part2;
+#[cfg(test)]
+mod tests_part3;
+#[cfg(test)]
+mod tests_part4;
+#[cfg(test)]
+mod tests_part5;
+#[cfg(test)]
+mod tests_support;

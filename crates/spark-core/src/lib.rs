@@ -7,7 +7,6 @@ pub mod context_provider;
 pub mod context_rank;
 pub mod engine;
 pub mod file_buffer;
-mod file_preview;
 pub mod files;
 pub mod hotkey_setup;
 pub mod model;
@@ -38,6 +37,9 @@ pub use model::{
     SearchItem, TaskScope, TriggerBadge, TriggerKind,
 };
 pub use preferences::{AppPreferences, detect_system_locale, normalize_locale};
+pub use spark_preview::{
+    PreviewPlatform, PreviewProvider, PreviewProviderMeta, PreviewProviderStatus, PreviewRegistry,
+};
 pub use webdav_sync::{
     ConfigSnapshot, ConnectionReport, SYNCABLE_CONFIG_FILES, SyncOutcome, WebDavClient,
     WebDavConfig, apply_snapshot_to_local, collect_local_snapshot, pull_and_record,

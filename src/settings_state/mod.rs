@@ -1,0 +1,21 @@
+mod defaults;
+mod general;
+mod plugins;
+mod quicklinks;
+mod snippets;
+mod webdav;
+
+pub(crate) use defaults::default_state;
+#[allow(unused_imports)]
+pub(crate) use general::*;
+#[allow(unused_imports)]
+pub(crate) use plugins::*;
+#[allow(unused_imports)]
+pub(crate) use quicklinks::*;
+#[allow(unused_imports)]
+pub(crate) use snippets::*;
+#[allow(unused_imports)]
+pub(crate) use webdav::*;
+
+#[cfg(test)]
+mod tests;

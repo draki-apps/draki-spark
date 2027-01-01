@@ -3,6 +3,14 @@ resolver = "2"
 members = [
   ".",
   "crates/spark-core",
+  "crates/spark-preview",
+  "crates/spark-plugin-sdk",
+  "crates/spark-cap-fs",
+  "crates/spark-cap-exec",
+  "crates/spark-cap-secrets",
+  "crates/spark-cap-browser",
+  "crates/spark-cap-media",
+  "crates/spark-cap-ax",
   "crates/spark-plugin-host",
   "crates/spark-plugins-builtin",
   "crates/spark-web-preview",
@@ -99,6 +107,14 @@ draki-plugin-updater = { git = "https://github.com/draki-apps/draki.git", branch
 ] }
 
 spark-core = { path = "crates/spark-core" }
+spark-preview = { path = "crates/spark-preview" }
+spark-plugin-sdk = { path = "crates/spark-plugin-sdk" }
+spark-cap-fs = { path = "crates/spark-cap-fs" }
+spark-cap-exec = { path = "crates/spark-cap-exec" }
+spark-cap-secrets = { path = "crates/spark-cap-secrets" }
+spark-cap-browser = { path = "crates/spark-cap-browser" }
+spark-cap-media = { path = "crates/spark-cap-media" }
+spark-cap-ax = { path = "crates/spark-cap-ax" }
 spark-plugin-host = { path = "crates/spark-plugin-host" }
 spark-plugins-builtin = { path = "crates/spark-plugins-builtin" }
 
@@ -142,6 +158,10 @@ spark-core.workspace = true
 spark-plugin-host.workspace = true
 spark-plugins-builtin.workspace = true
 raw-window-handle = "0.6.2"
+
+[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
+libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
+mimalloc = "0.1.52"
 
 [profile.wasm-release]
 inherits = "release"

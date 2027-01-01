@@ -1,0 +1,235 @@
+#![allow(unused_imports)]
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use draki_plugin_updater::{
+    AvailableUpdate, ByteRange, InstallSummary, UpdateCheckResult, UpdateInstaller, UpdateListener,
+    UpdateProgress, UpdateTransport, UpdaterConfig, UpdaterEngine, UpdaterError, UpdaterPlugin,
+};
+use draki_runtime::AppHandle;
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use super::http::*;
+use super::package::*;
+use super::state::*;
+use super::transport::*;
+
+/// Configuration for [`SparkUpdater::with_settings`].
+pub struct SparkUpdaterSettings {
+    pub manifest_url: String,
+    pub allow_insecure_http: bool,
+    pub installer: SparkPackageInstaller,
+    pub baseline: Option<Vec<u8>>,
+    pub app_handle: Option<AppHandle>,
+    pub verifying_key: Option<[u8; 32]>,
+}
+impl SparkUpdaterSettings {
+    /// HTTPS-only updater that launches a real installer from the cache directory.
+    pub fn production(manifest_url: impl Into<String>) -> Self {
+        Self {
+            manifest_url: manifest_url.into(),
+            allow_insecure_http: false,
+            installer: SparkPackageInstaller::system(),
+            baseline: None,
+            app_handle: None,
+            verifying_key: compile_time_verifying_key(),
+        }
+    }
+
+    /// Loopback-friendly updater that writes into `install_dir` and does not launch.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn insecure_dry_run(
+        manifest_url: impl Into<String>,
+        install_dir: impl Into<PathBuf>,
+        baseline: Option<Vec<u8>>,
+    ) -> Self {
+        Self {
+            manifest_url: manifest_url.into(),
+            allow_insecure_http: true,
+            installer: SparkPackageInstaller::dry_run(install_dir),
+            baseline,
+            app_handle: None,
+            verifying_key: None,
+        }
+    }
+}
+/// Spark facade over [`UpdaterEngine`].
+pub struct SparkUpdater {
+    engine: Arc<UpdaterEngine>,
+    hub: Arc<UpdateHub>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    installer: Arc<SparkPackageInstaller>,
+}
+impl SparkUpdater {
+    /// Updater for an explicit manifest URL. The default release URL is
+    /// [`default_manifest_url`].
+    pub fn new(manifest_url: impl Into<String>) -> Result<Self, UpdaterError> {
+        Self::with_settings(SparkUpdaterSettings::production(manifest_url))
+    }
+
+    /// Updater pointed at [`default_manifest_url`].
+    pub fn with_default_manifest() -> Result<Self, UpdaterError> {
+        Self::new(default_manifest_url())
+    }
+
+    pub fn with_settings(settings: SparkUpdaterSettings) -> Result<Self, UpdaterError> {
+        let mut config = UpdaterConfig::new(env!("CARGO_PKG_VERSION"), &settings.manifest_url)?
+            .with_platform_key(current_manifest_platform())
+            .allow_insecure_http(settings.allow_insecure_http);
+        if let Some(key) = settings.verifying_key {
+            config = config.with_verifying_key(key);
+        }
+        config.validate()?;
+        let transport = ReqwestUpdateTransport::with_https_only(
+            env!("CARGO_PKG_VERSION"),
+            !settings.allow_insecure_http,
+        )?;
+        let hub = Arc::new(UpdateHub::new(settings.app_handle));
+        if let Some(baseline) = settings.baseline {
+            *lock_mutex(&hub.baseline_override) = Some(baseline);
+        }
+        let installer = Arc::new(settings.installer);
+        let engine = Arc::new(UpdaterEngine::new(
+            config,
+            Arc::new(transport),
+            Arc::clone(&installer) as Arc<dyn UpdateInstaller>,
+            Arc::new(HubListener {
+                hub: Arc::clone(&hub),
+            }),
+        ));
+        Ok(Self {
+            engine,
+            hub,
+            installer,
+        })
+    }
+
+    /// Plugin registered from `main` so boot can attach the host [`AppHandle`].
+    pub fn plugin(&self) -> UpdaterPlugin {
+        UpdaterPlugin::new(Arc::clone(&self.engine))
+    }
+
+    pub fn snapshot(&self) -> SparkUpdateState {
+        self.hub.snapshot()
+    }
+
+    /// Remembers `handle` for `spark-updater` / `state-changed` events.
+    pub fn attach_app_handle(&self, handle: AppHandle) {
+        *lock_mutex(&self.hub.app_handle) = Some(handle);
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn recorded_launches(&self) -> Vec<LaunchRequest> {
+        self.installer.launches()
+    }
+
+    pub async fn check_for_updates(&self) -> SparkUpdateState {
+        let engine = Arc::clone(&self.engine);
+        let hub = Arc::clone(&self.hub);
+        let joined = tokio::task::spawn_blocking(move || match engine.check_for_update() {
+            Ok(UpdateCheckResult::UpToDate { .. }) => hub.mark_up_to_date(),
+            Ok(UpdateCheckResult::Available(_)) | Err(_) => {}
+        })
+        .await;
+        if joined.is_err() {
+            self.hub.publish(|state| {
+                state.status = "error".to_owned();
+                state.message = "updater task stopped".to_owned();
+            });
+        }
+        self.snapshot()
+    }
+
+    /// Downloads the newest manifest entry, preferring a differential patch
+    /// against the current executable when a blockmap is published.
+    pub async fn download_and_install_latest(&self) -> SparkUpdateState {
+        let engine = Arc::clone(&self.engine);
+        let hub = Arc::clone(&self.hub);
+        let joined = tokio::task::spawn_blocking(move || {
+            let PendingUpdate::Ready(update) = pending_or_check(&engine, &hub) else {
+                return;
+            };
+            let baseline = if update.release.blockmap_url.is_some() {
+                hub.baseline_bytes()
+            } else {
+                None
+            };
+            if let Ok(summary) =
+                engine.download_and_install_differential(&update, baseline.as_deref())
+            {
+                hub.note_install_summary(&summary);
+            }
+        })
+        .await;
+        if joined.is_err() {
+            self.hub.publish(|state| {
+                state.status = "error".to_owned();
+                state.message = "updater task stopped".to_owned();
+            });
+        }
+        self.snapshot()
+    }
+}
+#[derive(Debug)]
+pub(in crate::updater) struct RejectedReleaseUrl(pub(in crate::updater) String);
+impl std::fmt::Display for RejectedReleaseUrl {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+impl std::error::Error for RejectedReleaseUrl {}
+pub(in crate::updater) fn compile_time_verifying_key() -> Option<[u8; 32]> {
+    option_env!("SPARK_UPDATER_VERIFYING_KEY").and_then(parse_ed25519_verifying_key_hex)
+}
+pub(in crate::updater) fn parse_ed25519_verifying_key_hex(hex: &str) -> Option<[u8; 32]> {
+    let hex = hex.trim();
+    if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut key = [0u8; 32];
+    for (index, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(key)
+}
+pub(in crate::updater) fn trusted_release_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "github.com"
+        || host == "githubusercontent.com"
+        || host.ends_with(".githubusercontent.com")
+}
+pub(in crate::updater) fn release_url_allowed(
+    url: &Url,
+    allow_insecure_http: bool,
+) -> Result<(), String> {
+    match url.scheme() {
+        "https" => {}
+        "http" if allow_insecure_http => {}
+        "http" => {
+            return Err(format!("refusing insecure URL {url}; HTTPS is required"));
+        }
+        other => return Err(format!("refusing unsupported URL scheme {other}")),
+    }
+    if allow_insecure_http {
+        return Ok(());
+    }
+    let Some(host) = url.host_str() else {
+        return Err(format!("refusing URL without a host: {url}"));
+    };
+    if trusted_release_host(host) {
+        Ok(())
+    } else {
+        Err(format!("refusing untrusted update host {host}"))
+    }
+}
+pub(in crate::updater) fn lock_mutex<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}

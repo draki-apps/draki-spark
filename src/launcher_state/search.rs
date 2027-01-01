@@ -1,0 +1,296 @@
+#[allow(unused_imports)]
+use super::super::{
+    ControlChoiceDisplay, DisplayItem, PathBreadcrumbDisplay, PreviewDirEntryDisplay,
+    SecondaryActionDisplay, State,
+};
+#[allow(unused_imports)]
+use super::rows::*;
+#[allow(unused_imports)]
+use super::triggers::*;
+#[allow(unused_imports)]
+use super::types::*;
+
+impl State {
+    pub(crate) fn do_init_runtime(&mut self) -> crate::runtime_bridge::BootstrapFuture {
+        self.searching = true;
+        crate::runtime_bridge::bootstrap_async()
+    }
+    pub(crate) fn do_apply_bootstrap(
+        &mut self,
+        snapshot: crate::runtime_bridge::BootstrapSnapshot,
+    ) {
+        self.active_hotkey = snapshot.active_hotkey;
+        self.spotlight_conflict = snapshot.spotlight_conflict;
+        self.spotlight_disabled_by_spark = snapshot.spotlight_disabled_by_spark;
+        self.hotkey_guidance = snapshot.hotkey_guidance;
+        self.show_onboarding = snapshot.show_onboarding;
+        self.vim_mode = crate::runtime_bridge::load_vim_mode();
+        self.effective_locale = crate::runtime_bridge::effective_locale();
+        crate::runtime_bridge::apply_saved_theme();
+        self.apply_search_snapshot(snapshot.search);
+    }
+    pub(crate) fn do_open_clipboard(&mut self) -> crate::runtime_bridge::SearchFuture {
+        self.show_onboarding = false;
+        self.clear_preview();
+        self.set_query("cb ".to_string())
+    }
+    /// Search-field edits. A collapsed alias only receives the text after the pill.
+    /// Backspace on an empty collapsed field restores the alias, including its trailing space.
+    /// Explicitly opens the right-hand preview pane (folder contents or syntax-highlighted file)
+    /// when pressing `→` / `⌘→` / `⌘P` on a file or directory.
+    /// Opens a directory clicked inside the folder preview pane, or previews a clicked file.
+    /// Opens an ancestor from the path bar. Directories (trailing `/`) are browsed.
+    /// A final file segment is selected when it is on screen, otherwise previewed.
+    /// Right-arrow drill handler (`→` / `⌘→`):
+    /// Drills into an already-previewed directory (`~/Downloads/`) or a lazy sub-list
+    /// (`Clipboard History →`, `Snippets →`, `AI Chat →`).
+    /// Left-arrow handler (`←` / `⌘←`):
+    /// - Steps up one directory when browsing `/` or `~`
+    /// - Or closes the preview pane if opened on a global search
+    /// - Or returns from a sub-list (`cb `) back to the empty quick actions.
+    pub(crate) fn do_refresh_summon(&mut self) -> crate::runtime_bridge::SearchFuture {
+        let explicit = crate::runtime_bridge::pending_summon_is_explicit();
+        if !self.prepare_summon(explicit) {
+            crate::runtime_bridge::discard_pending_summon();
+            return crate::runtime_bridge::stale_search();
+        }
+        self.searching = true;
+        crate::runtime_bridge::take_pending_summon_async()
+    }
+    pub(crate) fn prepare_summon(&mut self, explicit: bool) -> bool {
+        self.vim_normal = false;
+        self.show_cheatsheet = false;
+        self.close_snippet_fill();
+        if self.show_onboarding && !explicit {
+            self.internal.summon_jump_armed = false;
+            return false;
+        }
+        if explicit {
+            self.show_onboarding = false;
+        }
+        self.internal.summon_jump_armed = true;
+        true
+    }
+    pub(crate) fn do_set_query(&mut self, next: String) -> crate::runtime_bridge::SearchFuture {
+        if self.vim_normal {
+            return crate::runtime_bridge::stale_search();
+        }
+        self.internal.keyword_expanded = false;
+        self.commit_query(next)
+    }
+    /// Search-field edits. A collapsed alias only receives the text after the pill.
+    pub(crate) fn do_set_query_input(
+        &mut self,
+        visible: String,
+    ) -> crate::runtime_bridge::SearchFuture {
+        if self.vim_normal {
+            return crate::runtime_bridge::stale_search();
+        }
+        let canonical = if !self.internal.keyword_expanded
+            && collapsed_argument(
+                &self.query,
+                &self.trigger_kind,
+                &self.internal.trigger_keyword,
+            )
+            .is_some()
+        {
+            join_keyword(&self.internal.trigger_keyword, &visible)
+        } else {
+            visible
+        };
+        self.internal.keyword_expanded = false;
+        self.commit_query(canonical)
+    }
+    /// Backspace on an empty collapsed field restores the alias, including its trailing space.
+    pub(crate) fn do_exit_trigger(&mut self) -> crate::runtime_bridge::SearchFuture {
+        if self.query_input.is_empty()
+            && !self.internal.trigger_keyword.is_empty()
+            && self.internal.trigger_keyword != "/"
+            && self.internal.trigger_keyword != "~"
+            && self.trigger_kind != "none"
+        {
+            let restored = format!("{} ", self.internal.trigger_keyword);
+            self.internal.keyword_expanded = true;
+            self.clear_preview();
+            return self.commit_query(restored);
+        }
+        crate::runtime_bridge::stale_search()
+    }
+    pub(crate) fn commit_query(&mut self, next: String) -> crate::runtime_bridge::SearchFuture {
+        let (kind, label, keyword, placeholder) = preview_trigger(&next);
+        let (kind, label, keyword, placeholder) = if kind == "none"
+            && collapsed_argument(&next, &self.trigger_kind, &self.internal.trigger_keyword)
+                .is_some()
+        {
+            (
+                self.trigger_kind.clone(),
+                self.trigger_label.clone(),
+                self.internal.trigger_keyword.clone(),
+                self.trigger_placeholder.clone(),
+            )
+        } else {
+            (
+                kind.to_string(),
+                label.to_string(),
+                keyword.to_string(),
+                placeholder.to_string(),
+            )
+        };
+        if kind != self.trigger_kind {
+            self.remember_current();
+        }
+        self.apply_resolved_chrome(&next, &kind, &label, &keyword, &placeholder);
+        if self.trigger_kind != "files" {
+            self.preview_open = false;
+        }
+        self.sync_nav_flags();
+        self.searching = true;
+        self.status_toast.clear();
+        crate::runtime_bridge::search_async(next)
+    }
+    pub(crate) fn apply_resolved_chrome(
+        &mut self,
+        raw: &str,
+        kind: &str,
+        label: &str,
+        keyword: &str,
+        placeholder: &str,
+    ) {
+        let chrome = query_chrome(
+            raw,
+            kind,
+            label,
+            keyword,
+            placeholder,
+            self.internal.keyword_expanded,
+        );
+        self.query = raw.to_string();
+        self.query_input = chrome.input;
+        self.trigger_kind = chrome.kind;
+        self.trigger_label = chrome.label;
+        self.internal.trigger_keyword = chrome.keyword;
+        self.trigger_placeholder = chrome.placeholder;
+    }
+    pub(crate) fn do_apply_search_results(
+        &mut self,
+        snapshot: crate::runtime_bridge::SearchSnapshot,
+    ) -> crate::runtime_bridge::PreviewFuture {
+        self.apply_search_snapshot(snapshot);
+        self.maybe_load_selected_preview(false)
+    }
+    pub(crate) fn do_clear_trigger(&mut self) -> crate::runtime_bridge::SearchFuture {
+        if self.trigger_kind == "none" {
+            return crate::runtime_bridge::stale_search();
+        }
+        self.clear_preview();
+        if self.trigger_kind == "files"
+            && (self.internal.trigger_keyword.is_empty()
+                || self.internal.trigger_keyword == "/"
+                || self.internal.trigger_keyword == "~")
+        {
+            return self.set_query(String::new());
+        }
+        self.set_query(strip_keyword(&self.query, &self.internal.trigger_keyword))
+    }
+    pub(crate) fn do_reload_host_config(&mut self) -> crate::runtime_bridge::SearchFuture {
+        self.vim_mode = crate::runtime_bridge::load_vim_mode();
+        if !self.vim_mode {
+            self.vim_normal = false;
+            self.show_cheatsheet = false;
+        }
+        self.effective_locale = crate::runtime_bridge::effective_locale();
+        if crate::runtime_bridge::launcher_is_visible() {
+            self.searching = true;
+            crate::runtime_bridge::search_async(self.query.clone())
+        } else {
+            crate::runtime_bridge::stale_search()
+        }
+    }
+    pub(crate) fn do_apply_locale(&mut self, payload: String) {
+        let trimmed = payload.trim();
+        if trimmed == "en" || trimmed == "zh-CN" {
+            self.effective_locale = trimmed.to_string();
+        } else {
+            self.effective_locale = crate::runtime_bridge::effective_locale();
+        }
+    }
+    pub(crate) fn apply_search_snapshot(
+        &mut self,
+        snapshot: crate::runtime_bridge::SearchSnapshot,
+    ) {
+        if snapshot.stale {
+            self.internal.summon_jump_armed = false;
+            if self.internal.jump_nav {
+                self.internal.jump_nav = false;
+                self.internal.pending_jump_id.clear();
+            }
+            if self.query.is_empty() {
+                self.searching = false;
+            }
+            return;
+        }
+        let previous_jump = self.current_jump_entry();
+        let previous_query = self.query.clone();
+        let previous_ids: Vec<String> = self.items.iter().map(|item| item.id.clone()).collect();
+        let previous_index = self.selected_index;
+        let previous_id = previous_ids.get(previous_index).cloned();
+        self.apply_resolved_chrome(
+            &snapshot.query,
+            &snapshot.trigger_kind,
+            &snapshot.trigger_label,
+            &snapshot.trigger_keyword,
+            &snapshot.trigger_placeholder,
+        );
+        self.items = map_items(snapshot.items);
+        self.searching = false;
+        let preserved_index =
+            previous_id.and_then(|id| self.items.iter().position(|item| item.id == id));
+        let pinned_index = Self::matched_select_index(&snapshot.select_path, &self.items);
+        if let Some(index) = pinned_index {
+            self.selected_index = index;
+        } else {
+            self.selected_index = preserved_index.unwrap_or(0);
+        }
+        if !self.internal.pending_jump_id.is_empty() {
+            let id = std::mem::take(&mut self.internal.pending_jump_id);
+            if let Some(index) = self.items.iter().position(|item| item.id == id) {
+                self.selected_index = index;
+            }
+        }
+        self.status_toast = snapshot.status_hint;
+        self.buffer_count = snapshot.buffer_count;
+        self.sync_selection();
+        let list_changed = previous_ids.len() != self.items.len()
+            || previous_ids
+                .iter()
+                .zip(self.items.iter())
+                .any(|(previous, item)| previous != &item.id);
+        let follow = if let Some(index) = pinned_index {
+            crate::results_scroll::ResultsFollow::Reveal(index)
+        } else {
+            crate::results_scroll::plan_results_follow(
+                list_changed,
+                preserved_index.is_some(),
+                previous_index,
+                self.selected_index,
+            )
+        };
+        crate::results_scroll::follow_results(follow);
+        if self.trigger_kind == "files" && !self.selected_path.is_empty() {
+            self.preview_open = true;
+        } else if self.selected_path.is_empty() {
+            self.clear_preview();
+        }
+        self.sync_nav_flags();
+        if self.internal.summon_jump_armed {
+            self.internal.summon_jump_armed = false;
+            if !self.internal.jump_nav
+                && (self.query != previous_query || self.current_jump_entry() != previous_jump)
+            {
+                self.push_past_location(previous_jump);
+            }
+        }
+        self.internal.jump_nav = false;
+        self.capture_visible_origin();
+    }
+}

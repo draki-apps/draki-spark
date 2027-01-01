@@ -1,0 +1,12 @@
+[package]
+name = "spark-cap-exec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Capability-gated command execution for Spark plugins"
+
+[dependencies]
+anyhow.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true

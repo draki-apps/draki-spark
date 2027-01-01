@@ -1,0 +1,96 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::engine::{
+    os_macos_extensions, portable_extensions, render_core, render_os_macos, render_portable,
+};
+use crate::model::FilePreview;
+use crate::provider::{PreviewPlatform, PreviewProvider, PreviewProviderMeta};
+
+enum BuiltinRoute {
+    OsMacos,
+    Portable,
+    Core,
+}
+
+struct BuiltinProvider {
+    meta: PreviewProviderMeta,
+    route: BuiltinRoute,
+}
+
+impl PreviewProvider for BuiltinProvider {
+    fn meta(&self) -> &PreviewProviderMeta {
+        &self.meta
+    }
+
+    fn render(&self, path: &Path, page: u32) -> Option<FilePreview> {
+        match self.route {
+            BuiltinRoute::OsMacos => render_os_macos(path, page),
+            BuiltinRoute::Portable => render_portable(path, page),
+            BuiltinRoute::Core => render_core(path, page),
+        }
+    }
+}
+
+pub(crate) fn providers() -> Vec<Arc<dyn PreviewProvider>> {
+    vec![
+        Arc::new(builtin(
+            "builtin:os-macos",
+            "macOS Quick Look",
+            vec![PreviewPlatform::Macos],
+            vec![PreviewPlatform::Macos],
+            os_macos_extensions(),
+            80,
+            BuiltinRoute::OsMacos,
+        )),
+        Arc::new(builtin(
+            "builtin:portable-docs",
+            "Portable documents",
+            all_platforms(),
+            vec![PreviewPlatform::Linux, PreviewPlatform::Windows],
+            portable_extensions(),
+            40,
+            BuiltinRoute::Portable,
+        )),
+        Arc::new(builtin(
+            "builtin:core",
+            "Core preview",
+            all_platforms(),
+            all_platforms(),
+            &[],
+            10,
+            BuiltinRoute::Core,
+        )),
+    ]
+}
+
+fn builtin(
+    id: &str,
+    name: &str,
+    supported: Vec<PreviewPlatform>,
+    defaults: Vec<PreviewPlatform>,
+    extensions: &[&str],
+    priority: i32,
+    route: BuiltinRoute,
+) -> BuiltinProvider {
+    BuiltinProvider {
+        meta: PreviewProviderMeta {
+            id: id.to_string(),
+            name: name.to_string(),
+            supported_platforms: supported,
+            default_platforms: defaults,
+            extensions: extensions.iter().map(|ext| (*ext).to_string()).collect(),
+            filenames: Vec::new(),
+            priority,
+        },
+        route,
+    }
+}
+
+fn all_platforms() -> Vec<PreviewPlatform> {
+    vec![
+        PreviewPlatform::Macos,
+        PreviewPlatform::Linux,
+        PreviewPlatform::Windows,
+    ]
+}

@@ -1,0 +1,18 @@
+[package]
+name = "spark-cap-browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Native host capability for live browser tabs without launching closed browsers"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+spark-core.workspace = true
+spark-plugin-sdk.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

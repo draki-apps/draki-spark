@@ -1,0 +1,70 @@
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct QueryChrome {
+    pub(crate) input: String,
+    pub(crate) kind: String,
+    pub(crate) label: String,
+    pub(crate) keyword: String,
+    pub(crate) placeholder: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SelectionFooter {
+    pub(crate) primary_action: String,
+    pub(crate) primary_label: String,
+    pub(crate) can_reveal: bool,
+    pub(crate) can_preview: bool,
+    pub(crate) can_copy_path: bool,
+}
+
+/// One Normal-mode footer slot. Letters stay aligned with `activate_leap_action`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LeapActionDisplay {
+    pub letter: String,
+    pub label: String,
+    pub hint: String,
+    pub test_id: String,
+    pub action: String,
+}
+
+/// A jump-list location: the query plus the selected result id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct JumpEntry {
+    pub query: String,
+    pub selected_id: String,
+}
+
+pub(crate) const ROOT_PLACEHOLDER: &str =
+    "Search apps, files, math, or gg · ddg · gpt · gh · cb · /";
+pub(crate) const LEAP_LETTERS: [&str; 5] = ["A", "S", "D", "F", "G"];
+pub(crate) const JUMP_LIMIT: usize = 32;
+pub(crate) const FULL_PAGE_ROWS: usize = 8;
+pub(crate) const HALF_PAGE_ROWS: usize = 4;
+
+#[derive(Debug, Clone)]
+pub(crate) struct InternalState {
+    /// Backspace just restored a keyword alias, so the trailing space must not re-collapse.
+    pub(crate) keyword_expanded: bool,
+    pub(crate) trigger_keyword: String,
+    pub(crate) selected_preview: String,
+    pub(crate) selected_primary_action: String,
+    pub(crate) selected_can_reveal: bool,
+    pub(crate) selected_can_copy_path: bool,
+    pub(crate) selected_control_kind: String,
+    pub(crate) selected_autocomplete: String,
+    pub(crate) preview_duration_ms: u64,
+    pub(crate) leap_actions: Vec<LeapActionDisplay>,
+    pub(crate) jump_list: Vec<JumpEntry>,
+    /// Index of the current jump-list entry. Forward entries live after the cursor.
+    pub(crate) jump_cursor: usize,
+    pub(crate) pending_jump_id: String,
+    pub(crate) jump_nav: bool,
+    pub(crate) summon_jump_armed: bool,
+    pub(crate) snippet_fill_body: String,
+    pub(crate) snippet_fill_clipboard: String,
+    pub(crate) snip_index_0: u32,
+    pub(crate) snip_index_1: u32,
+    pub(crate) snip_index_2: u32,
+    pub(crate) snip_index_3: u32,
+    pub(crate) snip_index_4: u32,
+    pub(crate) snip_index_5: u32,
+}

@@ -1,0 +1,321 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use tokio::task::JoinSet;
+
+use super::SparkEngine;
+use super::discovery::{ensure_bare_trigger_completes, plugin_discovery_items};
+use super::providers::{app_query, clipboard_query, file_query, plugin_query, system_query};
+use super::route::{QueryRoute, route_for};
+use crate::context_rank::{SummonContext, build_lazy_empty_state_items, rank_items_smart};
+use crate::files::{browse_path_with_pin, equivalent_paths};
+use crate::model::{QueryResponse, SearchItem, TriggerBadge};
+
+pub(super) async fn search_with_context(
+    engine: &SparkEngine,
+    raw_query: &str,
+    limit: usize,
+    summon_ctx: &SummonContext,
+) -> QueryResponse {
+    let generation = engine.generation.fetch_add(1, Ordering::AcqRel) + 1;
+    let cancel = engine.scope.token().child_token();
+    engine.supersede(cancel.clone());
+    let trimmed = raw_query.trim();
+    if trimmed.is_empty() {
+        if limit == 0 || cancel.is_cancelled() {
+            return QueryResponse {
+                generation,
+                trigger_badge: None,
+                items: Vec::new(),
+                status_hint: if cancel.is_cancelled() {
+                    "Cancelled".to_string()
+                } else {
+                    String::new()
+                },
+            };
+        }
+        let triggers = engine.plugins.static_triggers();
+        let snippets_enabled = triggers
+            .iter()
+            .any(|meta| meta.plugin_id == "snippets" || meta.trigger.eq_ignore_ascii_case("snip"));
+        let mut items = build_lazy_empty_state_items(
+            summon_ctx,
+            &triggers,
+            engine.is_core_plugin_enabled("clipboard"),
+            snippets_enabled,
+            engine.is_core_plugin_enabled("files"),
+        );
+        if !engine.is_core_plugin_enabled("web-search") {
+            items.retain(|item| item.id != "empty:gg");
+        }
+        let ai_enabled = triggers
+            .iter()
+            .any(|meta| meta.plugin_id == "ai" || meta.trigger.eq_ignore_ascii_case("gpt"));
+        if !ai_enabled {
+            items.retain(|item| item.id != "empty:gpt");
+        }
+        items.truncate(limit);
+        let status_hint =
+            if summon_ctx.focused_in_text_input && engine.is_core_plugin_enabled("clipboard") {
+                "Text input focused · Press → or ↵ for Clipboard History".to_string()
+            } else {
+                format!("{} quick actions", items.len())
+            };
+        return QueryResponse {
+            generation,
+            trigger_badge: None,
+            items,
+            status_hint,
+        };
+    }
+
+    let (context, mut badge) = engine.parse_query(raw_query, generation, limit);
+    let route = route_for(context.trigger.as_deref(), badge.as_ref());
+    if limit == 0 || cancel.is_cancelled() {
+        return finish(FinishSearch {
+            generation,
+            trigger_badge: badge,
+            items: Vec::new(),
+            limit,
+            cancelled: cancel.is_cancelled(),
+            route,
+            query_terms: &context.terms,
+            latched_id: None,
+            usage_counts: &HashMap::new(),
+        });
+    }
+
+    let mut items = Vec::new();
+    let mut tasks = JoinSet::new();
+    match route {
+        QueryRoute::Clipboard => {
+            if engine.is_core_plugin_enabled("clipboard") {
+                engine.fanout(
+                    &mut tasks,
+                    cancel.clone(),
+                    clipboard_query(Arc::clone(&engine.clipboard), context.terms.clone(), limit),
+                );
+            }
+        }
+        QueryRoute::Browse => {
+            if engine.is_core_plugin_enabled("files") {
+                let pin = summon_ctx.pin_path.as_deref().map(std::path::Path::new);
+                let (browse_badge, browsed) = browse_path_with_pin(&context.terms, limit, pin);
+                badge = Some(browse_badge);
+                items.extend(browsed);
+            }
+        }
+        QueryRoute::FileSearch => {
+            if engine.is_core_plugin_enabled("files") {
+                engine.record_file_search();
+                engine.fanout(
+                    &mut tasks,
+                    cancel.clone(),
+                    file_query(context.terms.clone(), limit, cancel.clone()),
+                );
+            }
+        }
+        QueryRoute::Plugin => {
+            if engine.is_core_plugin_enabled("web-search")
+                && let Some((_, item)) = engine.web_search.match_trigger(trimmed)
+            {
+                items.push(item);
+            }
+            engine.fanout(
+                &mut tasks,
+                cancel.clone(),
+                plugin_query(Arc::clone(&engine.plugins), context.clone(), cancel.clone()),
+            );
+        }
+        QueryRoute::Web => {
+            if engine.is_core_plugin_enabled("web-search")
+                && let Some((_, item)) = engine.web_search.match_trigger(trimmed)
+            {
+                items.push(item);
+            }
+        }
+        QueryRoute::Global => {
+            let terms = context.terms.clone();
+            engine.fanout(
+                &mut tasks,
+                cancel.clone(),
+                app_query(Arc::clone(&engine.apps), terms.clone(), limit),
+            );
+            engine.fanout(
+                &mut tasks,
+                cancel.clone(),
+                system_query(terms.clone(), limit),
+            );
+            if engine.is_core_plugin_enabled("files") && terms.chars().count() >= 2 {
+                engine.record_file_search();
+                engine.fanout(
+                    &mut tasks,
+                    cancel.clone(),
+                    file_query(terms.clone(), limit, cancel.clone()),
+                );
+            }
+            engine.fanout(
+                &mut tasks,
+                cancel.clone(),
+                plugin_query(Arc::clone(&engine.plugins), context.clone(), cancel.clone()),
+            );
+            if engine.is_core_plugin_enabled("calculator")
+                && let Some(item) = engine.calculator.evaluate(&terms)
+            {
+                items.push(item);
+            }
+        }
+    }
+
+    while let Some(joined) = tasks.join_next().await {
+        if let Ok(batch) = joined {
+            items.extend(batch);
+        }
+    }
+
+    let cancelled = cancel.is_cancelled();
+    if !cancelled {
+        match route {
+            QueryRoute::Global => {
+                let query = context.terms.trim();
+                if query.chars().count() >= 2 {
+                    items.extend(plugin_discovery_items(
+                        &engine.plugins.static_triggers(),
+                        query,
+                    ));
+                }
+            }
+            QueryRoute::Plugin if context.terms.is_empty() && !context.raw_query.ends_with(' ') => {
+                if let Some(trigger) = context.trigger.as_deref() {
+                    ensure_bare_trigger_completes(&mut items, trigger);
+                }
+            }
+            _ => {}
+        }
+    }
+    if items.is_empty()
+        && !cancelled
+        && engine.is_core_plugin_enabled("web-search")
+        && matches!(route, QueryRoute::Global | QueryRoute::Plugin)
+    {
+        items.extend(engine.web_search.fallback_items(trimmed));
+    }
+    let query_key = context.terms.trim().to_ascii_lowercase();
+    let latched_id = if query_key.is_empty() {
+        None
+    } else {
+        engine
+            .latches
+            .lock()
+            .expect("spark-engine latches mutex poisoned")
+            .get(&query_key)
+            .cloned()
+    };
+    let usage = engine
+        .usage_counts
+        .lock()
+        .expect("spark-engine usage_counts mutex poisoned")
+        .clone();
+    let pinned_item = summon_ctx.pin_path.as_deref().and_then(|pin| {
+        items
+            .iter()
+            .find(|item| {
+                item.path
+                    .as_deref()
+                    .is_some_and(|path| equivalent_paths(path, pin))
+            })
+            .cloned()
+    });
+    let mut response = finish(FinishSearch {
+        generation,
+        trigger_badge: badge,
+        items,
+        limit,
+        cancelled,
+        route,
+        query_terms: &context.terms,
+        latched_id: latched_id.as_deref(),
+        usage_counts: &usage,
+    });
+    if let Some(pinned_item) = pinned_item {
+        let kept = response.items.iter().any(|item| {
+            item.path.as_deref().is_some_and(|path| {
+                pinned_item
+                    .path
+                    .as_deref()
+                    .is_some_and(|pin| equivalent_paths(path, pin))
+            })
+        });
+        if !kept {
+            response.items.push(pinned_item);
+        }
+    }
+    response
+}
+
+struct FinishSearch<'a> {
+    generation: u64,
+    trigger_badge: Option<TriggerBadge>,
+    items: Vec<SearchItem>,
+    limit: usize,
+    cancelled: bool,
+    route: QueryRoute,
+    query_terms: &'a str,
+    latched_id: Option<&'a str>,
+    usage_counts: &'a HashMap<String, u32>,
+}
+
+fn finish(params: FinishSearch<'_>) -> QueryResponse {
+    let items = rank_and_dedupe(
+        params.items,
+        params.limit,
+        params.query_terms,
+        params.latched_id,
+        params.usage_counts,
+    );
+    let count = items.len();
+    QueryResponse {
+        generation: params.generation,
+        trigger_badge: params.trigger_badge,
+        items,
+        status_hint: status_hint(params.route, count, params.cancelled),
+    }
+}
+
+fn status_hint(route: QueryRoute, count: usize, cancelled: bool) -> String {
+    if cancelled {
+        return "Cancelled".to_string();
+    }
+    match route {
+        QueryRoute::Clipboard => format!("{count} clipboard items"),
+        QueryRoute::Browse => format!("{count} items"),
+        QueryRoute::FileSearch => format!("{count} files"),
+        QueryRoute::Plugin | QueryRoute::Global => format!("{count} results"),
+        QueryRoute::Web => "Web search".to_string(),
+    }
+}
+
+fn rank_and_dedupe(
+    mut items: Vec<SearchItem>,
+    limit: usize,
+    query_terms: &str,
+    latched_id: Option<&str>,
+    usage_counts: &HashMap<String, u32>,
+) -> Vec<SearchItem> {
+    items.sort_by(|left, right| {
+        right
+            .score
+            .cmp(&left.score)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    let mut seen = HashSet::new();
+    items.retain(|item| seen.insert(item.id.clone()));
+    rank_items_smart(&mut items, query_terms, latched_id, usage_counts);
+    if limit == 0 {
+        items.clear();
+    } else {
+        items.truncate(limit);
+    }
+    items
+}

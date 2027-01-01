@@ -1,0 +1,248 @@
+#[allow(unused_imports)]
+use super::super::{
+    ControlChoiceDisplay, DisplayItem, PathBreadcrumbDisplay, PreviewDirEntryDisplay,
+    SecondaryActionDisplay, State,
+};
+#[allow(unused_imports)]
+use super::rows::*;
+#[allow(unused_imports)]
+use super::triggers::*;
+#[allow(unused_imports)]
+use super::types::*;
+
+impl State {
+    pub(crate) fn do_jump_visible_digit(
+        &mut self,
+        digit: usize,
+    ) -> crate::runtime_bridge::PreviewFuture {
+        if !(1..=9).contains(&digit) {
+            return crate::runtime_bridge::stale_preview();
+        }
+        let index = self.visible_first_index.saturating_add(digit - 1);
+        self.jump_to_index(index, true)
+    }
+    pub(crate) fn do_jump_first(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        let future = self.jump_to_index(0, true);
+        self.recompute_visible_edge(0);
+        future
+    }
+    pub(crate) fn do_jump_last(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        if self.items.is_empty() {
+            return crate::runtime_bridge::stale_preview();
+        }
+        let index = self.items.len() - 1;
+        let future = self.jump_to_index(index, true);
+        self.recompute_visible_edge(index);
+        future
+    }
+    pub(crate) fn do_jump_back(&mut self) -> crate::runtime_bridge::SearchFuture {
+        let here = self.current_jump_entry();
+        let anchored = self.internal.jump_list.get(self.internal.jump_cursor) != Some(&here);
+        let had_history = !self.internal.jump_list.is_empty();
+        if anchored {
+            self.anchor_current();
+            if !had_history {
+                return crate::runtime_bridge::stale_search();
+            }
+        }
+        if self.internal.jump_cursor == 0 || self.internal.jump_list.is_empty() {
+            return crate::runtime_bridge::stale_search();
+        }
+        self.internal.jump_cursor -= 1;
+        let entry = self.internal.jump_list[self.internal.jump_cursor].clone();
+        self.restore_jump(entry)
+    }
+    pub(crate) fn do_jump_forward(&mut self) -> crate::runtime_bridge::SearchFuture {
+        if self.internal.jump_cursor + 1 >= self.internal.jump_list.len() {
+            return crate::runtime_bridge::stale_search();
+        }
+        self.internal.jump_cursor += 1;
+        let entry = self.internal.jump_list[self.internal.jump_cursor].clone();
+        self.restore_jump(entry)
+    }
+    pub(crate) fn do_page_down(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        self.scroll_results_page(1, 1.0)
+    }
+    pub(crate) fn do_page_up(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        self.scroll_results_page(-1, 1.0)
+    }
+    pub(crate) fn do_half_page_down(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        self.scroll_results_page(1, 0.5)
+    }
+    pub(crate) fn do_half_page_up(&mut self) -> crate::runtime_bridge::PreviewFuture {
+        self.scroll_results_page(-1, 0.5)
+    }
+    pub(crate) fn do_scroll_preview_down(&mut self) {
+        crate::results_scroll::scroll_preview_by(64.0);
+    }
+    pub(crate) fn do_scroll_preview_up(&mut self) {
+        crate::results_scroll::scroll_preview_by(-64.0);
+    }
+    pub(crate) fn capture_visible_origin(&mut self) {
+        if !(crate::results_scroll::results_geom_ready()) {
+            return;
+        }
+        self.visible_first_index = crate::results_scroll::first_visible_index();
+    }
+    pub(crate) fn recompute_visible_edge(&mut self, index: usize) {
+        let len = self.items.len();
+        if len == 0 {
+            self.visible_first_index = 0;
+            return;
+        }
+        if crate::results_scroll::results_geom_ready() {
+            self.visible_first_index = crate::results_scroll::first_visible_index().min(len - 1);
+        } else {
+            self.visible_first_index = index.min(len - 1);
+        }
+    }
+    pub(crate) fn scroll_results_page(
+        &mut self,
+        direction: i32,
+        fraction: f32,
+    ) -> crate::runtime_bridge::PreviewFuture {
+        let len = self.items.len();
+        if len == 0 {
+            return crate::runtime_bridge::stale_preview();
+        }
+        let next = if let Some(plan) =
+            crate::results_scroll::apply_results_page(direction, fraction)
+        {
+            self.visible_first_index = plan.visible_first.min(len - 1);
+            plan.selected.min(len - 1)
+        } else {
+            let rows = if fraction < 1.0 {
+                HALF_PAGE_ROWS
+            } else {
+                FULL_PAGE_ROWS
+            };
+            let delta = if direction < 0 {
+                -(rows as i32)
+            } else {
+                rows as i32
+            };
+            let index = (self.selected_index as i32 + delta).clamp(0, (len - 1) as i32) as usize;
+            self.visible_first_index = index;
+            index
+        };
+        if next != self.selected_index {
+            self.selected_index = next;
+            self.sync_selection();
+            crate::results_scroll::reveal_index(next);
+        }
+        self.maybe_load_selected_preview(false)
+    }
+    pub(crate) fn jump_to_index(
+        &mut self,
+        index: usize,
+        record: bool,
+    ) -> crate::runtime_bridge::PreviewFuture {
+        if index >= self.items.len() {
+            return crate::runtime_bridge::stale_preview();
+        }
+        if record && index != self.selected_index {
+            self.remember_current();
+        }
+        self.selected_index = index;
+        self.sync_selection();
+        crate::results_scroll::reveal_index(index);
+        self.capture_visible_origin();
+        self.maybe_load_selected_preview(false)
+    }
+    pub(crate) fn current_jump_entry(&self) -> JumpEntry {
+        JumpEntry {
+            query: self.query.clone(),
+            selected_id: self
+                .items
+                .get(self.selected_index)
+                .map(|item| item.id.clone())
+                .unwrap_or_default(),
+        }
+    }
+    pub(crate) fn remember_current(&mut self) {
+        if self.internal.jump_nav {
+            return;
+        }
+        let here = self.current_jump_entry();
+        if self.internal.jump_cursor < self.internal.jump_list.len() {
+            self.internal
+                .jump_list
+                .truncate(self.internal.jump_cursor + 1);
+        }
+        if self.internal.jump_list.last() == Some(&here) {
+            self.internal.jump_cursor = self.internal.jump_list.len().saturating_sub(1);
+            return;
+        }
+        self.internal.jump_list.push(here);
+        self.trim_jump_list();
+        self.internal.jump_cursor = self.internal.jump_list.len().saturating_sub(1);
+    }
+    pub(crate) fn anchor_current(&mut self) {
+        if self.internal.jump_nav {
+            return;
+        }
+        let here = self.current_jump_entry();
+        if self.internal.jump_list.get(self.internal.jump_cursor) == Some(&here) {
+            return;
+        }
+        if self.internal.jump_cursor < self.internal.jump_list.len() {
+            self.internal
+                .jump_list
+                .truncate(self.internal.jump_cursor + 1);
+        }
+        if self.internal.jump_list.last() != Some(&here) {
+            self.internal.jump_list.push(here);
+            self.trim_jump_list();
+        }
+        self.internal.jump_cursor = self.internal.jump_list.len().saturating_sub(1);
+    }
+    pub(crate) fn push_past_location(&mut self, past: JumpEntry) {
+        if self.internal.jump_nav {
+            return;
+        }
+        let here = self.current_jump_entry();
+        if past == here {
+            return;
+        }
+        if self.internal.jump_cursor < self.internal.jump_list.len() {
+            self.internal
+                .jump_list
+                .truncate(self.internal.jump_cursor + 1);
+        }
+        if self.internal.jump_list.last() != Some(&past) {
+            self.internal.jump_list.push(past);
+        }
+        if self.internal.jump_list.last() != Some(&here) {
+            self.internal.jump_list.push(here);
+        }
+        self.trim_jump_list();
+        self.internal.jump_cursor = self.internal.jump_list.len().saturating_sub(1);
+    }
+    pub(crate) fn trim_jump_list(&mut self) {
+        if self.internal.jump_list.len() <= JUMP_LIMIT {
+            return;
+        }
+        let drop_count = self.internal.jump_list.len() - JUMP_LIMIT;
+        self.internal.jump_list.drain(0..drop_count);
+        self.internal.jump_cursor = self.internal.jump_cursor.saturating_sub(drop_count);
+    }
+    pub(crate) fn restore_jump(&mut self, entry: JumpEntry) -> crate::runtime_bridge::SearchFuture {
+        if entry.query == self.query {
+            self.internal.pending_jump_id.clear();
+            if let Some(index) = self
+                .items
+                .iter()
+                .position(|item| item.id == entry.selected_id)
+            {
+                self.selected_index = index;
+                self.sync_selection();
+                crate::results_scroll::reveal_index(index);
+                self.capture_visible_origin();
+            }
+            return crate::runtime_bridge::stale_search();
+        }
+        self.internal.pending_jump_id = entry.selected_id;
+        self.internal.jump_nav = true;
+        self.set_query(entry.query)
+    }
+}

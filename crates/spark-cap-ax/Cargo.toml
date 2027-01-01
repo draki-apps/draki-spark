@@ -1,0 +1,13 @@
+[package]
+name = "spark-cap-ax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Native Accessibility capability for Spark window, layout, and menu host calls"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+spark-plugin-sdk.workspace = true
+tokio.workspace = true

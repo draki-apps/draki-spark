@@ -1,0 +1,238 @@
+import {
+  Button,
+  batch,
+  Column,
+  Container,
+  focus,
+  Row,
+  Spacer,
+  Text,
+  TextEditor,
+} from '@draki/core';
+import { KitButton, KitInput } from '@draki/gpui-kit';
+import {
+  ArrowSquareOutIcon,
+  PencilSimpleIcon,
+  TrashIcon,
+} from '@phosphor-icons/react/ssr';
+import { geist, geistMono } from '../../app/fonts.ts';
+import { actions, model } from '../../app/settings/.draki/page.gen';
+import { chip } from './bits';
+import { CARD, FIELD, HINT, MUTED, SNIPPET_PLACEHOLDER, TITLE } from './styles';
+
+type Tx = (english: string, chinese: string) => unknown;
+
+export function SnippetsPanel({ tx }: { tx: Tx }) {
+  return (
+    <>
+      <Container class={CARD}>
+        <Column class="w-full gap-2">
+          <Row class="w-full items-center">
+            {model.snippet_id.isEmpty().branch(
+              <Text style={{ fontFamily: geist }} class={TITLE}>
+                {tx('New Snippet', '新建片段')}
+              </Text>,
+              <Text style={{ fontFamily: geist }} class={TITLE}>
+                {tx('Edit Snippet', '编辑片段')}
+              </Text>,
+            )}
+            <Spacer />
+            <Button
+              class="px-1.5 py-0.5"
+              onClick={batch(actions.clearSnippetDraft, focus('snippet-name'))}
+            >
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {tx('Clear', '清空')}
+              </Text>
+            </Button>
+          </Row>
+          <Row class="w-full gap-2">
+            <Column class="w-full gap-1">
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {tx('Name', '名称')}
+              </Text>
+              <KitInput
+                id="snippet-name"
+                placeholder="Daily Standup"
+                value={model.snippet_name}
+                onChange={actions.setSnippetName}
+                className={FIELD}
+              />
+            </Column>
+            <Column class="w-full gap-1">
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {tx('Keywords', '关键词')}
+              </Text>
+              <KitInput
+                id="snippet-keywords"
+                placeholder="standup, daily"
+                value={model.snippet_keywords}
+                onChange={actions.setSnippetKeywords}
+                className={FIELD}
+              />
+            </Column>
+          </Row>
+          <Text style={{ fontFamily: geist }} class={HINT}>
+            {tx('Snippet Body', '片段正文')}
+          </Text>
+          <Container class="w-full h-[88px] px-2 py-1.5 rounded-[10px] bg-[#f1f4f7]/90 dark:bg-white/6 border border-[#151618]/10 dark:border-white/12 overflow-hidden">
+            <TextEditor
+              content={model.snippet_body}
+              placeholder="Date: {date}"
+              onAction={actions.setSnippetBody}
+              class="text-[12px]"
+            />
+          </Container>
+          <Row class="w-full items-center">
+            <Row class="gap-1.5 items-center">
+              {chip('{date}', actions.appendSnippetToken('{date}'))}
+              {chip('{time}', actions.appendSnippetToken('{time}'))}
+              {chip('{clipboard}', actions.appendSnippetToken('{clipboard}'))}
+              {chip(
+                SNIPPET_PLACEHOLDER,
+                actions.appendSnippetToken(SNIPPET_PLACEHOLDER),
+              )}
+            </Row>
+            <Spacer />
+            <KitButton
+              variant="primary"
+              size="sm"
+              onClick={actions.saveSnippet}
+            >
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[12px] font-medium text-white"
+              >
+                {tx('Save Snippet', '保存片段')}
+              </Text>
+            </KitButton>
+          </Row>
+        </Column>
+      </Container>
+      <Container class={CARD}>
+        <Column class="w-full gap-2">
+          <Text style={{ fontFamily: geist }} class={TITLE}>
+            {tx(
+              'Import VS Code / Neovim Snippets',
+              '导入 VS Code / Neovim 片段',
+            )}
+          </Text>
+          {model.snippet_sources.isEmpty().branch(
+            <Text style={{ fontFamily: geist }} class={HINT}>
+              {tx('No snippet directories found', '没有找到片段目录')}
+            </Text>,
+            <Column class="w-full gap-2">
+              {model.snippet_sources.each(
+                source => (
+                  <Row class="w-full gap-2 items-center">
+                    <Column class="gap-0.5">
+                      <Text
+                        style={{ fontFamily: geist }}
+                        class="text-[12px] font-medium"
+                      >
+                        {source.label}
+                      </Text>
+                      <Text style={{ fontFamily: geistMono }} class={HINT}>
+                        {source.file_count}
+                      </Text>
+                    </Column>
+                    <Spacer />
+                    <KitButton
+                      variant="primary"
+                      size="sm"
+                      onClick={actions.importSnippetSource(source.path)}
+                    >
+                      <Text
+                        style={{ fontFamily: geist }}
+                        class="text-[12px] font-medium text-white"
+                      >
+                        {tx('Import', '导入')}
+                      </Text>
+                    </KitButton>
+                    <KitButton
+                      variant="glass"
+                      size="sm"
+                      onClick={actions.openSnippetSource(source.path)}
+                    >
+                      <Text
+                        style={{ fontFamily: geist }}
+                        class="text-[12px] font-medium"
+                      >
+                        {tx('Open JSON', '打开 JSON')}
+                      </Text>
+                    </KitButton>
+                  </Row>
+                ),
+                { key: source => source.id },
+              )}
+            </Column>,
+          )}
+        </Column>
+      </Container>
+      <Row class="w-full items-center">
+        <Text style={{ fontFamily: geist }} class={HINT}>
+          {tx('Saved to snippets.json', '已保存到 snippets.json')}
+        </Text>
+        <Spacer />
+        <KitButton variant="glass" size="sm" onClick={actions.openSnippetsFile}>
+          <Row class="gap-1 items-center">
+            <Text style={{ fontFamily: geist }} class="text-[12px] font-medium">
+              {tx('Open JSON', '打开 JSON')}
+            </Text>
+            <ArrowSquareOutIcon className={`size-3.5 ${MUTED}`} />
+          </Row>
+        </KitButton>
+      </Row>
+      {model.snippets.isEmpty().branch(
+        <Text style={{ fontFamily: geist }} class={HINT}>
+          {tx('No snippets yet', '还没有片段')}
+        </Text>,
+        <Column class="w-full">
+          {model.snippets.each(
+            snippet => (
+              <Container class="w-full py-2 border-b border-[#151618]/8 dark:border-white/8">
+                <Row class="w-full gap-2 items-center">
+                  <Column class="gap-0.5">
+                    <Text style={{ fontFamily: geist }} class={TITLE}>
+                      {snippet.name}
+                    </Text>
+                    <Row class="gap-1 items-center">
+                      {snippet.keywords.each(
+                        keyword => (
+                          <Text style={{ fontFamily: geistMono }} class={HINT}>
+                            {keyword}
+                          </Text>
+                        ),
+                        { key: keyword => keyword },
+                      )}
+                    </Row>
+                    <Text style={{ fontFamily: geistMono }} class={HINT}>
+                      {snippet.body_preview}
+                    </Text>
+                  </Column>
+                  <Spacer />
+                  <Button
+                    class="w-6 h-6"
+                    onClick={batch(
+                      actions.editSnippet(snippet.id),
+                      focus('snippet-name'),
+                    )}
+                  >
+                    <PencilSimpleIcon className={`size-3.5 ${MUTED}`} />
+                  </Button>
+                  <Button
+                    class="w-6 h-6"
+                    onClick={actions.deleteSnippet(snippet.id)}
+                  >
+                    <TrashIcon className="size-3.5 text-[#9f403d]" />
+                  </Button>
+                </Row>
+              </Container>
+            ),
+            { key: snippet => snippet.id },
+          )}
+        </Column>,
+      )}
+    </>
+  );
+}
