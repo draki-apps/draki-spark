@@ -208,6 +208,8 @@ fn file_buffer_search_toggle_and_batch_execution() {
     assert!(!empty.stale);
     assert_eq!(empty.trigger_kind, "buffer");
     assert_eq!(empty.trigger_label, "Buffer");
+    assert_eq!(empty.trigger_icon_key, "stack");
+    assert_eq!(empty.trigger_tone, "orange");
     assert_eq!(empty.buffer_count, 0);
     assert!(
         empty
@@ -293,25 +295,37 @@ fn file_buffer_search_toggle_and_batch_execution() {
 }
 #[test]
 fn new_trigger_keywords_use_distinct_pills() {
-    for (keyword, kind, label) in [
-        ("ql", "quicklink", "Quicklink"),
-        ("win", "windows", "Windows"),
-        ("menu", "menu", "Menu Bar"),
-        ("wm", "window", "Window"),
-        ("buf", "buffer", "Buffer"),
-    ] {
-        let badge = TriggerBadge {
-            kind: spark_core::TriggerKind::Plugin,
-            keyword: keyword.to_string(),
-            label: "Plugin Name".to_string(),
-            icon_key: "plugin".to_string(),
-            accent_hex: "#000000".to_string(),
-            placeholder: "placeholder".to_string(),
-        };
-        assert_eq!(resolve_ui_trigger_kind(&badge), kind);
-        let (resolved, resolved_label, resolved_keyword, _) = trigger_fields(Some(badge));
-        assert_eq!(resolved, kind);
-        assert_eq!(resolved_label, label);
-        assert_eq!(resolved_keyword, keyword);
+    let _guard = launcher_test_guard();
+    let rows = [
+        ("ql", "quicklinks", "Quicklinks", "globe", "blue"),
+        (
+            "win",
+            "window-switcher",
+            "Window Switcher",
+            "display",
+            "blue",
+        ),
+        ("menu", "menu-bar", "Menu Bar Search", "command", "purple"),
+        (
+            "wm",
+            "window-manager",
+            "Window Management",
+            "display",
+            "blue",
+        ),
+        ("buf", "buffer", "Buffer", "stack", "orange"),
+    ];
+    let mut seen = Vec::new();
+    for (keyword, kind, label, icon, tone) in rows {
+        let pill = lookup_trigger_meta(&format!("{keyword} sample"));
+        assert_eq!(pill.kind, kind, "{keyword}");
+        assert_eq!(pill.label, label, "{keyword}");
+        assert_eq!(pill.icon_key, icon, "{keyword}");
+        assert_eq!(pill.tone, tone, "{keyword}");
+        assert_eq!(pill.keyword, keyword);
+        seen.push(kind.to_string());
     }
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 5);
 }

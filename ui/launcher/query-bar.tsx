@@ -1,5 +1,4 @@
 import {
-  type BoolExpr,
   Button,
   batch,
   Container,
@@ -16,34 +15,16 @@ import { actions, model } from '../../app/.draki/page.gen';
 import { geist, geistMono } from '../../app/fonts.ts';
 import { ICON_BTN, INK_ICON, MUTED_ICON } from './styles';
 import { TriggerPills } from './trigger-pills';
-import { TriggerPillsMore } from './trigger-pills-more';
 
 type Tx = (english: string, chinese: string) => unknown;
 
-export function LauncherQueryBar({
-  tx,
-  pluginLabel,
-  knownTrigger,
-}: {
-  tx: Tx;
-  pluginLabel: unknown;
-  knownTrigger: BoolExpr;
-}) {
+export function LauncherQueryBar({ tx }: { tx: Tx }) {
   return (
     <>
       <Container class="w-full px-4 py-3.5 bg-white/32 dark:bg-white/3">
         <Row class="w-full gap-2.5 items-center">
           <Row class="gap-0 items-center">
-            <TriggerPills
-              tx={tx}
-              pluginLabel={pluginLabel}
-              knownTrigger={knownTrigger}
-            />
-            <TriggerPillsMore
-              tx={tx}
-              pluginLabel={pluginLabel}
-              knownTrigger={knownTrigger}
-            />
+            <TriggerPills tx={tx} />
           </Row>
 
           <Container class="w-full">

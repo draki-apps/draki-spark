@@ -63,6 +63,8 @@ pub(crate) fn footer_snapshot(
         trigger_label: String::new(),
         trigger_keyword: String::new(),
         trigger_placeholder: ROOT_PLACEHOLDER.to_string(),
+        trigger_icon_key: String::new(),
+        trigger_tone: String::new(),
         items,
         status_hint: "results".to_string(),
         select_path: None,

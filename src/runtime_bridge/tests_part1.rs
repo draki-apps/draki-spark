@@ -95,35 +95,63 @@ fn map_item_keeps_primary_action_and_path_secondaries() {
     assert_eq!(trigger.primary_action, "complete_query");
 }
 #[test]
-fn browser_history_keyword_uses_the_history_pill() {
-    let badge = TriggerBadge {
-        kind: spark_core::TriggerKind::Plugin,
-        keyword: "bh".to_string(),
-        label: "Browser History".to_string(),
-        icon_key: "globe".to_string(),
-        accent_hex: "#64D2FF".to_string(),
-        placeholder: "Search browser history".to_string(),
-    };
-    assert_eq!(resolve_ui_trigger_kind(&badge), "history");
+fn accent_hex_maps_onto_the_eight_pill_tones() {
+    assert_eq!(tone_for_accent_hex("#000000"), "neutral");
+    assert_eq!(tone_for_accent_hex("#FFFFFF"), "neutral");
+    assert_eq!(tone_for_accent_hex("#24292F"), "neutral");
+    assert_eq!(tone_for_accent_hex("#EF4444"), "red");
+    assert_eq!(tone_for_accent_hex("#F59E0B"), "orange");
+    assert_eq!(tone_for_accent_hex("#22C55E"), "green");
+    assert_eq!(tone_for_accent_hex("#06B6D4"), "cyan");
+    assert_eq!(tone_for_accent_hex("#3B82F6"), "blue");
+    assert_eq!(tone_for_accent_hex("#8B5CF6"), "purple");
+    assert_eq!(tone_for_accent_hex("#EC4899"), "pink");
+    assert_eq!(tone_for_accent_hex("nope"), "neutral");
 }
 #[test]
-fn case_color_and_grep_keywords_use_their_own_pills() {
-    for (keyword, kind) in [
-        ("case", "case"),
-        ("color", "color"),
-        ("rg", "rg"),
-        ("RG", "rg"),
-    ] {
-        let badge = TriggerBadge {
-            kind: spark_core::TriggerKind::Plugin,
-            keyword: keyword.to_string(),
-            label: keyword.to_string(),
-            icon_key: "plugin".to_string(),
-            accent_hex: "#000000".to_string(),
-            placeholder: String::new(),
-        };
-        assert_eq!(resolve_ui_trigger_kind(&badge), kind);
-    }
+fn core_triggers_win_over_plugin_ids_and_aliases_follow_manifests() {
+    let alias = spark_core::PluginTriggerMeta {
+        plugin_id: "github".to_string(),
+        name: "Custom Git".to_string(),
+        trigger: "customgh".to_string(),
+        icon_key: "scan".to_string(),
+        accent_hex: "#EC4899".to_string(),
+        placeholder: "Do the thing".to_string(),
+        debounce_ms: 0,
+    };
+    let primary = spark_core::PluginTriggerMeta {
+        trigger: "sample".to_string(),
+        plugin_id: "sample-tool".to_string(),
+        name: "Sample Tool".to_string(),
+        ..alias.clone()
+    };
+    let sample = resolve_trigger("sample notes", &[primary, alias.clone()]);
+    assert_eq!(sample.kind, "sample-tool");
+    assert_eq!(sample.label, "Sample Tool");
+    assert_eq!(sample.icon_key, "scan");
+    assert_eq!(sample.tone, "pink");
+    assert_eq!(sample.placeholder, "Do the thing");
+    let reserved = resolve_trigger("customgh", &[alias]);
+    assert_eq!(reserved.kind, "customgh");
+    assert_eq!(resolve_trigger("gh tokio", &[]).kind, "github");
+    assert_eq!(resolve_trigger("gh tokio", &[]).label, "GitHub");
+    assert_eq!(resolve_trigger("youtube clips", &[]).kind, "youtube");
+    assert_eq!(resolve_trigger("f", &[]).kind, "none");
+    assert_eq!(resolve_trigger("f notes", &[]).kind, "files");
+    assert_eq!(resolve_trigger("~/src", &[]).keyword, "~");
+    assert_eq!(resolve_trigger("/tmp", &[]).icon_key, "folder");
+    assert_eq!(resolve_trigger("cb", &[]).label, "Clipboard");
+    assert_eq!(resolve_trigger("buf", &[]).tone, "orange");
+}
+#[test]
+fn browser_history_keyword_uses_the_history_pill() {
+    let _guard = launcher_test_guard();
+    let pill = lookup_trigger_meta("hist notes");
+    assert_eq!(pill.kind, "browser-history");
+    assert_eq!(pill.label, "Browser History");
+    assert_eq!(pill.icon_key, "globe");
+    assert_eq!(pill.tone, tone_for_accent_hex("#64D2FF"));
+    assert_eq!(pill.keyword, "hist");
 }
 #[cfg(unix)]
 #[test]

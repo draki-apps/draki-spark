@@ -68,6 +68,8 @@ pub struct State {
     pub query_input: String,
     pub trigger_kind: String,
     pub trigger_label: String,
+    pub trigger_icon_key: String,
+    pub trigger_tone: String,
     pub trigger_placeholder: String,
     pub items: Vec<DisplayItem>,
     pub selected_index: usize,

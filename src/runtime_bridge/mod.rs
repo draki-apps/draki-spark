@@ -82,6 +82,7 @@ pub(in crate::runtime_bridge) use catalog::{
 };
 pub(in crate::runtime_bridge) use mapping::{map_browser_source, map_snippet};
 pub(in crate::runtime_bridge) use triggers::lock_mutex;
+pub use triggers::{TriggerPresentation, lookup_trigger_meta};
 pub(in crate::runtime_bridge) use types::BoxedFuture;
 
 pub use settings_host::{

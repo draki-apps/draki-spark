@@ -37,78 +37,22 @@ export const WIKI_PILL =
   'px-2.5 py-1 rounded-full bg-[#636363]/12 border border-[#636363]/22 dark:bg-white/10 dark:border-white/15 shadow-xs';
 export const YOUTUBE_PILL =
   'px-2.5 py-1 rounded-full bg-[#FF0033]/12 border border-[#FF0033]/28 shadow-xs';
-export const FILES_PILL =
-  'px-2.5 py-1 rounded-full bg-[#ed8100]/14 border border-[#ed8100]/28 shadow-xs';
-export const CLIP_PILL =
-  'px-2.5 py-1 rounded-full bg-[#27a453]/14 border border-[#27a453]/28 shadow-xs';
-export const AI_PILL =
-  'px-2.5 py-1 rounded-full bg-[#10A37F]/16 border border-[#10A37F]/34 shadow-xs';
-export const EMOJI_PILL =
-  'px-2.5 py-1 rounded-full bg-[#F59E0B]/16 border border-[#F59E0B]/32 shadow-xs';
-export const DEV_PILL =
-  'px-2.5 py-1 rounded-full bg-[#06B6D4]/16 border border-[#06B6D4]/32 shadow-xs';
-export const TR_PILL =
-  'px-2.5 py-1 rounded-full bg-[#10B981]/16 border border-[#10B981]/32 shadow-xs';
-export const VAULT_PILL =
-  'px-2.5 py-1 rounded-full bg-[#175DDC]/16 border border-[#175DDC]/32 shadow-xs';
-export const NET_PILL =
-  'px-2.5 py-1 rounded-full bg-[#4F46E5]/16 border border-[#4F46E5]/32 shadow-xs';
-export const KILL_PILL =
-  'px-2.5 py-1 rounded-full bg-[#E12330]/14 border border-[#E12330]/28 shadow-xs';
-export const PLUG_PILL =
-  'px-2.5 py-1 rounded-full bg-[#6d5efc]/15 border border-[#6d5efc]/30 shadow-xs';
-export const HISTORY_PILL =
-  'px-2.5 py-1 rounded-full bg-[#64D2FF]/16 border border-[#64D2FF]/36 shadow-xs';
-export const CASE_PILL =
-  'px-2.5 py-1 rounded-full bg-[#06B6D4]/16 border border-[#06B6D4]/32 shadow-xs';
-export const COLOR_PILL =
-  'px-2.5 py-1 rounded-full bg-[#EC4899]/16 border border-[#EC4899]/32 shadow-xs';
-export const GREP_PILL =
-  'px-2.5 py-1 rounded-full bg-[#F97316]/16 border border-[#F97316]/32 shadow-xs';
-export const QUICKLINK_PILL =
-  'px-2.5 py-1 rounded-full bg-[#006CEC]/16 border border-[#006CEC]/32 shadow-xs';
-export const WINDOWS_PILL =
-  'px-2.5 py-1 rounded-full bg-[#0A84FF]/16 border border-[#0A84FF]/32 shadow-xs';
-export const MENU_PILL =
-  'px-2.5 py-1 rounded-full bg-[#8B5CF6]/16 border border-[#8B5CF6]/32 shadow-xs';
-export const WINDOW_PILL =
-  'px-2.5 py-1 rounded-full bg-[#0A84FF]/14 border border-[#0A84FF]/30 shadow-xs';
-export const BUFFER_PILL =
-  'px-2.5 py-1 rounded-full bg-[#ed8100]/14 border border-[#ed8100]/28 shadow-xs';
-export const HASH_PILL =
-  'px-2.5 py-1 rounded-full bg-[#8B5CF6]/16 border border-[#8B5CF6]/32 shadow-xs';
-export const ARCHIVE_PILL =
-  'px-2.5 py-1 rounded-full bg-[#F59E0B]/16 border border-[#F59E0B]/32 shadow-xs';
-export const TOP_PILL =
-  'px-2.5 py-1 rounded-full bg-[#FF453A]/16 border border-[#FF453A]/32 shadow-xs';
-export const PORT_PILL =
-  'px-2.5 py-1 rounded-full bg-[#EF4444]/16 border border-[#EF4444]/32 shadow-xs';
-export const TABS_PILL =
+export const TONE_BLUE_PILL =
   'px-2.5 py-1 rounded-full bg-[#3B82F6]/16 border border-[#3B82F6]/32 shadow-xs';
-export const QR_PILL =
-  'px-2.5 py-1 rounded-full bg-[#10B981]/16 border border-[#10B981]/32 shadow-xs';
-export const DOCKER_PILL =
-  'px-2.5 py-1 rounded-full bg-[#0EA5E9]/16 border border-[#0EA5E9]/32 shadow-xs';
-export const K8S_PILL =
-  'px-2.5 py-1 rounded-full bg-[#326CE5]/16 border border-[#326CE5]/32 shadow-xs';
-export const SSH_PILL =
-  'px-2.5 py-1 rounded-full bg-[#14B8A6]/16 border border-[#14B8A6]/32 shadow-xs';
-export const CRATES_PILL =
-  'px-2.5 py-1 rounded-full bg-[#DEA584]/18 border border-[#DEA584]/36 shadow-xs';
-export const NPM_PILL =
-  'px-2.5 py-1 rounded-full bg-[#CB3837]/16 border border-[#CB3837]/32 shadow-xs';
-export const CLIPPER_PILL =
-  'px-2.5 py-1 rounded-full bg-[#10B981]/16 border border-[#10B981]/32 shadow-xs';
-export const OTP_PILL =
-  'px-2.5 py-1 rounded-full bg-[#10B981]/16 border border-[#10B981]/32 shadow-xs';
-export const JWT_PILL =
+export const TONE_ORANGE_PILL =
+  'px-2.5 py-1 rounded-full bg-[#F59E0B]/16 border border-[#F59E0B]/32 shadow-xs';
+export const TONE_GREEN_PILL =
+  'px-2.5 py-1 rounded-full bg-[#22C55E]/16 border border-[#22C55E]/32 shadow-xs';
+export const TONE_PURPLE_PILL =
   'px-2.5 py-1 rounded-full bg-[#8B5CF6]/16 border border-[#8B5CF6]/32 shadow-xs';
-export const IMAGE_PILL =
+export const TONE_PINK_PILL =
   'px-2.5 py-1 rounded-full bg-[#EC4899]/16 border border-[#EC4899]/32 shadow-xs';
-export const PDF_PILL =
+export const TONE_RED_PILL =
   'px-2.5 py-1 rounded-full bg-[#EF4444]/16 border border-[#EF4444]/32 shadow-xs';
-export const OCR_PILL =
+export const TONE_CYAN_PILL =
   'px-2.5 py-1 rounded-full bg-[#06B6D4]/16 border border-[#06B6D4]/32 shadow-xs';
+export const TONE_NEUTRAL_PILL =
+  'px-2.5 py-1 rounded-full bg-[#6B7280]/14 border border-[#6B7280]/28 dark:bg-white/10 dark:border-white/16 shadow-xs';
 
 export const FIELD =
   'w-full text-[12px] bg-[#f1f4f7]/90 dark:bg-white/6 border border-[#151618]/10 dark:border-white/12 rounded-[10px]';

@@ -1,47 +1,13 @@
-#![allow(unused_imports)]
-use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::Mutex;
 
-use anyhow::Context;
-use draki_plugin_clipboard::{ClipboardPlugin, DummyClipboardListener, SystemClipboard};
-use draki_plugin_opener::OpenerPlugin;
-use draki_runtime::{AppHandle, WindowCommand};
-use spark_core::file_buffer::{self, BufferToggle, FileBuffer};
-use spark_core::system::execute_system_command;
-use spark_core::{
-    ActiveContext, AsyncPluginProvider, ClipboardStore, ContextProviderRegistry, FilePreview,
-    FrontmostAppRef, HotkeySetupManager, ItemAction, ItemControl, ItemKind, PluginActionOutcome,
-    PluginHotkeyBinding, PluginHotkeyStore, QueryResponse, SearchItem, SparkEngine,
-    SpotlightConflictStatus, SummonContext, TaskScope, TriggerBadge, detect_summon_context,
-    preview_path_page_async,
-};
-use spark_plugin_host::WasmPluginHost;
-use tokio_util::sync::CancellationToken;
+use spark_core::{AsyncPluginProvider, PluginTriggerMeta, SpotlightConflictStatus};
 
-use crate::plugin_hub::PluginHub;
-
-use super::activate::*;
-use super::browse::*;
-use super::buffer::*;
-use super::catalog::*;
-use super::clipboard::*;
-use super::launcher::*;
-use super::mapping::*;
-use super::pasteboard::*;
-use super::plugin_actions::*;
-use super::preview::*;
-use super::runtime::*;
-use super::search::*;
-use super::summon::*;
-use super::types::*;
-use super::{commit_after_debounce, debounce_delay_for_query, supersede_debounce};
+use super::types::{HotkeyView, tone_for_accent_hex};
 
 pub(in crate::runtime_bridge) fn lock_mutex<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().expect("spark mutex poisoned")
 }
+
 pub(in crate::runtime_bridge) fn view_from_status(status: SpotlightConflictStatus) -> HotkeyView {
     let wants_cmd_space = status.active_hotkey.eq_ignore_ascii_case("Cmd+Space");
     HotkeyView {
@@ -53,164 +19,165 @@ pub(in crate::runtime_bridge) fn view_from_status(status: SpotlightConflictStatu
         active_hotkey: status.active_hotkey,
     }
 }
-pub(in crate::runtime_bridge) fn presented_trigger(
-    query: &str,
-    badge: Option<TriggerBadge>,
-) -> (String, String, String, String) {
-    let fields = trigger_fields(badge);
-    if fields.0 != "none" {
-        return fields;
+
+/// Pill metadata for one typed trigger. Plugin rows come from manifest triggers and aliases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TriggerPresentation {
+    pub kind: String,
+    pub label: String,
+    pub keyword: String,
+    pub placeholder: String,
+    pub icon_key: String,
+    pub tone: String,
+}
+
+/// Resolves the launcher pill for `query` from core triggers, then `hub.static_triggers()`.
+pub fn lookup_trigger_meta(query: &str) -> TriggerPresentation {
+    resolve_trigger(query, &super::launcher::install().hub.static_triggers())
+}
+
+pub(crate) fn resolve_trigger(query: &str, triggers: &[PluginTriggerMeta]) -> TriggerPresentation {
+    let trimmed = query.trim_start();
+    if trimmed.is_empty() {
+        return none_trigger();
     }
-    bare_keyword_trigger(query).unwrap_or(fields)
+    if trimmed.starts_with('/') || trimmed.starts_with('~') {
+        let keyword = if trimmed.starts_with('~') { "~" } else { "/" };
+        return row(
+            "files",
+            "Files",
+            keyword,
+            "Search files and folders",
+            "folder",
+            "orange",
+        );
+    }
+    let (head, rest) = trimmed
+        .split_once(char::is_whitespace)
+        .unwrap_or((trimmed, ""));
+    if head.eq_ignore_ascii_case("f") && !rest.trim().is_empty() {
+        return row("files", "Files", head, "Search files", "folder", "orange");
+    }
+    core_trigger(head)
+        .or_else(|| plugin_trigger(head, triggers))
+        .unwrap_or_else(none_trigger)
 }
-pub(in crate::runtime_bridge) fn bare_keyword_trigger(
-    query: &str,
-) -> Option<(String, String, String, String)> {
-    let keyword = query.split_whitespace().next()?;
-    let kind = ui_kind_for_keyword(&keyword.to_ascii_lowercase())?;
-    let label = ui_trigger_label(&kind, String::new());
-    let placeholder = keyword_placeholder(&kind);
-    Some((kind, label, keyword.to_string(), placeholder))
-}
-pub(in crate::runtime_bridge) fn ui_kind_for_keyword(keyword: &str) -> Option<String> {
-    let kind = match keyword {
-        "b64" | "hash" => "hash",
-        "zip" => "archive",
-        "top" => "top",
-        "port" => "port",
-        "tab" => "tabs",
-        "qr" => "qr",
-        "dk" => "docker",
-        "k8s" => "k8s",
-        "ssh" => "ssh",
-        "crate" => "crates",
-        "npm" => "npm",
-        "clip" => "clip",
-        "otp" => "otp",
-        "jwt" => "jwt",
-        "img" => "image",
-        "pdf" => "pdf",
-        "ocr" => "ocr",
+
+fn core_trigger(keyword: &str) -> Option<TriggerPresentation> {
+    let spec = match keyword.to_ascii_lowercase().as_str() {
+        "gg" => "google|Google|Search Google|google|blue",
+        "ddg" => "duckduckgo|DuckDuckGo|Search DuckDuckGo|duckduckgo|orange",
+        "gh" => "github|GitHub|Search GitHub|github|neutral",
+        "wiki" => "wiki|Wiki|Search Wikipedia|wiki|neutral",
+        "yt" | "youtube" => "youtube|YouTube|Search YouTube|youtube|red",
+        "cb" => "clipboard|Clipboard|Search clipboard history|clipboard|green",
+        "buf" => "buffer|Buffer|Filter buffered files|stack|orange",
         _ => return None,
     };
-    Some(kind.to_string())
+    let mut parts = spec.split('|');
+    Some(row(
+        parts.next()?,
+        parts.next()?,
+        keyword,
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+    ))
 }
-pub(in crate::runtime_bridge) fn keyword_placeholder(kind: &str) -> String {
-    match kind {
-        "hash" => "Text, file path, checksum, or Base64",
-        "archive" => "Compress the selection, or extract a .zip",
-        "top" => "Filter processes, or type cpu / mem",
-        "port" => "Filter by port number (e.g. 3000) or process name",
-        "tabs" => "Search open browser tabs by title or URL",
-        "qr" => "Enter URL or text (empty uses active browser tab URL)",
-        "docker" => "Containers, or `img <name>` to search & run images",
-        "k8s" => "Pods, `ctx` contexts, `ns` namespaces, or `pf` port-forward",
-        "ssh" => "Search SSH hosts by alias, IP, or user",
-        "crates" => "Search crates.io (or empty to check Cargo.toml updates)",
-        "npm" => "Search npm packages (or empty to check package.json updates)",
-        "clip" => "Clean URL or clip active tab as Markdown",
-        "otp" => "Search 2FA codes, otp add <uri>, pw 24, or key ed25519",
-        "jwt" => "Paste a JWT (eyJ...) or select a .pem/.crt/.cer file",
-        "image" => "Scan document, convert PNG/JPG/WebP, strip EXIF, or merge to PDF",
-        "pdf" => "Merge selected PDFs, extract text/OCR, or export pages as PNG",
-        "ocr" => "Capture screen OCR, scan QR code from screen/clipboard/image",
-        _ => return default_placeholder(),
+
+fn plugin_trigger(keyword: &str, triggers: &[PluginTriggerMeta]) -> Option<TriggerPresentation> {
+    let meta = triggers
+        .iter()
+        .find(|meta| meta.trigger.eq_ignore_ascii_case(keyword))?;
+    let placeholder = if meta.placeholder.trim().is_empty() {
+        default_placeholder()
+    } else {
+        meta.placeholder.clone()
+    };
+    let icon_key = if meta.icon_key.trim().is_empty() {
+        "plugin"
+    } else {
+        meta.icon_key.as_str()
+    };
+    Some(row(
+        &plugin_kind(&meta.plugin_id, &meta.trigger),
+        &meta.name,
+        keyword,
+        &placeholder,
+        icon_key,
+        tone_for_accent_hex(&meta.accent_hex),
+    ))
+}
+
+fn plugin_kind(plugin_id: &str, trigger: &str) -> String {
+    let normalized = normalize_kind(plugin_id);
+    if !normalized.is_empty() && !is_reserved_kind(&normalized) {
+        return normalized;
     }
-    .to_string()
+    let from_trigger = normalize_kind(trigger);
+    if !from_trigger.is_empty() && !is_reserved_kind(&from_trigger) {
+        return from_trigger;
+    }
+    if normalized.is_empty() {
+        "plugin".to_string()
+    } else {
+        normalized
+    }
 }
-pub(in crate::runtime_bridge) fn trigger_fields(
-    badge: Option<TriggerBadge>,
-) -> (String, String, String, String) {
-    match badge {
-        Some(badge) => {
-            let kind = resolve_ui_trigger_kind(&badge);
-            let label = ui_trigger_label(&kind, badge.label);
-            let placeholder = if badge.placeholder.is_empty() {
-                default_placeholder()
-            } else {
-                badge.placeholder
-            };
-            (kind, label, badge.keyword, placeholder)
+
+fn normalize_kind(value: &str) -> String {
+    let mut kind = String::new();
+    let mut dash = false;
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if dash {
+                kind.push('-');
+                dash = false;
+            }
+            kind.push(ch.to_ascii_lowercase());
+        } else if !kind.is_empty() {
+            dash = true;
         }
-        None => (
-            "none".to_string(),
-            String::new(),
-            String::new(),
-            default_placeholder(),
-        ),
+    }
+    kind
+}
+
+fn is_reserved_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "none" | "google" | "duckduckgo" | "github" | "wiki" | "youtube" | "files" | "clipboard"
+    )
+}
+
+fn row(
+    kind: &str,
+    label: &str,
+    keyword: &str,
+    placeholder: &str,
+    icon_key: &str,
+    tone: &str,
+) -> TriggerPresentation {
+    TriggerPresentation {
+        kind: kind.to_string(),
+        label: label.to_string(),
+        keyword: keyword.to_string(),
+        placeholder: placeholder.to_string(),
+        icon_key: icon_key.to_string(),
+        tone: tone.to_string(),
     }
 }
-pub(in crate::runtime_bridge) fn resolve_ui_trigger_kind(badge: &TriggerBadge) -> String {
-    let kw = badge.keyword.to_ascii_lowercase();
-    match kw.as_str() {
-        "gpt" | "ai" | "claude" | "grok" | "gemini" | "pplx" => "ai".to_string(),
-        "em" => "emoji".to_string(),
-        "dev" => "devtools".to_string(),
-        "tr" => "translate".to_string(),
-        "bm" => "bookmarks".to_string(),
-        "bw" => "bitwarden".to_string(),
-        "ts" => "tailscale".to_string(),
-        "kill" => "kill".to_string(),
-        "snip" => "snippets".to_string(),
-        "bh" => "history".to_string(),
-        "code" => "code".to_string(),
-        "sys" => "system".to_string(),
-        "case" => "case".to_string(),
-        "color" => "color".to_string(),
-        "rg" => "rg".to_string(),
-        "gh" => "github".to_string(),
-        "ql" => "quicklink".to_string(),
-        "win" => "windows".to_string(),
-        "menu" => "menu".to_string(),
-        "wm" => "window".to_string(),
-        "buf" => "buffer".to_string(),
-        "hash" | "b64" => "hash".to_string(),
-        "zip" => "archive".to_string(),
-        "top" => "top".to_string(),
-        "port" => "port".to_string(),
-        "tab" => "tabs".to_string(),
-        "qr" => "qr".to_string(),
-        "dk" => "docker".to_string(),
-        "k8s" => "k8s".to_string(),
-        "ssh" => "ssh".to_string(),
-        "crate" => "crates".to_string(),
-        "npm" => "npm".to_string(),
-        "clip" => "clip".to_string(),
-        "otp" => "otp".to_string(),
-        "jwt" => "jwt".to_string(),
-        "img" => "image".to_string(),
-        "pdf" => "pdf".to_string(),
-        "ocr" => "ocr".to_string(),
-        _ => badge.kind.as_str().to_string(),
+
+fn none_trigger() -> TriggerPresentation {
+    TriggerPresentation {
+        kind: "none".into(),
+        label: String::new(),
+        keyword: String::new(),
+        placeholder: default_placeholder(),
+        icon_key: String::new(),
+        tone: String::new(),
     }
 }
-pub(in crate::runtime_bridge) fn ui_trigger_label(kind: &str, fallback: String) -> String {
-    match kind {
-        "quicklink" => "Quicklink".to_string(),
-        "windows" => "Windows".to_string(),
-        "menu" => "Menu Bar".to_string(),
-        "window" => "Window".to_string(),
-        "buffer" => "Buffer".to_string(),
-        "hash" => "Hash".to_string(),
-        "archive" => "Archive".to_string(),
-        "top" => "Processes".to_string(),
-        "port" => "Ports".to_string(),
-        "tabs" => "Tabs".to_string(),
-        "qr" => "QR Code".to_string(),
-        "docker" => "Docker".to_string(),
-        "k8s" => "Kubernetes".to_string(),
-        "ssh" => "SSH".to_string(),
-        "crates" => "Crates".to_string(),
-        "npm" => "npm".to_string(),
-        "clip" => "Clipper".to_string(),
-        "otp" => "2FA / Secrets".to_string(),
-        "jwt" => "JWT / Cert".to_string(),
-        "image" => "Image & Scan".to_string(),
-        "pdf" => "PDF".to_string(),
-        "ocr" => "OCR & QR".to_string(),
-        _ => fallback,
-    }
-}
-pub(in crate::runtime_bridge) fn default_placeholder() -> String {
+
+fn default_placeholder() -> String {
     "Search apps, files, math, or gg · ddg · gpt · gh · cb · /".to_string()
 }

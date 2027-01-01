@@ -28,75 +28,82 @@ use super::triggers::*;
 use super::types::*;
 #[test]
 fn hash_zip_and_top_triggers_use_distinct_pills() {
-    for (keyword, kind, label) in [
-        ("hash", "hash", "Hash"),
-        ("b64", "hash", "Hash"),
-        ("zip", "archive", "Archive"),
-        ("top", "top", "Processes"),
-    ] {
-        let badge = TriggerBadge {
-            kind: spark_core::TriggerKind::Plugin,
-            keyword: keyword.to_string(),
-            label: "Plugin Name".to_string(),
-            icon_key: "plugin".to_string(),
-            accent_hex: "#000000".to_string(),
-            placeholder: "placeholder".to_string(),
-        };
-        let (resolved, resolved_label, resolved_keyword, _) = trigger_fields(Some(badge));
-        assert_eq!(resolved, kind);
-        assert_eq!(resolved_label, label);
-        assert_eq!(resolved_keyword, keyword);
+    let _guard = launcher_test_guard();
+    let rows = [
+        ("hash", "hash-tools", "Hash & Base64", "hash", "purple"),
+        ("b64", "hash-tools", "Hash & Base64", "hash", "purple"),
+        (
+            "zip",
+            "archive-compress",
+            "Archive & Compress",
+            "archive",
+            "orange",
+        ),
+        (
+            "top",
+            "process-manager",
+            "Process Manager",
+            "process",
+            "red",
+        ),
+        ("gpt", "ai", "AI Chat & Models", "sparkle", "green"),
+        ("ddg", "duckduckgo", "DuckDuckGo", "duckduckgo", "orange"),
+    ];
+    for (keyword, kind, label, icon, tone) in rows {
+        let pill = lookup_trigger_meta(&format!("{keyword} sample"));
+        assert_eq!(pill.kind, kind, "{keyword}");
+        assert_eq!(pill.label, label, "{keyword}");
+        assert_eq!(pill.icon_key, icon, "{keyword}");
+        assert_eq!(pill.tone, tone, "{keyword}");
+        assert_eq!(pill.keyword, keyword);
+        assert!(!pill.placeholder.is_empty(), "{keyword}");
     }
-    let (kind, label, keyword, _) = presented_trigger("b64 hello", None);
-    assert_eq!(kind, "hash");
-    assert_eq!(label, "Hash");
-    assert_eq!(keyword, "b64");
-    let (kind, label, _, _) = presented_trigger("zip notes", None);
-    assert_eq!(kind, "archive");
-    assert_eq!(label, "Archive");
-    let (kind, label, _, _) = presented_trigger("top cpu", None);
-    assert_eq!(kind, "top");
-    assert_eq!(label, "Processes");
+    assert_eq!(lookup_trigger_meta("hello").kind, "none");
+    assert_eq!(lookup_trigger_meta("gg rust").label, "Google");
 }
 #[test]
 fn builtin_provider_triggers_use_distinct_pills() {
-    for (keyword, kind, label) in [
-        ("port", "port", "Ports"),
-        ("tab", "tabs", "Tabs"),
-        ("qr", "qr", "QR Code"),
-        ("dk", "docker", "Docker"),
-        ("k8s", "k8s", "Kubernetes"),
-        ("ssh", "ssh", "SSH"),
-        ("crate", "crates", "Crates"),
-        ("npm", "npm", "npm"),
-        ("clip", "clip", "Clipper"),
-        ("otp", "otp", "2FA / Secrets"),
-        ("jwt", "jwt", "JWT / Cert"),
-        ("img", "image", "Image & Scan"),
-        ("pdf", "pdf", "PDF"),
-        ("ocr", "ocr", "OCR & QR"),
-    ] {
-        let badge = TriggerBadge {
-            kind: spark_core::TriggerKind::Plugin,
-            keyword: keyword.to_string(),
-            label: "Plugin Name".to_string(),
-            icon_key: "plugin".to_string(),
-            accent_hex: "#000000".to_string(),
-            placeholder: "placeholder".to_string(),
-        };
-        let (resolved, resolved_label, resolved_keyword, placeholder) = trigger_fields(Some(badge));
-        assert_eq!(resolved, kind, "{keyword}");
-        assert_eq!(resolved_label, label, "{keyword}");
-        assert_eq!(resolved_keyword, keyword);
-        assert_eq!(placeholder, "placeholder");
-        let (bare_kind, bare_label, bare_keyword, bare_placeholder) =
-            presented_trigger(&format!("{keyword} sample"), None);
-        assert_eq!(bare_kind, kind, "{keyword}");
-        assert_eq!(bare_label, label, "{keyword}");
-        assert_eq!(bare_keyword, keyword);
-        assert!(!bare_placeholder.is_empty(), "{keyword}");
+    let _guard = launcher_test_guard();
+    let rows = [
+        ("port", "port-killer", "Port Killer", "network", "red"),
+        ("tab", "browser-tabs", "Browser Tabs", "globe", "blue"),
+        ("qr", "qr-code", "QR Code", "qrcode", "green"),
+        ("dk", "docker-manager", "Docker", "terminal", "cyan"),
+        ("k8s", "k8s-manager", "Kubernetes", "terminal", "blue"),
+        ("ssh", "ssh-connect", "SSH Connect", "terminal", "cyan"),
+        (
+            "crate",
+            "pkg-registry",
+            "Package Registry",
+            "package",
+            "orange",
+        ),
+        (
+            "npm",
+            "pkg-registry",
+            "Package Registry",
+            "package",
+            "orange",
+        ),
+        ("clip", "web-clipper", "Web Clipper", "globe", "green"),
+        ("otp", "totp-vault", "TOTP Vault", "key", "purple"),
+        ("jwt", "jwt-cert", "JWT & Certificates", "key", "purple"),
+        ("img", "image-tools", "Image Tools", "image", "orange"),
+        ("pdf", "pdf-tools", "PDF Tools", "file", "red"),
+        ("ocr", "ocr-qr", "OCR & QR", "scan", "green"),
+    ];
+    let mut kinds = std::collections::BTreeSet::new();
+    for (keyword, kind, label, icon, tone) in rows {
+        let pill = lookup_trigger_meta(&format!("{keyword} sample"));
+        assert_eq!(pill.kind, kind, "{keyword}");
+        assert_eq!(pill.label, label, "{keyword}");
+        assert_eq!(pill.icon_key, icon, "{keyword}");
+        assert_eq!(pill.tone, tone, "{keyword}");
+        assert!(!pill.placeholder.is_empty(), "{keyword}");
+        kinds.insert(kind);
     }
-    assert!(presented_trigger("hello", None).0 == "none");
+    assert!(kinds.len() > 8);
+    assert_eq!(lookup_trigger_meta("hello").kind, "none");
 }
 #[test]
 fn non_browser_summon_clears_stale_browser_context() {

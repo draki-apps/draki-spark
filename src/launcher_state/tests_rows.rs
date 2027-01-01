@@ -28,42 +28,54 @@ fn file_icon_categories_follow_fastnet_without_changing_icon_key() {
     );
 }
 
+fn pill(query: &str) -> crate::runtime_bridge::TriggerPresentation {
+    let _guard = crate::runtime_bridge::launcher_test_guard();
+    crate::runtime_bridge::lookup_trigger_meta(query)
+}
+
 #[test]
 fn browser_history_trigger_is_its_own_pill() {
-    let (kind, label, keyword, placeholder) = preview_trigger("bh notes");
-    assert_eq!(kind, "history");
-    assert_eq!(label, "History");
-    assert_eq!(keyword, "bh");
-    assert_eq!(placeholder, "Search browser history");
+    let pill = pill("hist notes");
+    assert_eq!(pill.kind, "browser-history");
+    assert_eq!(pill.label, "Browser History");
+    assert_eq!(pill.keyword, "hist");
+    assert_eq!(pill.icon_key, "globe");
+    assert_eq!(pill.tone, "cyan");
+    assert!(pill.placeholder.to_ascii_lowercase().contains("history"));
 }
 
 #[test]
 fn quicklink_window_menu_and_buffer_triggers_have_their_own_pills() {
-    let (kind, label, keyword, _) = preview_trigger("ql crates");
-    assert_eq!(kind, "quicklink");
-    assert_eq!(label, "Quicklink");
-    assert_eq!(keyword, "ql");
+    let quick = pill("ql crates");
+    assert_eq!(quick.kind, "quicklinks");
+    assert_eq!(quick.label, "Quicklinks");
+    assert_eq!(quick.icon_key, "globe");
+    assert_eq!(quick.tone, "blue");
 
-    let (kind, label, keyword, _) = preview_trigger("win Safari");
-    assert_eq!(kind, "windows");
-    assert_eq!(label, "Windows");
-    assert_eq!(keyword, "win");
+    let windows = pill("win Safari");
+    assert_eq!(windows.kind, "window-switcher");
+    assert_eq!(windows.label, "Window Switcher");
+    assert_eq!(windows.icon_key, "display");
+    assert_eq!(windows.tone, "blue");
 
-    let (kind, label, keyword, _) = preview_trigger("menu Save");
-    assert_eq!(kind, "menu");
-    assert_eq!(label, "Menu Bar");
-    assert_eq!(keyword, "menu");
+    let menu = pill("menu Save");
+    assert_eq!(menu.kind, "menu-bar");
+    assert_eq!(menu.label, "Menu Bar Search");
+    assert_eq!(menu.icon_key, "command");
+    assert_eq!(menu.tone, "purple");
 
-    let (kind, label, keyword, _) = preview_trigger("wm left");
-    assert_eq!(kind, "window");
-    assert_eq!(label, "Window");
-    assert_eq!(keyword, "wm");
+    let window = pill("wm left");
+    assert_eq!(window.kind, "window-manager");
+    assert_eq!(window.label, "Window Management");
+    assert_eq!(window.icon_key, "display");
+    assert_ne!(window.kind, windows.kind);
 
-    let (kind, label, keyword, placeholder) = preview_trigger("buf notes");
-    assert_eq!(kind, "buffer");
-    assert_eq!(label, "Buffer");
-    assert_eq!(keyword, "buf");
-    assert!(placeholder.to_ascii_lowercase().contains("buffer"));
+    let buffer = pill("buf notes");
+    assert_eq!(buffer.kind, "buffer");
+    assert_eq!(buffer.label, "Buffer");
+    assert_eq!(buffer.keyword, "buf");
+    assert_eq!(buffer.icon_key, "stack");
+    assert_eq!(buffer.tone, "orange");
 }
 
 #[test]
@@ -134,23 +146,26 @@ fn toggle_buffer_selected_adds_files_and_ignores_other_kinds() {
 
 #[test]
 fn case_color_and_grep_triggers_have_their_own_pills() {
-    let (kind, label, keyword, placeholder) = preview_trigger("case helloWorld");
-    assert_eq!(kind, "case");
-    assert_eq!(label, "Case");
-    assert_eq!(keyword, "case");
-    assert!(placeholder.contains("helloWorld"));
+    let case_pill = pill("case helloWorld");
+    assert_eq!(case_pill.kind, "case-converter");
+    assert_eq!(case_pill.label, "Case Converter");
+    assert_eq!(case_pill.keyword, "case");
+    assert_eq!(case_pill.icon_key, "code");
+    assert_eq!(case_pill.tone, "cyan");
+    assert!(case_pill.placeholder.contains("helloWorld"));
 
-    let (kind, label, keyword, placeholder) = preview_trigger("color #006CEC");
-    assert_eq!(kind, "color");
-    assert_eq!(label, "Color");
-    assert_eq!(keyword, "color");
-    assert!(placeholder.contains("#hex"));
+    let color = pill("color #006CEC");
+    assert_eq!(color.kind, "color-picker");
+    assert_eq!(color.label, "Color Picker");
+    assert_eq!(color.icon_key, "palette");
+    assert_eq!(color.tone, "pink");
 
-    let (kind, label, keyword, placeholder) = preview_trigger("RG TODO");
-    assert_eq!(kind, "rg");
-    assert_eq!(label, "Grep");
-    assert_eq!(keyword, "RG");
-    assert!(placeholder.to_ascii_lowercase().contains("file"));
+    let grep = pill("RG TODO");
+    assert_eq!(grep.kind, "live-grep");
+    assert_eq!(grep.label, "Live Grep");
+    assert_eq!(grep.keyword, "RG");
+    assert_eq!(grep.icon_key, "search");
+    assert_eq!(grep.tone, "orange");
 }
 
 #[test]
@@ -173,51 +188,83 @@ fn color_swatch_keeps_only_palette_hex() {
 
 #[test]
 fn hash_zip_and_top_triggers_have_their_own_pills() {
-    let (kind, label, keyword, placeholder) = preview_trigger("hash notes");
-    assert_eq!(kind, "hash");
-    assert_eq!(label, "Hash");
-    assert_eq!(keyword, "hash");
-    assert!(placeholder.to_ascii_lowercase().contains("base64"));
+    let hash = pill("hash notes");
+    assert_eq!(hash.kind, "hash-tools");
+    assert_eq!(hash.label, "Hash & Base64");
+    assert_eq!(hash.keyword, "hash");
+    assert_eq!(hash.icon_key, "hash");
+    assert_eq!(hash.tone, "purple");
 
-    let (kind, label, keyword, _) = preview_trigger("b64 hello");
-    assert_eq!(kind, "hash");
-    assert_eq!(label, "Hash");
-    assert_eq!(keyword, "b64");
+    let encoded = pill("b64 hello");
+    assert_eq!(encoded.kind, hash.kind);
+    assert_eq!(encoded.label, hash.label);
+    assert_eq!(encoded.keyword, "b64");
+    assert_eq!(encoded.tone, hash.tone);
 
-    let (kind, label, keyword, _) = preview_trigger("zip folder");
-    assert_eq!(kind, "archive");
-    assert_eq!(label, "Archive");
-    assert_eq!(keyword, "zip");
+    let archive = pill("zip folder");
+    assert_eq!(archive.kind, "archive-compress");
+    assert_eq!(archive.label, "Archive & Compress");
+    assert_eq!(archive.icon_key, "archive");
+    assert_eq!(archive.tone, "orange");
 
-    let (kind, label, keyword, placeholder) = preview_trigger("top cpu");
-    assert_eq!(kind, "top");
-    assert_eq!(label, "Processes");
-    assert_eq!(keyword, "top");
-    assert!(placeholder.to_ascii_lowercase().contains("process"));
+    let top = pill("top cpu");
+    assert_eq!(top.kind, "process-manager");
+    assert_eq!(top.label, "Process Manager");
+    assert_eq!(top.icon_key, "process");
+    assert_eq!(top.tone, "red");
+    assert_ne!(top.kind, hash.kind);
 }
 
 #[test]
 fn builtin_provider_triggers_have_their_own_pills() {
-    for (query, kind, label) in [
-        ("port 3000", "port", "Ports"),
-        ("tab docs", "tabs", "Tabs"),
-        ("qr", "qr", "QR Code"),
-        ("dk ps", "docker", "Docker"),
-        ("k8s pods", "k8s", "Kubernetes"),
-        ("ssh web", "ssh", "SSH"),
-        ("crate tokio", "crates", "Crates"),
-        ("npm react", "npm", "npm"),
-        ("clip", "clip", "Clipper"),
-        ("otp github", "otp", "2FA / Secrets"),
-        ("jwt eyJ", "jwt", "JWT / Cert"),
-        ("img scan", "image", "Image & Scan"),
-        ("pdf merge", "pdf", "PDF"),
-        ("ocr screen", "ocr", "OCR & QR"),
-    ] {
-        let (resolved, resolved_label, keyword, placeholder) = preview_trigger(query);
-        assert_eq!(resolved, kind, "{query}");
-        assert_eq!(resolved_label, label, "{query}");
-        assert_eq!(keyword, query.split_whitespace().next().unwrap());
-        assert!(!placeholder.is_empty(), "{query}");
+    let rows = [
+        ("port 3000", "port-killer", "Port Killer", "network", "red"),
+        ("tab docs", "browser-tabs", "Browser Tabs", "globe", "blue"),
+        ("qr", "qr-code", "QR Code", "qrcode", "green"),
+        ("dk ps", "docker-manager", "Docker", "terminal", "cyan"),
+        ("k8s pods", "k8s-manager", "Kubernetes", "terminal", "blue"),
+        ("ssh web", "ssh-connect", "SSH Connect", "terminal", "cyan"),
+        (
+            "crate tokio",
+            "pkg-registry",
+            "Package Registry",
+            "package",
+            "orange",
+        ),
+        (
+            "npm react",
+            "pkg-registry",
+            "Package Registry",
+            "package",
+            "orange",
+        ),
+        ("clip", "web-clipper", "Web Clipper", "globe", "green"),
+        ("otp github", "totp-vault", "TOTP Vault", "key", "purple"),
+        ("jwt eyJ", "jwt-cert", "JWT & Certificates", "key", "purple"),
+        ("img scan", "image-tools", "Image Tools", "image", "orange"),
+        ("pdf merge", "pdf-tools", "PDF Tools", "file", "red"),
+        ("ocr screen", "ocr-qr", "OCR & QR", "scan", "green"),
+        ("gpt hi", "ai", "AI Chat & Models", "sparkle", "green"),
+    ];
+    let mut kinds = Vec::new();
+    for (query, kind, label, icon, tone) in rows {
+        let resolved = pill(query);
+        assert_eq!(resolved.kind, kind, "{query}");
+        assert_eq!(resolved.label, label, "{query}");
+        assert_eq!(resolved.icon_key, icon, "{query}");
+        assert_eq!(resolved.tone, tone, "{query}");
+        assert_eq!(resolved.keyword, query.split_whitespace().next().unwrap());
+        assert!(!resolved.placeholder.is_empty(), "{query}");
+        kinds.push(kind);
     }
+    assert_eq!(
+        kinds.iter().filter(|kind| **kind == "pkg-registry").count(),
+        2
+    );
+    assert!(kinds.contains(&"ai"));
+    assert_ne!(pill("hello").kind, "files");
+    assert_eq!(pill("gg rust").label, "Google");
+    assert_eq!(pill("ddg privacy").label, "DuckDuckGo");
+    assert_eq!(pill("/tmp/notes").label, "Files");
+    assert_eq!(pill("cb ").label, "Clipboard");
 }

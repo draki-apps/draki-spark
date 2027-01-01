@@ -200,6 +200,8 @@ pub struct SearchSnapshot {
     pub trigger_label: String,
     pub trigger_keyword: String,
     pub trigger_placeholder: String,
+    pub trigger_icon_key: String,
+    pub trigger_tone: String,
     pub items: Vec<SnapshotItem>,
     pub status_hint: String,
     /// Finder child to highlight after a directory browse. Empty summons leave this unset.
@@ -215,6 +217,8 @@ impl SearchSnapshot {
             trigger_label: String::new(),
             trigger_keyword: String::new(),
             trigger_placeholder: String::new(),
+            trigger_icon_key: String::new(),
+            trigger_tone: String::new(),
             items: Vec::new(),
             status_hint: String::new(),
             select_path: None,
@@ -294,4 +298,54 @@ pub struct HotkeyView {
     pub spotlight_disabled_by_spark: bool,
     pub hotkey_guidance: String,
     pub show_onboarding: bool,
+}
+
+/// Maps `#RRGGBB` onto the eight launcher tones. Washed-out colors become neutral.
+pub fn tone_for_accent_hex(hex: &str) -> &'static str {
+    let Some((hue, saturation, lightness)) = hsl_from_hex(hex) else {
+        return "neutral";
+    };
+    if saturation < 0.16 || !(0.12..=0.94).contains(&lightness) {
+        return "neutral";
+    }
+    match hue {
+        value if value < 15.0 || value >= 345.0 => "red",
+        value if value < 70.0 => "orange",
+        value if value < 168.0 => "green",
+        value if value < 200.0 => "cyan",
+        value if value < 250.0 => "blue",
+        value if value < 320.0 => "purple",
+        value if value < 345.0 => "pink",
+        _ => "neutral",
+    }
+}
+
+fn hsl_from_hex(hex: &str) -> Option<(f32, f32, f32)> {
+    let hex = hex.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return None;
+    }
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    let channels = [
+        ((value >> 16) & 0xff) as f32 / 255.0,
+        ((value >> 8) & 0xff) as f32 / 255.0,
+        (value & 0xff) as f32 / 255.0,
+    ];
+    let max = channels[0].max(channels[1]).max(channels[2]);
+    let min = channels[0].min(channels[1]).min(channels[2]);
+    let lightness = (max + min) / 2.0;
+    let delta = max - min;
+    if delta < f32::EPSILON {
+        return Some((0.0, 0.0, lightness));
+    }
+    let saturation = delta / (1.0 - (2.0 * lightness - 1.0).abs());
+    let sector = if (max - channels[0]).abs() <= f32::EPSILON {
+        (channels[1] - channels[2]) / delta
+    } else if (max - channels[1]).abs() <= f32::EPSILON {
+        (channels[2] - channels[0]) / delta + 2.0
+    } else {
+        (channels[0] - channels[1]) / delta + 4.0
+    };
+    let wrapped = (sector % 6.0 + 6.0) % 6.0;
+    Some((wrapped * 60.0, saturation, lightness))
 }

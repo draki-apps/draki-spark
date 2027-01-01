@@ -1,4 +1,13 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TriggerChrome<'a> {
+    pub(crate) kind: &'a str,
+    pub(crate) label: &'a str,
+    pub(crate) keyword: &'a str,
+    pub(crate) placeholder: &'a str,
+    pub(crate) icon_key: &'a str,
+    pub(crate) tone: &'a str,
+}
+
 pub(crate) struct QueryChrome {
     pub(crate) input: String,
     pub(crate) kind: String,

@@ -117,29 +117,55 @@ impl State {
         crate::runtime_bridge::stale_search()
     }
     pub(crate) fn commit_query(&mut self, next: String) -> crate::runtime_bridge::SearchFuture {
-        let (kind, label, keyword, placeholder) = preview_trigger(&next);
-        let (kind, label, keyword, placeholder) = if kind == "none"
+        let resolved: crate::runtime_bridge::TriggerPresentation =
+            crate::runtime_bridge::lookup_trigger_meta(&next);
+        let keep_current = resolved.kind == "none"
             && collapsed_argument(&next, &self.trigger_kind, &self.internal.trigger_keyword)
-                .is_some()
-        {
-            (
-                self.trigger_kind.clone(),
-                self.trigger_label.clone(),
-                self.internal.trigger_keyword.clone(),
-                self.trigger_placeholder.clone(),
-            )
+                .is_some();
+        let kind = if keep_current {
+            self.trigger_kind.clone()
         } else {
-            (
-                kind.to_string(),
-                label.to_string(),
-                keyword.to_string(),
-                placeholder.to_string(),
-            )
+            resolved.kind
+        };
+        let label = if keep_current {
+            self.trigger_label.clone()
+        } else {
+            resolved.label
+        };
+        let keyword = if keep_current {
+            self.internal.trigger_keyword.clone()
+        } else {
+            resolved.keyword
+        };
+        let placeholder = if keep_current {
+            self.trigger_placeholder.clone()
+        } else {
+            resolved.placeholder
+        };
+        let icon_key = if keep_current {
+            self.trigger_icon_key.clone()
+        } else {
+            resolved.icon_key
+        };
+        let tone = if keep_current {
+            self.trigger_tone.clone()
+        } else {
+            resolved.tone
         };
         if kind != self.trigger_kind {
             self.remember_current();
         }
-        self.apply_resolved_chrome(&next, &kind, &label, &keyword, &placeholder);
+        self.apply_resolved_chrome(
+            &next,
+            TriggerChrome {
+                kind: &kind,
+                label: &label,
+                keyword: &keyword,
+                placeholder: &placeholder,
+                icon_key: &icon_key,
+                tone: &tone,
+            },
+        );
         if self.trigger_kind != "files" {
             self.preview_open = false;
         }
@@ -148,14 +174,15 @@ impl State {
         self.status_toast.clear();
         crate::runtime_bridge::search_async(next)
     }
-    pub(crate) fn apply_resolved_chrome(
-        &mut self,
-        raw: &str,
-        kind: &str,
-        label: &str,
-        keyword: &str,
-        placeholder: &str,
-    ) {
+    pub(crate) fn apply_resolved_chrome(&mut self, raw: &str, trigger: TriggerChrome<'_>) {
+        let TriggerChrome {
+            kind,
+            label,
+            keyword,
+            placeholder,
+            icon_key,
+            tone,
+        } = trigger;
         let chrome = query_chrome(
             raw,
             kind,
@@ -170,6 +197,13 @@ impl State {
         self.trigger_label = chrome.label;
         self.internal.trigger_keyword = chrome.keyword;
         self.trigger_placeholder = chrome.placeholder;
+        if self.trigger_kind == "none" {
+            self.trigger_icon_key.clear();
+            self.trigger_tone.clear();
+        } else {
+            self.trigger_icon_key = icon_key.to_string();
+            self.trigger_tone = tone.to_string();
+        }
     }
     pub(crate) fn do_apply_search_results(
         &mut self,
@@ -238,10 +272,14 @@ impl State {
         let previous_id = previous_ids.get(previous_index).cloned();
         self.apply_resolved_chrome(
             &snapshot.query,
-            &snapshot.trigger_kind,
-            &snapshot.trigger_label,
-            &snapshot.trigger_keyword,
-            &snapshot.trigger_placeholder,
+            TriggerChrome {
+                kind: &snapshot.trigger_kind,
+                label: &snapshot.trigger_label,
+                keyword: &snapshot.trigger_keyword,
+                placeholder: &snapshot.trigger_placeholder,
+                icon_key: &snapshot.trigger_icon_key,
+                tone: &snapshot.trigger_tone,
+            },
         );
         self.items = map_items(snapshot.items);
         self.searching = false;

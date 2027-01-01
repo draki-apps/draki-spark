@@ -26,9 +26,6 @@ export default function SparkPage() {
 
   useLauncherShortcuts(mainLauncherActive);
 
-  const pluginLabel = model.trigger_label
-    .isEmpty()
-    .select('Plugin', model.trigger_label);
   const backgroundScrollEnabled = model.show_onboarding.not();
   const showSplitPreview = model.preview_open.and(
     model.selected_path.isEmpty().not().or(model.preview_path.isEmpty().not()),
@@ -44,54 +41,6 @@ export default function SparkPage() {
         .or(model.preview_kind.eq('video'))
         .or(model.preview_kind.eq('audio')),
     );
-  const knownTrigger = model.trigger_kind
-    .eq('none')
-    .or(model.trigger_kind.eq('google'))
-    .or(model.trigger_kind.eq('duckduckgo'))
-    .or(model.trigger_kind.eq('github'))
-    .or(model.trigger_kind.eq('wiki'))
-    .or(model.trigger_kind.eq('youtube'))
-    .or(model.trigger_kind.eq('files'))
-    .or(model.trigger_kind.eq('clipboard'))
-    .or(model.trigger_kind.eq('ai'))
-    .or(model.trigger_kind.eq('emoji'))
-    .or(model.trigger_kind.eq('devtools'))
-    .or(model.trigger_kind.eq('case'))
-    .or(model.trigger_kind.eq('color'))
-    .or(model.trigger_kind.eq('rg'))
-    .or(model.trigger_kind.eq('translate'))
-    .or(model.trigger_kind.eq('bookmarks'))
-    .or(model.trigger_kind.eq('history'))
-    .or(model.trigger_kind.eq('bitwarden'))
-    .or(model.trigger_kind.eq('tailscale'))
-    .or(model.trigger_kind.eq('kill'))
-    .or(model.trigger_kind.eq('snippets'))
-    .or(model.trigger_kind.eq('code'))
-    .or(model.trigger_kind.eq('system'))
-    .or(model.trigger_kind.eq('quicklink'))
-    .or(model.trigger_kind.eq('windows'))
-    .or(model.trigger_kind.eq('menu'))
-    .or(model.trigger_kind.eq('window'))
-    .or(model.trigger_kind.eq('buffer'))
-    .or(model.trigger_kind.eq('hash'))
-    .or(model.trigger_kind.eq('archive'))
-    .or(model.trigger_kind.eq('top'))
-    .or(model.trigger_kind.eq('port'))
-    .or(model.trigger_kind.eq('tabs'))
-    .or(model.trigger_kind.eq('qr'))
-    .or(model.trigger_kind.eq('docker'))
-    .or(model.trigger_kind.eq('k8s'))
-    .or(model.trigger_kind.eq('ssh'))
-    .or(model.trigger_kind.eq('crates'))
-    .or(model.trigger_kind.eq('npm'))
-    .or(model.trigger_kind.eq('clip'))
-    .or(model.trigger_kind.eq('otp'))
-    .or(model.trigger_kind.eq('jwt'))
-    .or(model.trigger_kind.eq('image'))
-    .or(model.trigger_kind.eq('pdf'))
-    .or(model.trigger_kind.eq('ocr'))
-    .or(model.trigger_kind.eq('plugin'));
-
   return (
     <Stack class="w-full h-full">
       <Button disabled class="w-full h-full" style={{ fontFamily: geist }}>
@@ -106,11 +55,7 @@ export default function SparkPage() {
             class={GLASS_SHELL}
           >
             <Column class="w-full h-full">
-              <LauncherQueryBar
-                tx={tx}
-                pluginLabel={pluginLabel}
-                knownTrigger={knownTrigger}
-              />
+              <LauncherQueryBar tx={tx} />
               <LauncherResults
                 tx={tx}
                 i18n={i18n}

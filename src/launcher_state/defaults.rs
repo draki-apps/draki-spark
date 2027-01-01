@@ -6,6 +6,8 @@ pub(crate) fn default_state() -> super::super::State {
         query_input: String::new(),
         trigger_kind: "none".to_string(),
         trigger_label: String::new(),
+        trigger_icon_key: String::new(),
+        trigger_tone: String::new(),
         trigger_placeholder: ROOT_PLACEHOLDER.to_string(),
         items: Vec::new(),
         selected_index: 0,

@@ -204,13 +204,17 @@ impl SparkRuntime {
             latest.query = query.to_string();
             latest.items = items.clone();
         }
+        let mut trigger = super::lookup_trigger_meta(query);
+        trigger.keyword = parsed.keyword.to_string();
         SearchSnapshot {
             stale: false,
             query: query.to_string(),
-            trigger_kind: "buffer".to_string(),
-            trigger_label: "Buffer".to_string(),
-            trigger_keyword: parsed.keyword.to_string(),
-            trigger_placeholder: "Filter buffered files".to_string(),
+            trigger_kind: trigger.kind,
+            trigger_label: trigger.label,
+            trigger_keyword: trigger.keyword,
+            trigger_placeholder: trigger.placeholder,
+            trigger_icon_key: trigger.icon_key,
+            trigger_tone: trigger.tone,
             items: items.into_iter().map(map_item).collect(),
             status_hint: if count == 0 {
                 "File buffer is empty".to_string()
@@ -239,15 +243,16 @@ impl SparkRuntime {
             latest.items = response.items.clone();
         }
 
-        let (trigger_kind, trigger_label, trigger_keyword, trigger_placeholder) =
-            presented_trigger(query, response.trigger_badge);
+        let trigger = super::lookup_trigger_meta(query);
         SearchSnapshot {
             stale: false,
             query: query.to_string(),
-            trigger_kind,
-            trigger_label,
-            trigger_keyword,
-            trigger_placeholder,
+            trigger_kind: trigger.kind,
+            trigger_label: trigger.label,
+            trigger_keyword: trigger.keyword,
+            trigger_placeholder: trigger.placeholder,
+            trigger_icon_key: trigger.icon_key,
+            trigger_tone: trigger.tone,
             items: response.items.into_iter().map(map_item).collect(),
             status_hint: response.status_hint,
             select_path: None,
