@@ -317,9 +317,13 @@ jobs:
           fi
           node -e '
             const fs = require("fs");
+            const path = require("path");
             const cfg = JSON.parse(fs.readFileSync("draki.json", "utf8"));
             cfg.bundle = cfg.bundle || {};
-            cfg.bundle.resources = ["dist/bundle-resources/bin", "dist/bundle-resources/plugins"];
+            cfg.bundle.resources = [
+              path.join("dist", "bundle-resources", "bin"),
+              path.join("dist", "bundle-resources", "plugins"),
+            ];
             fs.writeFileSync("draki.release.json", JSON.stringify(cfg, null, 2) + "\n");
           '
           ls -la dist/bundle-resources/bin
