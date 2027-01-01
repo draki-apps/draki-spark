@@ -148,7 +148,10 @@ class GuiLauncherDriver:
     def type_query(self, text: str) -> None:
         if any(node.test_id == "spark-clear-trigger-btn" and node.is_visible for node in self.nodes()):
             self.click("spark-clear-trigger-btn")
-            time.sleep(0.1)
+            self.wait_until_gone("spark-clear-trigger-btn", timeout=5.0)
+        if any(node.test_id == "spark-clear-btn" and node.is_visible for node in self.nodes()):
+            self.click("spark-clear-btn")
+            self.wait_until_gone("spark-clear-btn", timeout=5.0)
         self.click("spark-query")
         self.platform.press_key(self.platform.select_all_combo, client=self.client)
         time.sleep(0.05)
