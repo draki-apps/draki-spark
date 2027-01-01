@@ -1,37 +1,13 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::collections::HashSet;
-
-use std::env;
-
-use std::ffi::OsString;
-
-use std::fs::{self, File, OpenOptions};
-
-use std::io::{self, ErrorKind};
-
-use std::path::{Component, Path, PathBuf};
-
-use std::process::{Command, Output, Stdio};
-
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use std::time::{SystemTime, UNIX_EPOCH};
-
 #[cfg(target_os = "macos")]
-use std::ffi::{CString, c_char};
-
-use anyhow::{Context, Result, bail};
+use std::ffi::c_char;
 
 use serde::{Deserialize, Serialize};
 
-use crate::files::shorten_home_path;
+use crate::model::SearchItem;
 
-use crate::model::{ItemAction, ItemKind, SearchItem};
-
-#[allow(unused_imports)]
 use super::*;
 
 /// Maximum number of paths kept in a [`FileBuffer`].
@@ -43,6 +19,8 @@ pub const FILE_BUFFER_PLUGIN_ID: &str = "file-buffer";
 pub(super) const VS_CODE_APP_NAME: &str = "Visual Studio Code";
 pub(super) const DEFAULT_ARCHIVE_NAME: &str = "Spark Archive.zip";
 pub(super) const OPEN_BIN: &str = "/usr/bin/open";
+pub(super) const TRASH_BIN: &str = "/usr/bin/trash";
+pub(super) const OSASCRIPT_BIN: &str = "/usr/bin/osascript";
 pub(super) const DITTO_BIN: &str = "/usr/bin/ditto";
 pub(super) const ZIP_BIN: &str = "/usr/bin/zip";
 
@@ -103,6 +81,7 @@ pub enum BatchAction {
     MoveToDir {
         destination_dir: PathBuf,
     },
+    MoveToTrash,
     ClearBuffer,
 }
 
@@ -226,10 +205,6 @@ impl FileBuffer {
     }
 
     /// Builds launcher rows for every batch action that applies to the current queue.
-    ///
-    /// `target_dir` enables copy/move rows and is also the zip destination. Without it, zip
-    /// archives land next to the first buffered path. VS Code is offered only when
-    /// `vscode_available` is set; the row still opens the app by its real macOS name.
     #[must_use]
     pub fn batch_items(
         &self,
@@ -310,6 +285,12 @@ impl FileBuffer {
                 Some(destination),
             ));
         }
+        drafts.push(draft(
+            BatchAction::MoveToTrash,
+            format!("Move {} to Trash", counted(count, "File", "Files")),
+            "trash",
+            None,
+        ));
         drafts.push(draft(
             BatchAction::ClearBuffer,
             format!("Clear Buffer ({})", counted(count, "file", "files")),

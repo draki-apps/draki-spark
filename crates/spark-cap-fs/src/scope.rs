@@ -44,8 +44,20 @@ impl FsScope {
     }
 
     pub(crate) fn authorize(&self, path: &Path, intent: Intent) -> anyhow::Result<Access> {
+        let local_data = dirs::data_local_dir();
+        let data = dirs::data_dir();
+        self.authorize_with_data_dirs(path, intent, local_data.as_deref(), data.as_deref())
+    }
+
+    pub(crate) fn authorize_with_data_dirs(
+        &self,
+        path: &Path,
+        intent: Intent,
+        local_data_dir: Option<&Path>,
+        data_dir: Option<&Path>,
+    ) -> anyhow::Result<Access> {
         let (resolved, exists) = resolve_path(path)?;
-        let grants = self.grants()?;
+        let grants = self.grants_with_data_dirs(local_data_dir, data_dir)?;
         let mut opened = false;
         let mut blocked = false;
         for grant in &grants {
@@ -86,7 +98,11 @@ impl FsScope {
         })
     }
 
-    fn grants(&self) -> anyhow::Result<Vec<Grant>> {
+    fn grants_with_data_dirs(
+        &self,
+        local_data_dir: Option<&Path>,
+        data_dir: Option<&Path>,
+    ) -> anyhow::Result<Vec<Grant>> {
         let mut grants = Vec::new();
         for token in &self.allowed_paths {
             let token = token.trim();
@@ -96,12 +112,18 @@ impl FsScope {
             if token.as_bytes().contains(&0) {
                 anyhow::bail!("scope contains a NUL byte");
             }
-            self.push_token(&mut grants, token)?;
+            self.push_token(&mut grants, token, local_data_dir, data_dir)?;
         }
         Ok(grants)
     }
 
-    fn push_token(&self, grants: &mut Vec<Grant>, token: &str) -> anyhow::Result<()> {
+    fn push_token(
+        &self,
+        grants: &mut Vec<Grant>,
+        token: &str,
+        local_data_dir: Option<&Path>,
+        data_dir: Option<&Path>,
+    ) -> anyhow::Result<()> {
         if token == "$ACTIVE_CONTEXT" {
             if let Some(dir) = &self.active_dir {
                 grants.push(Grant::Tree {
@@ -149,6 +171,11 @@ impl FsScope {
             }
             return Ok(());
         }
+        if push_named_dir_token(grants, token, "$LOCALAPPDATA", local_data_dir)?
+            || push_named_dir_token(grants, token, "$APPDATA", data_dir)?
+        {
+            return Ok(());
+        }
         if token == "~" || token == "~/" {
             if let Some(home) = self.home_dir.as_ref() {
                 grants.push(Grant::Tree {
@@ -176,5 +203,134 @@ impl FsScope {
             return Ok(());
         }
         anyhow::bail!("unknown scope token {token}");
+    }
+}
+
+fn push_named_dir_token(
+    grants: &mut Vec<Grant>,
+    token: &str,
+    name: &str,
+    base_dir: Option<&Path>,
+) -> anyhow::Result<bool> {
+    if token == name {
+        if let Some(root) = base_dir {
+            grants.push(Grant::Tree {
+                root: root.to_path_buf(),
+                block_credentials: false,
+            });
+        }
+        return Ok(true);
+    }
+    let Some(rest) = token.strip_prefix(name) else {
+        return Ok(false);
+    };
+    let Some(rel) = rest.strip_prefix('/').or_else(|| rest.strip_prefix('\\')) else {
+        return Ok(false);
+    };
+    if rel.is_empty() {
+        if let Some(root) = base_dir {
+            grants.push(Grant::Tree {
+                root: root.to_path_buf(),
+                block_credentials: false,
+            });
+        }
+        return Ok(true);
+    }
+    let normalized = rel.replace('\\', "/");
+    let _ = join_relative(Path::new("/"), &normalized)?;
+    if let Some(root) = base_dir {
+        grants.push(Grant::Tree {
+            root: join_relative(root, &normalized)?,
+            block_credentials: false,
+        });
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use crate::fs_stat;
+
+    #[test]
+    fn localappdata_and_appdata_tokens_authorize_trees_and_subpaths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg");
+        let cache = tmp.path().join("cache");
+        let local_app = tmp.path().join("local_appdata");
+        let roaming_app = tmp.path().join("roaming_appdata");
+        let outside = tmp.path().join("outside");
+        for dir in [&cfg, &cache, &local_app, &roaming_app, &outside] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let chrome_file = local_app.join("Google/Chrome/Bookmarks");
+        let code_file = roaming_app.join("Code/User/settings.json");
+        let other_local = local_app.join("Other/secret.db");
+        for file in [&chrome_file, &code_file, &other_local] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"{}").unwrap();
+        }
+
+        let check = |s: &FsScope, p: &Path, i: Intent| {
+            s.authorize_with_data_dirs(p, i, Some(&local_app), Some(&roaming_app))
+        };
+
+        let mut scope = FsScope::new(
+            vec!["$LOCALAPPDATA".into(), "$APPDATA".into()],
+            cfg,
+            cache.clone(),
+        );
+        assert!(check(&scope, &chrome_file, Intent::Read).is_ok());
+        assert!(check(&scope, &code_file, Intent::Read).is_ok());
+        assert!(check(&scope, &outside.join("nope.txt"), Intent::Stat).is_err());
+
+        scope.allowed_paths = vec![
+            "$LOCALAPPDATA/Google/Chrome".into(),
+            r"$APPDATA\Code\User".into(),
+        ];
+        assert!(check(&scope, &chrome_file, Intent::Read).is_ok());
+        assert!(check(&scope, &code_file, Intent::Read).is_ok());
+        assert!(check(&scope, &other_local, Intent::Read).is_err());
+
+        scope.allowed_paths = vec!["$LOCALAPPDATA".into(), "$APPDATA".into(), "$CACHE".into()];
+        assert!(
+            scope
+                .authorize_with_data_dirs(&chrome_file, Intent::Read, None, None)
+                .is_err()
+        );
+        assert!(
+            scope
+                .authorize_with_data_dirs(&cache.join("ok"), Intent::Write, None, None)
+                .is_ok()
+        );
+
+        for bad in ["$LOCALAPPDATA/../outside", r"$APPDATA\..\outside"] {
+            scope.allowed_paths = vec![bad.into()];
+            let err = check(&scope, &chrome_file, Intent::Stat).unwrap_err();
+            assert!(err.to_string().contains("path traversal"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn live_dirs_localappdata_and_appdata_stat_probes_succeed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let scope = FsScope::new(
+            vec![
+                "$LOCALAPPDATA/spark-nonexistent-probe".into(),
+                "$APPDATA/spark-nonexistent-probe".into(),
+            ],
+            tmp.path().join("cfg"),
+            tmp.path().join("cache"),
+        );
+        for dir in [dirs::data_local_dir(), dirs::data_dir()]
+            .into_iter()
+            .flatten()
+        {
+            if dir.exists() {
+                let probe = dir.join("spark-nonexistent-probe").join("item.json");
+                assert!(!fs_stat(&scope, probe).unwrap().exists);
+                assert!(fs_stat(&scope, dir.join("other-ungranted-probe")).is_err());
+            }
+        }
     }
 }

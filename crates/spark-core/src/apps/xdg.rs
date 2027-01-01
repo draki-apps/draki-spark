@@ -1,20 +1,34 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::index::AppEntry;
 use super::localize::{extend_keywords, localized_desktop_names};
 
+const FLATPAK_SYSTEM_APPS: &str = "/var/lib/flatpak/exports/share/applications";
+const SNAP_SYSTEM_APPS: &str = "/var/lib/snapd/desktop/applications";
+
+#[derive(Default)]
+struct XdgSeen {
+    desktop_ids: HashSet<String>,
+    exec_keys: HashSet<String>,
+}
+
 pub(super) fn collect_xdg_apps() -> Vec<AppEntry> {
+    collect_xdg_apps_in_dirs(&xdg_application_dirs())
+}
+
+pub(super) fn collect_xdg_apps_in_dirs(dirs: &[PathBuf]) -> Vec<AppEntry> {
     let mut entries = Vec::new();
-    for dir in xdg_application_dirs() {
-        scan_desktop_dir(&dir, &mut entries);
+    let mut seen = XdgSeen::default();
+    for dir in dirs {
+        scan_desktop_dir_dedup(dir, &mut seen, &mut entries);
     }
     entries
 }
 
 fn xdg_application_dirs() -> Vec<PathBuf> {
-    application_dirs(
+    linux_application_dirs(
         std::env::var_os("XDG_DATA_HOME"),
         std::env::var_os("XDG_DATA_DIRS"),
         dirs::home_dir(),
@@ -43,36 +57,80 @@ pub(super) fn application_dirs(
     dirs
 }
 
+pub(super) fn linux_application_dirs(
+    data_home: Option<OsString>,
+    data_dirs: Option<OsString>,
+    home: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let base = application_dirs(data_home, data_dirs, home.clone());
+    let mut dirs = Vec::new();
+    let mut push_unique = |candidate: PathBuf| {
+        if !dirs.contains(&candidate) {
+            dirs.push(candidate);
+        }
+    };
+    let mut base_iter = base.into_iter();
+    if let Some(first) = base_iter.next() {
+        push_unique(first);
+    }
+    if let Some(home) = home {
+        push_unique(home.join(".local/share/flatpak/exports/share/applications"));
+    }
+    for dir in base_iter {
+        push_unique(dir);
+    }
+    push_unique(PathBuf::from(FLATPAK_SYSTEM_APPS));
+    push_unique(PathBuf::from(SNAP_SYSTEM_APPS));
+    dirs
+}
+
+#[cfg(test)]
 pub(super) fn scan_desktop_dir(dir: &Path, entries: &mut Vec<AppEntry>) {
+    let mut seen = XdgSeen::default();
+    scan_desktop_dir_dedup(dir, &mut seen, entries);
+}
+
+fn scan_desktop_dir_dedup(dir: &Path, seen: &mut XdgSeen, entries: &mut Vec<AppEntry>) {
     let Ok(read) = std::fs::read_dir(dir) else {
         return;
     };
-    for item in read.flatten() {
-        let path = item.path();
+    let mut paths: Vec<PathBuf> = read.flatten().map(|item| item.path()).collect();
+    paths.sort();
+    for path in paths {
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
         if meta.file_type().is_dir() || path.is_dir() {
             continue;
         }
-        let Some(name) = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-        else {
+        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
             continue;
         };
         if name.starts_with('.') || !name.ends_with(".desktop") {
             continue;
         }
-        if let Some(entry) = load_desktop_file(&path) {
-            entries.push(entry);
+        if !seen.desktop_ids.insert(name) {
+            continue;
         }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let fields = desktop_fields(&text);
+        let Some(entry) = parse_desktop_entry(&path, &fields) else {
+            continue;
+        };
+        if let Some(exec_key) = fields
+            .get("Exec")
+            .and_then(|raw| normalize_desktop_exec(raw))
+            && !seen.exec_keys.insert(exec_key)
+        {
+            continue;
+        }
+        entries.push(entry);
     }
 }
 
-fn load_desktop_file(path: &Path) -> Option<AppEntry> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let fields = desktop_fields(&text);
+fn parse_desktop_entry(path: &Path, fields: &HashMap<String, String>) -> Option<AppEntry> {
     if flag_true(fields.get("NoDisplay")) || flag_true(fields.get("Hidden")) {
         return None;
     }
@@ -86,17 +144,135 @@ fn load_desktop_file(path: &Path) -> Option<AppEntry> {
         return None;
     }
     let mut keywords = desktop_keywords(fields.get("Keywords"));
-    extend_keywords(&mut keywords, name, localized_desktop_names(&fields));
+    extend_keywords(&mut keywords, name, localized_desktop_names(fields));
+    let bundle_id = fields
+        .get("X-Flatpak")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+        });
     Some(AppEntry {
         name: name.to_string(),
         path: path.to_string_lossy().into_owned(),
-        bundle_id: None,
+        bundle_id,
         is_setting: has_settings_category(fields.get("Categories")),
         keywords,
     })
 }
 
-fn desktop_fields(text: &str) -> HashMap<String, String> {
+/// Normalizes a Desktop Entry `Exec=` string for cross-source deduplication.
+pub(super) fn normalize_desktop_exec(raw: &str) -> Option<String> {
+    let tokens = tokenize_exec(raw);
+    let mut iter = tokens.into_iter().peekable();
+    if iter.peek().is_some_and(|t| exec_basename(t) == "env") {
+        iter.next();
+    }
+    while iter.peek().is_some_and(|t| is_env_assignment(t)) {
+        iter.next();
+    }
+    let program = iter.next()?;
+    let base = exec_basename(&program);
+    if base.is_empty() {
+        return None;
+    }
+    let args: Vec<String> = iter.filter(|arg| !is_desktop_field_code(arg)).collect();
+    if base == "flatpak" && args.first().is_some_and(|a| a == "run") {
+        let mut command_override = None;
+        let mut app_id = None;
+        for arg in args.iter().skip(1) {
+            if let Some(cmd) = arg.strip_prefix("--command=") {
+                command_override = Some(cmd.to_string());
+            } else if !arg.starts_with('-') && app_id.is_none() {
+                app_id = Some(arg.clone());
+            }
+        }
+        if let Some(app_id) = app_id {
+            return Some(match command_override {
+                Some(cmd) => format!("flatpak:{app_id}:{cmd}"),
+                None => format!("flatpak:{app_id}"),
+            });
+        }
+    }
+    Some(if args.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}\0{}", args.join("\0"))
+    })
+}
+
+fn tokenize_exec(raw: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            } else if ch == '\\' && q == '"' {
+                if let Some(next) = chars.next() {
+                    cur.push(next);
+                }
+            } else {
+                cur.push(ch);
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch.is_whitespace() {
+            if !cur.is_empty() {
+                tokens.push(std::mem::take(&mut cur));
+            }
+        } else if ch == '\\' {
+            if let Some(next) = chars.next() {
+                cur.push(next);
+            }
+        } else {
+            cur.push(ch);
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens
+}
+
+fn exec_basename(token: &str) -> &str {
+    token.rsplit('/').next().unwrap_or(token).trim()
+}
+
+fn is_env_assignment(token: &str) -> bool {
+    let Some((lhs, _)) = token.split_once('=') else {
+        return false;
+    };
+    !lhs.is_empty() && lhs.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn is_desktop_field_code(token: &str) -> bool {
+    matches!(
+        token,
+        "%f" | "%F"
+            | "%u"
+            | "%U"
+            | "%d"
+            | "%D"
+            | "%n"
+            | "%N"
+            | "%i"
+            | "%c"
+            | "%k"
+            | "%v"
+            | "%m"
+            | "@@u"
+            | "@@"
+    )
+}
+
+pub(super) fn desktop_fields(text: &str) -> HashMap<String, String> {
     let mut in_entry = true;
     let mut fields = HashMap::new();
     for line in text.lines() {
@@ -115,10 +291,9 @@ fn desktop_fields(text: &str) -> HashMap<String, String> {
             continue;
         };
         let key = key.trim();
-        if key.is_empty() || fields.contains_key(key) {
-            continue;
+        if !key.is_empty() && !fields.contains_key(key) {
+            fields.insert(key.to_string(), value.trim().to_string());
         }
-        fields.insert(key.to_string(), value.trim().to_string());
     }
     fields
 }

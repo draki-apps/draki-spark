@@ -1,19 +1,11 @@
 #![allow(unused_imports)]
 use std::ffi::OsString;
-
 use std::fs;
-
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
-use std::process::Command;
-
-use super::*;
-
-use crate::model::ItemAction;
-
-#[allow(unused_imports)]
 use super::tests_support::*;
+use super::*;
+use crate::model::ItemAction;
 
 #[test]
 fn batch_items_render_plugin_actions() {
@@ -43,6 +35,7 @@ fn batch_items_render_plugin_actions() {
             "Compress 3 Files to Zip",
             "Copy 3 Files to out",
             "Move 3 Files to out",
+            "Move 3 Files to Trash",
             "Clear Buffer (3 files)",
         ]
     );
@@ -93,6 +86,7 @@ fn batch_items_render_plugin_actions() {
             "Open 3 Files",
             "Reveal 3 Files in Finder",
             "Compress 3 Files to Zip",
+            "Move 3 Files to Trash",
             "Clear Buffer (3 files)",
         ]
     );
@@ -123,6 +117,7 @@ fn batch_items_render_plugin_actions() {
             "Open 1 File in VS Code".to_string(),
             "Reveal 1 File in Finder".to_string(),
             "Compress 1 File to Zip".to_string(),
+            "Move 1 File to Trash".to_string(),
             "Clear Buffer (1 file)".to_string(),
         ]
     );
@@ -159,6 +154,7 @@ fn batch_actions_round_trip_through_action_id() {
         BatchAction::MoveToDir {
             destination_dir: PathBuf::from("/tmp/out"),
         },
+        BatchAction::MoveToTrash,
         BatchAction::ClearBuffer,
     ];
     for action in actions {
@@ -170,6 +166,14 @@ fn batch_actions_round_trip_through_action_id() {
             action
         );
     }
+    assert_eq!(
+        parse_batch_action("move_to_trash", "").unwrap(),
+        BatchAction::MoveToTrash
+    );
+    assert_eq!(
+        parse_batch_action("trash", "").unwrap(),
+        BatchAction::MoveToTrash
+    );
     assert_eq!(
         parse_batch_action("clear_buffer", "").unwrap(),
         BatchAction::ClearBuffer

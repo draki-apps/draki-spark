@@ -1,38 +1,16 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::collections::HashSet;
-
 use std::env;
-
-use std::ffi::OsString;
-
 use std::fs::{self, File, OpenOptions};
-
 use std::io::{self, ErrorKind};
-
 use std::path::{Component, Path, PathBuf};
 
-use std::process::{Command, Output, Stdio};
-
-use std::sync::Mutex;
-
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use std::time::{SystemTime, UNIX_EPOCH};
-
 #[cfg(target_os = "macos")]
-use std::ffi::{CString, c_char};
+use std::ffi::CString;
 
 use anyhow::{Context, Result, bail};
 
-use serde::{Deserialize, Serialize};
-
-use crate::files::shorten_home_path;
-
-use crate::model::{ItemAction, ItemKind, SearchItem};
-
-#[allow(unused_imports)]
 use super::*;
+
+const WIN_ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
 
 pub(super) fn transfer_paths(
     paths: &[PathBuf],
@@ -142,11 +120,18 @@ pub(super) fn move_by_copy(src: &Path, dest: &Path) -> io::Result<()> {
 
 pub(super) fn copy_exclusive(src: &Path, dest: &Path) -> io::Result<()> {
     let metadata = fs::symlink_metadata(src)?;
-    let file_type = metadata.file_type();
-    if file_type.is_symlink() {
+    if metadata.file_type().is_symlink() {
         let target = fs::read_link(src)?;
-        return symlink_exclusive(&target, dest);
+        if target.is_absolute() {
+            return symlink_exclusive(&target, dest);
+        }
+        return symlink_exclusive_from(Some(src), &target, dest);
     }
+    copy_non_symlink_exclusive(src, dest, &metadata)
+}
+
+fn copy_non_symlink_exclusive(src: &Path, dest: &Path, metadata: &fs::Metadata) -> io::Result<()> {
+    let file_type = metadata.file_type();
     if file_type.is_dir() {
         fs::create_dir(dest)?;
         for entry in fs::read_dir(src)? {
@@ -169,24 +154,102 @@ pub(super) fn copy_exclusive(src: &Path, dest: &Path) -> io::Result<()> {
 }
 
 pub(super) fn symlink_exclusive(target: &Path, dest: &Path) -> io::Result<()> {
+    symlink_exclusive_from(None, target, dest)
+}
+
+pub(super) fn symlink_exclusive_from(
+    src: Option<&Path>,
+    target: &Path,
+    dest: &Path,
+) -> io::Result<()> {
+    symlink_with_fallback(src, target, dest, create_platform_symlink)
+}
+
+pub(super) fn symlink_with_fallback<F>(
+    src: Option<&Path>,
+    target: &Path,
+    dest: &Path,
+    create_link: F,
+) -> io::Result<()>
+where
+    F: FnOnce(&Path, &Path, bool) -> io::Result<()>,
+{
+    if path_occupied(dest) {
+        return Err(io::Error::new(
+            ErrorKind::AlreadyExists,
+            "destination exists",
+        ));
+    }
+    let resolved = resolve_symlink_target(src, target, dest);
+    let is_dir = symlink_is_dir(src, resolved.as_deref());
+    match create_link(target, dest, is_dir) {
+        Ok(()) => Ok(()),
+        Err(err) if should_fallback_symlink_copy(&err) => {
+            if let Some(real_target) = resolved.as_deref()
+                && let Ok(meta) = fs::metadata(real_target)
+            {
+                return copy_non_symlink_exclusive(real_target, dest, &meta);
+            }
+            Err(err)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn create_platform_symlink(target: &Path, dest: &Path, is_dir: bool) -> io::Result<()> {
     #[cfg(unix)]
     {
+        let _ = is_dir;
         std::os::unix::fs::symlink(target, dest)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = (target, dest);
+        if is_dir {
+            std::os::windows::fs::symlink_dir(target, dest)
+        } else {
+            std::os::windows::fs::symlink_file(target, dest)
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, dest, is_dir);
         Err(io::Error::new(
             ErrorKind::Unsupported,
-            "symlink copy requires unix",
+            "symlinks unsupported",
         ))
     }
 }
 
+fn should_fallback_symlink_copy(err: &io::Error) -> bool {
+    err.raw_os_error() == Some(WIN_ERROR_PRIVILEGE_NOT_HELD)
+        || err.kind() == ErrorKind::Unsupported
+        || (cfg!(windows) && err.kind() == ErrorKind::PermissionDenied)
+}
+
+fn resolve_symlink_target(src: Option<&Path>, target: &Path, dest: &Path) -> Option<PathBuf> {
+    if target.is_absolute() {
+        return Some(target.to_path_buf());
+    }
+    src.and_then(Path::parent)
+        .or_else(|| dest.parent())
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|base| base.join(target))
+}
+
+fn symlink_is_dir(src: Option<&Path>, resolved: Option<&Path>) -> bool {
+    #[cfg(windows)]
+    if let Some(meta) = src.and_then(|p| fs::symlink_metadata(p).ok()) {
+        use std::os::windows::fs::FileTypeExt;
+        if meta.file_type().is_symlink_dir() {
+            return true;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = src;
+    resolved.is_some_and(Path::is_dir)
+}
+
 /// Renames `src` onto `dest` only when `dest` does not already exist.
-///
-/// macOS uses `renamex_np(RENAME_EXCL)`. Other platforms reject an existing destination
-/// before calling `rename`; that check is not atomic.
 pub(super) fn rename_exclusive(src: &Path, dest: &Path) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     {
@@ -242,10 +305,7 @@ pub(super) fn remove_path(path: &Path) -> io::Result<()> {
 }
 
 pub(super) fn refuses_self_transfer(src: &Path, destination_dir: &Path) -> bool {
-    let Ok(metadata) = fs::symlink_metadata(src) else {
-        return false;
-    };
-    if !metadata.is_dir() {
+    if !fs::symlink_metadata(src).is_ok_and(|m| m.is_dir()) {
         return false;
     }
     let src_key = fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
@@ -289,11 +349,7 @@ pub(super) fn lexical_absolute(path: &Path) -> Option<PathBuf> {
             .unwrap_or(expanded)
     };
     let normalized = normalize_lexical(&absolute);
-    if normalized.as_os_str().is_empty() {
-        None
-    } else {
-        Some(normalized)
-    }
+    (!normalized.as_os_str().is_empty()).then_some(normalized)
 }
 
 pub(super) fn expand_home(path: &Path) -> PathBuf {
@@ -330,11 +386,9 @@ pub(super) fn normalize_lexical(path: &Path) -> PathBuf {
 }
 
 pub(super) fn paths_equivalent(left: &Path, right: &Path) -> bool {
-    if left == right {
-        return true;
-    }
-    match (fs::canonicalize(left), fs::canonicalize(right)) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => false,
-    }
+    left == right
+        || matches!(
+            (fs::canonicalize(left), fs::canonicalize(right)),
+            (Ok(a), Ok(b)) if a == b
+        )
 }

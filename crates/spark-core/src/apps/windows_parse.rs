@@ -1,0 +1,156 @@
+use std::path::Path;
+
+use super::index::AppEntry;
+use super::localize::extend_keywords;
+
+const LNK_HEADER_SIZE: usize = 0x4C;
+const LNK_CLSID: [u8; 16] = [
+    0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+];
+
+/// Extracts the target path from an MS-SHLLINK (`.lnk`) binary payload when present.
+pub(super) fn parse_lnk_target(bytes: &[u8]) -> Option<String> {
+    if bytes.len() < LNK_HEADER_SIZE {
+        return None;
+    }
+    let header_size = u32::from_le_bytes(bytes[0..4].try_into().ok()?) as usize;
+    if header_size != LNK_HEADER_SIZE || bytes[4..20] != LNK_CLSID {
+        return None;
+    }
+    let flags = u32::from_le_bytes(bytes[20..24].try_into().ok()?);
+    let mut cursor = LNK_HEADER_SIZE;
+    if flags & 0x01 != 0 {
+        let id_len = u16::from_le_bytes(bytes.get(cursor..cursor + 2)?.try_into().ok()?) as usize;
+        cursor = cursor.checked_add(2)?.checked_add(id_len)?;
+    }
+    if flags & 0x02 == 0 {
+        return None;
+    }
+    let info_size = u32::from_le_bytes(bytes.get(cursor..cursor + 4)?.try_into().ok()?) as usize;
+    let info = bytes.get(cursor..cursor.checked_add(info_size)?)?;
+    if info.len() < 28 {
+        return None;
+    }
+    let hdr_len = u32::from_le_bytes(info[4..8].try_into().ok()?) as usize;
+    if u32::from_le_bytes(info[8..12].try_into().ok()?) & 0x01 == 0 {
+        return None;
+    }
+    if hdr_len >= 0x24 && info.len() >= 36 {
+        let uni_off = u32::from_le_bytes(info[28..32].try_into().ok()?) as usize;
+        if uni_off > 0
+            && let Some(path) = read_utf16le_nul(info.get(uni_off..)?)
+            && !path.is_empty()
+        {
+            return Some(path);
+        }
+    }
+    let ansi_off = u32::from_le_bytes(info[16..20].try_into().ok()?) as usize;
+    let tail = info.get(ansi_off..)?;
+    let end = tail.iter().position(|b| *b == 0).unwrap_or(tail.len());
+    let text = String::from_utf8_lossy(&tail[..end]).trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+fn read_utf16le_nul(bytes: &[u8]) -> Option<String> {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .take_while(|u| *u != 0)
+        .collect();
+    String::from_utf16(&units).ok()
+}
+
+pub(super) fn windows_file_stem(raw_path: &str) -> Option<&str> {
+    let file = raw_path.rsplit(['\\', '/']).next()?;
+    let (stem, _) = file.rsplit_once('.').unwrap_or((file, ""));
+    let stem = stem.trim();
+    (!stem.is_empty()).then_some(stem)
+}
+
+pub(super) fn parse_appx_manifest(pkg_dir: &Path, xml: &str) -> Vec<(AppEntry, Option<String>)> {
+    if xml.contains("<Framework>true</Framework>") || xml.contains("ResourcePackage=\"true\"") {
+        return Vec::new();
+    }
+    let identity = xml_tag_attr(xml, "Identity", "Name");
+    let prop_name = xml_element_text(xml, "DisplayName").filter(|v| !is_ms_resource(v));
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find("<Application ") {
+        let after = &rest[start..];
+        let Some(end) = after.find("</Application>") else {
+            break;
+        };
+        let block = &after[..end];
+        rest = &after[end + "</Application>".len()..];
+        if xml_attr_in_tag(block, "AppListEntry").is_some_and(|v| v.eq_ignore_ascii_case("none")) {
+            continue;
+        }
+        let Some(exe_rel) = xml_tag_attr(block, "Application", "Executable") else {
+            continue;
+        };
+        let vis_name = xml_attr_in_tag(block, "DisplayName").filter(|v| !is_ms_resource(v));
+        let exe_stem = windows_file_stem(&exe_rel).map(ToOwned::to_owned);
+        let fallback = identity
+            .as_deref()
+            .and_then(|id| id.rsplit('.').next())
+            .or(exe_stem.as_deref())
+            .unwrap_or("App");
+        let name = vis_name
+            .or_else(|| prop_name.clone())
+            .unwrap_or_else(|| fallback.to_string());
+        let exe_path = pkg_dir.join(exe_rel.replace('\\', std::path::MAIN_SEPARATOR_STR));
+        let mut keywords = Vec::new();
+        let mut aliases = Vec::new();
+        if let Some(id) = &identity {
+            aliases.push(id.clone());
+            if let Some(tail) = id.rsplit('.').next() {
+                aliases.push(tail.to_string());
+            }
+        }
+        if let Some(stem) = &exe_stem {
+            aliases.push(stem.clone());
+        }
+        extend_keywords(&mut keywords, &name, aliases);
+        out.push((
+            AppEntry {
+                name,
+                path: exe_path.to_string_lossy().into_owned(),
+                bundle_id: identity.clone(),
+                is_setting: false,
+                keywords,
+            },
+            exe_stem,
+        ));
+    }
+    out
+}
+
+fn is_ms_resource(value: &str) -> bool {
+    value
+        .trim()
+        .to_ascii_lowercase()
+        .starts_with("ms-resource:")
+}
+
+fn xml_element_text(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let end = xml[start..].find(&format!("</{tag}>"))?;
+    let text = xml[start..start + end].trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+fn xml_tag_attr(xml: &str, tag: &str, attr: &str) -> Option<String> {
+    let start = xml.find(&format!("<{tag} "))?;
+    let tag_body = &xml[start..];
+    xml_attr_in_tag(&tag_body[..tag_body.find('>')?], attr)
+}
+
+fn xml_attr_in_tag(fragment: &str, attr: &str) -> Option<String> {
+    let pattern = format!("{attr}=\"");
+    let start = fragment.find(&pattern)? + pattern.len();
+    let val = fragment[start..start + fragment[start..].find('"')?].trim();
+    (!val.is_empty()).then(|| val.to_string())
+}

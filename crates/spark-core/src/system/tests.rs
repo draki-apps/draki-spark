@@ -1,5 +1,5 @@
 use super::catalog::COMMANDS;
-use super::platform::{command_argv, linux_argv, macos_argv};
+use super::platform::{command_argv, linux_argv, macos_argv, windows_argv};
 use super::*;
 
 #[test]
@@ -77,16 +77,15 @@ fn reload_is_local_and_unknown_commands_fail() {
 }
 
 #[test]
-fn command_tables_cover_macos_and_linux_without_spawning() {
+fn command_tables_cover_macos_windows_and_linux_gnome_without_spawning() {
+    // macOS
     assert_eq!(macos_argv("sleep"), Some(&["pmset", "sleepnow"][..]));
     assert_eq!(
         macos_argv("sleepdisplays"),
         Some(&["pmset", "displaysleepnow"][..])
     );
-    let lock = macos_argv("lock").unwrap().join(" ");
-    assert!(lock.contains("keystroke"));
-    assert!(lock.contains("control down"));
-    assert!(lock.contains("command down"));
+    let mac_lock = macos_argv("lock").unwrap().join(" ");
+    assert!(mac_lock.contains("keystroke") && mac_lock.contains("control down"));
     assert_eq!(
         macos_argv("emptytrash"),
         Some(
@@ -116,43 +115,127 @@ fn command_tables_cover_macos_and_linux_without_spawning() {
     );
     assert!(macos_argv("reload").is_none());
 
-    assert_eq!(linux_argv("lock"), Some(&["xdg-screensaver", "lock"][..]));
-    assert_eq!(linux_argv("sleep"), Some(&["systemctl", "suspend"][..]));
+    // Windows
     assert_eq!(
-        linux_argv("sleepdisplays"),
-        Some(&["xset", "dpms", "force", "off"][..])
+        windows_argv("lock"),
+        Some(&["rundll32.exe", "user32.dll,LockWorkStation"][..])
     );
+    assert!(
+        windows_argv("sleep")
+            .unwrap()
+            .join(" ")
+            .contains("SetSuspendState")
+    );
+    let win_disp = windows_argv("sleepdisplays").unwrap().join(" ");
+    assert!(win_disp.contains("PostMessage") && win_disp.contains("0xf170"));
+    assert!(
+        windows_argv("emptytrash")
+            .unwrap()
+            .join(" ")
+            .contains("Clear-RecycleBin")
+    );
+    assert_eq!(
+        windows_argv("restart"),
+        Some(&["shutdown", "/r", "/t", "0"][..])
+    );
+    assert_eq!(
+        windows_argv("shutdown"),
+        Some(&["shutdown", "/s", "/t", "0"][..])
+    );
+    assert_eq!(
+        windows_argv("settings"),
+        Some(&["explorer.exe", "ms-settings:"][..])
+    );
+    let win_theme = windows_argv("theme").unwrap().join(" ");
+    assert!(win_theme.contains("Personalize"));
+    assert!(win_theme.contains("AppsUseLightTheme"));
+    assert!(win_theme.contains("SystemUsesLightTheme"));
+    assert!(windows_argv("reload").is_none());
+
+    // Linux (GNOME Wayland + X11)
+    let linux_lock = linux_argv("lock").unwrap().join(" ");
+    assert!(linux_lock.contains("org.gnome.ScreenSaver.Lock"));
+    assert!(linux_lock.contains("loginctl lock-session"));
+    assert_eq!(linux_argv("sleep"), Some(&["systemctl", "suspend"][..]));
+    let linux_disp = linux_argv("sleepdisplays").unwrap().join(" ");
+    assert!(linux_disp.contains("org.gnome.Mutter.DisplayConfig"));
+    assert!(linux_disp.contains("PowerSaveMode"));
+    assert!(linux_disp.contains("xset dpms force off"));
     assert_eq!(
         linux_argv("emptytrash"),
         Some(&["gio", "trash", "--empty"][..])
     );
     assert_eq!(linux_argv("restart"), Some(&["systemctl", "reboot"][..]));
     assert_eq!(linux_argv("shutdown"), Some(&["systemctl", "poweroff"][..]));
-    assert_eq!(
-        linux_argv("settings"),
-        Some(&["xdg-open", "settings://"][..])
-    );
-    assert_eq!(
-        linux_argv("theme"),
-        Some(
-            &[
-                "gsettings",
-                "set",
-                "org.gnome.desktop.interface",
-                "color-scheme",
-                "prefer-dark",
-            ][..]
-        )
+    assert_eq!(linux_argv("settings"), Some(&["gnome-control-center"][..]));
+    let linux_theme = linux_argv("theme").unwrap().join(" ");
+    assert!(linux_theme.contains("gsettings get org.gnome.desktop.interface color-scheme"));
+    assert!(linux_theme.contains("gsettings set org.gnome.desktop.interface color-scheme default"));
+    assert!(
+        linux_theme.contains("gsettings set org.gnome.desktop.interface color-scheme prefer-dark")
     );
     assert!(linux_argv("reload").is_none());
+
     assert!(command_argv("reload").is_none());
     for command in COMMANDS {
         if command.id == "reload" {
             continue;
         }
-        assert!(macos_argv(command.id).is_some(), "{}", command.id);
-        assert!(linux_argv(command.id).is_some(), "{}", command.id);
+        assert!(macos_argv(command.id).is_some(), "macos {}", command.id);
+        assert!(windows_argv(command.id).is_some(), "windows {}", command.id);
+        assert!(linux_argv(command.id).is_some(), "linux {}", command.id);
+        assert!(command_argv(command.id).is_some(), "host {}", command.id);
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn linux_gnome_theme_command_toggles_between_prefer_dark_and_default() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let state_file = tmp.path().join("scheme.txt");
+    std::fs::write(&state_file, "'default'\n").unwrap();
+
+    let mock_gsettings = tmp.path().join("gsettings");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = \"get\" ]; then\n  cat \"{}\"\nelif [ \"$1\" = \"set\" ]; then\n  printf \"'%s'\\n\" \"$4\" > \"{}\"\nfi\n",
+        state_file.display(),
+        state_file.display()
+    );
+    std::fs::write(&mock_gsettings, script).unwrap();
+    let mut perms = std::fs::metadata(&mock_gsettings).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&mock_gsettings, perms).unwrap();
+
+    let argv = linux_argv("theme").unwrap();
+    let path_env = format!(
+        "{}:{}",
+        tmp.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    let first = std::process::Command::new(argv[0])
+        .args(&argv[1..])
+        .env("PATH", &path_env)
+        .status()
+        .unwrap();
+    assert!(first.success());
+    assert_eq!(
+        std::fs::read_to_string(&state_file).unwrap().trim(),
+        "'prefer-dark'"
+    );
+
+    let second = std::process::Command::new(argv[0])
+        .args(&argv[1..])
+        .env("PATH", &path_env)
+        .status()
+        .unwrap();
+    assert!(second.success());
+    assert_eq!(
+        std::fs::read_to_string(&state_file).unwrap().trim(),
+        "'default'"
+    );
 }
 
 #[test]

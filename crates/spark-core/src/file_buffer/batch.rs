@@ -1,37 +1,13 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::collections::HashSet;
-
 use std::env;
-
 use std::ffi::OsString;
-
-use std::fs::{self, File, OpenOptions};
-
-use std::io::{self, ErrorKind};
-
-use std::path::{Component, Path, PathBuf};
-
-use std::process::{Command, Output, Stdio};
-
-use std::sync::Mutex;
-
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use std::time::{SystemTime, UNIX_EPOCH};
-
-#[cfg(target_os = "macos")]
-use std::ffi::{CString, c_char};
+use std::path::{Path, PathBuf};
+use std::process::Output;
 
 use anyhow::{Context, Result, bail};
 
-use serde::{Deserialize, Serialize};
-
 use crate::files::shorten_home_path;
-
 use crate::model::{ItemAction, ItemKind, SearchItem};
 
-#[allow(unused_imports)]
 use super::*;
 
 impl BatchAction {
@@ -47,6 +23,7 @@ impl BatchAction {
             Self::ArchiveZip { .. } => "archive_zip",
             Self::CopyToDir { .. } => "copy_to_dir",
             Self::MoveToDir { .. } => "move_to_dir",
+            Self::MoveToTrash => "move_to_trash",
             Self::ClearBuffer => "clear_buffer",
         }
     }
@@ -59,9 +36,6 @@ impl BatchAction {
 }
 
 /// Rebuilds a [`BatchAction`] from a plugin `action_id` and JSON payload.
-///
-/// A non-empty payload must be a serialized action and, when `action_id` is set, must agree
-/// with it. An empty payload selects a parameter-less action by id.
 pub fn parse_batch_action(action_id: &str, payload: &str) -> Result<BatchAction> {
     let payload = payload.trim();
     if !payload.is_empty() {
@@ -80,6 +54,7 @@ pub fn parse_batch_action(action_id: &str, payload: &str) -> Result<BatchAction>
         "copy_short_paths" => Ok(BatchAction::CopyShortPaths),
         "open_all" => Ok(BatchAction::OpenAll),
         "reveal_all_in_finder" => Ok(BatchAction::RevealAllInFinder),
+        "move_to_trash" | "trash" | "trash_all" => Ok(BatchAction::MoveToTrash),
         "clear_buffer" => Ok(BatchAction::ClearBuffer),
         "open_all_in_app" | "archive_zip" | "copy_to_dir" | "move_to_dir" => {
             bail!("file buffer action {action_id} requires a JSON payload")
@@ -90,17 +65,13 @@ pub fn parse_batch_action(action_id: &str, payload: &str) -> Result<BatchAction>
 }
 
 /// Runs `action` against `paths` without a shell and without overwriting existing files.
-///
-/// Copy and move skip destinations that already exist. Archives reserve a free name such as
-/// `Spark Archive.zip` or `Spark Archive (2).zip`. [`BatchAction::ClearBuffer`] only sets
-/// [`BatchOutcome::should_clear_buffer`].
 pub fn execute_batch_action(paths: &[PathBuf], action: BatchAction) -> Result<BatchOutcome> {
     match action {
         BatchAction::CopyAbsolutePaths => Ok(copy_outcome(paths, false)),
         BatchAction::CopyShortPaths => Ok(copy_outcome(paths, true)),
         BatchAction::OpenAll => {
             ensure_nonempty(paths)?;
-            run_open(&open_all_args(paths))?;
+            open_paths(paths)?;
             Ok(toast_outcome(format!(
                 "Opened {}",
                 counted(paths.len(), "file", "files")
@@ -112,7 +83,7 @@ pub fn execute_batch_action(paths: &[PathBuf], action: BatchAction) -> Result<Ba
             if app.is_empty() {
                 bail!("application name is empty");
             }
-            run_open(&open_in_app_args(app, paths))?;
+            open_paths_in_app(app, paths)?;
             Ok(toast_outcome(format!(
                 "Opened {} in {app}",
                 counted(paths.len(), "file", "files")
@@ -120,7 +91,7 @@ pub fn execute_batch_action(paths: &[PathBuf], action: BatchAction) -> Result<Ba
         }
         BatchAction::RevealAllInFinder => {
             ensure_nonempty(paths)?;
-            run_open(&reveal_args(paths))?;
+            reveal_paths(paths)?;
             Ok(toast_outcome(format!(
                 "Revealed {} in Finder",
                 counted(paths.len(), "file", "files")
@@ -150,6 +121,18 @@ pub fn execute_batch_action(paths: &[PathBuf], action: BatchAction) -> Result<Ba
             ensure_nonempty(paths)?;
             let report = transfer_paths(paths, &destination_dir, TransferOp::Move)?;
             Ok(toast_outcome(report.toast(TransferOp::Move)))
+        }
+        BatchAction::MoveToTrash => {
+            ensure_nonempty(paths)?;
+            trash_paths(paths)?;
+            Ok(BatchOutcome {
+                toast: Some(format!(
+                    "Moved {} to Trash",
+                    counted(paths.len(), "file", "files")
+                )),
+                should_clear_buffer: true,
+                ..BatchOutcome::default()
+            })
         }
         BatchAction::ClearBuffer => Ok(BatchOutcome {
             toast: Some(if paths.is_empty() {
@@ -250,7 +233,6 @@ pub(super) fn batch_item(index: usize, item: ItemDraft, subtitle: &str) -> Searc
             payload,
         },
         secondary_actions: Vec::new(),
-
         control: None,
     }
 }
@@ -361,18 +343,6 @@ pub(super) fn reveal_args(paths: &[PathBuf]) -> Vec<OsString> {
     let mut args = vec![OsString::from("-R"), OsString::from("--")];
     args.extend(paths.iter().map(|path| path.as_os_str().to_os_string()));
     args
-}
-
-pub(super) fn run_open(args: &[OsString]) -> Result<()> {
-    if !cfg!(target_os = "macos") {
-        bail!("opening files with {OPEN_BIN} is only supported on macOS");
-    }
-    let output = Command::new(OPEN_BIN)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .with_context(|| format!("failed to run {OPEN_BIN}"))?;
-    ensure_success("open", &output)
 }
 
 pub(super) fn ensure_success(program: &str, output: &Output) -> Result<()> {

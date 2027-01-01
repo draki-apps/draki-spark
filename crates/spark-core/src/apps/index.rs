@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::macos::collect_macos_apps;
 use super::rank::{app_item, entry_id, match_base};
+use super::windows::collect_windows_apps;
 use super::xdg::collect_xdg_apps;
 use crate::model::SearchItem;
 
@@ -40,7 +41,7 @@ pub struct AppIndex {
 }
 
 impl AppIndex {
-    /// Scans macOS application folders, or XDG `.desktop` directories elsewhere.
+    /// Scans macOS bundles, Windows Start Menu/Appx/Programs, or Linux XDG/Flatpak/Snap entries.
     pub fn scan_system() -> Self {
         if let Some(fixture) = crate::bdd_fixture::active()
             && let Some(entries) = fixture.apps()
@@ -49,6 +50,8 @@ impl AppIndex {
         }
         let entries = if cfg!(target_os = "macos") {
             collect_macos_apps()
+        } else if cfg!(target_os = "windows") {
+            collect_windows_apps()
         } else {
             collect_xdg_apps()
         };

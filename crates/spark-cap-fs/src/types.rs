@@ -1,6 +1,16 @@
 use std::path::PathBuf;
 
 /// Host-declared filesystem capability for one plugin.
+///
+/// Supported `allowed_paths` scope tokens:
+/// - `$ACTIVE_CONTEXT`: `active_dir` tree plus exact `active_files`
+/// - `$CONFIG` and `$CONFIG/<rel>`: plugin configuration directory (credential files blocked unless named explicitly)
+/// - `$CACHE`: per-plugin cache directory
+/// - `$DESKTOP`: user desktop directory
+/// - `$LOCALAPPDATA` and `$LOCALAPPDATA/<rel>`: host local data directory (`dirs::data_local_dir()`)
+/// - `$APPDATA` and `$APPDATA/<rel>`: host roaming/application data directory (`dirs::data_dir()`)
+/// - `~`, `~/`, and `~/<rel>`: user home directory
+/// - Absolute filesystem paths
 #[derive(Debug, Clone)]
 pub struct FsScope {
     /// Scope tokens and absolute roots. See [`FsScope`].
