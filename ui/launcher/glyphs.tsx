@@ -255,14 +255,14 @@ export function secondaryChip(
         onClick={onClick}
       >
         <Row class="gap-1 items-center">
-          {model.vim_mode
-            .and(model.vim_normal)
-            .branch(leapLetterBadge(action.letter))}
-          <Container class={KBD_CHIP}>
-            <Text style={{ fontFamily: geistMono }} class={KBD_TEXT}>
-              {hint}
-            </Text>
-          </Container>
+          {model.vim_mode.and(model.vim_normal).branch(
+            leapLetterBadge(action.letter),
+            <Container class={KBD_CHIP}>
+              <Text style={{ fontFamily: geistMono }} class={KBD_TEXT}>
+                {hint}
+              </Text>
+            </Container>,
+          )}
           {secondaryGlyph(action.icon_key, action.icon_path)}
         </Row>
       </Button>

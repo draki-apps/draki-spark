@@ -8,111 +8,138 @@ type Tx = (english: string, chinese: string) => unknown;
 
 export function SyncPanel({ tx }: { tx: Tx }) {
   return (
-    <Container class={CARD}>
-      <Column class="w-full gap-2">
-        <Text style={{ fontFamily: geist }} class={TITLE}>
-          {tx('WebDAV Config Sync', 'WebDAV 配置同步')}
-        </Text>
-        <Text style={{ fontFamily: geist }} class={HINT}>
-          {tx(
-            'Encrypted totp_vault.enc.json syncs as ciphertext.',
-            '加密的 totp_vault.enc.json 会以密文同步。',
-          )}
-        </Text>
-        <Text style={{ fontFamily: geist }} class={HINT}>
-          {tx('Server URL', '服务器 URL')}
-        </Text>
-        <KitInput
-          id="webdav-url"
-          value={model.webdav_server_url}
-          onChange={actions.setWebdavServerUrl}
-          placeholder="https://dav.example.com/remote.php/dav/files/user/"
-          className={FIELD}
-        />
-        <Row class="w-full gap-2">
-          <Column class="w-full gap-1">
-            <Text style={{ fontFamily: geist }} class={HINT}>
-              {tx('Username', '用户名')}
-            </Text>
-            <KitInput
-              id="webdav-user"
-              value={model.webdav_username}
-              onChange={actions.setWebdavUsername}
-              className={FIELD}
-            />
-          </Column>
-          <Column class="w-full gap-1">
-            <Text style={{ fontFamily: geist }} class={HINT}>
-              {tx('Password', '密码')}
-            </Text>
-            <KitInput
-              id="webdav-password"
-              value={model.webdav_password}
-              onChange={actions.setWebdavPassword}
-              secure
-              className={FIELD}
-            />
-          </Column>
-        </Row>
-        <Text style={{ fontFamily: geist }} class={HINT}>
-          {tx('Remote Path', '远程路径')}
-        </Text>
-        <KitInput
-          id="webdav-path"
-          value={model.webdav_remote_path}
-          onChange={actions.setWebdavRemotePath}
-          className={FIELD}
-        />
-        <Row class="w-full items-center">
-          <Column class="gap-0.5">
+    <Column class="w-full gap-3.5">
+      <Container class={CARD}>
+        <Column class="w-full gap-3">
+          <Column class="gap-1">
             <Text style={{ fontFamily: geist }} class={TITLE}>
-              {tx('Auto-Sync', '自动同步')}
+              {tx('WebDAV Config Sync', 'WebDAV 配置同步')}
             </Text>
             <Text style={{ fontFamily: geist }} class={HINT}>
               {tx(
-                'Push local changes and pull remote changes in the background',
-                '在后台推送本地更改并拉取远程更改',
+                'Encrypted totp_vault.enc.json syncs as ciphertext.',
+                '加密的 totp_vault.enc.json 会以密文同步。',
               )}
             </Text>
           </Column>
-          <Spacer />
-          <Switch
-            checked={model.webdav_auto_sync}
-            onToggle={actions.toggleWebdavAutoSync}
-          />
-        </Row>
-        <Text style={{ fontFamily: geist }} class={HINT}>
-          {model.webdav_last_status}
-        </Text>
-        <Text style={{ fontFamily: geist }} class={HINT}>
-          {model.webdav_last_sync}
-        </Text>
-        <Row class="w-full gap-2 items-center">
-          <KitButton variant="primary" size="sm" onClick={actions.saveWebdav}>
-            <Text
-              style={{ fontFamily: geist }}
-              class="text-[12px] font-medium text-white"
-            >
-              {tx('Save', '保存')}
+          <Column class="w-full gap-1.5">
+            <Text style={{ fontFamily: geist }} class={HINT}>
+              {tx('Server URL', '服务器 URL')}
             </Text>
-          </KitButton>
-          <KitButton variant="glass" size="sm" onClick={actions.testWebdav}>
-            <Text style={{ fontFamily: geist }} class="text-[12px] font-medium">
-              {tx('Test Connection', '测试连接')}
+            <KitInput
+              id="webdav-url"
+              value={model.webdav_server_url}
+              onChange={actions.setWebdavServerUrl}
+              placeholder="https://dav.example.com/remote.php/dav/files/user/"
+              className={FIELD}
+            />
+          </Column>
+          <Row class="w-full gap-3">
+            <Column class="w-full gap-1.5">
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {tx('Username', '用户名')}
+              </Text>
+              <KitInput
+                id="webdav-user"
+                value={model.webdav_username}
+                onChange={actions.setWebdavUsername}
+                className={FIELD}
+              />
+            </Column>
+            <Column class="w-full gap-1.5">
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {tx('Password', '密码')}
+              </Text>
+              <KitInput
+                id="webdav-password"
+                value={model.webdav_password}
+                onChange={actions.setWebdavPassword}
+                secure
+                className={FIELD}
+              />
+            </Column>
+          </Row>
+          <Column class="w-full gap-1.5">
+            <Text style={{ fontFamily: geist }} class={HINT}>
+              {tx('Remote Path', '远程路径')}
             </Text>
-          </KitButton>
-          <KitButton variant="glass" size="sm" onClick={actions.pushWebdav}>
-            <Text style={{ fontFamily: geist }} class="text-[12px] font-medium">
-              {tx('Push Now', '立即推送')}
-            </Text>
-          </KitButton>
-          <KitButton variant="glass" size="sm" onClick={actions.pullWebdav}>
-            <Text style={{ fontFamily: geist }} class="text-[12px] font-medium">
-              {tx('Pull & Restore', '拉取并恢复')}
-            </Text>
-          </KitButton>
-        </Row>
-      </Column>
-    </Container>
+            <KitInput
+              id="webdav-path"
+              value={model.webdav_remote_path}
+              onChange={actions.setWebdavRemotePath}
+              className={FIELD}
+            />
+          </Column>
+          <Row class="w-full gap-4 pt-1 items-center">
+            <Column class="gap-1">
+              <Text style={{ fontFamily: geist }} class={TITLE}>
+                {tx('Auto-Sync', '自动同步')}
+              </Text>
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {tx(
+                  'Push local changes and pull remote changes in the background',
+                  '在后台推送本地更改并拉取远程更改',
+                )}
+              </Text>
+            </Column>
+            <Spacer />
+            <Switch
+              checked={model.webdav_auto_sync}
+              onToggle={actions.toggleWebdavAutoSync}
+            />
+          </Row>
+          {model.webdav_last_status
+            .isEmpty()
+            .not()
+            .branch(
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {model.webdav_last_status}
+              </Text>,
+            )}
+          {model.webdav_last_sync
+            .isEmpty()
+            .not()
+            .branch(
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {model.webdav_last_sync}
+              </Text>,
+            )}
+          <Row class="w-full gap-2.5 pt-1 items-center">
+            <KitButton variant="primary" size="sm" onClick={actions.saveWebdav}>
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[12px] font-medium text-white"
+              >
+                {tx('Save', '保存')}
+              </Text>
+            </KitButton>
+            <KitButton variant="glass" size="sm" onClick={actions.testWebdav}>
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[12px] font-medium"
+              >
+                {tx('Test Connection', '测试连接')}
+              </Text>
+            </KitButton>
+            <KitButton variant="glass" size="sm" onClick={actions.pushWebdav}>
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[12px] font-medium"
+              >
+                {tx('Push Now', '立即推送')}
+              </Text>
+            </KitButton>
+            <KitButton variant="glass" size="sm" onClick={actions.pullWebdav}>
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[12px] font-medium"
+              >
+                {tx('Pull & Restore', '拉取并恢复')}
+              </Text>
+            </KitButton>
+          </Row>
+        </Column>
+      </Container>
+    </Column>
   );
 }

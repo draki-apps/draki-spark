@@ -72,13 +72,13 @@ export default function SettingsPage() {
     >
       <Row class="w-full h-full">
         <Container class="w-[184px] h-full bg-[#f1f4f7] dark:bg-[#0c0f10]">
-          <Column class="w-[184px] h-full px-3 py-3">
-            <Column class="w-full gap-4">
+          <Column class="w-[184px] h-full px-3 py-4">
+            <Column class="w-full gap-5">
               <Row class="w-full gap-2.5 px-1.5 items-center">
                 <Container class="w-7 h-7 rounded-lg bg-[#0059c5] items-center content-center">
                   <LightningIcon weight="fill" className="size-4 text-white" />
                 </Container>
-                <Column class="gap-0">
+                <Column class="gap-0.5">
                   <Text
                     style={{ fontFamily: geist }}
                     class="text-[13px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
@@ -94,7 +94,7 @@ export default function SettingsPage() {
                   </Text>
                 </Column>
               </Row>
-              <Column class="w-full gap-0.5">
+              <Column class="w-full gap-1">
                 <Button
                   data-testid="spark-tab-general"
                   data-active={settingsTab.eq('general')}
@@ -225,7 +225,7 @@ export default function SettingsPage() {
         </Container>
         <Container class="w-px h-full bg-[#aab3b9]/70 dark:bg-white/12" />
         <Column class="w-[575px] h-full">
-          <Container class="w-full h-[56px] px-5 border-b border-[#151618]/8 dark:border-white/8">
+          <Container class="w-full h-[56px] px-6 border-b border-[#151618]/8 dark:border-white/8">
             <Row class="w-full h-full items-center">
               <Text
                 style={{ fontFamily: geist }}
@@ -268,7 +268,7 @@ export default function SettingsPage() {
             </Row>
           </Container>
           <ScrollArea class="w-full h-full">
-            <Column class="w-full px-5 py-3.5 gap-3">
+            <Column class="w-full px-6 py-4 gap-4">
               <Show when={settingsTab.eq('general')}>
                 <GeneralPanel tx={tx} theme={theme} i18n={i18n} />
               </Show>

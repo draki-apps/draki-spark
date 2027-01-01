@@ -13,7 +13,7 @@ import { KitButton } from '@draki/gpui-kit';
 import { MonitorIcon, MoonIcon, SunIcon } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
-import { CARD, HINT, INK, SEG, TITLE } from './styles';
+import { CARD, HINT, INK, SEG, SEG_TRACK, TITLE } from './styles';
 
 type Tx = (english: string, chinese: string) => unknown;
 
@@ -27,10 +27,10 @@ export function GeneralPanel({
   i18n: { setLocale: (locale: string) => unknown };
 }) {
   return (
-    <>
+    <Column class="w-full gap-3.5">
       <Container class={CARD}>
-        <Row class="w-full gap-3 items-center">
-          <Column class="gap-0.5">
+        <Row class="w-full gap-4 items-center">
+          <Column class="gap-1">
             <Text style={{ fontFamily: geist }} class={TITLE}>
               {tx('Appearance', '外观')}
             </Text>
@@ -42,67 +42,72 @@ export function GeneralPanel({
             </Text>
           </Column>
           <Spacer />
-          <Row class="items-center">
-            <Button
-              data-testid="spark-theme-light"
-              data-active={model.theme_pref.eq('light')}
-              class={SEG}
-              onClick={batch(
-                actions.setThemeGlobal('light'),
-                theme.set('light'),
-              )}
-            >
-              <Row class="gap-1.5 items-center">
-                <SunIcon className="size-3.5 text-[#D97706]" />
-                <Text
-                  style={{ fontFamily: geist }}
-                  class="text-[12px] font-medium"
-                >
-                  {tx('Light', '浅色')}
-                </Text>
-              </Row>
-            </Button>
-            <Button
-              data-testid="spark-theme-dark"
-              data-active={model.theme_pref.eq('dark')}
-              class={SEG}
-              onClick={batch(actions.setThemeGlobal('dark'), theme.set('dark'))}
-            >
-              <Row class="gap-1.5 items-center">
-                <MoonIcon className="size-3.5 text-[#6d5efc]" />
-                <Text
-                  style={{ fontFamily: geist }}
-                  class="text-[12px] font-medium"
-                >
-                  {tx('Dark', '深色')}
-                </Text>
-              </Row>
-            </Button>
-            <Button
-              data-testid="spark-theme-system"
-              data-active={model.theme_pref.eq('system')}
-              class={SEG}
-              onClick={batch(
-                actions.setThemeGlobal('system'),
-                theme.set('system'),
-              )}
-            >
-              <Row class="gap-1.5 items-center">
-                <MonitorIcon className={`size-3.5 ${INK}`} />
-                <Text
-                  style={{ fontFamily: geist }}
-                  class="text-[12px] font-medium"
-                >
-                  {tx('System', '跟随系统')}
-                </Text>
-              </Row>
-            </Button>
-          </Row>
+          <Container class={SEG_TRACK}>
+            <Row class="gap-1 items-center">
+              <Button
+                data-testid="spark-theme-light"
+                data-active={model.theme_pref.eq('light')}
+                class={SEG}
+                onClick={batch(
+                  actions.setThemeGlobal('light'),
+                  theme.set('light'),
+                )}
+              >
+                <Row class="gap-1.5 items-center">
+                  <SunIcon className="size-3.5 text-[#D97706]" />
+                  <Text
+                    style={{ fontFamily: geist }}
+                    class="text-[12px] font-medium"
+                  >
+                    {tx('Light', '浅色')}
+                  </Text>
+                </Row>
+              </Button>
+              <Button
+                data-testid="spark-theme-dark"
+                data-active={model.theme_pref.eq('dark')}
+                class={SEG}
+                onClick={batch(
+                  actions.setThemeGlobal('dark'),
+                  theme.set('dark'),
+                )}
+              >
+                <Row class="gap-1.5 items-center">
+                  <MoonIcon className="size-3.5 text-[#6d5efc]" />
+                  <Text
+                    style={{ fontFamily: geist }}
+                    class="text-[12px] font-medium"
+                  >
+                    {tx('Dark', '深色')}
+                  </Text>
+                </Row>
+              </Button>
+              <Button
+                data-testid="spark-theme-system"
+                data-active={model.theme_pref.eq('system')}
+                class={SEG}
+                onClick={batch(
+                  actions.setThemeGlobal('system'),
+                  theme.set('system'),
+                )}
+              >
+                <Row class="gap-1.5 items-center">
+                  <MonitorIcon className={`size-3.5 ${INK}`} />
+                  <Text
+                    style={{ fontFamily: geist }}
+                    class="text-[12px] font-medium"
+                  >
+                    {tx('System', '跟随系统')}
+                  </Text>
+                </Row>
+              </Button>
+            </Row>
+          </Container>
         </Row>
       </Container>
       <Container class={CARD}>
-        <Row class="w-full gap-3 items-center">
-          <Column class="gap-0.5">
+        <Row class="w-full gap-4 items-center">
+          <Column class="gap-1">
             <Text style={{ fontFamily: geist }} class={TITLE}>
               {tx('Language', '语言')}
             </Text>
@@ -111,55 +116,60 @@ export function GeneralPanel({
             </Text>
           </Column>
           <Spacer />
-          <Row class="items-center">
-            <Button
-              data-testid="spark-lang-system"
-              data-active={model.locale_pref.eq('system')}
-              class={SEG}
-              onClick={actions.setLocalePref('system')}
-            >
-              <Text
-                style={{ fontFamily: geist }}
-                class="text-[12px] font-medium"
+          <Container class={SEG_TRACK}>
+            <Row class="gap-1 items-center">
+              <Button
+                data-testid="spark-lang-system"
+                data-active={model.locale_pref.eq('system')}
+                class={SEG}
+                onClick={actions.setLocalePref('system')}
               >
-                {tx('System', '跟随系统')}
-              </Text>
-            </Button>
-            <Button
-              data-testid="spark-lang-en"
-              data-active={model.locale_pref.eq('en')}
-              class={SEG}
-              onClick={batch(actions.setLocalePref('en'), i18n.setLocale('en'))}
-            >
-              <Text
-                style={{ fontFamily: geist }}
-                class="text-[12px] font-medium"
+                <Text
+                  style={{ fontFamily: geist }}
+                  class="text-[12px] font-medium"
+                >
+                  {tx('System', '跟随系统')}
+                </Text>
+              </Button>
+              <Button
+                data-testid="spark-lang-en"
+                data-active={model.locale_pref.eq('en')}
+                class={SEG}
+                onClick={batch(
+                  actions.setLocalePref('en'),
+                  i18n.setLocale('en'),
+                )}
               >
-                English
-              </Text>
-            </Button>
-            <Button
-              data-testid="spark-lang-zh"
-              data-active={model.locale_pref.eq('zh-CN')}
-              class={SEG}
-              onClick={batch(
-                actions.setLocalePref('zh-CN'),
-                i18n.setLocale('zh-CN'),
-              )}
-            >
-              <Text
-                style={{ fontFamily: geist }}
-                class="text-[12px] font-medium"
+                <Text
+                  style={{ fontFamily: geist }}
+                  class="text-[12px] font-medium"
+                >
+                  English
+                </Text>
+              </Button>
+              <Button
+                data-testid="spark-lang-zh"
+                data-active={model.locale_pref.eq('zh-CN')}
+                class={SEG}
+                onClick={batch(
+                  actions.setLocalePref('zh-CN'),
+                  i18n.setLocale('zh-CN'),
+                )}
               >
-                简体中文
-              </Text>
-            </Button>
-          </Row>
+                <Text
+                  style={{ fontFamily: geist }}
+                  class="text-[12px] font-medium"
+                >
+                  简体中文
+                </Text>
+              </Button>
+            </Row>
+          </Container>
         </Row>
       </Container>
       <Container class={CARD}>
-        <Row class="w-full gap-3 items-center">
-          <Column class="gap-0.5">
+        <Row class="w-full gap-4 items-center">
+          <Column class="gap-1">
             <Text style={{ fontFamily: geist }} class={TITLE}>
               {tx('Vim / Leap Mode', 'Vim / Leap 模式')}
             </Text>
@@ -172,9 +182,9 @@ export function GeneralPanel({
         </Row>
       </Container>
       <Container data-testid="spark-updater-card" class={CARD}>
-        <Column class="w-full gap-2.5">
-          <Row class="w-full items-center">
-            <Column class="gap-0.5">
+        <Column class="w-full gap-3">
+          <Row class="w-full gap-3 items-center">
+            <Column class="gap-1">
               <Text style={{ fontFamily: geist }} class={TITLE}>
                 {tx('Software Updates', '软件更新')}
               </Text>
@@ -193,9 +203,14 @@ export function GeneralPanel({
               {model.updater_current_version}
             </Text>
           </Row>
-          <Text style={{ fontFamily: geist }} class={HINT}>
-            {model.updater_message}
-          </Text>
+          {model.updater_message
+            .isEmpty()
+            .not()
+            .branch(
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {model.updater_message}
+              </Text>,
+            )}
           {model.updater_available_version
             .isEmpty()
             .not()
@@ -208,7 +223,7 @@ export function GeneralPanel({
               </Text>,
             )}
           {model.updater_status.eq('downloading').branch(
-            <Column class="w-full gap-1">
+            <Column class="w-full gap-1.5">
               <Progress
                 value={model.updater_progress}
                 max={100}
@@ -227,7 +242,7 @@ export function GeneralPanel({
                 {model.updater_notes}
               </Text>,
             )}
-          <Row class="w-full gap-2 items-center">
+          <Row class="w-full gap-2.5 pt-0.5 items-center">
             <KitButton
               data-testid="spark-check-updates-btn"
               variant="glass"
@@ -259,8 +274,8 @@ export function GeneralPanel({
         </Column>
       </Container>
       <Container class={CARD}>
-        <Row class="w-full items-center">
-          <Column class="gap-0.5">
+        <Row class="w-full gap-4 items-center">
+          <Column class="gap-1">
             <Text style={{ fontFamily: geist }} class={TITLE}>
               {tx('Application Index', '应用索引')}
             </Text>
@@ -279,6 +294,6 @@ export function GeneralPanel({
           </KitButton>
         </Row>
       </Container>
-    </>
+    </Column>
   );
 }

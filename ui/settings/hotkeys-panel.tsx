@@ -4,16 +4,16 @@ import { WarningCircleIcon } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
 import { onOffToggle } from './bits';
-import { CARD, HINT, SEG, TITLE } from './styles';
+import { CARD, HINT, SEG, SEG_TRACK, TITLE } from './styles';
 
 type Tx = (english: string, chinese: string) => unknown;
 
 export function HotkeysPanel({ tx }: { tx: Tx }) {
   return (
-    <>
+    <Column class="w-full gap-3.5">
       {model.spotlight_conflict.branch(
-        <Container class="w-full px-3 py-2 rounded-xl bg-[#ed8100]/12 border border-[#ed8100]/28">
-          <Row class="w-full gap-2 items-center">
+        <Container class="w-full px-3.5 py-2.5 rounded-xl bg-[#ed8100]/12 border border-[#ed8100]/28">
+          <Row class="w-full gap-2.5 items-center">
             <WarningCircleIcon className="size-4 text-[#c46a00] dark:text-[#f5a756]" />
             <Text
               style={{ fontFamily: geist }}
@@ -28,7 +28,7 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
         </Container>,
       )}
       <Container class={CARD}>
-        <Column class="w-full gap-2">
+        <Column class="w-full gap-2.5">
           <Text style={{ fontFamily: geist }} class={TITLE}>
             {tx('Launcher Shortcut', '启动器快捷键')}
           </Text>
@@ -44,9 +44,9 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
         </Column>
       </Container>
       <Container class={CARD}>
-        <Column class="w-full gap-2.5">
-          <Row class="w-full items-center">
-            <Column class="gap-0.5">
+        <Column class="w-full gap-3">
+          <Row class="w-full gap-3 items-center">
+            <Column class="gap-1">
               <Text style={{ fontFamily: geist }} class={TITLE}>
                 {tx('Replace macOS Spotlight', '替换 macOS 聚焦')}
               </Text>
@@ -73,7 +73,7 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
               </Text>,
             )}
           </Row>
-          <Row class="w-full gap-2 items-center">
+          <Row class="w-full gap-2.5 items-center">
             <KitButton
               variant="glass"
               size="sm"
@@ -112,70 +112,80 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
               </Text>
             </KitButton>
           </Row>
-          <Row class="w-full gap-1.5 items-center">
-            <Button
-              data-active={model.active_hotkey.eq('Alt+Space')}
-              class={SEG}
-              onClick={actions.chooseCustomHotkey('Alt+Space')}
-            >
-              <Text style={{ fontFamily: geistMono }} class="text-[12px]">
-                Alt+Space
-              </Text>
-            </Button>
-            <Button
-              data-active={model.active_hotkey.eq('Ctrl+Space')}
-              class={SEG}
-              onClick={actions.chooseCustomHotkey('Ctrl+Space')}
-            >
-              <Text style={{ fontFamily: geistMono }} class="text-[12px]">
-                Ctrl+Space
-              </Text>
-            </Button>
-            <Button
-              data-active={model.active_hotkey.eq('Cmd+Shift+Space')}
-              class={SEG}
-              onClick={actions.chooseCustomHotkey('Cmd+Shift+Space')}
-            >
-              <Text style={{ fontFamily: geistMono }} class="text-[12px]">
-                Cmd+Shift+Space
-              </Text>
-            </Button>
+          <Row class="items-center">
+            <Container class={SEG_TRACK}>
+              <Row class="gap-1 items-center">
+                <Button
+                  data-active={model.active_hotkey.eq('Alt+Space')}
+                  class={SEG}
+                  onClick={actions.chooseCustomHotkey('Alt+Space')}
+                >
+                  <Text style={{ fontFamily: geistMono }} class="text-[12px]">
+                    Alt+Space
+                  </Text>
+                </Button>
+                <Button
+                  data-active={model.active_hotkey.eq('Ctrl+Space')}
+                  class={SEG}
+                  onClick={actions.chooseCustomHotkey('Ctrl+Space')}
+                >
+                  <Text style={{ fontFamily: geistMono }} class="text-[12px]">
+                    Ctrl+Space
+                  </Text>
+                </Button>
+                <Button
+                  data-active={model.active_hotkey.eq('Cmd+Shift+Space')}
+                  class={SEG}
+                  onClick={actions.chooseCustomHotkey('Cmd+Shift+Space')}
+                >
+                  <Text style={{ fontFamily: geistMono }} class="text-[12px]">
+                    Cmd+Shift+Space
+                  </Text>
+                </Button>
+              </Row>
+            </Container>
           </Row>
         </Column>
       </Container>
       <Container class={CARD}>
-        <Column class="w-full gap-2">
-          <Text style={{ fontFamily: geist }} class={TITLE}>
-            {tx('Plugin Hotkeys', '插件快捷键')}
-          </Text>
-          <Text style={{ fontFamily: geist }} class={HINT}>
-            {tx(
-              'Jump directly into a trigger from anywhere',
-              '从任意位置直接进入某个触发器',
+        <Column class="w-full gap-3">
+          <Column class="gap-1">
+            <Text style={{ fontFamily: geist }} class={TITLE}>
+              {tx('Plugin Hotkeys', '插件快捷键')}
+            </Text>
+            <Text style={{ fontFamily: geist }} class={HINT}>
+              {tx(
+                'Jump directly into a trigger from anywhere',
+                '从任意位置直接进入某个触发器',
+              )}
+            </Text>
+          </Column>
+          <Column class="w-full gap-2">
+            {model.plugin_hotkeys.each(
+              binding => (
+                <Container class="w-full px-3 py-2 rounded-lg bg-[#f6f8fa] dark:bg-white/5 border border-[#151618]/6 dark:border-white/8">
+                  <Row class="w-full gap-2.5 items-center">
+                    <Text style={{ fontFamily: geist }} class={TITLE}>
+                      {binding.label}
+                    </Text>
+                    <Text style={{ fontFamily: geistMono }} class={HINT}>
+                      {binding.shortcut} · {binding.trigger}
+                    </Text>
+                    <Spacer />
+                    {onOffToggle(
+                      binding.enabled,
+                      actions.togglePluginHotkey(binding.plugin_id),
+                      'spark-hotkey-enabled',
+                      'spark-hotkey-disabled',
+                    )}
+                  </Row>
+                </Container>
+              ),
+              { key: binding => binding.plugin_id },
             )}
-          </Text>
-          {model.plugin_hotkeys.each(
-            binding => (
-              <Row class="w-full gap-2 items-center">
-                <Text style={{ fontFamily: geist }} class={TITLE}>
-                  {binding.label}
-                </Text>
-                <Text style={{ fontFamily: geistMono }} class={HINT}>
-                  {binding.shortcut} · {binding.trigger}
-                </Text>
-                <Spacer />
-                {onOffToggle(
-                  binding.enabled,
-                  actions.togglePluginHotkey(binding.plugin_id),
-                  'spark-hotkey-enabled',
-                  'spark-hotkey-disabled',
-                )}
-              </Row>
-            ),
-            { key: binding => binding.plugin_id },
-          )}
+          </Column>
         </Column>
       </Container>
-    </>
+    </Column>
   );
 }

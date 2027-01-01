@@ -1,8 +1,10 @@
 export const SNIPPET_PLACEHOLDER = '$' + '{1:Name}';
 export const NAV_ITEM =
-  'w-full px-2.5 py-1.5 rounded-lg bg-transparent data-[active]:bg-[#d8e2ff] dark:data-[active]:bg-[#1e89fd]/22';
+  'w-full px-3 py-2 rounded-lg bg-transparent data-[active]:bg-[#d8e2ff] dark:data-[active]:bg-[#1e89fd]/22';
 export const CARD =
-  'w-full p-3.5 rounded-xl bg-white/82 dark:bg-white/5 border border-[#151618]/8 dark:border-white/10';
+  'w-full p-4 rounded-xl bg-white/84 dark:bg-white/5 border border-[#151618]/8 dark:border-white/10';
+export const SEG_TRACK =
+  'p-1 rounded-lg bg-[#e6ecf0]/85 dark:bg-white/8 border border-[#151618]/6 dark:border-white/8';
 export const SEG =
   'px-2.5 py-1 rounded-md bg-transparent data-[active]:bg-white data-[active]:shadow-sm dark:data-[active]:bg-[#22262e]';
 export const FIELD =

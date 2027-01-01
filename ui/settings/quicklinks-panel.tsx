@@ -10,9 +10,9 @@ type Tx = (english: string, chinese: string) => unknown;
 
 export function QuicklinksPanel({ tx }: { tx: Tx }) {
   return (
-    <>
+    <Column class="w-full gap-3.5">
       <Container class={CARD}>
-        <Column class="w-full gap-2">
+        <Column class="w-full gap-3">
           <Row class="w-full items-center">
             {model.quicklink_id.isEmpty().branch(
               <Text style={{ fontFamily: geist }} class={TITLE}>
@@ -23,14 +23,17 @@ export function QuicklinksPanel({ tx }: { tx: Tx }) {
               </Text>,
             )}
             <Spacer />
-            <Button class="px-1.5 py-0.5" onClick={actions.clearQuicklinkDraft}>
+            <Button
+              class="px-2 py-0.5 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
+              onClick={actions.clearQuicklinkDraft}
+            >
               <Text style={{ fontFamily: geist }} class={HINT}>
                 {tx('Clear', '清空')}
               </Text>
             </Button>
           </Row>
-          <Row class="w-full gap-2">
-            <Column class="w-full gap-1">
+          <Row class="w-full gap-3">
+            <Column class="w-full gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
                 {tx('Name', '名称')}
               </Text>
@@ -41,7 +44,7 @@ export function QuicklinksPanel({ tx }: { tx: Tx }) {
                 className={FIELD}
               />
             </Column>
-            <Column class="w-full gap-1">
+            <Column class="w-full gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
                 {tx('Keyword', '关键词')}
               </Text>
@@ -53,17 +56,19 @@ export function QuicklinksPanel({ tx }: { tx: Tx }) {
               />
             </Column>
           </Row>
-          <Text style={{ fontFamily: geist }} class={HINT}>
-            {tx('URL Template', 'URL 模板')}
-          </Text>
-          <KitInput
-            id="quicklink-url"
-            placeholder="https://example.com/search?q={query}"
-            value={model.quicklink_url}
-            onChange={actions.setQuicklinkUrl}
-            className={FIELD}
-          />
-          <Row class="w-full items-center">
+          <Column class="w-full gap-1.5">
+            <Text style={{ fontFamily: geist }} class={HINT}>
+              {tx('URL Template', 'URL 模板')}
+            </Text>
+            <KitInput
+              id="quicklink-url"
+              placeholder="https://example.com/search?q={query}"
+              value={model.quicklink_url}
+              onChange={actions.setQuicklinkUrl}
+              className={FIELD}
+            />
+          </Column>
+          <Row class="w-full gap-2 items-center">
             <Row class="gap-1.5 items-center">
               {chip('{query}', actions.appendQuicklinkToken('{query}'))}
               {chip('{raw_query}', actions.appendQuicklinkToken('{raw_query}'))}
@@ -84,7 +89,7 @@ export function QuicklinksPanel({ tx }: { tx: Tx }) {
           </Row>
         </Column>
       </Container>
-      <Row class="w-full items-center">
+      <Row class="w-full px-1 items-center">
         <Text style={{ fontFamily: geist }} class={HINT}>
           {tx('Saved to quicklinks.json', '已保存到 quicklinks.json')}
         </Text>
@@ -103,42 +108,44 @@ export function QuicklinksPanel({ tx }: { tx: Tx }) {
         <Text style={{ fontFamily: geist }} class={HINT}>
           {tx('No quicklinks yet', '还没有快速链接')}
         </Text>,
-        <Column class="w-full">
-          {model.quicklinks.each(
-            link => (
-              <Container class="w-full py-2 border-b border-[#151618]/8 dark:border-white/8">
-                <Row class="w-full gap-2 items-center">
-                  <Column class="gap-0.5">
-                    <Text style={{ fontFamily: geist }} class={TITLE}>
-                      {link.name}
-                    </Text>
-                    <Text style={{ fontFamily: geistMono }} class={HINT}>
-                      {link.keyword}
-                    </Text>
-                    <Text style={{ fontFamily: geistMono }} class={HINT}>
-                      {link.url_template}
-                    </Text>
-                  </Column>
-                  <Spacer />
-                  <Button
-                    class="w-6 h-6"
-                    onClick={actions.editQuicklink(link.id)}
-                  >
-                    <PencilSimpleIcon className={`size-3.5 ${MUTED}`} />
-                  </Button>
-                  <Button
-                    class="w-6 h-6"
-                    onClick={actions.deleteQuicklink(link.id)}
-                  >
-                    <TrashIcon className="size-3.5 text-[#9f403d]" />
-                  </Button>
-                </Row>
-              </Container>
-            ),
-            { key: link => link.id },
-          )}
-        </Column>,
+        <Container class="w-full rounded-xl overflow-hidden bg-white/84 dark:bg-white/5 border border-[#151618]/8 dark:border-white/10">
+          <Column class="w-full">
+            {model.quicklinks.each(
+              link => (
+                <Container class="w-full px-4 py-3 border-t border-[#151618]/8 dark:border-white/8">
+                  <Row class="w-full gap-3 items-center">
+                    <Column class="gap-1">
+                      <Text style={{ fontFamily: geist }} class={TITLE}>
+                        {link.name}
+                      </Text>
+                      <Text style={{ fontFamily: geistMono }} class={HINT}>
+                        {link.keyword}
+                      </Text>
+                      <Text style={{ fontFamily: geistMono }} class={HINT}>
+                        {link.url_template}
+                      </Text>
+                    </Column>
+                    <Spacer />
+                    <Button
+                      class="w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
+                      onClick={actions.editQuicklink(link.id)}
+                    >
+                      <PencilSimpleIcon className={`size-3.5 ${MUTED}`} />
+                    </Button>
+                    <Button
+                      class="w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
+                      onClick={actions.deleteQuicklink(link.id)}
+                    >
+                      <TrashIcon className="size-3.5 text-[#9f403d]" />
+                    </Button>
+                  </Row>
+                </Container>
+              ),
+              { key: link => link.id },
+            )}
+          </Column>
+        </Container>,
       )}
-    </>
+    </Column>
   );
 }

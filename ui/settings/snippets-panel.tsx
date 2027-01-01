@@ -24,9 +24,9 @@ type Tx = (english: string, chinese: string) => unknown;
 
 export function SnippetsPanel({ tx }: { tx: Tx }) {
   return (
-    <>
+    <Column class="w-full gap-3.5">
       <Container class={CARD}>
-        <Column class="w-full gap-2">
+        <Column class="w-full gap-3">
           <Row class="w-full items-center">
             {model.snippet_id.isEmpty().branch(
               <Text style={{ fontFamily: geist }} class={TITLE}>
@@ -38,7 +38,7 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
             )}
             <Spacer />
             <Button
-              class="px-1.5 py-0.5"
+              class="px-2 py-0.5 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
               onClick={batch(actions.clearSnippetDraft, focus('snippet-name'))}
             >
               <Text style={{ fontFamily: geist }} class={HINT}>
@@ -46,8 +46,8 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
               </Text>
             </Button>
           </Row>
-          <Row class="w-full gap-2">
-            <Column class="w-full gap-1">
+          <Row class="w-full gap-3">
+            <Column class="w-full gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
                 {tx('Name', '名称')}
               </Text>
@@ -59,7 +59,7 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
                 className={FIELD}
               />
             </Column>
-            <Column class="w-full gap-1">
+            <Column class="w-full gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
                 {tx('Keywords', '关键词')}
               </Text>
@@ -72,18 +72,20 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
               />
             </Column>
           </Row>
-          <Text style={{ fontFamily: geist }} class={HINT}>
-            {tx('Snippet Body', '片段正文')}
-          </Text>
-          <Container class="w-full h-[88px] px-2 py-1.5 rounded-[10px] bg-[#f1f4f7]/90 dark:bg-white/6 border border-[#151618]/10 dark:border-white/12 overflow-hidden">
-            <TextEditor
-              content={model.snippet_body}
-              placeholder="Date: {date}"
-              onAction={actions.setSnippetBody}
-              class="text-[12px]"
-            />
-          </Container>
-          <Row class="w-full items-center">
+          <Column class="w-full gap-1.5">
+            <Text style={{ fontFamily: geist }} class={HINT}>
+              {tx('Snippet Body', '片段正文')}
+            </Text>
+            <Container class="w-full h-[88px] px-2.5 py-2 rounded-[10px] bg-[#f1f4f7]/90 dark:bg-white/6 border border-[#151618]/10 dark:border-white/12 overflow-hidden">
+              <TextEditor
+                content={model.snippet_body}
+                placeholder="Date: {date}"
+                onAction={actions.setSnippetBody}
+                class="text-[12px]"
+              />
+            </Container>
+          </Column>
+          <Row class="w-full gap-2 items-center">
             <Row class="gap-1.5 items-center">
               {chip('{date}', actions.appendSnippetToken('{date}'))}
               {chip('{time}', actions.appendSnippetToken('{time}'))}
@@ -110,7 +112,7 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
         </Column>
       </Container>
       <Container class={CARD}>
-        <Column class="w-full gap-2">
+        <Column class="w-full gap-3">
           <Text style={{ fontFamily: geist }} class={TITLE}>
             {tx(
               'Import VS Code / Neovim Snippets',
@@ -124,44 +126,46 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
             <Column class="w-full gap-2">
               {model.snippet_sources.each(
                 source => (
-                  <Row class="w-full gap-2 items-center">
-                    <Column class="gap-0.5">
-                      <Text
-                        style={{ fontFamily: geist }}
-                        class="text-[12px] font-medium"
+                  <Container class="w-full px-3 py-2 rounded-lg bg-[#f6f8fa] dark:bg-white/5 border border-[#151618]/6 dark:border-white/8">
+                    <Row class="w-full gap-2.5 items-center">
+                      <Column class="gap-0.5">
+                        <Text
+                          style={{ fontFamily: geist }}
+                          class="text-[12px] font-medium"
+                        >
+                          {source.label}
+                        </Text>
+                        <Text style={{ fontFamily: geistMono }} class={HINT}>
+                          {source.file_count}
+                        </Text>
+                      </Column>
+                      <Spacer />
+                      <KitButton
+                        variant="primary"
+                        size="sm"
+                        onClick={actions.importSnippetSource(source.path)}
                       >
-                        {source.label}
-                      </Text>
-                      <Text style={{ fontFamily: geistMono }} class={HINT}>
-                        {source.file_count}
-                      </Text>
-                    </Column>
-                    <Spacer />
-                    <KitButton
-                      variant="primary"
-                      size="sm"
-                      onClick={actions.importSnippetSource(source.path)}
-                    >
-                      <Text
-                        style={{ fontFamily: geist }}
-                        class="text-[12px] font-medium text-white"
+                        <Text
+                          style={{ fontFamily: geist }}
+                          class="text-[12px] font-medium text-white"
+                        >
+                          {tx('Import', '导入')}
+                        </Text>
+                      </KitButton>
+                      <KitButton
+                        variant="glass"
+                        size="sm"
+                        onClick={actions.openSnippetSource(source.path)}
                       >
-                        {tx('Import', '导入')}
-                      </Text>
-                    </KitButton>
-                    <KitButton
-                      variant="glass"
-                      size="sm"
-                      onClick={actions.openSnippetSource(source.path)}
-                    >
-                      <Text
-                        style={{ fontFamily: geist }}
-                        class="text-[12px] font-medium"
-                      >
-                        {tx('Open JSON', '打开 JSON')}
-                      </Text>
-                    </KitButton>
-                  </Row>
+                        <Text
+                          style={{ fontFamily: geist }}
+                          class="text-[12px] font-medium"
+                        >
+                          {tx('Open JSON', '打开 JSON')}
+                        </Text>
+                      </KitButton>
+                    </Row>
+                  </Container>
                 ),
                 { key: source => source.id },
               )}
@@ -169,13 +173,13 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
           )}
         </Column>
       </Container>
-      <Row class="w-full items-center">
+      <Row class="w-full px-1 items-center">
         <Text style={{ fontFamily: geist }} class={HINT}>
           {tx('Saved to snippets.json', '已保存到 snippets.json')}
         </Text>
         <Spacer />
         <KitButton variant="glass" size="sm" onClick={actions.openSnippetsFile}>
-          <Row class="gap-1 items-center">
+          <Row class="gap-1.5 items-center">
             <Text style={{ fontFamily: geist }} class="text-[12px] font-medium">
               {tx('Open JSON', '打开 JSON')}
             </Text>
@@ -187,52 +191,57 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
         <Text style={{ fontFamily: geist }} class={HINT}>
           {tx('No snippets yet', '还没有片段')}
         </Text>,
-        <Column class="w-full">
-          {model.snippets.each(
-            snippet => (
-              <Container class="w-full py-2 border-b border-[#151618]/8 dark:border-white/8">
-                <Row class="w-full gap-2 items-center">
-                  <Column class="gap-0.5">
-                    <Text style={{ fontFamily: geist }} class={TITLE}>
-                      {snippet.name}
-                    </Text>
-                    <Row class="gap-1 items-center">
-                      {snippet.keywords.each(
-                        keyword => (
-                          <Text style={{ fontFamily: geistMono }} class={HINT}>
-                            {keyword}
-                          </Text>
-                        ),
-                        { key: keyword => keyword },
+        <Container class="w-full rounded-xl overflow-hidden bg-white/84 dark:bg-white/5 border border-[#151618]/8 dark:border-white/10">
+          <Column class="w-full">
+            {model.snippets.each(
+              snippet => (
+                <Container class="w-full px-4 py-3 border-t border-[#151618]/8 dark:border-white/8">
+                  <Row class="w-full gap-3 items-center">
+                    <Column class="gap-1">
+                      <Text style={{ fontFamily: geist }} class={TITLE}>
+                        {snippet.name}
+                      </Text>
+                      <Row class="gap-1.5 items-center">
+                        {snippet.keywords.each(
+                          keyword => (
+                            <Text
+                              style={{ fontFamily: geistMono }}
+                              class={HINT}
+                            >
+                              {keyword}
+                            </Text>
+                          ),
+                          { key: keyword => keyword },
+                        )}
+                      </Row>
+                      <Text style={{ fontFamily: geistMono }} class={HINT}>
+                        {snippet.body_preview}
+                      </Text>
+                    </Column>
+                    <Spacer />
+                    <Button
+                      class="w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
+                      onClick={batch(
+                        actions.editSnippet(snippet.id),
+                        focus('snippet-name'),
                       )}
-                    </Row>
-                    <Text style={{ fontFamily: geistMono }} class={HINT}>
-                      {snippet.body_preview}
-                    </Text>
-                  </Column>
-                  <Spacer />
-                  <Button
-                    class="w-6 h-6"
-                    onClick={batch(
-                      actions.editSnippet(snippet.id),
-                      focus('snippet-name'),
-                    )}
-                  >
-                    <PencilSimpleIcon className={`size-3.5 ${MUTED}`} />
-                  </Button>
-                  <Button
-                    class="w-6 h-6"
-                    onClick={actions.deleteSnippet(snippet.id)}
-                  >
-                    <TrashIcon className="size-3.5 text-[#9f403d]" />
-                  </Button>
-                </Row>
-              </Container>
-            ),
-            { key: snippet => snippet.id },
-          )}
-        </Column>,
+                    >
+                      <PencilSimpleIcon className={`size-3.5 ${MUTED}`} />
+                    </Button>
+                    <Button
+                      class="w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/8"
+                      onClick={actions.deleteSnippet(snippet.id)}
+                    >
+                      <TrashIcon className="size-3.5 text-[#9f403d]" />
+                    </Button>
+                  </Row>
+                </Container>
+              ),
+              { key: snippet => snippet.id },
+            )}
+          </Column>
+        </Container>,
       )}
-    </>
+    </Column>
   );
 }
