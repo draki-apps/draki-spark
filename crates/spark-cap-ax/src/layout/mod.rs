@@ -1,6 +1,6 @@
-//! Pure window geometry plus the macOS calls that read screens and write frames.
+//! Pure window geometry plus platform calls that read screens and write frames.
 //!
-//! Layout math uses Accessibility coordinates: top-left origin on the primary
+//! Layout math uses Accessibility/Desktop coordinates: top-left origin on the primary
 //! display, Y growing downward. [`visible_frame_to_ax_rect`] converts an AppKit
 //! visible frame (bottom-left origin, Y upward) into that space.
 
@@ -8,8 +8,9 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use spark_plugin_sdk::macos_ax::{AxCallError, PlatformAccess, ax_error_message, platform_access};
+use spark_plugin_sdk::macos_ax::{AxCallError, PlatformAccess, ax_error_message};
 
+use crate::platform::window_platform_access;
 use crate::task::{blocking_within, clarify};
 mod geom;
 mod preset;
@@ -41,7 +42,7 @@ pub fn list_displays() -> Result<Vec<DisplayInfo>, AxCallError> {
     {
         return Ok(crate::fixture::default_displays());
     }
-    if platform_access() == PlatformAccess::Unsupported {
+    if window_platform_access() == PlatformAccess::Unsupported {
         return Err(AxCallError::Unsupported);
     }
     crate::platform::list_display_infos().map_err(|err| clarify(err, "Display listing"))
@@ -88,13 +89,14 @@ pub fn apply_window_preset(pid: i32, preset: WindowPreset) -> Result<AxRect, AxC
             return Ok(applied);
         }
     }
-    if platform_access() == PlatformAccess::Unsupported {
+    let access = window_platform_access();
+    if access == PlatformAccess::Unsupported {
         return Err(AxCallError::Unsupported);
     }
     if pid <= 0 {
         return Err(failed("invalid application"));
     }
-    if platform_access() == PlatformAccess::Untrusted {
+    if access == PlatformAccess::Untrusted {
         return Err(AxCallError::Untrusted);
     }
     let displays = list_displays()?;
@@ -144,13 +146,14 @@ pub fn set_window_frame(pid: i32, rect: AxRect) -> Result<(), AxCallError> {
                 .map_err(|detail| failed(&detail));
         }
     }
-    if platform_access() == PlatformAccess::Unsupported {
+    let access = window_platform_access();
+    if access == PlatformAccess::Unsupported {
         return Err(AxCallError::Unsupported);
     }
     if pid <= 0 || !geom::finite_rect(rect) || rect.width <= 0.0 || rect.height <= 0.0 {
         return Err(failed("invalid window frame"));
     }
-    if platform_access() == PlatformAccess::Untrusted {
+    if access == PlatformAccess::Untrusted {
         return Err(AxCallError::Untrusted);
     }
     crate::platform::assign_window_frame(pid, rect).map_err(|err| clarify(err, "Window move"))

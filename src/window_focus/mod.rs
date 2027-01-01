@@ -168,15 +168,24 @@ pub fn dismiss_quick_look_panel() {
 }
 
 mod frontmost;
-
+#[cfg(any(target_os = "linux", test))]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod paste;
+#[cfg(any(target_os = "windows", test))]
+mod windows;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_platforms;
 
 #[allow(unused_imports)]
 pub use frontmost::{
     FrontmostApp, external_frontmost, external_frontmost_app, frontmost_app_identity,
     frontmost_app_info, is_finder_frontmost,
 };
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
+#[allow(unused_imports)]
+pub use paste::{restore_previous_focus, synthesize_paste_keystroke};

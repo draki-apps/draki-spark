@@ -6,49 +6,63 @@ pub(super) const APPLESCRIPT_TIMEOUT: Duration = Duration::from_millis(300);
 pub(super) const AUX_COMMAND_TIMEOUT: Duration = Duration::from_millis(200);
 
 pub(super) fn run_osascript(script: &str, timeout: Duration) -> Option<String> {
-    let bytes = run_command("/usr/bin/osascript", &["-e", script], timeout)?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-pub(super) fn run_command(program: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     {
-        run_command_timed(program, args, timeout)
+        run_command_utf8("/usr/bin/osascript", &["-e", script], timeout)
     }
-    #[cfg(not(unix))]
+    #[cfg(not(target_os = "macos"))]
     {
-        let _ = (program, args, timeout);
+        let _ = (script, timeout);
         None
     }
 }
 
-#[cfg(unix)]
-struct KillOnDrop(Option<std::process::Child>);
-
-#[cfg(unix)]
-impl Drop for KillOnDrop {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
+pub(crate) fn run_command_utf8(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
+    let bytes = run_command_with_env(program, args, &[], timeout)?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-#[cfg(unix)]
-fn run_command_timed(program: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
+pub(super) fn run_command(program: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
+    run_command_with_env(program, args, &[], timeout)
+}
+
+pub(super) fn run_command_with_env(
+    program: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    timeout: Duration,
+) -> Option<Vec<u8>> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     use std::thread;
     use std::time::Instant;
 
-    let mut child = Command::new(program)
+    struct KillOnDrop(Option<std::process::Child>);
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    let mut command = Command::new(program);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    for (key, val) in envs {
+        command.env(key, val);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn().ok()?;
     let mut stdout = child.stdout.take()?;
     let reader = thread::spawn(move || {
         let mut output = Vec::new();
@@ -64,7 +78,7 @@ fn run_command_timed(program: &str, args: &[&str], timeout: Duration) -> Option<
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) if started.elapsed() >= timeout => break None,
-            Ok(None) => thread::sleep(Duration::from_millis(10)),
+            Ok(None) => thread::sleep(Duration::from_millis(8)),
             Err(_) => break None,
         }
     };

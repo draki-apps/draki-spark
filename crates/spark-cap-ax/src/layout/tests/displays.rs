@@ -1,9 +1,10 @@
-use spark_plugin_sdk::macos_ax::{AxCallError, PlatformAccess, platform_access};
+use spark_plugin_sdk::macos_ax::{AxCallError, PlatformAccess};
 
 use super::{assert_rect, left_screen, primary, right_screen};
 use crate::layout::{
     WindowPreset, apply_window_preset, compute_preset_rect, geom, set_window_frame,
 };
+use crate::platform::window_platform_access;
 use crate::types::AxRect;
 
 fn centered() -> AxRect {
@@ -173,7 +174,7 @@ fn rejects_bad_frames_without_touching_ax() {
         },
     )
     .unwrap_err();
-    match platform_access() {
+    match window_platform_access() {
         PlatformAccess::Unsupported => assert!(matches!(bad, AxCallError::Unsupported)),
         _ => assert!(matches!(bad, AxCallError::Failed(message) if message.contains("invalid"))),
     }
@@ -192,7 +193,7 @@ fn rejects_bad_frames_without_touching_ax() {
         AxCallError::Failed(_) | AxCallError::Unsupported
     ));
     let preset = apply_window_preset(-1, WindowPreset::Maximize).unwrap_err();
-    match platform_access() {
+    match window_platform_access() {
         PlatformAccess::Unsupported => assert!(matches!(preset, AxCallError::Unsupported)),
         _ => assert!(matches!(preset, AxCallError::Failed(_))),
     }

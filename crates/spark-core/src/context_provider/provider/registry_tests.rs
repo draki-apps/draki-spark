@@ -71,12 +71,18 @@ impl ContextProvider for SlowProvider {
 }
 
 #[test]
-fn matches_bundle_ids_and_fallback_names() {
+fn matches_bundle_ids_exe_paths_and_fallback_names() {
     let registry = ContextProviderRegistry::with_defaults();
     let cases = [
         (Some("com.apple.finder"), None, Some("finder")),
         (None, Some("Finder"), Some("finder")),
         (Some(""), Some("finder"), Some("finder")),
+        (Some("org.gnome.Nautilus"), None, Some("finder")),
+        (Some("org.gnome.Nautilus.desktop"), None, Some("finder")),
+        (Some("/usr/bin/nautilus"), None, Some("finder")),
+        (Some(r"C:\Windows\explorer.exe"), None, Some("finder")),
+        (None, Some("File Explorer"), Some("finder")),
+        (None, Some("Files"), Some("finder")),
         (Some("com.mitchellh.ghostty"), None, Some("terminal")),
         (None, Some("Ghostty"), Some("terminal")),
         (
@@ -92,9 +98,32 @@ fn matches_bundle_ids_and_fallback_names() {
         (Some("org.alacritty"), None, Some("terminal")),
         (Some("net.kovidgoyal.kitty"), None, Some("terminal")),
         (None, Some("kitty"), Some("terminal")),
+        (Some("org.gnome.Console"), None, Some("terminal")),
+        (Some("/usr/bin/kgx"), None, Some("terminal")),
+        (Some("app.devsuite.Ptyxis"), None, Some("terminal")),
+        (Some("org.gnome.Ptyxis"), None, Some("terminal")),
+        (Some("/usr/bin/ptyxis"), None, Some("terminal")),
+        (
+            Some(
+                r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.21\WindowsTerminal.exe",
+            ),
+            None,
+            Some("terminal"),
+        ),
+        (
+            Some(r"C:\Program Files\PowerShell\7\pwsh.exe"),
+            None,
+            Some("terminal"),
+        ),
+        (Some(r"C:\Windows\System32\cmd.exe"), None, Some("terminal")),
         (Some("org.tabby"), None, Some("terminal")),
         (Some("co.zeit.hyper"), None, Some("terminal")),
         (Some("com.microsoft.VSCode"), None, Some("editor")),
+        (
+            Some(r"C:\Program Files\Microsoft VS Code\Code.exe"),
+            None,
+            Some("editor"),
+        ),
         (Some("com.microsoft.VSCodeInsiders"), None, Some("editor")),
         (None, Some("Code"), Some("editor")),
         (Some("com.todesktop.230313mzl4w4u92"), None, Some("editor")),

@@ -1,3 +1,5 @@
+use spark_core::SummonContext;
+
 /// Frontmost application captured before Spark activates its own panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrontmostApp {
@@ -15,19 +17,31 @@ pub fn frontmost_app_info() -> Option<(Option<String>, Option<String>)> {
     frontmost_app_identity().map(|app| (app.bundle_id, app.name))
 }
 
-/// Pid, bundle id, and localized name of the current frontmost app.
-///
-/// Reads `processIdentifier` on `NSRunningApplication`. Returns `None` off the main
-/// thread during unit tests so the harness does not hop onto the main queue.
-pub fn frontmost_app_identity() -> Option<FrontmostApp> {
+fn frontmost_with_handle() -> Option<(FrontmostApp, u64)> {
     #[cfg(target_os = "macos")]
     {
-        super::macos::frontmost_app_identity()
+        super::macos::frontmost_app_identity().map(|app| (app, 0))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        super::windows::frontmost_app_with_handle()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        super::linux::frontmost_app_with_handle()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         None
     }
+}
+
+/// Pid, bundle id, and localized name of the current frontmost app.
+///
+/// Reads `processIdentifier` on `NSRunningApplication` on macOS, Win32 foreground window
+/// process image on Windows, and GNOME Shell D-Bus / X11 `_NET_ACTIVE_WINDOW` on Linux.
+pub fn frontmost_app_identity() -> Option<FrontmostApp> {
+    frontmost_with_handle().map(|(app, _)| app)
 }
 
 /// Drops Spark's own process so a summon records the previously focused app.
@@ -36,15 +50,36 @@ pub fn external_frontmost(app: Option<FrontmostApp>, self_pid: i32) -> Option<Fr
 }
 
 /// [`frontmost_app_identity`] with this process filtered out.
+///
+/// Also snapshots the native window handle / XID / sequence in [`SummonContext`] so
+/// paste-to-frontmost and focus restoration return focus to the exact pre-summon window.
 pub fn external_frontmost_app() -> Option<FrontmostApp> {
-    external_frontmost(frontmost_app_identity(), std::process::id() as i32)
+    let self_pid = std::process::id() as i32;
+    let (app, handle) = frontmost_with_handle()?;
+    let app = external_frontmost(Some(app), self_pid)?;
+    SummonContext::remember_focus_target(handle, Some(app.pid), app.bundle_id.as_deref());
+    Some(app)
 }
 
-/// Finder is the front app when the bundle id matches, or when only the name is known.
+/// Native file manager is the front app when the bundle/app/exe id matches Finder,
+/// Windows File Explorer, or GNOME Files (Nautilus), or when only the name is known.
 pub fn is_finder_frontmost(bundle_id: Option<&str>, name: Option<&str>) -> bool {
-    if bundle_id == Some("com.apple.finder") {
-        return true;
+    if let Some(bundle) = bundle_id.map(str::trim).filter(|val| !val.is_empty()) {
+        if matches!(
+            bundle,
+            "com.apple.finder"
+                | "org.gnome.Nautilus"
+                | "org.gnome.NautilusDevel"
+                | "org.gnome.Nautilus.desktop"
+        ) {
+            return true;
+        }
+        let exe_base = bundle.rsplit(['/', '\\']).next().unwrap_or(bundle);
+        return exe_base.eq_ignore_ascii_case("explorer.exe")
+            || exe_base.eq_ignore_ascii_case("nautilus");
     }
-    let bundle_missing = bundle_id.map(str::is_empty).unwrap_or(true);
-    bundle_missing && name == Some("Finder")
+    matches!(
+        name,
+        Some("Finder" | "File Explorer" | "Windows Explorer" | "Files" | "Nautilus")
+    )
 }

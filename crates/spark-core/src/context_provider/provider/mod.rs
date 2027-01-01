@@ -1,4 +1,6 @@
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::path::Path;
+use std::path::{Path as StdPath, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,7 +32,7 @@ pub struct ActiveContext {
 
 impl ActiveContext {
     /// First selected path, when the user selected anything.
-    pub fn primary_selected(&self) -> Option<&Path> {
+    pub fn primary_selected(&self) -> Option<&StdPath> {
         self.selected_files.first().map(PathBuf::as_path)
     }
 
@@ -64,11 +66,7 @@ pub struct ContextProviderRegistry {
 }
 
 impl ContextProviderRegistry {
-    /// Finder, then terminals, editors, and third-party file managers.
-    ///
-    /// Registration is highest-priority-last internally, so this list is probed in
-    /// the order Finder, Terminal, Editor, file manager. A later [`Self::register`]
-    /// call is tried before any built-in.
+    /// Finder/Explorer/Nautilus, then terminals, editors, and third-party file managers.
     pub fn with_defaults() -> Self {
         let mut registry = Self::default();
         registry.register(Arc::new(ThirdPartyFileManagerProvider));
@@ -110,9 +108,6 @@ impl ContextProviderRegistry {
     }
 
     /// Runs [`Self::probe`] on a blocking thread and gives up after `timeout`.
-    ///
-    /// The UI stays responsive: on timeout the returned future completes with
-    /// `None` even if the worker is still unwinding the platform call.
     pub async fn probe_async(
         self: Arc<Self>,
         app: FrontmostAppRef,
@@ -143,7 +138,8 @@ impl ContextProviderRegistry {
     }
 }
 
-/// Reads the Finder selection, front window, and Desktop fallback.
+/// Reads the native OS file manager context: Finder on macOS, File Explorer on Windows,
+/// and GNOME Files (Nautilus) on Linux.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FinderProvider;
 
@@ -160,15 +156,30 @@ impl ContextProvider for FinderProvider {
         if !self.matches(app) {
             return None;
         }
-        let output = super::platform::run_osascript(
-            super::finder::FINDER_SCRIPT,
-            super::platform::APPLESCRIPT_TIMEOUT,
-        )?;
-        super::finder::finder_context_from_output(&output, app, Path::exists, Path::is_dir)
+        #[cfg(target_os = "macos")]
+        {
+            let output = super::platform::run_osascript(
+                super::finder::FINDER_SCRIPT,
+                super::platform::APPLESCRIPT_TIMEOUT,
+            )?;
+            super::finder::finder_context_from_output(&output, app, Path::exists, Path::is_dir)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            super::explorer::probe_windows_explorer(app)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            super::nautilus::probe_gnome_nautilus(app)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        {
+            None
+        }
     }
 }
 
-/// Reads the active shell cwd for common macOS and Linux terminals.
+/// Reads the active shell cwd for macOS, Linux, and Windows terminals.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TerminalProvider;
 
@@ -185,12 +196,7 @@ impl ContextProvider for TerminalProvider {
         if !self.matches(app) {
             return None;
         }
-        let cwd = if let Some(script) = super::terminal::front_tab_script(app) {
-            super::terminal::cwd_from_tty_script(script)
-                .or_else(|| app.pid.and_then(super::terminal::cwd_from_process_tree))
-        } else {
-            app.pid.and_then(super::terminal::cwd_from_process_tree)
-        }?;
+        let cwd = super::terminal::probe_terminal_cwd(app)?;
         Some(super::paths::make_context(
             self.id(),
             app,
@@ -218,7 +224,7 @@ impl ContextProvider for EditorProvider {
     }
 }
 
-/// Path Finder, ForkLift, QSpace, and Commander One via `AXDocument` when trusted.
+/// Path Finder, ForkLift, QSpace, Commander One, Dolphin, Thunar, etc.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ThirdPartyFileManagerProvider;
 

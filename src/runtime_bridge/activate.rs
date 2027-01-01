@@ -1,44 +1,17 @@
-#![allow(unused_imports)]
-use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::Context;
-use draki_plugin_clipboard::{ClipboardPlugin, DummyClipboardListener, SystemClipboard};
-use draki_plugin_opener::OpenerPlugin;
-use draki_runtime::{AppHandle, WindowCommand};
-use spark_core::file_buffer::{self, BufferToggle, FileBuffer};
+use spark_core::file_buffer;
 use spark_core::system::execute_system_command;
-use spark_core::{
-    ActiveContext, AsyncPluginProvider, ClipboardStore, ContextProviderRegistry, FilePreview,
-    FrontmostAppRef, HotkeySetupManager, ItemAction, ItemControl, ItemKind, PluginActionOutcome,
-    PluginHotkeyBinding, PluginHotkeyStore, QueryResponse, SearchItem, SparkEngine,
-    SpotlightConflictStatus, SummonContext, TaskScope, TriggerBadge, detect_summon_context,
-    preview_path_page_async,
-};
-use spark_plugin_host::WasmPluginHost;
-use tokio_util::sync::CancellationToken;
+use spark_core::{ItemAction, ItemControl, SearchItem};
 
-use crate::plugin_hub::PluginHub;
-
-use super::browse::*;
-use super::buffer::*;
-use super::catalog::*;
-use super::clipboard::*;
-use super::launcher::*;
-use super::mapping::*;
-use super::marks::*;
-use super::pasteboard::*;
-use super::plugin_actions::*;
-use super::preview::*;
-use super::runtime::*;
-use super::search::*;
-use super::summon::*;
-use super::triggers::*;
-use super::types::*;
-use super::{commit_after_debounce, debounce_delay_for_query, supersede_debounce};
+use super::buffer::{dispatch_buffer_action, parse_buffer_query};
+use super::launcher::{hide_launcher, install};
+use super::mapping::{copy_toast, open_with_app, plan_os_permission_request};
+use super::marks::{MARKS_PLUGIN_ID, parse_mark_slot_item_id};
+use super::runtime::SparkRuntime;
+use super::triggers::lock_mutex;
+use super::types::{ActionFeedback, ActionFuture};
 
 pub fn activate_async(id: String) -> ActionFuture {
     let runtime = install();
@@ -52,12 +25,15 @@ pub fn activate_async(id: String) -> ActionFuture {
             .unwrap_or_else(|_| ActionFeedback::toast("Action failed"))
     })
 }
+
 pub(in crate::runtime_bridge) const SECONDARY_REENTRY: Duration = Duration::from_millis(400);
+
 pub(in crate::runtime_bridge) fn secondary_slot_guard()
 -> &'static Mutex<Option<(usize, std::time::Instant)>> {
     static GUARD: Mutex<Option<(usize, std::time::Instant)>> = Mutex::new(None);
     &GUARD
 }
+
 pub(crate) fn claim_secondary_slot_at(slot: usize, now: std::time::Instant) -> bool {
     let mut guard = lock_mutex(secondary_slot_guard());
     if let Some((previous, at)) = *guard
@@ -69,13 +45,16 @@ pub(crate) fn claim_secondary_slot_at(slot: usize, now: std::time::Instant) -> b
     *guard = Some((slot, now));
     true
 }
+
 pub(in crate::runtime_bridge) fn claim_secondary_slot(slot: usize) -> bool {
     claim_secondary_slot_at(slot, std::time::Instant::now())
 }
+
 #[cfg(test)]
 pub(crate) fn reset_secondary_slot_guard() {
     *lock_mutex(secondary_slot_guard()) = None;
 }
+
 /// Runs one plugin-declared footer slot. A repeat of the same slot inside 400ms
 /// is swallowed so a held `Alt+1`…`Alt+5` does not fire again.
 pub fn activate_secondary_async(item_id: String, slot: usize) -> ActionFuture {
@@ -93,9 +72,8 @@ pub fn activate_secondary_async(item_id: String, slot: usize) -> ActionFuture {
             .unwrap_or_else(|_| ActionFeedback::toast("Action failed"))
     })
 }
+
 /// Runs the inline toggle or the choice whose value matches `value`.
-/// The host resolves the real [`ItemAction`] from the latest search. The UI
-/// never supplies a command string.
 pub fn activate_control_async(item_id: String, value: String) -> ActionFuture {
     let runtime = install();
     Box::pin(async move {
@@ -108,10 +86,12 @@ pub fn activate_control_async(item_id: String, value: String) -> ActionFuture {
             .unwrap_or_else(|_| ActionFeedback::toast("Action failed"))
     })
 }
+
 pub fn idle_action(message: impl Into<String>) -> ActionFuture {
     let message = message.into();
     Box::pin(async move { ActionFeedback::toast(message) })
 }
+
 impl SparkRuntime {
     pub(in crate::runtime_bridge) async fn execute_file_buffer(
         &self,
@@ -145,15 +125,13 @@ impl SparkRuntime {
             ActionFeedback::toast(toast)
         }
     }
-}
-impl SparkRuntime {
+
     pub(in crate::runtime_bridge) fn lookup(&self, id: &str) -> Option<(String, SearchItem)> {
         let latest = lock_mutex(&self.latest);
         let item = latest.items.iter().find(|item| item.id == id)?.clone();
         Some((latest.query.clone(), item))
     }
-}
-impl SparkRuntime {
+
     pub(in crate::runtime_bridge) async fn perform_activation(&self, id: &str) -> ActionFeedback {
         if let Some(slot) = parse_mark_slot_item_id(id) {
             let query = lock_mutex(&self.latest).query.clone();
@@ -168,8 +146,7 @@ impl SparkRuntime {
         self.execute_item_action(&query, &item_id, &item.primary_action, None)
             .await
     }
-}
-impl SparkRuntime {
+
     pub(in crate::runtime_bridge) async fn perform_secondary(
         &self,
         item_id: &str,
@@ -193,8 +170,7 @@ impl SparkRuntime {
         self.execute_item_action(&query, item_id, &named.action, Some(named_id.as_str()))
             .await
     }
-}
-impl SparkRuntime {
+
     pub(in crate::runtime_bridge) async fn perform_control(
         &self,
         item_id: &str,
@@ -218,8 +194,7 @@ impl SparkRuntime {
         self.execute_item_action(&query, item_id, &action, None)
             .await
     }
-}
-impl SparkRuntime {
+
     pub(in crate::runtime_bridge) async fn execute_item_action(
         &self,
         query: &str,
@@ -283,8 +258,7 @@ impl SparkRuntime {
             }
         }
     }
-}
-impl SparkRuntime {
+
     pub(in crate::runtime_bridge) async fn request_os_permission(
         &self,
         query: &str,
@@ -306,8 +280,7 @@ impl SparkRuntime {
         let search = self.search_snapshot(generation, query).await;
         ActionFeedback::refreshed(plan.toast, search)
     }
-}
-impl SparkRuntime {
+
     pub(in crate::runtime_bridge) fn finish_external(
         &self,
         query: &str,
@@ -324,8 +297,7 @@ impl SparkRuntime {
             Err(err) => ActionFeedback::toast(format!("{toast} failed: {err}")),
         }
     }
-}
-impl SparkRuntime {
+
     pub(in crate::runtime_bridge) fn finish_copy(
         &self,
         query: &str,
@@ -341,8 +313,7 @@ impl SparkRuntime {
             Err(err) => ActionFeedback::toast(format!("Copy failed: {err}")),
         }
     }
-}
-impl SparkRuntime {
+
     pub(in crate::runtime_bridge) async fn paste_text(
         &self,
         query: &str,
@@ -363,13 +334,22 @@ impl SparkRuntime {
                 .status();
             ActionFeedback::toast("Pasted")
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            let _ = crate::window_focus::restore_previous_focus();
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            let ok = tokio::task::spawn_blocking(crate::window_focus::synthesize_paste_keystroke)
+                .await
+                .unwrap_or(false);
+            ActionFeedback::toast(if ok { "Pasted" } else { "Copied to clipboard" })
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         {
             ActionFeedback::toast("Copied to clipboard")
         }
     }
-}
-impl SparkRuntime {
+
     pub(in crate::runtime_bridge) async fn complete_query(&self, next: String) -> ActionFeedback {
         let generation = self.begin_search();
         let search = self.search_snapshot(generation, &next).await;

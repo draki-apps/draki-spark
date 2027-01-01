@@ -39,6 +39,12 @@ use super::triggers::*;
 use super::types::*;
 use super::{commit_after_debounce, debounce_delay_for_query, supersede_debounce};
 
+#[cfg(target_os = "windows")]
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetClipboardSequenceNumber() -> u32;
+}
+
 pub(in crate::runtime_bridge) struct BufferQuery<'a> {
     pub(in crate::runtime_bridge) keyword: &'a str,
     pub(in crate::runtime_bridge) filter: &'a str,
@@ -126,9 +132,18 @@ pub(in crate::runtime_bridge) fn vscode_available() -> bool {
     [
         "/Applications/Visual Studio Code.app",
         "/Applications/Visual Studio Code - Insiders.app",
+        "/usr/bin/code",
+        "/snap/bin/code",
     ]
     .iter()
-    .any(|path| Path::new(path).is_dir())
+    .any(|path| Path::new(path).exists())
+        || std::env::var_os("LOCALAPPDATA").is_some_and(|local| {
+            Path::new(&local)
+                .join("Programs")
+                .join("Microsoft VS Code")
+                .join("Code.exe")
+                .is_file()
+        })
 }
 pub(in crate::runtime_bridge) fn dispatch_buffer_action(
     buffer: &Mutex<FileBuffer>,
@@ -178,9 +193,17 @@ pub(in crate::runtime_bridge) fn pasteboard_image_changed(
         None => false,
     }
 }
-/// macOS reads images only when the pasteboard change count moves. Linux and Windows have no
-/// change count, so the watcher polls on a calm cadence and `ClipboardStore::record_image`
-/// drops duplicate PNG bytes by SHA-256.
+#[cfg(any(target_os = "windows", test))]
+pub(in crate::runtime_bridge) fn clipboard_sequence_change_count(seq: u32) -> Option<isize> {
+    (seq != 0).then_some(seq as isize)
+}
+#[cfg(target_os = "windows")]
+pub(in crate::runtime_bridge) fn windows_clipboard_sequence_number() -> Option<isize> {
+    clipboard_sequence_change_count(unsafe { GetClipboardSequenceNumber() })
+}
+/// macOS (`NSPasteboard::changeCount`) and Windows (`GetClipboardSequenceNumber`) read images
+/// only when the OS clipboard sequence advances. Linux has no zero-overhead sequence counter,
+/// so the watcher polls on a calm cadence and `ClipboardStore::record_image` drops duplicates.
 pub(in crate::runtime_bridge) fn clipboard_image_due(
     previous: Option<isize>,
     current: Option<isize>,
@@ -199,8 +222,39 @@ pub(in crate::runtime_bridge) fn pasteboard_change_count() -> Option<isize> {
     {
         super::pasteboard::macos_pasteboard::change_count()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(target_os = "windows", not(test)))]
+    {
+        windows_clipboard_sequence_number()
+    }
+    #[cfg(any(
+        not(any(target_os = "macos", target_os = "windows")),
+        all(target_os = "windows", test)
+    ))]
     {
         None
+    }
+}
+
+#[cfg(test)]
+mod buffer_sequence_tests {
+    use std::time::Duration;
+
+    use super::{
+        CLIPBOARD_IMAGE_FALLBACK, clipboard_image_due, clipboard_sequence_change_count,
+        pasteboard_image_changed,
+    };
+
+    #[test]
+    fn windows_clipboard_sequence_maps_nonzero_ticks_and_gates_image_reads() {
+        assert_eq!(clipboard_sequence_change_count(0), None);
+        assert_eq!(clipboard_sequence_change_count(1), Some(1));
+        assert_eq!(clipboard_sequence_change_count(42), Some(42));
+
+        let s1 = clipboard_sequence_change_count(101);
+        let s2 = clipboard_sequence_change_count(102);
+        assert!(!pasteboard_image_changed(s1, s1));
+        assert!(pasteboard_image_changed(s1, s2));
+        assert!(!clipboard_image_due(s1, s1, CLIPBOARD_IMAGE_FALLBACK * 2));
+        assert!(clipboard_image_due(s1, s2, Duration::ZERO));
     }
 }

@@ -1,10 +1,14 @@
+#[cfg(target_os = "macos")]
 use std::collections::HashMap;
 use std::time::Duration;
 
-use spark_plugin_sdk::macos_ax::{self, AxCallError, PlatformAccess, platform_access};
+#[cfg(target_os = "macos")]
+use spark_plugin_sdk::macos_ax;
+use spark_plugin_sdk::macos_ax::{AxCallError, PlatformAccess, ax_error_message};
 
+use crate::platform::window_platform_access;
 use crate::task::{blocking_within, clarify};
-mod filter;
+pub(crate) mod filter;
 
 pub use filter::{WindowInfo, rank_windows};
 
@@ -21,10 +25,10 @@ pub fn list_windows() -> Result<Vec<WindowInfo>, AxCallError> {
             return Ok(crate::fixture::windows_to_info(windows));
         }
     }
-    match platform_access() {
+    match window_platform_access() {
         PlatformAccess::Unsupported => Err(AxCallError::Unsupported),
         PlatformAccess::Untrusted => Err(AxCallError::Untrusted),
-        PlatformAccess::Ready => Ok(load_rows()),
+        PlatformAccess::Ready => load_platform_windows(),
     }
 }
 
@@ -32,10 +36,10 @@ pub async fn list_windows_async() -> Result<Vec<WindowInfo>, AxCallError> {
     blocking_within(LIST_CAP, list_windows).await
 }
 
-/// Focus the window identified by CoreGraphics `window_id`, falling back to `title_hint`.
+/// Focus the window identified by native `window_id`, falling back to `title_hint`.
 pub fn focus_window(pid: i32, title_hint: &str, window_id: u32) -> Result<String, AxCallError> {
     if pid <= 0 {
-        return Err(AxCallError::Failed(macos_ax::ax_error_message(
+        return Err(AxCallError::Failed(ax_error_message(
             &AxCallError::Failed("invalid window target".to_owned()),
             "Window switch",
         )));
@@ -50,17 +54,26 @@ pub fn focus_window(pid: i32, title_hint: &str, window_id: u32) -> Result<String
                 .map_err(|detail| clarify(AxCallError::Failed(detail), "Window switch"));
         }
     }
-    match platform_access() {
+    match window_platform_access() {
         PlatformAccess::Unsupported => return Err(AxCallError::Unsupported),
         PlatformAccess::Untrusted => return Err(AxCallError::Untrusted),
         PlatformAccess::Ready => {}
     }
-    let listed = list_windows().unwrap_or_default();
-    let (index, title) = filter::resolve_focus(&listed, pid, title_hint, window_id).unwrap_or((
-        usize::try_from(window_id).unwrap_or(0),
-        title_hint.trim().to_owned(),
-    ));
-    macos_ax::focus_window(pid, index, &title).map_err(|err| clarify(err, "Window switch"))
+    #[cfg(target_os = "macos")]
+    {
+        let listed = list_windows().unwrap_or_default();
+        let (index, title) =
+            filter::resolve_focus(&listed, pid, title_hint, window_id).unwrap_or((
+                usize::try_from(window_id).unwrap_or(0),
+                title_hint.trim().to_owned(),
+            ));
+        macos_ax::focus_window(pid, index, &title).map_err(|err| clarify(err, "Window switch"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        crate::platform::focus_platform_window(pid, title_hint, window_id)
+            .map_err(|err| clarify(err, "Window switch"))
+    }
 }
 
 pub async fn focus_window_async(
@@ -71,7 +84,19 @@ pub async fn focus_window_async(
     blocking_within(FOCUS_CAP, move || focus_window(pid, &title_hint, window_id)).await
 }
 
-fn load_rows() -> Vec<WindowInfo> {
+fn load_platform_windows() -> Result<Vec<WindowInfo>, AxCallError> {
+    #[cfg(target_os = "macos")]
+    {
+        Ok(load_macos_rows())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        crate::platform::list_platform_windows().map_err(|err| clarify(err, "Window list"))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn load_macos_rows() -> Vec<WindowInfo> {
     let cg = crate::platform::copy_cg_records();
     let self_pid = std::process::id();
     let names = own_names();
@@ -98,6 +123,7 @@ fn load_rows() -> Vec<WindowInfo> {
     filter::assemble(&cg, &apps, &bundles, self_pid, &refs)
 }
 
+#[cfg(target_os = "macos")]
 fn own_names() -> Vec<String> {
     let mut names = Vec::new();
     if let Ok(path) = std::env::current_exe()
