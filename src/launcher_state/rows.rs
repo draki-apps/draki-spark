@@ -257,6 +257,7 @@ pub(crate) fn map_secondary_displays(
         .enumerate()
         .map(|(index, action)| SecondaryActionDisplay {
             letter: LEAP_LETTERS[index].to_string(),
+            slot_hint: format!("⌥{}", index + 1),
             id: action.id,
             label: action.label,
             shortcut_hint: action.shortcut_hint,

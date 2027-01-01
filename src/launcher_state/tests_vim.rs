@@ -50,6 +50,9 @@ fn leap_letters_follow_the_selected_secondary_slots() {
         state.internal.leap_actions.len()
     );
     assert_eq!(state.selected_actions[0].letter, "A");
+    assert_eq!(state.selected_actions[0].slot_hint, "⌥1");
+    assert_eq!(state.selected_actions[1].slot_hint, "⌥2");
+    assert_eq!(state.selected_actions[2].slot_hint, "⌥3");
     assert_eq!(
         state.selected_actions[0].tooltip,
         "Reveal in Finder · ⌥1 · ⌘R"

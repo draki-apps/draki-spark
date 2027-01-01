@@ -33,6 +33,7 @@ pub struct SecondaryActionDisplay {
     pub id: String,
     pub label: String,
     pub shortcut_hint: String,
+    pub slot_hint: String,
     pub icon_key: String,
     pub icon_path: String,
     pub tooltip: String,

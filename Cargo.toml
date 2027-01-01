@@ -217,3 +217,18 @@ opt-level = 3
 
 [profile.dev.package.regex-syntax]
 opt-level = 3
+
+# Enable LLVM SROA and stack-slot coloring for heavy GPUI / Draki UI crates to shrink
+# Debug UI stack frames by ~80% while keeping Spark's own crates at `opt-level = 0`
+# so local debugging breakpoints remain crisp.
+[profile.dev.package.gpui]
+opt-level = 1
+
+[profile.dev.package.gpui-base]
+opt-level = 1
+
+[profile.dev.package.gpui-component]
+opt-level = 1
+
+[profile.dev.package.draki-gpui-core]
+opt-level = 1

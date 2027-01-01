@@ -178,52 +178,7 @@ export function LauncherResults({
           </Button>
           {model.selected_actions.each(
             (action, idx) =>
-              idx
-                .eq(0)
-                .branch(
-                  secondaryChip(
-                    action,
-                    'spark-secondary-1',
-                    '⌥1',
-                    actions.activateSecondary(0),
-                  ),
-                  idx
-                    .eq(1)
-                    .branch(
-                      secondaryChip(
-                        action,
-                        'spark-secondary-2',
-                        '⌥2',
-                        actions.activateSecondary(1),
-                      ),
-                      idx
-                        .eq(2)
-                        .branch(
-                          secondaryChip(
-                            action,
-                            'spark-secondary-3',
-                            '⌥3',
-                            actions.activateSecondary(2),
-                          ),
-                          idx
-                            .eq(3)
-                            .branch(
-                              secondaryChip(
-                                action,
-                                'spark-secondary-4',
-                                '⌥4',
-                                actions.activateSecondary(3),
-                              ),
-                              secondaryChip(
-                                action,
-                                'spark-secondary-5',
-                                '⌥5',
-                                actions.activateSecondary(4),
-                              ),
-                            ),
-                        ),
-                    ),
-                ),
+              secondaryChip(action, idx, actions.activateSecondary(idx)),
             { key: action => action.id.concat(action.letter) },
           )}
           {model.selected_can_preview.and(model.can_preview_right).branch(

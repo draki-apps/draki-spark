@@ -1,6 +1,7 @@
 import {
   Button,
   Container,
+  type EventHandler,
   Image,
   type NumExpr,
   Row,
@@ -272,22 +273,29 @@ export function secondaryGlyph(iconKey: StrExpr, iconPath: StrExpr) {
     );
 }
 
+const SECONDARY_SLOT_TEST_IDS = [
+  'spark-secondary-1',
+  'spark-secondary-2',
+  'spark-secondary-3',
+  'spark-secondary-4',
+  'spark-secondary-5',
+] as const;
+
 export function secondaryChip(
   action: {
+    slot_hint: StrExpr;
     icon_key: StrExpr;
     icon_path: StrExpr;
     tooltip: StrExpr;
     letter: StrExpr;
   },
-  testId: string,
-  hint: string,
+  idx: NumExpr,
   onClick: EventHandler,
 ) {
   return (
-    <Container class="shrink-0">
+    <Stack class="shrink-0">
       <Tooltip content={action.tooltip}>
         <Button
-          data-testid={testId}
           class="shrink-0 px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
           onClick={onClick}
         >
@@ -300,7 +308,7 @@ export function secondaryChip(
                   style={{ fontFamily: geistMono }}
                   class={KBD_TEXT}
                 >
-                  {hint}
+                  {action.slot_hint}
                 </Text>
               </Container>,
             )}
@@ -308,6 +316,11 @@ export function secondaryChip(
           </Row>
         </Button>
       </Tooltip>
-    </Container>
+      {SECONDARY_SLOT_TEST_IDS.map((testId, slot) =>
+        idx
+          .eq(slot)
+          .branch(<Container data-testid={testId} class="w-full h-full" />),
+      )}
+    </Stack>
   );
 }
