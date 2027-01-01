@@ -36,6 +36,8 @@ pub(crate) struct JumpEntry {
 pub(crate) const ROOT_PLACEHOLDER: &str =
     "Search apps, files, math, or gg · ddg · gpt · gh · cb · /";
 pub(crate) const LEAP_LETTERS: [&str; 5] = ["A", "S", "D", "F", "G"];
+pub(crate) const PREVIEW_LEAP_KEYS: [&str; 12] =
+    ["Q", "W", "E", "R", "T", "U", "O", "P", "Z", "X", "C", "V"];
 pub(crate) const JUMP_LIMIT: usize = 32;
 pub(crate) const FULL_PAGE_ROWS: usize = 8;
 pub(crate) const HALF_PAGE_ROWS: usize = 4;
@@ -57,6 +59,7 @@ pub(crate) struct InternalState {
     /// Index of the current jump-list entry. Forward entries live after the cursor.
     pub(crate) jump_cursor: usize,
     pub(crate) pending_jump_id: String,
+    pub(crate) pending_select_path: String,
     pub(crate) jump_nav: bool,
     pub(crate) summon_jump_armed: bool,
     pub(crate) snippet_fill_body: String,

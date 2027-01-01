@@ -1,3 +1,4 @@
+use crate::runtime_bridge as rb;
 use draki_contract::{draki_actions, draki_model};
 
 #[path = "../src/launcher_state/mod.rs"]
@@ -11,10 +12,8 @@ pub struct DisplayItem {
     pub kind: String,
     pub icon_key: String,
     pub icon_path: String,
-    /// Phosphor file-icon category. Empty unless `icon_key` is `file` or `folder`.
     pub icon_category: String,
     pub badge: String,
-    /// Exact `#RRGGBB` (or short hex) when this row is a color swatch. Empty otherwise.
     pub swatch: String,
     pub path: String,
     pub preview_text: String,
@@ -49,7 +48,6 @@ pub struct ControlChoiceDisplay {
 #[derive(Debug, Clone, Default)]
 pub struct PathBreadcrumbDisplay {
     pub label: String,
-    /// Directory segments end with `/`. Empty when the segment is a collapsed ellipsis.
     pub path: String,
 }
 
@@ -60,6 +58,7 @@ pub struct PreviewDirEntryDisplay {
     pub is_dir: bool,
     pub meta: String,
     pub icon_category: String,
+    pub leap_key: String,
 }
 
 #[draki_model]
@@ -170,10 +169,7 @@ impl State {
         self.do_exit_trigger()
     }
     #[draki(then = "apply_preview")]
-    pub fn apply_search_results(
-        &mut self,
-        snapshot: crate::runtime_bridge::SearchSnapshot,
-    ) -> crate::runtime_bridge::PreviewFuture {
+    pub fn apply_search_results(&mut self, snapshot: rb::SearchSnapshot) -> rb::PreviewFuture {
         self.do_apply_search_results(snapshot)
     }
     pub fn apply_preview(&mut self, snapshot: crate::runtime_bridge::PreviewSnapshot) {
@@ -207,11 +203,15 @@ impl State {
         self.do_preview_selected()
     }
     #[draki(then = "apply_search_results")]
-    pub fn open_preview_dir(&mut self, path: String) -> crate::runtime_bridge::SearchFuture {
+    pub fn open_preview_dir(&mut self, path: String) -> rb::SearchFuture {
         self.do_open_preview_dir(path)
     }
+    #[draki(then = "apply_search_results")]
+    pub fn jump_preview_entry(&mut self, index: usize) -> rb::SearchFuture {
+        self.do_jump_preview_entry(index)
+    }
     #[draki(then = "apply_preview")]
-    pub fn preview_specific_file(&mut self, path: String) -> crate::runtime_bridge::PreviewFuture {
+    pub fn preview_specific_file(&mut self, path: String) -> rb::PreviewFuture {
         self.do_preview_specific_file(path)
     }
     #[draki(then = "apply_search_results")]
@@ -309,11 +309,7 @@ impl State {
         self.do_activate_secondary(slot)
     }
     #[draki(then = "apply_action_feedback")]
-    pub fn activate_control(
-        &mut self,
-        item_id: String,
-        value: String,
-    ) -> crate::runtime_bridge::ActionFuture {
+    pub fn activate_control(&mut self, item_id: String, value: String) -> rb::ActionFuture {
         self.do_activate_control(item_id, value)
     }
     #[draki(then = "apply_leap")]
@@ -321,10 +317,7 @@ impl State {
         self.do_vim_space()
     }
     #[draki(then = "apply_preview")]
-    pub fn apply_leap(
-        &mut self,
-        outcome: crate::runtime_bridge::LeapOutcome,
-    ) -> crate::runtime_bridge::PreviewFuture {
+    pub fn apply_leap(&mut self, outcome: rb::LeapOutcome) -> rb::PreviewFuture {
         self.do_apply_leap(outcome)
     }
     #[draki(then = "apply_leap")]

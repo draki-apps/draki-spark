@@ -118,6 +118,27 @@ fn open_breadcrumb_path_selects_a_visible_file() {
 }
 
 #[test]
+fn selecting_qr_item_auto_opens_in_window_image_preview() {
+    let mut state = State::default();
+    let mut qr = footer_item(
+        "qr-code:1",
+        "file",
+        "plugin",
+        "/tmp/spark-qr.png",
+        true,
+        true,
+        "",
+    );
+    qr.icon_key = "qrcode".to_string();
+    qr.title = "QR Code · example.com".to_string();
+    let future = state.do_apply_search_results(footer_snapshot(vec![qr]));
+    assert!(state.preview_open);
+    assert_eq!(state.preview_kind, "image");
+    assert_eq!(state.preview_image_path, "/tmp/spark-qr.png");
+    drop(future);
+}
+
+#[test]
 fn rich_preview_fields_follow_the_snapshot_and_pages_clamp() {
     let _guard = crate::runtime_bridge::launcher_test_guard();
     let mut state = State {

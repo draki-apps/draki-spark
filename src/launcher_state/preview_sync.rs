@@ -19,7 +19,12 @@ impl State {
             self.clear_preview();
             return crate::runtime_bridge::stale_preview();
         }
-        let should_preview = force || self.preview_open || self.trigger_kind == "files";
+        let auto_preview = self
+            .items
+            .get(self.selected_index)
+            .is_some_and(|item| item.icon_key == "qrcode");
+        let should_preview =
+            force || self.preview_open || self.trigger_kind == "files" || auto_preview;
         if !should_preview {
             self.sync_nav_flags();
             return crate::runtime_bridge::stale_preview();
@@ -33,16 +38,22 @@ impl State {
         self.preview_path = self.selected_path.clone();
         if let Some(item) = self.items.get(self.selected_index) {
             self.preview_name = item.title.clone();
+            let is_qr = item.icon_key == "qrcode";
+            let is_inline_image = is_qr || clipboard_image_on_disk(&item.kind, &item.path);
             self.preview_kind = if matches!(item.kind.as_str(), "folder" | "directory") {
                 "directory".to_string()
-            } else if clipboard_image_on_disk(&item.kind, &item.path) {
+            } else if is_inline_image {
                 "image".to_string()
             } else {
                 "code".to_string()
             };
-            if clipboard_image_on_disk(&item.kind, &item.path) {
+            if is_inline_image {
                 self.preview_image_path = item.path.clone();
-                if self.preview_markdown.trim().is_empty() && !item.preview_text.trim().is_empty() {
+                if is_qr {
+                    self.preview_markdown.clear();
+                } else if self.preview_markdown.trim().is_empty()
+                    && !item.preview_text.trim().is_empty()
+                {
                     self.preview_markdown = item.preview_text.clone();
                 }
             }

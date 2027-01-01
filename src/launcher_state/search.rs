@@ -188,9 +188,11 @@ impl State {
                 || self.internal.trigger_keyword == "/"
                 || self.internal.trigger_keyword == "~")
         {
-            return self.set_query(String::new());
+            self.internal.keyword_expanded = false;
+            return self.commit_query(String::new());
         }
-        self.set_query(strip_keyword(&self.query, &self.internal.trigger_keyword))
+        self.internal.keyword_expanded = false;
+        self.commit_query(strip_keyword(&self.query, &self.internal.trigger_keyword))
     }
     pub(crate) fn do_reload_host_config(&mut self) -> crate::runtime_bridge::SearchFuture {
         self.vim_mode = crate::runtime_bridge::load_vim_mode();
@@ -245,7 +247,13 @@ impl State {
         self.searching = false;
         let preserved_index =
             previous_id.and_then(|id| self.items.iter().position(|item| item.id == id));
-        let pinned_index = Self::matched_select_index(&snapshot.select_path, &self.items);
+        let pending_select = if self.internal.pending_select_path.is_empty() {
+            None
+        } else {
+            Some(std::mem::take(&mut self.internal.pending_select_path))
+        };
+        let target_select = pending_select.or(snapshot.select_path);
+        let pinned_index = Self::matched_select_index(&target_select, &self.items);
         if let Some(index) = pinned_index {
             self.selected_index = index;
         } else {

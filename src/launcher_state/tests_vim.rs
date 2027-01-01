@@ -225,3 +225,66 @@ fn snippet_fill_populates_preview_escape_and_submit() {
     assert_eq!(state.status_toast, "Copied snippet: Greeting");
     assert!(!crate::runtime_bridge::launcher_is_visible());
 }
+
+#[test]
+fn vim_normal_h_l_and_right_pane_leap_navigate_directories_and_files() {
+    let mut state = State::default();
+    let mut dir_snap = footer_snapshot(vec![footer_item(
+        "crates",
+        "folder",
+        "open_path",
+        "/tmp/demo/crates",
+        true,
+        true,
+        "/tmp/demo/crates/",
+    )]);
+    dir_snap.query = "/tmp/demo/".to_string();
+    dir_snap.trigger_kind = "files".to_string();
+    dir_snap.trigger_keyword = "/".to_string();
+    state.apply_search_snapshot(dir_snap);
+    state.preview_open = true;
+    state.preview_path = "/tmp/demo/crates".to_string();
+    state.preview_kind = "directory".to_string();
+    state.preview_entries = map_preview_entries(vec![
+        crate::runtime_bridge::PreviewDirEntrySnapshot {
+            name: "spark-core".to_string(),
+            path: "/tmp/demo/crates/spark-core".to_string(),
+            is_dir: true,
+            meta: "Folder".to_string(),
+        },
+        crate::runtime_bridge::PreviewDirEntrySnapshot {
+            name: "README.md".to_string(),
+            path: "/tmp/demo/crates/README.md".to_string(),
+            is_dir: false,
+            meta: "1.2 KB".to_string(),
+        },
+    ]);
+    state.sync_nav_flags();
+    state.vim_normal = true;
+
+    assert_eq!(state.preview_entries[0].leap_key, "Q");
+    assert_eq!(state.preview_entries[1].leap_key, "W");
+
+    // `l` drills into the selected directory even while in Normal mode.
+    assert!(state.can_drill_right);
+    drop(state.expand_preview_or_drill());
+    assert_eq!(state.query, "/tmp/demo/crates/");
+    assert!(state.vim_normal);
+
+    // `h` steps up to the parent directory while staying in Normal mode.
+    drop(state.collapse_preview_or_parent());
+    assert_eq!(state.query, "/tmp/demo/");
+    assert!(state.vim_normal);
+
+    // Right-pane Leap key `Q` jumps straight into a child folder.
+    drop(state.jump_preview_entry(0));
+    assert_eq!(state.query, "/tmp/demo/crates/spark-core/");
+
+    // Right-pane Leap key `W` jumps to the child file's parent and pins that file.
+    drop(state.jump_preview_entry(1));
+    assert_eq!(state.query, "/tmp/demo/crates/");
+    assert_eq!(
+        state.internal.pending_select_path,
+        "/tmp/demo/crates/README.md"
+    );
+}

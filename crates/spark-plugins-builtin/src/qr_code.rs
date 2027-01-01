@@ -42,11 +42,12 @@ pub(crate) const META: util::PluginMeta = util::PluginMeta {
 enum Payload<'a> {
     Implicit,
     Explicit(&'a str),
+    BareUrl(String),
 }
 
 enum RenderMode<'a> {
     ActiveTab { title: &'a str },
-    Custom,
+    Custom { score: i64 },
 }
 
 /// Generates a scannable PNG for the active browser tab or typed text.
@@ -82,11 +83,11 @@ impl QrCodePlugin {
         *util::lock(&self.active_tab) = tab;
     }
 
-    /// Chinese and English summons such as `二维码`, `生成二维码`, `扫码`, `qrcode`, `qr code`.
+    /// Matches QR commands (`二维码`, `扫码`, `qrcode`, `qr code`) and pasted/typed URLs.
     ///
     /// Unrelated text returns `false` even when a browser tab is active.
     pub fn matches_global_query(&self, query: &str) -> bool {
-        qr_command(query).is_some()
+        qr_command(query).is_some() || looks_like_url(query).is_some()
     }
 
     pub(crate) async fn run_query(
@@ -108,7 +109,8 @@ impl QrCodePlugin {
                     vec![enter_hint()]
                 }
             }
-            Payload::Explicit(text) => self.render_items(text, RenderMode::Custom),
+            Payload::Explicit(text) => self.render_items(text, RenderMode::Custom { score: 1_600 }),
+            Payload::BareUrl(url) => self.render_items(&url, RenderMode::Custom { score: 1_250 }),
         }
     }
 
@@ -122,6 +124,11 @@ impl QrCodePlugin {
             anyhow::bail!("cancelled");
         }
         match action_id {
+            "preview" => Ok(PluginActionOutcome {
+                close_launcher: false,
+                toast: Some("Scan QR code in preview pane".to_owned()),
+                ..PluginActionOutcome::default()
+            }),
             "save-desktop" => save_desktop(payload),
             other => anyhow::bail!("unsupported qr action `{other}`"),
         }
@@ -156,11 +163,15 @@ impl QrCodePlugin {
             .quiet_zone(true)
             .module_dimensions(1, 1)
             .build();
-        let (title, badge) = match mode {
-            RenderMode::ActiveTab { title } => {
-                (active_title(title, content), Some("Active Tab".to_owned()))
+        let (title, badge, score) = match mode {
+            RenderMode::ActiveTab { title } => (
+                active_title(title, content),
+                Some("Active Tab".to_owned()),
+                1_600,
+            ),
+            RenderMode::Custom { score } => {
+                (custom_title(content), Some(custom_badge(content)), score)
             }
-            RenderMode::Custom => (custom_title(content), Some(custom_badge(content))),
         };
         Ok(util::draft_item(ItemDraft {
             id: format!("qr-code:{:016x}", cache_key(content)),
@@ -174,9 +185,11 @@ impl QrCodePlugin {
             path: Some(path_string.clone()),
             preview_text: Some(preview_body(content, &ascii)),
             badge,
-            score: 1_600,
-            primary: ItemAction::OpenPath {
-                path: path_string.clone(),
+            score,
+            primary: ItemAction::ExecutePlugin {
+                plugin_id: META.id.to_owned(),
+                action_id: "preview".to_owned(),
+                payload: path_string.clone(),
             },
             secondary: secondary_actions(content, &path_string),
         }))
@@ -220,10 +233,35 @@ fn payload_from(ctx: &QueryContext) -> Option<Payload<'_>> {
             Payload::Explicit(text)
         });
     }
-    match qr_command(util::search_text(ctx)) {
-        Some("") => Some(Payload::Implicit),
-        Some(text) => Some(Payload::Explicit(text)),
-        None => None,
+    if let Some(command) = qr_command(util::search_text(ctx)) {
+        return Some(if command.is_empty() {
+            Payload::Implicit
+        } else {
+            Payload::Explicit(command)
+        });
+    }
+    looks_like_url(util::search_text(ctx)).map(Payload::BareUrl)
+}
+
+fn looks_like_url(query: &str) -> Option<String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let candidate = if lower.starts_with("http://") || lower.starts_with("https://") {
+        trimmed.to_owned()
+    } else if lower.starts_with("www.") {
+        format!("https://{trimmed}")
+    } else {
+        return None;
+    };
+    let parsed = url::Url::parse(&candidate).ok()?;
+    let host = parsed.host_str()?;
+    if host.eq_ignore_ascii_case("localhost") || host.contains('.') {
+        Some(candidate)
+    } else {
+        None
     }
 }
 
@@ -323,29 +361,41 @@ fn preview_body(content: &str, ascii: &str) -> String {
 
 fn secondary_actions(content: &str, png_path: &str) -> Vec<spark_core::NamedAction> {
     vec![
-        util::named(
+        util::named_with_icon(
             "copy-text",
             "Copy Text / URL",
             "⌘C",
+            "copy",
             ItemAction::CopyText {
                 text: content.to_owned(),
             },
         ),
-        util::named(
+        util::named_with_icon(
             "save-desktop",
             "Save QR to Desktop",
             "⌘⇧S",
+            "image",
             ItemAction::ExecutePlugin {
                 plugin_id: META.id.to_owned(),
                 action_id: "save-desktop".to_owned(),
                 payload: png_path.to_owned(),
             },
         ),
-        util::named(
+        util::named_with_icon(
             "reveal",
             "Reveal QR Image",
             "⌥⌘R",
+            "finder",
             ItemAction::RevealInFinder {
+                path: png_path.to_owned(),
+            },
+        ),
+        util::named_with_icon(
+            "open-external",
+            "Open QR Externally",
+            "⇧↩",
+            "folder",
+            ItemAction::OpenPath {
                 path: png_path.to_owned(),
             },
         ),
@@ -763,10 +813,19 @@ mod tests {
         assert_eq!(empty[0].badge.as_deref(), Some("Active Tab"));
         assert_eq!(empty[0].kind, ItemKind::File);
         assert_eq!(empty[0].icon_key, "qrcode");
-        let ItemAction::OpenPath { path } = &empty[0].primary_action else {
-            panic!("primary should open the png");
+        let ItemAction::ExecutePlugin {
+            plugin_id,
+            action_id,
+            payload: path,
+        } = &empty[0].primary_action
+        else {
+            panic!("primary should keep QR in the preview pane instead of opening externally");
         };
+        assert_eq!(plugin_id, "qr-code");
+        assert_eq!(action_id, "preview");
         assert!(path.ends_with(".png"));
+        let preview_outcome = plugin.run_execute("preview", path, &cancel).await.unwrap();
+        assert!(!preview_outcome.close_launcher);
         let parsed = parse_png(&std::fs::read(path).unwrap());
         assert_eq!(corner_rgb(&parsed), (255, 255, 255));
         assert!(parsed.width >= 256);
@@ -777,7 +836,12 @@ mod tests {
             .collect();
         assert_eq!(
             labels,
-            ["Copy Text / URL", "Save QR to Desktop", "Reveal QR Image"]
+            [
+                "Copy Text / URL",
+                "Save QR to Desktop",
+                "Reveal QR Image",
+                "Open QR Externally"
+            ]
         );
         assert!(
             empty[0]
@@ -836,6 +900,14 @@ mod tests {
         assert!(plugin.matches_global_query("扫码"));
         assert!(plugin.matches_global_query("qrcode"));
         assert!(plugin.matches_global_query("QR Code"));
+        assert!(plugin.matches_global_query("https://github.com/draki-apps/spark"));
+        assert!(plugin.matches_global_query("www.example.com/docs"));
+        let bare_url = plugin
+            .run_query(&global("https://github.com/draki-apps/spark"), &cancel)
+            .await;
+        assert_eq!(bare_url.len(), 1);
+        assert_eq!(bare_url[0].title, "QR Code · github.com");
+        assert_eq!(bare_url[0].badge.as_deref(), Some("URL"));
         assert!(!plugin.matches_global_query("required"));
         assert!(!plugin.matches_global_query("hello world"));
         assert!(!plugin.matches_global_query(""));

@@ -143,6 +143,22 @@ export function PreviewPane({
                             onClick={actions.openPreviewDir(entry.path)}
                           >
                             <Row class="w-full gap-2 items-center overflow-hidden">
+                              {model.vim_mode
+                                .and(model.vim_normal)
+                                .and(entry.leap_key.isEmpty().not())
+                                .branch(
+                                  <Container
+                                    data-testid="spark-preview-leap"
+                                    class="w-4 h-4 rounded-md bg-[#0f766e] border border-[#14b8a6] items-center content-center"
+                                  >
+                                    <Text
+                                      style={{ fontFamily: geistMono }}
+                                      class="text-[10px] font-bold text-white"
+                                    >
+                                      {entry.leap_key}
+                                    </Text>
+                                  </Container>,
+                                )}
                               {fileTypeIcon(entry.icon_category, 'size-3.5')}
                               <Text
                                 style={{ fontFamily: geist }}
@@ -167,6 +183,22 @@ export function PreviewPane({
                             onClick={actions.previewSpecificFile(entry.path)}
                           >
                             <Row class="w-full gap-2 items-center overflow-hidden">
+                              {model.vim_mode
+                                .and(model.vim_normal)
+                                .and(entry.leap_key.isEmpty().not())
+                                .branch(
+                                  <Container
+                                    data-testid="spark-preview-leap"
+                                    class="w-4 h-4 rounded-md bg-[#0f766e] border border-[#14b8a6] items-center content-center"
+                                  >
+                                    <Text
+                                      style={{ fontFamily: geistMono }}
+                                      class="text-[10px] font-bold text-white"
+                                    >
+                                      {entry.leap_key}
+                                    </Text>
+                                  </Container>,
+                                )}
                               {fileTypeIcon(entry.icon_category, 'size-3.5')}
                               <Text
                                 style={{ fontFamily: geist }}

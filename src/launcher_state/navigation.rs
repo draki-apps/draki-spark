@@ -243,6 +243,7 @@ impl State {
         }
         self.internal.pending_jump_id = entry.selected_id;
         self.internal.jump_nav = true;
-        self.set_query(entry.query)
+        self.internal.keyword_expanded = false;
+        self.commit_query(entry.query)
     }
 }

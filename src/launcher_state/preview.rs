@@ -134,7 +134,33 @@ impl State {
         };
         self.remember_current();
         self.preview_open = true;
-        self.set_query(next)
+        self.internal.keyword_expanded = false;
+        self.commit_query(next)
+    }
+    /// Jumps via a right-column Leap key (`Q..V`) when the directory preview pane is active.
+    pub(crate) fn do_jump_preview_entry(
+        &mut self,
+        index: usize,
+    ) -> crate::runtime_bridge::SearchFuture {
+        if !self.preview_open || self.preview_kind != "directory" {
+            return crate::runtime_bridge::stale_search();
+        }
+        let Some(entry) = self.preview_entries.get(index).cloned() else {
+            return crate::runtime_bridge::stale_search();
+        };
+        if entry.is_dir {
+            return self.do_open_preview_dir(entry.path);
+        }
+        let parent = std::path::Path::new(&entry.path)
+            .parent()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .filter(|dir| !dir.is_empty())
+            .unwrap_or_else(|| self.preview_path.clone());
+        if parent.is_empty() {
+            return crate::runtime_bridge::stale_search();
+        }
+        self.internal.pending_select_path = entry.path;
+        self.do_open_preview_dir(parent)
     }
     pub(crate) fn do_preview_specific_file(
         &mut self,
@@ -167,7 +193,8 @@ impl State {
             };
             self.remember_current();
             self.preview_open = true;
-            return self.set_query(next);
+            self.internal.keyword_expanded = false;
+            return self.commit_query(next);
         }
         if let Some(index) = self.items.iter().position(|item| {
             !item.path.is_empty() && spark_core::files::equivalent_paths(&item.path, trimmed)
@@ -183,6 +210,7 @@ impl State {
         }
         self.remember_current();
         self.preview_open = true;
-        self.set_query(trimmed.to_string())
+        self.internal.keyword_expanded = false;
+        self.commit_query(trimmed.to_string())
     }
 }

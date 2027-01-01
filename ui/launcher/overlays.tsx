@@ -192,7 +192,10 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                     i / Insert
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    1–9 Jump in view
+                    1–9 Jump left list
+                  </Text>
+                  <Text style={{ fontFamily: geist }} class={HINT}>
+                    q–v Jump right pane
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
                     a s d f g Footer actions

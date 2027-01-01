@@ -12,10 +12,21 @@ use super::types::*;
 
 impl State {
     pub(crate) fn do_activate_selected(&mut self) -> crate::runtime_bridge::ActionFuture {
-        let Some(item) = self.items.get(self.selected_index) else {
+        let Some(item) = self.items.get(self.selected_index).cloned() else {
             return crate::runtime_bridge::idle_action("Nothing selected");
         };
-        let id = item.id.clone();
+        if item.icon_key == "qrcode" && !item.path.is_empty() {
+            self.preview_open = true;
+            self.preview_loading = false;
+            self.preview_path = item.path.clone();
+            self.preview_name = item.title.clone();
+            self.preview_kind = "image".to_string();
+            self.preview_image_path = item.path.clone();
+            self.preview_summary = item.subtitle.clone();
+            self.preview_markdown.clear();
+            self.sync_nav_flags();
+        }
+        let id = item.id;
         self.status_toast = "Working…".to_string();
         crate::runtime_bridge::activate_async(id)
     }
@@ -47,7 +58,8 @@ impl State {
         {
             self.remember_current();
             self.preview_open = true;
-            return self.set_query(item.autocomplete);
+            self.internal.keyword_expanded = false;
+            return self.commit_query(item.autocomplete);
         }
         if !item.path.is_empty() {
             return crate::runtime_bridge::stale_search();
@@ -56,7 +68,8 @@ impl State {
             return crate::runtime_bridge::stale_search();
         }
         self.remember_current();
-        self.set_query(item.autocomplete)
+        self.internal.keyword_expanded = false;
+        self.commit_query(item.autocomplete)
     }
     /// Left-arrow handler (`←` / `⌘←`):
     /// - Steps up one directory when browsing `/` or `~`
@@ -67,7 +80,8 @@ impl State {
             && let Some(parent) = parent_browse_query(&self.query)
         {
             self.remember_current();
-            return self.set_query(parent);
+            self.internal.keyword_expanded = false;
+            return self.commit_query(parent);
         }
         if self.preview_open && self.trigger_kind != "files" {
             self.clear_preview();
@@ -78,7 +92,8 @@ impl State {
         }
         self.remember_current();
         self.clear_preview();
-        self.set_query(String::new())
+        self.internal.keyword_expanded = false;
+        self.commit_query(String::new())
     }
     pub(crate) fn do_reveal_selected_in_finder(&mut self) {
         let target = if !self.preview_path.is_empty() && self.preview_open {
@@ -148,7 +163,8 @@ impl State {
         if next.is_empty() || next == self.query {
             return crate::runtime_bridge::stale_search();
         }
-        self.set_query(next)
+        self.internal.keyword_expanded = false;
+        self.commit_query(next)
     }
     pub(crate) fn do_handle_escape(&mut self) -> crate::runtime_bridge::SearchFuture {
         if self.show_snippet_fill {

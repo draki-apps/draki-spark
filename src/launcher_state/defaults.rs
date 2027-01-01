@@ -79,6 +79,7 @@ pub(crate) fn default_state() -> super::super::State {
             jump_list: Vec::new(),
             jump_cursor: 0,
             pending_jump_id: String::new(),
+            pending_select_path: String::new(),
             jump_nav: false,
             summon_jump_armed: false,
             snippet_fill_body: String::new(),

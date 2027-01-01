@@ -272,8 +272,14 @@ pub(crate) fn map_preview_entries(
 ) -> Vec<PreviewDirEntryDisplay> {
     entries
         .into_iter()
-        .map(|entry| PreviewDirEntryDisplay {
+        .enumerate()
+        .map(|(index, entry)| PreviewDirEntryDisplay {
             icon_category: file_icon_category(&entry.name, entry.is_dir).to_string(),
+            leap_key: PREVIEW_LEAP_KEYS
+                .get(index)
+                .copied()
+                .unwrap_or("")
+                .to_string(),
             name: entry.name,
             path: entry.path,
             is_dir: entry.is_dir,
