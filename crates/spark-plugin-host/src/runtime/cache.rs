@@ -2,8 +2,15 @@
 //!
 //! `OnceCell` collapses concurrent first loads of the same path so a burst of queries
 //! cannot compile the same component twice.
+//!
+//! The compile runs in a host-scoped task, never inside the query future. Every keystroke
+//! cancels the previous search; if the query future owned the `OnceCell` initializer, that
+//! cancel would drop the initializer while its `spawn_blocking` compile kept burning CPU, and
+//! the next keystroke would start yet another compile of the same component. Detaching the
+//! initializer lets superseded queries drop only their wait.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use anyhow::Context;
@@ -21,17 +28,37 @@ pub(super) struct CompiledPlugin {
     pub pre: SparkPluginPre<StoreState>,
 }
 
+type CompileCell = Arc<OnceCell<CompiledPlugin>>;
+
 impl HostInner {
-    pub(super) async fn load_compiled(&self, path: &Path) -> anyhow::Result<CompiledPlugin> {
-        let cell = {
-            let mut slots = lock(&self.components);
-            slots
-                .entry(path.to_path_buf())
-                .or_insert_with(|| std::sync::Arc::new(OnceCell::new()))
-                .clone()
-        };
-        let compiled = cell.get_or_try_init(|| self.compile_path(path)).await?;
-        Ok(compiled.clone())
+    pub(super) async fn load_compiled(
+        self: &Arc<Self>,
+        path: &Path,
+    ) -> anyhow::Result<CompiledPlugin> {
+        let cell = self.compile_cell(path);
+        if let Some(compiled) = cell.get() {
+            return Ok(compiled.clone());
+        }
+        let inner = Arc::clone(self);
+        let wasm_path = path.to_path_buf();
+        let shutdown = self.tasks.token();
+        let init = self.tasks.spawn(async move {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => Err(anyhow::anyhow!("plugin host is shutting down")),
+                compiled = cell.get_or_try_init(|| inner.compile_path(&wasm_path)) => {
+                    compiled.cloned()
+                }
+            }
+        });
+        init.await.context("wasm compile task failed")?
+    }
+
+    fn compile_cell(&self, path: &Path) -> CompileCell {
+        lock(&self.components)
+            .entry(path.to_path_buf())
+            .or_insert_with(|| Arc::new(OnceCell::new()))
+            .clone()
     }
 
     async fn compile_path(&self, path: &Path) -> anyhow::Result<CompiledPlugin> {

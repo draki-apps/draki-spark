@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
@@ -164,42 +163,4 @@ async fn preview_registry_arc_is_cached_until_enablement_changes() {
     host.clear_override("scoped");
     let _ = host.build_preview_registry();
     let _ = host.build_ocr_registry();
-}
-
-#[tokio::test]
-async fn instance_pre_compiles_each_wasm_once() {
-    let wasm = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../plugins/target/wasm32-wasip2/release/spark_plugin_github.wasm");
-    if !wasm.is_file() {
-        let alt = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-            "../../plugins/spark-plugin-github/target/wasm32-wasip2/release/spark_plugin_github.wasm",
-        );
-        assert!(alt.is_file() || wasm.is_file(), "github wasm missing");
-    }
-    let wasm = if wasm.is_file() {
-        wasm
-    } else {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-            "../../plugins/spark-plugin-github/target/wasm32-wasip2/release/spark_plugin_github.wasm",
-        )
-    };
-    let root = tempfile::tempdir().unwrap();
-    let host = WasmPluginHost::new(
-        Vec::new(),
-        root.path().join("cache"),
-        root.path().join("data"),
-    )
-    .unwrap();
-    let first = host.inner.load_compiled(&wasm).await.unwrap();
-    let second = host.inner.load_compiled(&wasm).await.unwrap();
-    assert_eq!(host.inner.compile_count(), 1);
-    let left = Arc::clone(&host.inner);
-    let right = Arc::clone(&host.inner);
-    let wasm_a = wasm.clone();
-    let wasm_b = wasm.clone();
-    let (a, b) = tokio::join!(left.load_compiled(&wasm_a), right.load_compiled(&wasm_b));
-    a.unwrap();
-    b.unwrap();
-    assert_eq!(host.inner.compile_count(), 1);
-    let _ = (first.component.clone(), second.pre.engine().clone());
 }

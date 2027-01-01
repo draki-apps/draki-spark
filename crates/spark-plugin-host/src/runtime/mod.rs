@@ -80,6 +80,8 @@ struct HostInner {
     active_browser_tab: Mutex<Option<spark_cap_browser::ActiveBrowserTab>>,
     kv: Mutex<HashMap<String, BTreeMap<String, String>>>,
     scope_token: CancellationToken,
+    /// Host-lifetime tasks that must outlive a single query, such as shared plugin compiles.
+    tasks: TaskScope,
 }
 
 #[derive(Clone)]
@@ -148,6 +150,7 @@ impl WasmPluginHost {
             data_dir,
             kv: Mutex::new(HashMap::new()),
             scope_token: scope.token(),
+            tasks: scope.clone(),
         });
         let host = Self {
             inner,
@@ -320,6 +323,8 @@ impl AsyncPluginProvider for WasmPluginHost {
     }
 }
 
+#[cfg(test)]
+mod cache_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
