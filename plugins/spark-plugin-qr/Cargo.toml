@@ -1,0 +1,16 @@
+[package]
+name = "spark-plugin-qr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Generate scannable QR codes from a URL or the active tab"
+
+[lib]
+name = "spark_plugin_qr"
+crate-type = ["cdylib"]
+
+[dependencies]
+spark-plugin-guest.workspace = true
+qrcode = { version = "0.14.1", default-features = false }
+url.workspace = true

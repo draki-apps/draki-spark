@@ -1,0 +1,16 @@
+id = "port-killer"
+name = "Port Killer"
+version = "0.1.1"
+description = "Inspect listening network ports and terminate processes"
+entry = "spark_plugin_port_killer.wasm"
+trigger = "port"
+icon_key = "network"
+accent_hex = "#EF4444"
+placeholder = "Filter by port number (e.g. 3000) or process name"
+debounce_ms = 80
+global = true
+
+[permissions]
+capabilities = ["context:read", "exec"]
+allowed_commands = ["lsof", "ss", "kill", "netstat", "tasklist", "taskkill"]
+max_memory_mb = 64

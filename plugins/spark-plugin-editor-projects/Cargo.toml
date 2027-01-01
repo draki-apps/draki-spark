@@ -1,0 +1,17 @@
+[package]
+name = "spark-plugin-editor-projects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Open recent VS Code, Cursor, Windsurf, Zed, and JetBrains projects"
+
+[lib]
+name = "spark_plugin_editor_projects"
+crate-type = ["cdylib"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+spark-plugin-guest.workspace = true
+url.workspace = true

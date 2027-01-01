@@ -1,0 +1,17 @@
+id = "archive-compress"
+name = "Archive & Compress"
+version = "0.1.1"
+description = "Zip files and folders, optionally encrypted, or extract a .zip"
+entry = "spark_plugin_archive.wasm"
+trigger = "zip"
+icon_key = "archive"
+accent_hex = "#F59E0B"
+placeholder = "Compress the selection, or zip -p <password> [name] [path]"
+debounce_ms = 0
+global = true
+
+[permissions]
+capabilities = ["context:read", "fs:read", "fs:write", "exec"]
+allowed_paths = ["$ACTIVE_CONTEXT"]
+allowed_commands = ["zip", "unzip", "tar", "7z", "powershell"]
+max_memory_mb = 64

@@ -1,0 +1,16 @@
+[package]
+name = "spark-plugin-snippets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Expand saved snippets and fill placeholders"
+
+[lib]
+name = "spark_plugin_snippets"
+crate-type = ["cdylib"]
+
+[dependencies]
+spark-plugin-guest.workspace = true
+serde.workspace = true
+serde_json.workspace = true

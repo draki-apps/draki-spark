@@ -1,0 +1,17 @@
+id = "qr-code"
+name = "QR Code"
+version = "0.1.1"
+description = "Generate scannable QR codes from active browser URL or text"
+entry = "spark_plugin_qr.wasm"
+trigger = "qr"
+icon_key = "qrcode"
+accent_hex = "#10B981"
+placeholder = "Enter URL or text (empty uses active browser tab URL)"
+debounce_ms = 60
+global = true
+
+[permissions]
+capabilities = ["context:read", "fs:write"]
+allowed_domains = []
+allowed_paths = ["$CACHE", "$DESKTOP"]
+max_memory_mb = 48

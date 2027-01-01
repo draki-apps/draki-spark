@@ -1,0 +1,16 @@
+id = "window-manager"
+name = "Window Management"
+version = "0.1.1"
+description = "Snap, center, maximize, and move the frontmost window"
+entry = "spark_plugin_window_manager.wasm"
+trigger = "wm"
+icon_key = "display"
+accent_hex = "#0A84FF"
+placeholder = "Left half, right half, center, maximize, next display..."
+debounce_ms = 0
+global = true
+enabled_on = ["macos"]
+
+[permissions]
+capabilities = ["context:read", "ax:read", "ax:control"]
+max_memory_mb = 32

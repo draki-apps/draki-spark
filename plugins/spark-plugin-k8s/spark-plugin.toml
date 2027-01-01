@@ -1,0 +1,25 @@
+id = "k8s-manager"
+name = "Kubernetes"
+version = "0.1.1"
+description = "Switch contexts & namespaces, exec into pods, and port-forward"
+entry = "spark_plugin_k8s.wasm"
+trigger = "k8s"
+icon_key = "terminal"
+accent_hex = "#326CE5"
+placeholder = "Pods, `ctx` contexts, `ns` namespaces, or `pf` port-forward"
+debounce_ms = 120
+global = true
+
+[permissions]
+capabilities = ["context:read", "fs:read", "exec"]
+allowed_paths = ["~/.kube"]
+allowed_commands = [
+  "kubectl",
+  "osascript",
+  "open",
+  "gnome-terminal",
+  "xterm",
+  "wt",
+  "cmd",
+]
+max_memory_mb = 64

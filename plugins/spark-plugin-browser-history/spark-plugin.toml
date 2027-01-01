@@ -1,0 +1,21 @@
+id = "browser-history"
+name = "Browser History"
+version = "0.1.1"
+description = "Search Chrome, Arc, Brave, Edge, Vivaldi, Safari, and Firefox history"
+entry = "spark_plugin_browser_history.wasm"
+trigger = "hist"
+icon_key = "globe"
+accent_hex = "#64D2FF"
+placeholder = "Search browser history"
+debounce_ms = 60
+global = false
+
+[permissions]
+capabilities = ["context:read", "fs:read", "browser:read"]
+allowed_paths = [
+  "~/Library/Application Support",
+  "~/Library/Safari",
+  "~/.config",
+  "~/.mozilla",
+]
+max_memory_mb = 64

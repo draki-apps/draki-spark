@@ -1,0 +1,16 @@
+id = "kill-process"
+name = "Kill Process"
+version = "0.1.1"
+description = "Find and terminate running processes"
+entry = "spark_plugin_kill_process.wasm"
+trigger = "kill"
+icon_key = "process"
+accent_hex = "#FF453A"
+placeholder = "Search processes"
+debounce_ms = 80
+global = false
+
+[permissions]
+capabilities = ["context:read", "exec"]
+allowed_commands = ["ps", "kill", "tasklist", "taskkill"]
+max_memory_mb = 64

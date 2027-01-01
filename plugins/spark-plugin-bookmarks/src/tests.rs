@@ -1,0 +1,208 @@
+use std::collections::HashMap;
+
+use spark_plugin_guest::{
+    ActionKind, ActiveContext, FsDirEntry, HostApi, QueryInput, SparkGuestPlugin,
+};
+
+use super::load::parse_chromium;
+use super::query_with;
+
+struct Host {
+    sources: Result<String, String>,
+    home: Option<String>,
+    os: String,
+    canceled: bool,
+    dirs: HashMap<String, Vec<FsDirEntry>>,
+    files: HashMap<String, Vec<u8>>,
+    sql: HashMap<String, Result<String, String>>,
+    context_err: bool,
+}
+
+impl HostApi for Host {
+    fn is_canceled(&self) -> bool {
+        self.canceled
+    }
+
+    fn get_context(&self) -> Result<ActiveContext, String> {
+        if self.context_err {
+            return Err("no context".into());
+        }
+        Ok(ActiveContext {
+            os: self.os.clone(),
+            active_dir: None,
+            selected_files: Vec::new(),
+            frontmost_app: None,
+            frontmost_bundle_id: None,
+            frontmost_pid: None,
+            browser_app: None,
+            browser_url: None,
+            browser_title: None,
+            config_dir: "/cfg".into(),
+            cache_dir: "/cache".into(),
+            home_dir: self.home.clone(),
+            desktop_dir: None,
+        })
+    }
+
+    fn fs_list_dir(&self, path: &str) -> Result<Vec<FsDirEntry>, String> {
+        self.dirs
+            .get(path)
+            .cloned()
+            .ok_or_else(|| format!("missing {path}"))
+    }
+
+    fn fs_read_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.files
+            .get(path)
+            .cloned()
+            .ok_or_else(|| format!("missing {path}"))
+    }
+
+    fn fs_sqlite_query(&self, db_path: &str, _sql: &str, _params: &str) -> Result<String, String> {
+        self.sql
+            .get(db_path)
+            .cloned()
+            .unwrap_or(Err(format!("missing {db_path}")))
+    }
+
+    fn browser_enabled_sources_json(&self) -> Result<String, String> {
+        self.sources.clone()
+    }
+}
+
+fn dir(name: &str, path: &str) -> FsDirEntry {
+    FsDirEntry {
+        name: name.into(),
+        path: path.into(),
+        is_dir: true,
+        size: 0,
+    }
+}
+
+fn query(terms: &str) -> QueryInput {
+    QueryInput {
+        raw_query: terms.into(),
+        trigger: Some("bm".into()),
+        terms: terms.into(),
+        limit: 10,
+    }
+}
+
+fn sample() -> Host {
+    let chrome = "/Users/me/Library/Application Support/Google/Chrome";
+    let profile = format!("{chrome}/Default");
+    let firefox = "/Users/me/Library/Application Support/Firefox/Profiles";
+    let fx = format!("{firefox}/abc.default");
+    let mut dirs = HashMap::new();
+    dirs.insert(
+        chrome.into(),
+        vec![
+            dir("Default", &profile),
+            dir("Cache", &format!("{chrome}/Cache")),
+        ],
+    );
+    dirs.insert(firefox.into(), vec![dir("abc.default", &fx)]);
+    let mut files = HashMap::new();
+    files.insert(format!("{profile}/Bookmarks"), br#"{"roots":{"bookmark_bar":{"name":"Bar","type":"folder","children":[{"name":"Rocket","type":"url","url":"https://rock.example"},{"name":"","type":"url","url":"https://empty.example"},{"type":"url","url":""}]}}}"#.to_vec());
+    files.insert(format!("{profile}/Broken"), b"not-json".to_vec());
+    let mut sql = HashMap::new();
+    sql.insert(
+        format!("{fx}/places.sqlite"),
+        Ok(r#"[["News","https://news.example","Daily"],["","https://skip.example",""]]"#.into()),
+    );
+    Host {
+        sources: Ok(r#"{"chrome":true,"firefox":true,"arc":false}"#.into()),
+        home: Some("/Users/me".into()),
+        os: "macos".into(),
+        canceled: false,
+        dirs,
+        files,
+        sql,
+        context_err: false,
+    }
+}
+
+#[test]
+fn manifest_declares_bookmark_permissions() {
+    let manifest = include_str!("../spark-plugin.toml");
+    let info = super::BookmarksPlugin::info();
+    assert!(manifest.contains(&format!("id = \"{}\"", info.id)));
+    assert!(manifest.contains("trigger = \"bm\""));
+    assert!(manifest.contains("fs:read"));
+    assert!(manifest.contains("~/.mozilla"));
+}
+
+#[test]
+fn parses_nested_chromium_folders_and_skips_bad_json() {
+    let marks = parse_chromium(
+        r#"{"roots":{"other":{"name":"Work","type":"folder","children":[{"name":"Docs","type":"url","url":"https://docs.example"}]}}}"#,
+        "Chrome",
+        "Default",
+    );
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].folder, "Work");
+    assert_eq!(marks[0].title, "Docs");
+    assert!(parse_chromium("{", "Chrome", "Default").is_empty());
+}
+
+#[test]
+fn ranks_chromium_and_firefox_and_skips_disabled_browsers() {
+    let host = sample();
+    let items = query_with(&host, query("")).unwrap();
+    let titles: Vec<_> = items.iter().map(|item| item.title.as_str()).collect();
+    assert!(titles.contains(&"Rocket"));
+    assert!(titles.contains(&"https://empty.example"));
+    assert!(titles.contains(&"News"));
+    assert!(!titles.iter().any(|title| title.contains("skip")));
+    let rocket = items.iter().find(|item| item.title == "Rocket").unwrap();
+    assert_eq!(rocket.badge.as_deref(), Some("Chrome"));
+    assert_eq!(rocket.primary_action.kind, ActionKind::OpenUrl);
+    assert_eq!(rocket.secondary_actions[0].kind, ActionKind::CopyText);
+    let nested = query_with(&host, query("news")).unwrap();
+    assert_eq!(nested.len(), 1);
+    assert_eq!(nested[0].subtitle, "Daily · https://news.example");
+    let mut disabled = sample();
+    disabled.sources = Ok(r#"{"chrome":false,"firefox":false}"#.into());
+    assert!(query_with(&disabled, query("")).unwrap().is_empty());
+}
+
+#[test]
+fn errors_on_bad_sources_context_and_cancel() {
+    let mut host = sample();
+    host.sources = Err("sources down".into());
+    assert!(
+        query_with(&host, query(""))
+            .unwrap_err()
+            .contains("sources")
+    );
+    host.sources = Ok("[]".into());
+    assert!(query_with(&host, query("")).is_err());
+    host.sources = Ok(r#"{"chrome":true}"#.into());
+    host.context_err = true;
+    assert!(query_with(&host, query("")).is_err());
+    host.context_err = false;
+    host.home = None;
+    assert!(query_with(&host, query("")).unwrap().is_empty());
+    host.home = Some("/Users/me".into());
+    host.canceled = true;
+    assert!(query_with(&host, query("")).unwrap().is_empty());
+    assert!(super::BookmarksPlugin::execute("open".into(), "x".into()).is_err());
+}
+
+#[test]
+fn linux_profile_roots_are_used() {
+    let mut host = sample();
+    host.os = "linux".into();
+    host.home = Some("/home/me".into());
+    let chrome = "/home/me/.config/google-chrome";
+    let profile = format!("{chrome}/Profile 1");
+    host.dirs
+        .insert(chrome.into(), vec![dir("Profile 1", &profile)]);
+    host.files.insert(
+        format!("{profile}/Bookmarks"),
+        br#"{"roots":{"bookmark_bar":{"type":"url","name":"Linux","url":"https://linux.example"}}}"#.to_vec(),
+    );
+    let items = query_with(&host, query("linux")).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].title, "Linux");
+}

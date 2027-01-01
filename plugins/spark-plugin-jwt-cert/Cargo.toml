@@ -1,0 +1,17 @@
+[package]
+name = "spark-plugin-jwt-cert"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Decode JWT tokens and inspect X.509 certificates"
+
+[lib]
+name = "spark_plugin_jwt_cert"
+crate-type = ["cdylib"]
+
+[dependencies]
+spark-plugin-guest.workspace = true
+serde_json.workspace = true
+crown = { workspace = true, features = ["password", "asymmetric", "pki"] }
+anyhow = "1"

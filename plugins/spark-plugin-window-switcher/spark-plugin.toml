@@ -1,0 +1,16 @@
+id = "window-switcher"
+name = "Window Switcher"
+version = "0.1.1"
+description = "Jump to any open window by title or app name"
+entry = "spark_plugin_window_switcher.wasm"
+trigger = "win"
+icon_key = "display"
+accent_hex = "#0A84FF"
+placeholder = "Switch to any open window..."
+debounce_ms = 40
+global = true
+enabled_on = ["macos"]
+
+[permissions]
+capabilities = ["ax:read", "ax:control"]
+max_memory_mb = 32

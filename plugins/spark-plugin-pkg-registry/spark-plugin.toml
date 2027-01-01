@@ -1,0 +1,24 @@
+id = "pkg-registry"
+name = "Package Registry"
+version = "0.1.1"
+description = "Search crates.io and npm, then audit or update manifests"
+entry = "spark_plugin_pkg_registry.wasm"
+trigger = "crate"
+aliases = ["npm"]
+icon_key = "package"
+accent_hex = "#F59E0B"
+placeholder = "Search crates.io or npm, or audit the open manifest"
+debounce_ms = 180
+global = false
+
+[permissions]
+capabilities = ["context:read", "fs:read", "fs:write", "http"]
+allowed_domains = ["crates.io", "registry.npmjs.org"]
+allowed_paths = ["$ACTIVE_CONTEXT"]
+max_memory_mb = 64
+
+[provides.preview]
+platforms = ["macos", "linux", "windows"]
+filenames = ["Cargo.toml", "package.json"]
+extensions = []
+priority = 90

@@ -1,0 +1,14 @@
+[package]
+name = "spark-plugin-port-killer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Inspect listening network ports and terminate processes"
+
+[lib]
+name = "spark_plugin_port_killer"
+crate-type = ["cdylib"]
+
+[dependencies]
+spark-plugin-guest.workspace = true

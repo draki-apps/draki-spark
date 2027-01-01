@@ -1,0 +1,25 @@
+id = "docker-manager"
+name = "Docker"
+version = "0.1.1"
+description = "Manage containers, images, shell exec, and quick runs"
+entry = "spark_plugin_docker.wasm"
+trigger = "dk"
+global = true
+icon_key = "terminal"
+accent_hex = "#0EA5E9"
+placeholder = "Containers, or `img <name>` to search & run images"
+debounce_ms = 120
+
+[permissions]
+capabilities = ["context:read", "exec"]
+allowed_commands = [
+  "docker",
+  "podman",
+  "osascript",
+  "open",
+  "gnome-terminal",
+  "xterm",
+  "wt",
+  "cmd",
+]
+max_memory_mb = 64

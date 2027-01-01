@@ -1,0 +1,17 @@
+id = "snippets"
+name = "Snippets"
+version = "0.1.1"
+description = "Expand saved snippets, dates, and tab-stop placeholders"
+entry = "spark_plugin_snippets.wasm"
+trigger = "snip"
+icon_key = "snippet"
+accent_hex = "#F97316"
+placeholder = "Search snippets"
+debounce_ms = 0
+global = true
+
+[permissions]
+capabilities = ["context:read", "fs:read"]
+allowed_domains = []
+allowed_paths = ["$CONFIG/snippets.json"]
+max_memory_mb = 32

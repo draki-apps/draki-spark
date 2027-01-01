@@ -1,0 +1,18 @@
+id = "hash-tools"
+name = "Hash & Base64"
+version = "0.1.1"
+description = "Stream file hashes, verify checksums, and encode Base64"
+entry = "spark_plugin_hash.wasm"
+trigger = "hash"
+aliases = ["b64"]
+icon_key = "hash"
+accent_hex = "#8B5CF6"
+placeholder = "Text, file path, checksum, or Base64"
+debounce_ms = 0
+global = true
+
+[permissions]
+capabilities = ["context:read", "fs:read"]
+allowed_domains = []
+allowed_paths = ["$ACTIVE_CONTEXT"]
+max_memory_mb = 64

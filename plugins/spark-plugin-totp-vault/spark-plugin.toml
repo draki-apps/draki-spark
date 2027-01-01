@@ -1,0 +1,17 @@
+id = "totp-vault"
+name = "TOTP Vault"
+version = "0.1.1"
+description = "Encrypted TOTP codes, passwords, and Ed25519 keys"
+entry = "spark_plugin_totp_vault.wasm"
+trigger = "otp"
+aliases = ["pw", "ed25519"]
+icon_key = "key"
+accent_hex = "#A855F7"
+placeholder = "otp unlock, otp add, pw, or ed25519"
+debounce_ms = 0
+global = true
+
+[permissions]
+capabilities = ["context:read", "fs:read", "fs:write", "secrets"]
+allowed_paths = ["$CONFIG/totp_vault.enc.json"]
+max_memory_mb = 128

@@ -1,0 +1,16 @@
+id = "tailscale"
+name = "Tailscale"
+version = "0.1.1"
+description = "Search Tailscale peers and copy tailnet addresses"
+entry = "spark_plugin_tailscale.wasm"
+trigger = "ts"
+icon_key = "network"
+accent_hex = "#4C7BF4"
+placeholder = "Search tailnet peers"
+debounce_ms = 80
+global = false
+
+[permissions]
+capabilities = ["context:read", "exec"]
+allowed_commands = ["tailscale"]
+max_memory_mb = 64

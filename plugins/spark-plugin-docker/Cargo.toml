@@ -1,0 +1,14 @@
+[package]
+name = "spark-plugin-docker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "First-party WebAssembly plugin for Docker and Podman in Draki Spark"
+
+[lib]
+name = "spark_plugin_docker"
+crate-type = ["cdylib"]
+
+[dependencies]
+spark-plugin-guest.workspace = true

@@ -1,0 +1,24 @@
+id = "jwt-cert"
+name = "JWT & Certificates"
+version = "0.1.1"
+description = "Decode JWT tokens and inspect X.509 certificates"
+entry = "spark_plugin_jwt_cert.wasm"
+trigger = "jwt"
+aliases = ["cert"]
+icon_key = "key"
+accent_hex = "#8B5CF6"
+placeholder = "Paste a JWT (eyJ...) or select a .pem/.crt/.cer file"
+debounce_ms = 20
+global = true
+
+[permissions]
+capabilities = ["context:read", "fs:read"]
+allowed_domains = []
+allowed_paths = ["$ACTIVE_CONTEXT"]
+max_memory_mb = 64
+
+[provides.preview]
+platforms = ["macos", "linux", "windows"]
+extensions = ["pem", "crt", "cer", "der"]
+filenames = []
+priority = 90

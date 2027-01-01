@@ -2,12 +2,42 @@
 resolver = "2"
 members = [
   "spark-plugin-guest",
-  "spark-plugin-github",
   "spark-plugin-ai",
-  "spark-plugin-emoji",
-  "spark-plugin-devtools",
-  "spark-plugin-translate",
+  "spark-plugin-archive",
+  "spark-plugin-bitwarden",
+  "spark-plugin-bookmarks",
+  "spark-plugin-browser-history",
+  "spark-plugin-browser-tabs",
   "spark-plugin-case",
+  "spark-plugin-color",
+  "spark-plugin-devtools",
+  "spark-plugin-docker",
+  "spark-plugin-editor-projects",
+  "spark-plugin-emoji",
+  "spark-plugin-github",
+  "spark-plugin-hash",
+  "spark-plugin-image-tools",
+  "spark-plugin-jwt-cert",
+  "spark-plugin-k8s",
+  "spark-plugin-kill-process",
+  "spark-plugin-live-grep",
+  "spark-plugin-menu-bar",
+  "spark-plugin-ocr-qr",
+  "spark-plugin-os-system",
+  "spark-plugin-pdf-tools",
+  "spark-plugin-pkg-registry",
+  "spark-plugin-port-killer",
+  "spark-plugin-process-manager",
+  "spark-plugin-qr",
+  "spark-plugin-quicklinks",
+  "spark-plugin-snippets",
+  "spark-plugin-ssh",
+  "spark-plugin-tailscale",
+  "spark-plugin-totp-vault",
+  "spark-plugin-translate",
+  "spark-plugin-web-clipper",
+  "spark-plugin-window-manager",
+  "spark-plugin-window-switcher",
 ]
 
 [workspace.package]
@@ -17,11 +47,18 @@ license = "GPL-2.0-only"
 publish = false
 
 [workspace.dependencies]
-wit-bindgen = "0.64"
+crown = { version = "0.36.1", features = ["legacy"] }
+image = { version = "0.25", default-features = false, features = [
+  "png",
+  "jpeg",
+  "webp",
+] }
+nucleo-matcher = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-nucleo-matcher = "0.3"
 spark-plugin-guest = { path = "spark-plugin-guest" }
+url = "2"
+wit-bindgen = "0.64"
 
 [profile.release]
 opt-level = "s"

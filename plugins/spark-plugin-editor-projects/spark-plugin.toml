@@ -1,0 +1,16 @@
+id = "editor-projects"
+name = "Editor Projects"
+version = "0.1.1"
+description = "Open recent VS Code, Cursor, Windsurf, Zed, and JetBrains projects"
+entry = "spark_plugin_editor_projects.wasm"
+trigger = "proj"
+icon_key = "code"
+accent_hex = "#32D74B"
+placeholder = "Search projects"
+debounce_ms = 40
+global = true
+
+[permissions]
+capabilities = ["context:read", "fs:read"]
+allowed_paths = ["~/Library/Application Support", "~/.config", "~/.local/share"]
+max_memory_mb = 64

@@ -1,0 +1,25 @@
+id = "os-system"
+name = "System"
+version = "0.1.1"
+description = "Appearance, Wi-Fi, sound, Dock, Finder, and keep-awake controls"
+entry = "spark_plugin_os_system.wasm"
+trigger = "sys"
+icon_key = "settings"
+accent_hex = "#0A84FF"
+placeholder = "Search system settings"
+debounce_ms = 20
+global = true
+enabled_on = ["macos"]
+
+[permissions]
+capabilities = ["context:read", "exec"]
+allowed_commands = [
+  "osascript",
+  "defaults",
+  "networksetup",
+  "killall",
+  "caffeinate",
+  "pmset",
+  "open",
+]
+max_memory_mb = 32

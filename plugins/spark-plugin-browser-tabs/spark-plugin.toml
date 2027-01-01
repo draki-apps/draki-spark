@@ -1,0 +1,15 @@
+id = "browser-tabs"
+name = "Browser Tabs"
+version = "0.1.1"
+description = "Search and switch open tabs across running browsers"
+entry = "spark_plugin_browser_tabs.wasm"
+trigger = "tab"
+icon_key = "globe"
+accent_hex = "#3B82F6"
+placeholder = "Search open browser tabs by title or URL"
+debounce_ms = 60
+global = true
+
+[permissions]
+capabilities = ["context:read", "browser:read", "browser:control"]
+max_memory_mb = 64

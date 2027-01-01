@@ -1,0 +1,16 @@
+id = "live-grep"
+name = "Live Grep"
+version = "0.1.1"
+description = "Search file contents in the current directory with ripgrep"
+entry = "spark_plugin_live_grep.wasm"
+trigger = "rg"
+icon_key = "search"
+accent_hex = "#F97316"
+placeholder = "Search file contents (supports -t rs, -i, ...)"
+debounce_ms = 140
+global = false
+
+[permissions]
+capabilities = ["context:read", "exec"]
+allowed_commands = ["rg"]
+max_memory_mb = 64

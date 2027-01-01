@@ -1,0 +1,16 @@
+[package]
+name = "spark-plugin-quicklinks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Open saved links and search templates"
+
+[lib]
+name = "spark_plugin_quicklinks"
+crate-type = ["cdylib"]
+
+[dependencies]
+spark-plugin-guest.workspace = true
+serde.workspace = true
+serde_json.workspace = true

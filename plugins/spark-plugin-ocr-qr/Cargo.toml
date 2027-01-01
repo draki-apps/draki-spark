@@ -1,0 +1,17 @@
+[package]
+name = "spark-plugin-ocr-qr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Screen OCR and QR decoding with otpauth and URL routing"
+
+[lib]
+name = "spark_plugin_ocr_qr"
+crate-type = ["cdylib"]
+
+[dependencies]
+image.workspace = true
+rqrr = { version = "0.11", default-features = false, features = ["img"] }
+spark-plugin-guest.workspace = true
+url.workspace = true

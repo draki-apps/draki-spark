@@ -1,0 +1,16 @@
+id = "menu-bar"
+name = "Menu Bar Search"
+version = "0.1.1"
+description = "Find and run menu commands in the frontmost app"
+entry = "spark_plugin_menu_bar.wasm"
+trigger = "menu"
+icon_key = "command"
+accent_hex = "#8B5CF6"
+placeholder = "Search frontmost app menu commands..."
+debounce_ms = 40
+global = false
+enabled_on = ["macos"]
+
+[permissions]
+capabilities = ["context:read", "ax:read", "ax:control"]
+max_memory_mb = 48

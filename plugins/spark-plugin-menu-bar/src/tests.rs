@@ -1,0 +1,153 @@
+use spark_plugin_guest::{ActiveContext, HostApi, QueryInput, SparkGuestPlugin};
+use std::cell::RefCell;
+
+use super::{execute_with, query_with};
+
+struct Host {
+    pid: Option<u32>,
+    app: Option<String>,
+    menu: Result<String, String>,
+    canceled: bool,
+    invoked: RefCell<Option<(u32, String)>>,
+}
+
+impl HostApi for Host {
+    fn is_canceled(&self) -> bool {
+        self.canceled
+    }
+    fn get_context(&self) -> Result<ActiveContext, String> {
+        Ok(ActiveContext {
+            os: "macos".into(),
+            active_dir: None,
+            selected_files: Vec::new(),
+            frontmost_app: self.app.clone(),
+            frontmost_bundle_id: None,
+            frontmost_pid: self.pid,
+            browser_app: None,
+            browser_url: None,
+            browser_title: None,
+            config_dir: "/c".into(),
+            cache_dir: "/k".into(),
+            home_dir: None,
+            desktop_dir: None,
+        })
+    }
+    fn ax_collect_menu_json(&self, _pid: u32) -> Result<String, String> {
+        self.menu.clone()
+    }
+    fn ax_invoke_menu_json(&self, pid: u32, path_json: &str) -> Result<(), String> {
+        *self.invoked.borrow_mut() = Some((pid, path_json.to_owned()));
+        Ok(())
+    }
+}
+
+fn q(trigger: Option<&str>, terms: &str) -> QueryInput {
+    QueryInput {
+        raw_query: terms.into(),
+        trigger: trigger.map(str::to_owned),
+        terms: terms.into(),
+        limit: 20,
+    }
+}
+
+fn menu() -> String {
+    r#"{"timed_out":false,"root":{"role":"AXMenuBar","title":"","enabled":true,"children":[
+        {"role":"AXMenuBarItem","title":"","enabled":true,"children":[]},
+        {"role":"AXMenuBarItem","title":"File","enabled":true,"children":[
+            {"role":"AXMenu","title":"File","children":[
+                {"role":"AXMenuItem","title":"-","separator":true,"enabled":true,"children":[]},
+                {"role":"AXMenuItem","title":"New Window","enabled":true,"cmd_char":"n","cmd_modifiers":0,"children":[]},
+                {"role":"AXMenuItem","title":"Disabled","enabled":false,"children":[]}
+            ]}
+        ]},
+        {"role":"AXMenuBarItem","title":"Edit","enabled":true,"children":[
+            {"role":"AXMenu","title":"Edit","children":[
+                {"role":"AXMenuItem","title":"Find","enabled":true,"children":[
+                    {"role":"AXMenu","title":"Find","children":[
+                        {"role":"AXMenuItem","title":"Find Next","enabled":true,"cmd_char":"g","cmd_modifiers":1,"children":[]}
+                    ]}
+                ]}
+            ]}
+        ]}
+    ]}}"#.into()
+}
+
+fn host() -> Host {
+    Host {
+        pid: Some(77),
+        app: Some("Safari".into()),
+        menu: Ok(menu()),
+        canceled: false,
+        invoked: RefCell::new(None),
+    }
+}
+
+#[test]
+fn manifest_requires_the_menu_trigger() {
+    let manifest = include_str!("../spark-plugin.toml");
+    let info = super::MenuBarPlugin::info();
+    assert!(manifest.contains("id = \"menu-bar\""));
+    assert!(manifest.contains("global = false"));
+    assert!(manifest.contains("enabled_on = [\"macos\"]"));
+    assert_eq!(info.default_trigger, "menu");
+    assert!(query_with(&host(), q(None, "new")).unwrap().is_empty());
+}
+
+#[test]
+fn flattens_paths_shortcuts_and_fuzzy_ranks() {
+    let items = query_with(&host(), q(Some("menu"), "")).unwrap();
+    let titles: Vec<_> = items.iter().map(|item| item.title.as_str()).collect();
+    assert!(titles.iter().any(|title| title.contains("New Window")));
+    assert!(titles.iter().any(|title| title.contains("Find Next")));
+    assert!(!titles.iter().any(|title| title.contains("Disabled")));
+    let new_window = items
+        .iter()
+        .find(|item| item.title.contains("New Window"))
+        .unwrap();
+    assert_eq!(new_window.badge.as_deref(), Some("⌘N"));
+    assert_eq!(new_window.subtitle, "Safari");
+    assert!(new_window.primary_action.target.contains("[1,0,1]"));
+    let found = query_with(&host(), q(Some("menu"), "find next")).unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(found[0].title.contains("Find Next"));
+    assert_eq!(found[0].badge.as_deref(), Some("⌘⇧G"));
+}
+
+#[test]
+fn missing_pid_timeout_and_invoke_errors() {
+    let mut host = host();
+    host.pid = None;
+    assert_eq!(
+        query_with(&host, q(Some("menu"), "")).unwrap()[0].title,
+        "No frontmost app captured"
+    );
+    host.pid = Some(77);
+    host.menu = Ok(r#"{"timed_out":true,"root":{"role":"AXMenuBar","children":[]}}"#.into());
+    assert_eq!(
+        query_with(&host, q(Some("menu"), "")).unwrap()[0].title,
+        "Menu lookup timed out"
+    );
+    host.menu = Err("ax failed".into());
+    assert!(query_with(&host, q(Some("menu"), "")).is_err());
+    host.menu = Ok("{".into());
+    assert!(query_with(&host, q(Some("menu"), "")).is_err());
+    host.menu = Ok(menu());
+    let item = query_with(&host, q(Some("menu"), "new window")).unwrap();
+    let outcome = execute_with(&host, "press", &item[0].primary_action.target).unwrap();
+    assert!(outcome.close_launcher);
+    assert_eq!(
+        host.invoked
+            .borrow()
+            .as_ref()
+            .map(|(pid, path)| (*pid, path.as_str())),
+        Some((77, "[1,0,1]"))
+    );
+    assert!(execute_with(&host, "press", "{}").is_err());
+    assert!(
+        execute_with(&host, "copy", &item[0].primary_action.target)
+            .unwrap_err()
+            .contains("unsupported")
+    );
+    host.canceled = true;
+    assert!(execute_with(&host, "press", &item[0].primary_action.target).is_err());
+}

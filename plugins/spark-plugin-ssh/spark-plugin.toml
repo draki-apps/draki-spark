@@ -1,0 +1,25 @@
+id = "ssh-connect"
+name = "SSH Connect"
+version = "0.1.1"
+description = "Search ~/.ssh/config hosts and connect in terminal"
+entry = "spark_plugin_ssh.wasm"
+trigger = "ssh"
+icon_key = "terminal"
+accent_hex = "#14B8A6"
+placeholder = "Search SSH hosts by alias, IP, or user"
+debounce_ms = 0
+global = true
+
+[permissions]
+capabilities = ["context:read", "fs:read", "exec"]
+allowed_paths = ["~/.ssh"]
+allowed_commands = [
+  "ssh",
+  "osascript",
+  "open",
+  "gnome-terminal",
+  "xterm",
+  "wt",
+  "cmd",
+]
+max_memory_mb = 64

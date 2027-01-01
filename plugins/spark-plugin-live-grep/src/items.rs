@@ -1,0 +1,171 @@
+use std::path::{Path, PathBuf};
+
+use spark_plugin_guest::{ActionKind, ResultItem, action_reveal, item_action};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VimMatch {
+    pub path: PathBuf,
+    pub line: u32,
+    pub column: u32,
+    pub text: String,
+}
+
+pub fn parse_vimgrep(line: &str) -> Option<VimMatch> {
+    let bytes = line.as_bytes();
+    let mut start = 0;
+    while start < bytes.len() {
+        if bytes[start] != b':' {
+            start += 1;
+            continue;
+        }
+        let after = &line[start + 1..];
+        let Some((line_no, rest)) = take_u32(after) else {
+            start += 1;
+            continue;
+        };
+        if !rest.starts_with(':') {
+            start += 1;
+            continue;
+        }
+        let Some((column, rest)) = take_u32(&rest[1..]) else {
+            start += 1;
+            continue;
+        };
+        if !rest.starts_with(':') || line_no == 0 {
+            start += 1;
+            continue;
+        }
+        let path = &line[..start];
+        if path.is_empty() {
+            start += 1;
+            continue;
+        }
+        return Some(VimMatch {
+            path: PathBuf::from(path),
+            line: line_no,
+            column,
+            text: rest[1..].to_owned(),
+        });
+    }
+    None
+}
+
+fn take_u32(text: &str) -> Option<(u32, &str)> {
+    let digits: String = text.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+    if digits.is_empty() || digits.len() > 9 {
+        return None;
+    }
+    let value = digits.parse::<u32>().ok()?;
+    Some((value, &text[digits.len()..]))
+}
+
+pub fn match_item(parsed: &VimMatch, root: &Path, index: usize) -> ResultItem {
+    let absolute = if parsed.path.is_absolute() {
+        parsed.path.clone()
+    } else {
+        root.join(&parsed.path)
+    };
+    let abs = absolute.display().to_string();
+    let file_name = absolute
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| abs.clone());
+    let relative = display_relative(root, &absolute);
+    let body = truncate_chars(parsed.text.trim(), 180);
+    let preview = truncate_chars(
+        &format!("{relative}:{}:{}\n{body}", parsed.line, parsed.column),
+        240,
+    );
+    let copy = format!("{abs}:{}", parsed.line);
+    ResultItem {
+        id: format!("live-grep:{abs}:{}:{}", parsed.line, parsed.column),
+        title: format!("{file_name}:{}", parsed.line),
+        subtitle: format!("{relative} · {body}"),
+        icon_key: "search".to_owned(),
+        badge: Some(format!(":{}", parsed.line)),
+        path: Some(abs.clone()),
+        preview_text: Some(preview),
+        autocomplete: None,
+        score: 10_000 - index as i64,
+        primary_action: item_action("open", "Open", "↩", ActionKind::OpenPath, abs.clone()),
+        secondary_actions: vec![
+            item_action(
+                "copy-path",
+                "Copy Path",
+                "⌘C",
+                ActionKind::CopyPath,
+                abs.clone(),
+            ),
+            item_action(
+                "copy-line",
+                "Copy file:line",
+                "⇧⌘C",
+                ActionKind::CopyText,
+                copy,
+            ),
+            action_reveal("reveal", abs),
+        ],
+        control: None,
+    }
+}
+
+fn display_relative(root: &Path, path: &Path) -> String {
+    if let Ok(relative) = path.strip_prefix(root)
+        && !relative.as_os_str().is_empty()
+    {
+        return relative.display().to_string();
+    }
+    path.display().to_string()
+}
+
+pub fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_owned();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let mut shortened: String = text.chars().take(keep).collect();
+    shortened.push('…');
+    shortened
+}
+
+pub fn hint_item(id: &str, title: &str, subtitle: &str) -> ResultItem {
+    ResultItem {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        subtitle: subtitle.to_owned(),
+        icon_key: "search".to_owned(),
+        badge: Some("rg".to_owned()),
+        path: None,
+        preview_text: None,
+        autocomplete: None,
+        score: 1,
+        primary_action: item_action("copy", "Copy", "↩", ActionKind::CopyText, title.to_owned()),
+        secondary_actions: Vec::new(),
+        control: None,
+    }
+}
+
+pub fn usage_hint() -> ResultItem {
+    ResultItem {
+        id: "live-grep:hint:usage".to_owned(),
+        title: "Search file contents".to_owned(),
+        subtitle: "Try -t rust -i TODO, or -g '*.rs' -F needle".to_owned(),
+        icon_key: "search".to_owned(),
+        badge: Some("rg ".to_owned()),
+        path: None,
+        preview_text: None,
+        autocomplete: None,
+        score: 1,
+        primary_action: item_action(
+            "complete",
+            "Complete",
+            "Tab",
+            ActionKind::CompleteQuery,
+            "rg ",
+        ),
+        secondary_actions: Vec::new(),
+        control: None,
+    }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "spark-plugin-archive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Zip and extract archives with ZIP-bomb and Zip-Slip checks"
+
+[lib]
+name = "spark_plugin_archive"
+crate-type = ["cdylib"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+spark-plugin-guest.workspace = true

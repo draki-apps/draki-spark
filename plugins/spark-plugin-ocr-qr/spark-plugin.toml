@@ -1,0 +1,16 @@
+id = "ocr-qr"
+name = "OCR & QR"
+version = "0.1.1"
+description = "Recognize screen text and route QR codes"
+entry = "spark_plugin_ocr_qr.wasm"
+trigger = "ocr"
+icon_key = "scan"
+accent_hex = "#22C55E"
+placeholder = "Capture a region, OCR a file, or scan a QR code"
+debounce_ms = 0
+global = true
+
+[permissions]
+capabilities = ["context:read", "fs:read", "media:ocr", "media:capture"]
+allowed_paths = ["$ACTIVE_CONTEXT", "$CACHE"]
+max_memory_mb = 128

@@ -1,0 +1,17 @@
+[package]
+name = "spark-plugin-pkg-registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Search crates.io and npm and update manifests"
+
+[lib]
+name = "spark_plugin_pkg_registry"
+crate-type = ["cdylib"]
+
+[dependencies]
+spark-plugin-guest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true

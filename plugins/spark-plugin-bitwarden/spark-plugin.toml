@@ -1,0 +1,16 @@
+id = "bitwarden"
+name = "Bitwarden"
+version = "0.1.1"
+description = "Search a Bitwarden vault and copy logins on demand"
+entry = "spark_plugin_bitwarden.wasm"
+trigger = "bw"
+icon_key = "key"
+accent_hex = "#175DDC"
+placeholder = "Search vault"
+debounce_ms = 120
+global = true
+
+[permissions]
+capabilities = ["context:read", "exec"]
+allowed_commands = ["bw"]
+max_memory_mb = 64

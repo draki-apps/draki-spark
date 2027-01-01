@@ -1,0 +1,24 @@
+id = "process-manager"
+name = "Process Manager"
+version = "0.1.1"
+description = "Monitor CPU, memory, and manage running processes"
+entry = "spark_plugin_process_manager.wasm"
+trigger = "top"
+icon_key = "process"
+accent_hex = "#FF453A"
+placeholder = "Filter processes, or type `cpu` / `mem`"
+debounce_ms = 80
+global = true
+
+[permissions]
+capabilities = ["context:read", "exec"]
+allowed_commands = [
+  "ps",
+  "kill",
+  "tasklist",
+  "taskkill",
+  "sysctl",
+  "vm_stat",
+  "uptime",
+]
+max_memory_mb = 64
