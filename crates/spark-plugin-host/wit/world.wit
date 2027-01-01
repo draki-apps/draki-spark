@@ -1,6 +1,6 @@
-package draki:spark-plugin@0.1.0;
+package draki:spark-plugin@0.2.0;
 
-/// Pure data types exchanged between Spark host and data-only WASM plugins.
+/// Pure data types exchanged between Spark host and capability-gated WASM plugins.
 /// Plugins never declare UI trees or widgets; the native GPUI host renders all items.
 interface types {
     record http-header {
@@ -26,8 +26,10 @@ interface types {
         open-url,
         copy-text,
         copy-path,
+        paste-text,
         reveal-in-finder,
         open-path,
+        open-with-app,
         complete-query,
         plugin-execute,
     }
@@ -36,8 +38,31 @@ interface types {
         id: string,
         label: string,
         shortcut-hint: string,
+        icon-key: option<string>,
         kind: action-kind,
         target: string,
+        app-name: option<string>,
+    }
+
+    record control-choice {
+        value: string,
+        label: string,
+        action: item-action,
+    }
+
+    record toggle-control {
+        checked: bool,
+        action: item-action,
+    }
+
+    record choices-control {
+        selected: string,
+        options: list<control-choice>,
+    }
+
+    variant item-control {
+        toggle(toggle-control),
+        choices(choices-control),
     }
 
     record result-item {
@@ -52,6 +77,7 @@ interface types {
         score: s64,
         primary-action: item-action,
         secondary-actions: list<item-action>,
+        control: option<item-control>,
     }
 
     record query-input {
@@ -78,30 +104,164 @@ interface types {
         copy-text: option<string>,
         open-url: option<string>,
         replace-query: option<string>,
+        refresh-results: bool,
+    }
+
+    record active-context {
+        os: string,
+        active-dir: option<string>,
+        selected-files: list<string>,
+        frontmost-app: option<string>,
+        frontmost-bundle-id: option<string>,
+        frontmost-pid: option<u32>,
+        browser-app: option<string>,
+        browser-url: option<string>,
+        browser-title: option<string>,
+        config-dir: string,
+        cache-dir: string,
+        home-dir: option<string>,
+        desktop-dir: option<string>,
+    }
+
+    record fs-stat {
+        exists: bool,
+        is-dir: bool,
+        is-file: bool,
+        size: u64,
+        modified-ms: u64,
+    }
+
+    record fs-dir-entry {
+        name: string,
+        path: string,
+        is-dir: bool,
+        size: u64,
+    }
+
+    record exec-request {
+        program: string,
+        args: list<string>,
+        cwd: option<string>,
+        env: list<tuple<string, string>>,
+        stdin: option<list<u8>>,
+        timeout-ms: option<u64>,
+    }
+
+    record exec-response {
+        exit-code: s32,
+        stdout: list<u8>,
+        stderr: list<u8>,
+    }
+
+    record preview-dir-entry {
+        name: string,
+        path: string,
+        is-dir: bool,
+        meta: string,
+    }
+
+    record preview-document {
+        path: string,
+        name: string,
+        kind: string,
+        language: string,
+        summary: string,
+        markdown: string,
+        entries: list<preview-dir-entry>,
+        truncated: bool,
+        image-path: string,
+        width: u32,
+        height: u32,
+        page: u32,
+        page-count: u32,
+        duration-ms: u64,
+    }
+
+    record browser-tab {
+        browser: string,
+        window-index: u32,
+        tab-index: u32,
+        title: string,
+        url: string,
+        active: bool,
+    }
+
+    record window-info {
+        pid: u32,
+        window-id: u32,
+        app-name: string,
+        bundle-id: string,
+        title: string,
+        minimized: bool,
     }
 }
 
 interface host {
-    use types.{http-request, http-response};
+    use types.{
+        active-context, browser-tab, exec-request, exec-response, fs-dir-entry,
+        fs-stat as fs-metadata,
+        http-request, http-response, preview-document, window-info,
+    };
 
-    /// Cooperative cancellation probe; returns true when superseded by a newer query.
+    /// Always-allowed cooperative cancellation, clock, isolated KV, and structured log.
     is-canceled: func() -> bool;
-
-    /// Capability-gated HTTP fetch enforcing domain allowlist and SSRF bans.
-    http-fetch: func(req: http-request) -> result<http-response, string>;
-
-    /// Isolated per-plugin key-value storage.
+    now-unix-ms: func() -> u64;
     kv-get: func(key: string) -> option<string>;
     kv-set: func(key: string, value: string) -> result<_, string>;
-
-    /// Structured host log sink.
     log: func(level: string, message: string);
+
+    /// Capability `http`: enforces `allowed_domains` and SSRF blocklist.
+    http-fetch: func(req: http-request) -> result<http-response, string>;
+
+    /// Capability `context:read`: active directory, selected files, frontmost app, browser tab.
+    get-context: func() -> result<active-context, string>;
+
+    /// Capability `fs:read`: scoped to manifest `allowed_paths`.
+    fs-stat: func(path: string) -> result<fs-metadata, string>;
+    fs-list-dir: func(path: string) -> result<list<fs-dir-entry>, string>;
+    fs-read-bytes: func(path: string) -> result<list<u8>, string>;
+    fs-read-chunk: func(path: string, offset: u64, len: u32) -> result<list<u8>, string>;
+    fs-sqlite-query: func(db-path: string, sql: string, params-json: string) -> result<string, string>;
+
+    /// Capability `fs:write`: atomic writes scoped to manifest `allowed_paths`.
+    fs-write-bytes: func(path: string, data: list<u8>, owner-only: bool) -> result<_, string>;
+
+    /// Capability `exec`: bare command names allowlisted in `allowed_commands`, argv only.
+    exec-command: func(req: exec-request) -> result<exec-response, string>;
+    spawn-detached: func(req: exec-request) -> result<_, string>;
+
+    /// Capability `preview:read`: invokes the host `PreviewRegistry`.
+    render-preview: func(path: string, page: u32) -> result<preview-document, string>;
+
+    /// Capabilities `browser:read` and `browser:control`.
+    browser-list-tabs: func() -> result<list<browser-tab>, string>;
+    browser-active-page-html: func() -> result<option<string>, string>;
+    browser-enabled-sources-json: func() -> result<string, string>;
+    browser-focus-tab: func(browser: string, window-index: u32, tab-index: u32) -> result<_, string>;
+
+    /// Capabilities `media:ocr`, `media:capture`, `media:eyedropper`, `media:pdf`.
+    ocr-recognize: func(image-path: string) -> result<string, string>;
+    capture-screen-region: func() -> result<option<string>, string>;
+    pick-screen-color: func() -> result<option<string>, string>;
+    pdf-op: func(op: string, args-json: string) -> result<string, string>;
+
+    /// Capabilities `ax:read` and `ax:control`.
+    ax-list-windows: func() -> result<list<window-info>, string>;
+    ax-focus-window: func(pid: u32, title: string, window-id: u32) -> result<_, string>;
+    ax-apply-preset: func(pid: u32, preset: string) -> result<_, string>;
+    ax-collect-menu-json: func(pid: u32) -> result<string, string>;
+    ax-invoke-menu-json: func(pid: u32, path-json: string) -> result<_, string>;
+
+    /// Capability `secrets`: OS keychain scoped to plugin namespace.
+    secret-get: func(account: string) -> result<option<string>, string>;
+    secret-set: func(account: string, value: string, biometric: bool) -> result<_, string>;
+    secret-delete: func(account: string) -> result<_, string>;
 }
 
 world spark-plugin {
     import host;
 
-    use types.{action-outcome, plugin-info, query-input, result-item};
+    use types.{action-outcome, plugin-info, preview-document, query-input, result-item};
 
     /// Returns static plugin identity metadata.
     export info: func() -> plugin-info;
@@ -111,4 +271,10 @@ world spark-plugin {
 
     /// Executes a plugin-owned action (`action-kind.plugin-execute`).
     export execute: func(action-id: string, payload: string) -> result<action-outcome, string>;
+
+    /// Optional bidirectional preview provider; return `ok(none)` when unhandled.
+    export preview-file: func(path: string, page: u32) -> result<option<preview-document>, string>;
+
+    /// Optional bidirectional OCR provider; return `ok(none)` when unhandled.
+    export ocr-image: func(path: string) -> result<option<string>, string>;
 }

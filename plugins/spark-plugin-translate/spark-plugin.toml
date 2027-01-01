@@ -10,5 +10,6 @@ placeholder = "Text to translate, or en:ja hello"
 debounce_ms = 220
 
 [permissions]
+capabilities = ["http"]
 allowed_domains = ["api.mymemory.translated.net", "api.dictionaryapi.dev"]
 max_memory_mb = 32

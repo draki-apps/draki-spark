@@ -1,19 +1,13 @@
 use std::sync::Arc;
 
-use spark_core::{
-    ItemAction as CoreAction, ItemKind, NamedAction, PluginActionOutcome, QueryContext, SearchItem,
-};
+use spark_core::{PluginActionOutcome, QueryContext, SearchItem};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
-use wasmtime::component::Component;
-use wasmtime::component::ResourceTable;
-use wasmtime::{Engine, Store};
+use wasmtime::Engine;
 
-use super::setup::{empty_wasi, store_limits, wt};
-use super::{
-    EPOCH_INTERVAL, HostInner, PluginEntry, QUERY_TIMEOUT, SparkPlugin, StoreState, WasmPluginHost,
-    draki,
-};
+use super::invoke::{run_execute_call, run_query_call};
+use super::mapping::sort_scored;
+use super::{EPOCH_INTERVAL, HostInner, PluginEntry, QUERY_TIMEOUT, WasmPluginHost};
 
 impl WasmPluginHost {
     pub(super) async fn query_plugins(
@@ -45,7 +39,7 @@ impl WasmPluginHost {
                 }
             });
         }
-        let mut items = Vec::new();
+        let mut scored = Vec::new();
         let mut stopped_early = false;
         loop {
             let scope_cancel = self.scope.token();
@@ -61,7 +55,7 @@ impl WasmPluginHost {
                 }
                 joined = tasks.join_next() => {
                     match joined {
-                        Some(Ok(batch)) => items.extend(batch),
+                        Some(Ok(batch)) => scored.extend(batch),
                         Some(Err(err)) => {
                             eprintln!("spark-plugin-host: plugin task failed: {err}");
                         }
@@ -74,12 +68,8 @@ impl WasmPluginHost {
         if stopped_early || cancel.is_cancelled() || self.scope.is_cancelled() {
             return Vec::new();
         }
-        items.sort_by(|left, right| {
-            right
-                .score
-                .cmp(&left.score)
-                .then_with(|| left.id.cmp(&right.id))
-        });
+        sort_scored(&mut scored);
+        let mut items: Vec<_> = scored.into_iter().map(|(_, item)| item).collect();
         if ctx.limit > 0 && items.len() > ctx.limit {
             items.truncate(ctx.limit);
         }
@@ -148,7 +138,8 @@ async fn invoke_query(
     entry: PluginEntry,
     ctx: QueryContext,
     cancel: CancellationToken,
-) -> Vec<SearchItem> {
+) -> Vec<(i32, SearchItem)> {
+    let priority = entry.record.manifest.priority;
     let component = match inner.load_component(&entry.record.wasm_path).await {
         Ok(component) => component,
         Err(err) => {
@@ -160,7 +151,7 @@ async fn invoke_query(
         return Vec::new();
     }
     let run = run_query_call(&inner, &entry, &component, &ctx, &cancel);
-    match tokio::time::timeout(QUERY_TIMEOUT, run).await {
+    let items = match tokio::time::timeout(QUERY_TIMEOUT, run).await {
         Ok(Ok(items)) => items,
         Ok(Err(err)) => {
             eprintln!(
@@ -176,29 +167,8 @@ async fn invoke_query(
             );
             Vec::new()
         }
-    }
-}
-
-async fn run_query_call(
-    inner: &Arc<HostInner>,
-    entry: &PluginEntry,
-    component: &Component,
-    ctx: &QueryContext,
-    cancel: &CancellationToken,
-) -> anyhow::Result<Vec<SearchItem>> {
-    let mut store = open_store(inner, entry, cancel);
-    let instance = wt(SparkPlugin::instantiate_async(&mut store, component, &inner.linker).await)?;
-    let input = query_input(ctx);
-    let (output,) = wt(instance
-        .func_query()
-        .call_async(&mut store, (&input,))
-        .await)?;
-    let items = output.map_err(anyhow::Error::msg)?;
-    let plugin_id = entry.record.manifest.id.as_str();
-    Ok(items
-        .into_iter()
-        .map(|item| map_result(plugin_id, item))
-        .collect())
+    };
+    items.into_iter().map(|item| (priority, item)).collect()
 }
 
 async fn invoke_execute(
@@ -216,136 +186,5 @@ async fn invoke_execute(
     match tokio::time::timeout(QUERY_TIMEOUT, run).await {
         Ok(result) => result,
         Err(_) => anyhow::bail!("{} execute timed out", entry.record.manifest.id),
-    }
-}
-
-async fn run_execute_call(
-    inner: &Arc<HostInner>,
-    entry: &PluginEntry,
-    component: &Component,
-    action_id: &str,
-    payload: &str,
-    cancel: &CancellationToken,
-) -> anyhow::Result<PluginActionOutcome> {
-    let mut store = open_store(inner, entry, cancel);
-    let instance = wt(SparkPlugin::instantiate_async(&mut store, component, &inner.linker).await)?;
-    let (output,) = wt(instance
-        .func_execute()
-        .call_async(&mut store, (action_id, payload))
-        .await)?;
-    output.map(map_outcome).map_err(anyhow::Error::msg)
-}
-
-pub(super) fn open_store(
-    inner: &Arc<HostInner>,
-    entry: &PluginEntry,
-    cancel: &CancellationToken,
-) -> Store<StoreState> {
-    let state = StoreState {
-        wasi: empty_wasi(),
-        table: ResourceTable::new(),
-        limits: store_limits(entry.memory_bytes),
-        guard: entry.guard.clone(),
-        cancel: cancel.clone(),
-        scope_cancel: inner.scope_token.clone(),
-        plugin_id: entry.record.manifest.id.clone(),
-        http: inner.http.clone(),
-        host: Arc::clone(inner),
-    };
-    let mut store = Store::new(&inner.engine, state);
-    store.limiter(|state| &mut state.limits);
-    store.epoch_deadline_async_yield_and_update(1);
-    store.set_epoch_deadline(1);
-    store
-}
-
-pub(super) fn query_input(ctx: &QueryContext) -> draki::spark_plugin::types::QueryInput {
-    draki::spark_plugin::types::QueryInput {
-        raw_query: ctx.raw_query.clone(),
-        trigger: ctx.trigger.clone(),
-        terms: ctx.terms.clone(),
-        limit: u32::try_from(ctx.limit).unwrap_or(u32::MAX),
-    }
-}
-
-pub(super) fn map_result(
-    plugin_id: &str,
-    item: draki::spark_plugin::types::ResultItem,
-) -> SearchItem {
-    SearchItem {
-        id: format!("{plugin_id}:{}", item.id),
-        title: item.title,
-        subtitle: item.subtitle,
-        kind: ItemKind::Plugin,
-        icon_key: item.icon_key,
-        path: item.path,
-        preview_text: item.preview_text,
-        badge: item.badge,
-        autocomplete: item.autocomplete,
-        score: item.score,
-        primary_action: map_action(plugin_id, &item.primary_action),
-        secondary_actions: item
-            .secondary_actions
-            .iter()
-            .map(|action| NamedAction {
-                id: action.id.clone(),
-                label: action.label.clone(),
-                shortcut_hint: action.shortcut_hint.clone(),
-                icon_key: action_icon_key(action.kind),
-                action: map_action(plugin_id, action),
-            })
-            .collect(),
-
-        control: None,
-    }
-}
-
-pub(super) fn action_icon_key(kind: draki::spark_plugin::types::ActionKind) -> Option<String> {
-    match kind {
-        draki::spark_plugin::types::ActionKind::RevealInFinder => Some("finder".to_owned()),
-        draki::spark_plugin::types::ActionKind::CopyText
-        | draki::spark_plugin::types::ActionKind::CopyPath => Some("copy".to_owned()),
-        draki::spark_plugin::types::ActionKind::OpenPath => Some("folder".to_owned()),
-        draki::spark_plugin::types::ActionKind::OpenUrl
-        | draki::spark_plugin::types::ActionKind::CompleteQuery
-        | draki::spark_plugin::types::ActionKind::PluginExecute => None,
-    }
-}
-
-pub(super) fn map_action(
-    plugin_id: &str,
-    action: &draki::spark_plugin::types::ItemAction,
-) -> CoreAction {
-    let target = action.target.clone();
-    match action.kind {
-        draki::spark_plugin::types::ActionKind::OpenUrl => CoreAction::OpenUrl { url: target },
-        draki::spark_plugin::types::ActionKind::CopyText => CoreAction::CopyText { text: target },
-        draki::spark_plugin::types::ActionKind::CopyPath => CoreAction::CopyPath { path: target },
-        draki::spark_plugin::types::ActionKind::RevealInFinder => {
-            CoreAction::RevealInFinder { path: target }
-        }
-        draki::spark_plugin::types::ActionKind::OpenPath => CoreAction::OpenPath { path: target },
-        draki::spark_plugin::types::ActionKind::CompleteQuery => {
-            CoreAction::CompleteQuery { query: target }
-        }
-        draki::spark_plugin::types::ActionKind::PluginExecute => CoreAction::ExecutePlugin {
-            plugin_id: plugin_id.to_string(),
-            action_id: action.id.clone(),
-            payload: target,
-        },
-    }
-}
-
-pub(super) fn map_outcome(
-    outcome: draki::spark_plugin::types::ActionOutcome,
-) -> PluginActionOutcome {
-    PluginActionOutcome {
-        close_launcher: outcome.close_launcher,
-        toast: outcome.toast,
-        copy_text: outcome.copy_text,
-        open_url: outcome.open_url,
-        replace_query: outcome.replace_query,
-
-        refresh_results: false,
     }
 }

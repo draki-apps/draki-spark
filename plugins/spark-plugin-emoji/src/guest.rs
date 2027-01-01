@@ -1,23 +1,14 @@
+use spark_plugin_guest::ActionKind;
+use spark_plugin_guest::{
+    HostApi, PluginInfo, QueryInput, ResultItem, SparkGuestPlugin, WasmHost, item_action,
+};
+
 use super::search::{EmojiHit, emoji_title, search_emojis};
-
-wit_bindgen::generate!({
-    path: "../../crates/spark-plugin-host/wit",
-    world: "spark-plugin",
-});
-
-use draki::spark_plugin::host;
-use draki::spark_plugin::types::{ActionKind, ItemAction};
 
 struct EmojiPlugin;
 
-fn copy_action(id: &str, label: &str, hint: &str, text: &str) -> ItemAction {
-    ItemAction {
-        id: id.into(),
-        label: label.into(),
-        shortcut_hint: hint.into(),
-        kind: ActionKind::CopyText,
-        target: text.into(),
-    }
+fn copy_action(id: &str, label: &str, hint: &str, text: &str) -> spark_plugin_guest::ItemAction {
+    item_action(id, label, hint, ActionKind::CopyText, text)
 }
 
 fn to_item(hit: EmojiHit) -> ResultItem {
@@ -38,10 +29,11 @@ fn to_item(hit: EmojiHit) -> ResultItem {
             "⌘C",
             &hit.codepoint,
         )],
+        control: None,
     }
 }
 
-impl Guest for EmojiPlugin {
+impl SparkGuestPlugin for EmojiPlugin {
     fn info() -> PluginInfo {
         PluginInfo {
             id: "emoji".into(),
@@ -56,18 +48,25 @@ impl Guest for EmojiPlugin {
     }
 
     fn query(input: QueryInput) -> Result<Vec<ResultItem>, String> {
-        if host::is_canceled() {
-            return Ok(Vec::new());
-        }
-        Ok(search_emojis(&input.terms, input.limit)
-            .into_iter()
-            .map(to_item)
-            .collect())
+        query_with(&WasmHost, input)
     }
 
-    fn execute(action_id: String, _payload: String) -> Result<ActionOutcome, String> {
+    fn execute(
+        action_id: String,
+        _payload: String,
+    ) -> Result<spark_plugin_guest::ActionOutcome, String> {
         Err(format!("unsupported action `{action_id}`"))
     }
 }
 
-export!(EmojiPlugin);
+fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultItem>, String> {
+    if host.is_canceled() {
+        return Ok(Vec::new());
+    }
+    Ok(search_emojis(&input.terms, input.limit)
+        .into_iter()
+        .map(to_item)
+        .collect())
+}
+
+spark_plugin_guest::export_spark_plugin!(EmojiPlugin);

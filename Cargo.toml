@@ -15,13 +15,7 @@ members = [
   "crates/spark-plugins-builtin",
   "crates/spark-web-preview",
 ]
-exclude = [
-  "plugins/spark-plugin-github",
-  "plugins/spark-plugin-ai",
-  "plugins/spark-plugin-emoji",
-  "plugins/spark-plugin-devtools",
-  "plugins/spark-plugin-translate",
-]
+exclude = ["plugins"]
 
 [workspace.package]
 version = "0.1.1"

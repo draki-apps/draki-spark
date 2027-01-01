@@ -1,25 +1,18 @@
 [package]
 name = "spark-plugin-devtools"
-version = "0.1.1"
-edition = "2024"
-license = "GPL-2.0-only"
-publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
 description = "Data-only WebAssembly plugin with offline developer utilities"
 
-[workspace]
-
 [lib]
+name = "spark_plugin_devtools"
 crate-type = ["cdylib"]
 
 [dependencies]
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { workspace = true, features = ["preserve_order"] }
+spark-plugin-guest.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = "0.4"
-wit-bindgen = "0.64"
-
-[profile.release]
-opt-level = "s"
-lto = true
-strip = true
-panic = "abort"

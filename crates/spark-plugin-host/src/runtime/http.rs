@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use super::setup::truncate_chars;
 use super::{MAX_HTTP_BODY, StoreState, draki};
 
 impl wasmtime_wasi::WasiView for StoreState {
@@ -12,37 +11,8 @@ impl wasmtime_wasi::WasiView for StoreState {
     }
 }
 
-impl draki::spark_plugin::types::Host for StoreState {}
-
-impl draki::spark_plugin::host::Host for StoreState {
-    async fn is_canceled(&mut self) -> wasmtime::Result<bool> {
-        Ok(self.cancel.is_cancelled() || self.scope_cancel.is_cancelled())
-    }
-
-    async fn http_fetch(
-        &mut self,
-        req: draki::spark_plugin::types::HttpRequest,
-    ) -> wasmtime::Result<Result<draki::spark_plugin::types::HttpResponse, String>> {
-        Ok(self.perform_http(req).await)
-    }
-
-    async fn kv_get(&mut self, key: String) -> wasmtime::Result<Option<String>> {
-        Ok(self.host.kv_get(&self.plugin_id, &key))
-    }
-
-    async fn kv_set(&mut self, key: String, value: String) -> wasmtime::Result<Result<(), String>> {
-        Ok(self.host.kv_set(&self.plugin_id, &key, &value))
-    }
-
-    async fn log(&mut self, level: String, message: String) -> wasmtime::Result<()> {
-        let message = truncate_chars(&message, 2_000);
-        eprintln!("spark-plugin[{}] {level}: {message}", self.plugin_id);
-        Ok(())
-    }
-}
-
 impl StoreState {
-    async fn perform_http(
+    pub(super) async fn perform_http(
         &mut self,
         req: draki::spark_plugin::types::HttpRequest,
     ) -> Result<draki::spark_plugin::types::HttpResponse, String> {

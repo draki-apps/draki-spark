@@ -4,6 +4,9 @@ mod manifest;
 mod permissions;
 mod runtime;
 
-pub use manifest::{PluginManifest, PluginPermissions, PluginRecord, discover_plugins};
-pub use permissions::{PermissionError, PermissionGuard};
+pub use manifest::{
+    OcrCapabilityManifest, PluginManifest, PluginProvides, PluginRecord, PreviewCapabilityManifest,
+    discover_plugins,
+};
+pub use permissions::{PermissionError, PermissionGuard, PluginPermissions};
 pub use runtime::WasmPluginHost;

@@ -9,11 +9,10 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use spark_core::{
-    AsyncClose, AsyncPluginProvider, PluginActionOutcome, PluginTriggerMeta, QueryContext,
-    SearchItem, TaskScope,
+    ActiveContext, AsyncClose, AsyncPluginProvider, PluginActionOutcome, PluginTriggerMeta,
+    QueryContext, SearchItem, TaskScope,
 };
 use tokio_util::sync::CancellationToken;
 use wasmtime::component::{Component, Linker, ResourceTable};
@@ -22,12 +21,27 @@ use wasmtime::{Engine, StoreLimits};
 use crate::manifest::{PluginManifest, PluginRecord, discover_plugins, load_plugin_path};
 use crate::permissions::PermissionGuard;
 
+mod depth;
 mod dispatch;
+mod host;
+mod host_ax;
+mod host_browser;
+mod host_context;
+mod host_exec;
+mod host_fs;
+mod host_media;
+mod host_secrets;
 mod http;
+mod invoke;
 mod kv;
+mod legacy;
+mod mapping;
+mod providers;
 mod setup;
+mod store;
 
-use dispatch::epoch_pump;
+use depth::current_os;
+use providers::override_key;
 use setup::{
     build_engine, build_http, build_linker, lock, memory_limit_bytes, prepare_dir, trigger_matches,
 };
@@ -38,8 +52,8 @@ wasmtime::component::bindgen!({
     imports: { default: async | trappable },
 });
 
-const QUERY_TIMEOUT: Duration = Duration::from_secs(4);
-const EPOCH_INTERVAL: Duration = Duration::from_millis(100);
+const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+const EPOCH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const MAX_HTTP_BODY: usize = 1024 * 1024;
 
 pub struct WasmPluginHost {
@@ -53,9 +67,13 @@ struct HostInner {
     linker: Linker<StoreState>,
     http: reqwest::Client,
     plugins: Mutex<Vec<PluginEntry>>,
-    disabled_ids: Mutex<std::collections::HashSet<String>>,
+    user_overrides: Mutex<HashMap<String, bool>>,
     components: Mutex<HashMap<PathBuf, Component>>,
     data_dir: PathBuf,
+    cache_dir: PathBuf,
+    config_dir: Mutex<PathBuf>,
+    active_context: Mutex<ActiveContext>,
+    active_browser_tab: Mutex<Option<spark_cap_browser::ActiveBrowserTab>>,
     kv: Mutex<HashMap<String, BTreeMap<String, String>>>,
     scope_token: CancellationToken,
 }
@@ -77,6 +95,8 @@ struct StoreState {
     plugin_id: String,
     http: reqwest::Client,
     host: Arc<HostInner>,
+    preview_depth: u32,
+    ocr_depth: u32,
 }
 
 impl PluginEntry {
@@ -112,8 +132,12 @@ impl WasmPluginHost {
             linker,
             http,
             plugins: Mutex::new(plugins),
-            disabled_ids: Mutex::new(std::collections::HashSet::new()),
+            user_overrides: Mutex::new(HashMap::new()),
             components: Mutex::new(HashMap::new()),
+            cache_dir: cache_dir.clone(),
+            config_dir: Mutex::new(data_dir.clone()),
+            active_context: Mutex::new(empty_context()),
+            active_browser_tab: Mutex::new(None),
             data_dir,
             kv: Mutex::new(HashMap::new()),
             scope_token: scope.token(),
@@ -159,18 +183,40 @@ impl WasmPluginHost {
     }
 
     pub fn is_enabled(&self, plugin_id: &str) -> bool {
-        let key = plugin_id.trim().to_ascii_lowercase();
-        !lock(&self.inner.disabled_ids).contains(&key)
+        let key = override_key(plugin_id);
+        if let Some(enabled) = lock(&self.inner.user_overrides).get(&key).copied() {
+            return enabled;
+        }
+        lock(&self.inner.plugins)
+            .iter()
+            .find(|entry| override_key(&entry.record.manifest.id) == key)
+            .map(|entry| entry.record.manifest.is_enabled_by_default_on(current_os()))
+            .unwrap_or(true)
     }
 
     pub fn set_enabled(&self, plugin_id: &str, enabled: bool) {
-        let key = plugin_id.trim().to_ascii_lowercase();
-        let mut disabled = lock(&self.inner.disabled_ids);
-        if enabled {
-            disabled.remove(&key);
-        } else {
-            disabled.insert(key);
-        }
+        lock(&self.inner.user_overrides).insert(override_key(plugin_id), enabled);
+    }
+
+    pub fn clear_override(&self, plugin_id: &str) {
+        lock(&self.inner.user_overrides).remove(&override_key(plugin_id));
+    }
+
+    pub fn user_overrides_snapshot(&self) -> HashMap<String, bool> {
+        lock(&self.inner.user_overrides).clone()
+    }
+
+    pub fn set_active_context(&self, ctx: ActiveContext) {
+        *lock(&self.inner.active_context) = ctx;
+    }
+
+    pub fn set_active_browser_tab(&self, tab: Option<spark_cap_browser::ActiveBrowserTab>) {
+        *lock(&self.inner.active_browser_tab) = tab;
+    }
+
+    pub fn set_config_dir(&self, dir: PathBuf) {
+        let prepared = prepare_dir(dir.clone()).unwrap_or(dir);
+        *lock(&self.inner.config_dir) = prepared;
     }
 
     fn arm_epoch(&self) {
@@ -186,26 +232,43 @@ impl WasmPluginHost {
             tokio::select! {
                 biased;
                 _ = shutdown.cancelled() => {}
-                _ = epoch_pump(engine) => {}
+                _ = dispatch::epoch_pump(engine) => {}
             }
         });
     }
 
     fn matching(&self, ctx: &QueryContext) -> Vec<PluginEntry> {
-        let disabled = lock(&self.inner.disabled_ids).clone();
+        let overrides = lock(&self.inner.user_overrides).clone();
+        let os = current_os();
         lock(&self.inner.plugins)
             .iter()
-            .filter(|entry| !disabled.contains(&entry.record.manifest.id.to_ascii_lowercase()))
+            .filter(|entry| entry_enabled(entry, &overrides, os))
             .filter(|entry| trigger_matches(&entry.record.manifest, ctx.trigger.as_deref()))
             .cloned()
             .collect()
     }
 
     fn find_plugin(&self, plugin_id: &str) -> Option<PluginEntry> {
-        lock(&self.inner.plugins)
-            .iter()
-            .find(|entry| entry.record.manifest.id.eq_ignore_ascii_case(plugin_id))
-            .cloned()
+        self.inner.find_entry(plugin_id)
+    }
+}
+
+fn entry_enabled(entry: &PluginEntry, overrides: &HashMap<String, bool>, os: &str) -> bool {
+    let key = override_key(&entry.record.manifest.id);
+    overrides
+        .get(&key)
+        .copied()
+        .unwrap_or_else(|| entry.record.manifest.is_enabled_by_default_on(os))
+}
+
+fn empty_context() -> ActiveContext {
+    ActiveContext {
+        provider_id: String::new(),
+        source_app: String::new(),
+        source_bundle_id: String::new(),
+        source_pid: None,
+        active_dir: None,
+        selected_files: Vec::new(),
     }
 }
 
@@ -226,10 +289,9 @@ impl AsyncClose for WasmPluginHost {
 
 impl AsyncPluginProvider for WasmPluginHost {
     fn static_triggers(&self) -> Vec<PluginTriggerMeta> {
-        let disabled = lock(&self.inner.disabled_ids).clone();
         self.loaded_manifests()
             .iter()
-            .filter(|manifest| !disabled.contains(&manifest.id.to_ascii_lowercase()))
+            .filter(|manifest| self.is_enabled(&manifest.id))
             .flat_map(PluginManifest::to_trigger_metas)
             .collect()
     }
@@ -252,3 +314,6 @@ impl AsyncPluginProvider for WasmPluginHost {
         Box::pin(self.execute_action(plugin_id, action_id, payload, cancel))
     }
 }
+
+#[cfg(test)]
+mod tests;

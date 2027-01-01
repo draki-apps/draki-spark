@@ -1,5 +1,5 @@
-use crate::draki::spark_plugin::host::{self, HttpRequest};
-use crate::draki::spark_plugin::types::HttpHeader;
+use spark_plugin_guest::{HostApi, HttpHeader, HttpRequest};
+
 use crate::items::parse_results;
 use crate::{MAX_RESULTS, ResultItem, USER_AGENT};
 
@@ -14,25 +14,25 @@ pub(crate) enum SearchPlan {
     Issues { query: String },
 }
 
-pub(crate) fn fetch_remote(terms: &str) -> Remote {
-    if host::is_canceled() {
+pub(crate) fn fetch_remote(host: &impl HostApi, terms: &str) -> Remote {
+    if host.is_canceled() {
         return Remote::Cancelled;
     }
-    let Some(request) = build_request(terms) else {
+    let Some(request) = build_request(host, terms) else {
         return Remote::Unavailable;
     };
-    let response = match host::http_fetch(&request) {
+    let response = match host.http_fetch(&request) {
         Ok(response) => response,
         Err(err) => {
-            host::log("warn", &format!("github search failed: {err}"));
+            host.log("warn", &format!("github search failed: {err}"));
             return Remote::Unavailable;
         }
     };
-    if host::is_canceled() {
+    if host.is_canceled() {
         return Remote::Cancelled;
     }
     if !(200..300).contains(&response.status) {
-        host::log(
+        host.log(
             "warn",
             &format!("github search returned HTTP {}", response.status),
         );
@@ -41,13 +41,13 @@ pub(crate) fn fetch_remote(terms: &str) -> Remote {
     match parse_results(terms, &response.body) {
         Some(items) => Remote::Items(items),
         None => {
-            host::log("warn", "github search response was not usable JSON");
+            host.log("warn", "github search response was not usable JSON");
             Remote::Unavailable
         }
     }
 }
 
-pub(crate) fn build_request(terms: &str) -> Option<HttpRequest> {
+pub(crate) fn build_request(host: &impl HostApi, terms: &str) -> Option<HttpRequest> {
     let plan = search_plan(terms);
     let query = match &plan {
         SearchPlan::Repos { query } | SearchPlan::Issues { query } => query,
@@ -73,7 +73,7 @@ pub(crate) fn build_request(terms: &str) -> Option<HttpRequest> {
             value: "application/vnd.github+json".to_string(),
         },
     ];
-    if let Some(header) = authorization_header() {
+    if let Some(header) = authorization_header(host) {
         headers.push(header);
     }
     Some(HttpRequest {
@@ -85,8 +85,10 @@ pub(crate) fn build_request(terms: &str) -> Option<HttpRequest> {
     })
 }
 
-pub(crate) fn authorization_header() -> Option<HttpHeader> {
-    let token = host::kv_get("github_token").or_else(|| host::kv_get("token"))?;
+pub(crate) fn authorization_header(host: &impl HostApi) -> Option<HttpHeader> {
+    let token = host
+        .kv_get("github_token")
+        .or_else(|| host.kv_get("token"))?;
     let token = token.trim();
     if token.is_empty() {
         return None;

@@ -1,3 +1,8 @@
+use spark_plugin_guest::{
+    ActionKind, HostApi, HttpHeader, HttpRequest, PluginInfo, QueryInput, ResultItem,
+    SparkGuestPlugin, WasmHost, item_action,
+};
+
 use super::hits::{build_translate_hits, usage_hits};
 use super::parse::{parse_dictionary, translation_from_http};
 use super::query::{
@@ -5,34 +10,14 @@ use super::query::{
     wants_dictionary,
 };
 
-wit_bindgen::generate!({
-    path: "../../crates/spark-plugin-host/wit",
-    world: "spark-plugin",
-});
-
-use draki::spark_plugin::host;
-use draki::spark_plugin::types::{ActionKind, HttpHeader, HttpRequest, ItemAction};
-
 struct TranslatePlugin;
 
-fn copy_action(id: &str, label: &str, hint: &str, text: &str) -> ItemAction {
-    ItemAction {
-        id: id.into(),
-        label: label.into(),
-        shortcut_hint: hint.into(),
-        kind: ActionKind::CopyText,
-        target: text.into(),
-    }
+fn copy_action(id: &str, label: &str, hint: &str, text: &str) -> spark_plugin_guest::ItemAction {
+    item_action(id, label, hint, ActionKind::CopyText, text)
 }
 
-fn open_action(url: &str) -> ItemAction {
-    ItemAction {
-        id: "open".into(),
-        label: "Open".into(),
-        shortcut_hint: "↩".into(),
-        kind: ActionKind::OpenUrl,
-        target: url.into(),
-    }
+fn open_action(url: &str) -> spark_plugin_guest::ItemAction {
+    item_action("open", "Open", "↩", ActionKind::OpenUrl, url)
 }
 
 fn to_item(hit: TranslateHit) -> ResultItem {
@@ -58,6 +43,7 @@ fn to_item(hit: TranslateHit) -> ResultItem {
         score: hit.score,
         primary_action: primary,
         secondary_actions: secondary,
+        control: None,
     }
 }
 
@@ -80,7 +66,7 @@ fn http_get(url: &str) -> HttpRequest {
     }
 }
 
-impl Guest for TranslatePlugin {
+impl SparkGuestPlugin for TranslatePlugin {
     fn info() -> PluginInfo {
         PluginInfo {
             id: "translate".into(),
@@ -95,40 +81,51 @@ impl Guest for TranslatePlugin {
     }
 
     fn query(input: QueryInput) -> Result<Vec<ResultItem>, String> {
-        if host::is_canceled() {
-            return Ok(Vec::new());
-        }
-        let Some(request) = parse_translate_query(&input.terms) else {
-            return Ok(usage_hits().into_iter().map(to_item).collect());
-        };
-        let response = host::http_fetch(&http_get(&mymemory_url(&request)));
-        if host::is_canceled() {
-            return Ok(Vec::new());
-        }
-        let (translation, fetch_error) = match response {
-            Ok(response) => match translation_from_http(response.status, &response.body) {
-                Ok(parsed) => (Some(parsed), None),
-                Err(err) => {
-                    host::log(
-                        "warn",
-                        &format!("mymemory status {}: {err}", response.status),
-                    );
-                    (None, Some(err))
-                }
-            },
+        query_with(&WasmHost, input)
+    }
+
+    fn execute(
+        action_id: String,
+        _payload: String,
+    ) -> Result<spark_plugin_guest::ActionOutcome, String> {
+        Err(format!("unsupported action `{action_id}`"))
+    }
+}
+
+fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultItem>, String> {
+    if host.is_canceled() {
+        return Ok(Vec::new());
+    }
+    let Some(request) = parse_translate_query(&input.terms) else {
+        return Ok(usage_hits().into_iter().map(to_item).collect());
+    };
+    let response = host.http_fetch(&http_get(&mymemory_url(&request)));
+    if host.is_canceled() {
+        return Ok(Vec::new());
+    }
+    let (translation, fetch_error) = match response {
+        Ok(response) => match translation_from_http(response.status, &response.body) {
+            Ok(parsed) => (Some(parsed), None),
             Err(err) => {
-                host::log("warn", &format!("mymemory fetch failed: {err}"));
+                host.log(
+                    "warn",
+                    &format!("mymemory status {}: {err}", response.status),
+                );
                 (None, Some(err))
             }
-        };
-        if host::is_canceled() {
-            return Ok(Vec::new());
+        },
+        Err(err) => {
+            host.log("warn", &format!("mymemory fetch failed: {err}"));
+            (None, Some(err))
         }
-        let glosses = if translation.as_ref().is_some_and(|item| !item.warning)
-            && wants_dictionary(&request)
-        {
-            let response = host::http_fetch(&http_get(&dictionary_url(&request.text)));
-            if host::is_canceled() {
+    };
+    if host.is_canceled() {
+        return Ok(Vec::new());
+    }
+    let glosses =
+        if translation.as_ref().is_some_and(|item| !item.warning) && wants_dictionary(&request) {
+            let response = host.http_fetch(&http_get(&dictionary_url(&request.text)));
+            if host.is_canceled() {
                 return Ok(Vec::new());
             }
             match response {
@@ -136,35 +133,30 @@ impl Guest for TranslatePlugin {
                     parse_dictionary(&response.body).unwrap_or_default()
                 }
                 Ok(response) => {
-                    host::log("warn", &format!("dictionary status {}", response.status));
+                    host.log("warn", &format!("dictionary status {}", response.status));
                     Vec::new()
                 }
                 Err(err) => {
-                    host::log("warn", &format!("dictionary fetch failed: {err}"));
+                    host.log("warn", &format!("dictionary fetch failed: {err}"));
                     Vec::new()
                 }
             }
         } else {
             Vec::new()
         };
-        if host::is_canceled() {
-            return Ok(Vec::new());
-        }
-        Ok(build_translate_hits(
-            &request,
-            translation.as_ref(),
-            &glosses,
-            fetch_error.as_deref(),
-            input.limit,
-        )
-        .into_iter()
-        .map(to_item)
-        .collect())
+    if host.is_canceled() {
+        return Ok(Vec::new());
     }
-
-    fn execute(action_id: String, _payload: String) -> Result<ActionOutcome, String> {
-        Err(format!("unsupported action `{action_id}`"))
-    }
+    Ok(build_translate_hits(
+        &request,
+        translation.as_ref(),
+        &glosses,
+        fetch_error.as_deref(),
+        input.limit,
+    )
+    .into_iter()
+    .map(to_item)
+    .collect())
 }
 
-export!(TranslatePlugin);
+spark_plugin_guest::export_spark_plugin!(TranslatePlugin);

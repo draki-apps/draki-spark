@@ -1,21 +1,14 @@
 [package]
 name = "spark-plugin-case"
-version = "0.1.1"
-edition = "2024"
-license = "GPL-2.0-only"
-publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
 description = "Convert text between identifier case styles"
 
-[workspace]
-
 [lib]
+name = "spark_plugin_case"
 crate-type = ["cdylib"]
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-wit-bindgen = "0.64"
-
-[profile.release]
-opt-level = "s"
-lto = true
-strip = true
-panic = "abort"
+[dependencies]
+spark-plugin-guest.workspace = true

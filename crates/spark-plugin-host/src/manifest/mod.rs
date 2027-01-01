@@ -1,11 +1,16 @@
 //! Static plugin manifests. Parsing them does not compile or instantiate Wasm.
 
+mod badges;
+mod resolve;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::permissions::PermissionGuard;
+use crate::permissions::{PermissionGuard, PluginPermissions};
+
+use resolve::resolve_wasm_path;
 
 const MANIFEST_FILE: &str = "spark-plugin.toml";
 
@@ -13,26 +18,51 @@ fn default_debounce_ms() -> u64 {
     180
 }
 
-fn default_memory_mb() -> u64 {
-    64
+fn default_enabled_on() -> Vec<String> {
+    vec![
+        "macos".to_string(),
+        "linux".to_string(),
+        "windows".to_string(),
+    ]
 }
 
-/// Network and memory caps declared by a plugin.
+fn default_preview_priority() -> i32 {
+    60
+}
+
+fn default_ocr_priority() -> i32 {
+    50
+}
+
+/// File types a plugin can preview, and where that provider starts enabled.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-pub struct PluginPermissions {
+pub struct PreviewCapabilityManifest {
     #[serde(default)]
-    pub allowed_domains: Vec<String>,
-    #[serde(default = "default_memory_mb")]
-    pub max_memory_mb: u64,
+    pub platforms: Vec<String>,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub filenames: Vec<String>,
+    #[serde(default = "default_preview_priority")]
+    pub priority: i32,
 }
 
-impl Default for PluginPermissions {
-    fn default() -> Self {
-        Self {
-            allowed_domains: Vec::new(),
-            max_memory_mb: default_memory_mb(),
-        }
-    }
+/// OCR provider contributed by a plugin.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct OcrCapabilityManifest {
+    #[serde(default)]
+    pub platforms: Vec<String>,
+    #[serde(default = "default_ocr_priority")]
+    pub priority: i32,
+}
+
+/// Optional host capabilities a plugin implements in the other direction.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Default)]
+pub struct PluginProvides {
+    #[serde(default)]
+    pub preview: Option<PreviewCapabilityManifest>,
+    #[serde(default)]
+    pub ocr: Option<OcrCapabilityManifest>,
 }
 
 /// On-disk identity of a data-only plugin. Enough to route triggers before Wasm starts.
@@ -54,7 +84,13 @@ pub struct PluginManifest {
     #[serde(default = "default_debounce_ms")]
     pub debounce_ms: u64,
     #[serde(default)]
+    pub priority: i32,
+    #[serde(default = "default_enabled_on")]
+    pub enabled_on: Vec<String>,
+    #[serde(default)]
     pub permissions: PluginPermissions,
+    #[serde(default)]
+    pub provides: PluginProvides,
 }
 
 impl PluginManifest {
@@ -95,7 +131,7 @@ impl PluginManifest {
     }
 
     pub fn permission_guard(&self) -> PermissionGuard {
-        PermissionGuard::new(self.permissions.allowed_domains.iter().cloned())
+        PermissionGuard::from_manifest(&self.permissions)
     }
 }
 
@@ -181,94 +217,5 @@ fn load_manifest_file(path: &Path) -> Result<PluginRecord, String> {
     })
 }
 
-fn resolve_wasm_path(manifest_path: &Path, entry: &str) -> PathBuf {
-    let entry_path = PathBuf::from(entry);
-    if entry_path.is_absolute() {
-        return entry_path;
-    }
-    let base = manifest_path.parent().unwrap_or(Path::new("."));
-    let direct = base.join(&entry_path);
-    if direct.is_file() {
-        return direct;
-    }
-    let release = base
-        .join("target")
-        .join("wasm32-wasip2")
-        .join("release")
-        .join(&entry_path);
-    if release.is_file() {
-        return release;
-    }
-    let debug = base
-        .join("target")
-        .join("wasm32-wasip2")
-        .join("debug")
-        .join(&entry_path);
-    if debug.is_file() {
-        return debug;
-    }
-    direct
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const SAMPLE: &str = r##"
-id = "github"
-name = "GitHub"
-version = "0.1.0"
-description = "Search GitHub repositories, issues, and pull requests"
-entry = "spark_plugin_github.wasm"
-trigger = "gh"
-icon_key = "github"
-accent_hex = "#24292F"
-placeholder = "Search GitHub repos or type issue:<query>..."
-debounce_ms = 180
-
-[permissions]
-allowed_domains = ["api.github.com"]
-max_memory_mb = 64
-"##;
-
-    #[test]
-    fn parses_trigger_metadata_without_wasm() {
-        let dir = tempfile::tempdir().unwrap();
-        let manifest_path = dir.path().join("spark-plugin.toml");
-        fs::write(&manifest_path, SAMPLE).unwrap();
-        let record = load_plugin_path(dir.path()).unwrap();
-        assert_eq!(record.manifest.id, "github");
-        assert_eq!(record.manifest.permissions.max_memory_mb, 64);
-        assert_eq!(
-            record.manifest.permissions.allowed_domains,
-            vec!["api.github.com".to_string()]
-        );
-        let meta = record.manifest.to_trigger_meta();
-        assert_eq!(meta.trigger, "gh");
-        assert_eq!(meta.debounce_ms, 180);
-        assert_eq!(meta.accent_hex, "#24292F");
-        let found = discover_plugins(&[dir.path().to_path_buf()]);
-        assert_eq!(found.len(), 1);
-        assert!(!found[0].wasm_path.exists());
-    }
-
-    #[test]
-    fn prefers_wasm_beside_manifest_then_release_target() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("spark-plugin.toml"), SAMPLE).unwrap();
-        let release = dir
-            .path()
-            .join("target/wasm32-wasip2/release/spark_plugin_github.wasm");
-        fs::create_dir_all(release.parent().unwrap()).unwrap();
-        fs::write(&release, b"release").unwrap();
-        let found = discover_plugins(&[dir.path().to_path_buf()]);
-        assert_eq!(found[0].wasm_path, release);
-
-        fs::write(dir.path().join("spark_plugin_github.wasm"), b"direct").unwrap();
-        let found = discover_plugins(&[dir.path().to_path_buf()]);
-        assert_eq!(
-            found[0].wasm_path,
-            dir.path().join("spark_plugin_github.wasm")
-        );
-    }
-}
+mod tests;

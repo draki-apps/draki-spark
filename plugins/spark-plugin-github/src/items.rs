@@ -1,10 +1,10 @@
 use serde::Deserialize;
 
-use crate::draki::spark_plugin::types::{ActionKind, ItemAction};
 use crate::plan::{
     SearchPlan, encode_query_component, search_plan, strip_prefix_ignore_ascii_case,
 };
 use crate::{MAX_RESULTS, ResultItem};
+use spark_plugin_guest::{ActionKind, ItemAction};
 
 pub(crate) fn parse_results(terms: &str, body: &[u8]) -> Option<Vec<ResultItem>> {
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
@@ -222,6 +222,7 @@ pub(crate) fn result_item(draft: DraftItem) -> ResultItem {
         score: draft.score,
         primary_action: draft.primary_action,
         secondary_actions: draft.secondary_actions,
+        control: None,
     }
 }
 
@@ -230,8 +231,10 @@ pub(crate) fn open_action(id: &str, label: &str, target: &str) -> ItemAction {
         id: id.to_string(),
         label: label.to_string(),
         shortcut_hint: String::new(),
+        icon_key: None,
         kind: ActionKind::OpenUrl,
         target: target.to_string(),
+        app_name: None,
     }
 }
 
@@ -240,8 +243,10 @@ pub(crate) fn copy_action(id: &str, label: &str, target: &str) -> ItemAction {
         id: id.to_string(),
         label: label.to_string(),
         shortcut_hint: String::new(),
+        icon_key: None,
         kind: ActionKind::CopyText,
         target: target.to_string(),
+        app_name: None,
     }
 }
 

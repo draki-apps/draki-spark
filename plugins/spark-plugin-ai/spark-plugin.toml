@@ -11,5 +11,6 @@ placeholder = "Ask GPT or type @model <prompt> (e.g. @o3, @grok, @claude)..."
 debounce_ms = 0
 
 [permissions]
+capabilities = ["http"]
 allowed_domains = []
 max_memory_mb = 32

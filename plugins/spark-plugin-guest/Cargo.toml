@@ -1,0 +1,15 @@
+[package]
+name = "spark-plugin-guest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Ergonomic guest helpers for draki:spark-plugin@0.2.0 WebAssembly plugins"
+
+[lib]
+name = "spark_plugin_guest"
+crate-type = ["rlib"]
+
+[dependencies]
+nucleo-matcher.workspace = true
+wit-bindgen.workspace = true

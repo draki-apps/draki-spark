@@ -10,5 +10,6 @@ placeholder = "Search emoji, e.g. rocket or 火箭"
 debounce_ms = 0
 
 [permissions]
+capabilities = []
 allowed_domains = []
 max_memory_mb = 32
