@@ -30,9 +30,11 @@ pub(super) fn cached_media_image(path: &Path, video: bool) -> Option<PathBuf> {
     #[cfg(not(target_os = "macos"))]
     {
         if !video {
-            return None;
+            return cached_render(path, 0, || platform_quicklook(path));
         }
-        cached_render(path, 0, || ffmpeg_poster(path))
+        cached_render(path, 0, || {
+            platform_quicklook(path).or_else(|| ffmpeg_poster(path))
+        })
     }
 }
 

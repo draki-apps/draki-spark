@@ -162,11 +162,15 @@ async fn cancelled_registry_preview_returns_none() {
 fn assert_macos_defaults(registry: &PreviewRegistry) {
     let listed = registry.list_providers(PreviewPlatform::Macos);
     let os = status(&listed, "builtin:os-macos");
+    let os_linux = status(&listed, "builtin:os-linux");
+    let os_windows = status(&listed, "builtin:os-windows");
     let portable = status(&listed, "builtin:portable-docs");
     let core = status(&listed, "builtin:core");
     assert!(os.enabled && os.default_enabled);
     assert_eq!(os.priority, 80);
     assert!(os.platforms == vec![PreviewPlatform::Macos]);
+    assert!(!os_linux.enabled && !os_linux.default_enabled);
+    assert!(!os_windows.enabled && !os_windows.default_enabled);
     assert!(!portable.enabled && !portable.default_enabled);
     assert_eq!(portable.priority, 40);
     assert!(core.enabled && core.default_enabled);
@@ -176,10 +180,18 @@ fn assert_macos_defaults(registry: &PreviewRegistry) {
 
 fn assert_portable_defaults(registry: &PreviewRegistry, platform: PreviewPlatform) {
     let listed = registry.list_providers(platform);
-    let os = status(&listed, "builtin:os-macos");
+    let os_macos = status(&listed, "builtin:os-macos");
+    let os_native = match platform {
+        PreviewPlatform::Linux => status(&listed, "builtin:os-linux"),
+        PreviewPlatform::Windows => status(&listed, "builtin:os-windows"),
+        PreviewPlatform::Macos => os_macos,
+    };
     let portable = status(&listed, "builtin:portable-docs");
-    assert!(!os.enabled && !os.default_enabled);
-    assert!(!os.platforms.contains(&platform));
+    assert!(!os_macos.enabled && !os_macos.default_enabled);
+    assert!(!os_macos.platforms.contains(&platform));
+    assert!(os_native.enabled && os_native.default_enabled);
+    assert_eq!(os_native.priority, 80);
+    assert_eq!(os_native.platforms, vec![platform]);
     assert!(portable.enabled && portable.default_enabled);
     assert_eq!(portable.priority, 40);
     assert!(status(&listed, "builtin:core").enabled);

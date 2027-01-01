@@ -171,7 +171,15 @@ pub(super) fn platform_pdf(path: &Path, page: u32) -> Option<(u32, u32, String, 
     {
         macos::pdf_preview(path, page)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::pdf_preview(path, page)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::pdf_preview(path, page)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         let _ = (path, page);
         None
@@ -183,7 +191,15 @@ pub(super) fn platform_quicklook(path: &Path) -> Option<Vec<u8>> {
     {
         macos::quicklook_png(path)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::thumbnail_png(path)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::shell_thumbnail_png(path)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         let _ = path;
         None

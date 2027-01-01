@@ -31,6 +31,8 @@ mod font;
 mod font_draw;
 mod headers;
 mod language;
+mod linux;
+mod linux_cache;
 #[cfg(target_os = "macos")]
 mod macos;
 mod media;
@@ -39,6 +41,8 @@ mod office_md;
 mod office_xml;
 mod office_zip;
 mod pdf_text;
+#[cfg(test)]
+mod platform_tests;
 mod raster;
 mod routes;
 #[cfg(test)]
@@ -48,10 +52,14 @@ mod tests_2;
 #[cfg(test)]
 mod tests_support;
 mod text;
+mod windows;
+#[cfg(target_os = "windows")]
+mod windows_com;
 mod zip_list;
 
 pub(crate) use routes::{
-    os_macos_extensions, portable_extensions, render_core, render_os_macos, render_portable,
+    os_linux_extensions, os_macos_extensions, os_windows_extensions, portable_extensions,
+    render_core, render_os_linux, render_os_macos, render_os_windows, render_portable,
 };
 pub(crate) use text::format_byte_size;
 

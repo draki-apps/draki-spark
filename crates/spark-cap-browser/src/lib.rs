@@ -5,6 +5,8 @@
 //! and every process is spawned with argv (no shell).
 
 mod catalog;
+mod cdp;
+mod firefox_lz4;
 mod fixture;
 mod html;
 mod parse;
@@ -13,6 +15,8 @@ mod script;
 mod sort;
 mod tabs;
 
+#[cfg(test)]
+mod firefox_lz4_tests;
 #[cfg(test)]
 mod fixture_tests;
 

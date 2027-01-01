@@ -2,11 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BrowserEngine {
     Chromium,
     Safari,
+    Firefox,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -16,7 +16,6 @@ pub(crate) struct BrowserSpec {
     pub bundle_id: &'static str,
     pub app_name: &'static str,
     pub aliases: &'static [&'static str],
-    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     pub engine: BrowserEngine,
 }
 
@@ -26,7 +25,7 @@ pub(crate) const BROWSERS: &[BrowserSpec] = &[
         name: "Chrome",
         bundle_id: "com.google.Chrome",
         app_name: "Google Chrome",
-        aliases: &["Google Chrome", "Chrome"],
+        aliases: &["Google Chrome", "Chrome", "Chromium"],
         engine: BrowserEngine::Chromium,
     },
     BrowserSpec {
@@ -69,6 +68,14 @@ pub(crate) const BROWSERS: &[BrowserSpec] = &[
         aliases: &["Safari"],
         engine: BrowserEngine::Safari,
     },
+    BrowserSpec {
+        id: "firefox",
+        name: "Firefox",
+        bundle_id: "org.mozilla.firefox",
+        app_name: "Firefox",
+        aliases: &["Firefox", "Mozilla Firefox", "firefox-esr"],
+        engine: BrowserEngine::Firefox,
+    },
 ];
 
 /// One open browser tab. Indexes are 1-based, matching AppleScript windows and tabs.
@@ -92,6 +99,12 @@ pub struct ActiveBrowserTab {
     pub bundle_id: String,
     pub title: String,
     pub url: String,
+}
+
+pub(crate) fn spec_by_id(id: &str) -> Option<&'static BrowserSpec> {
+    BROWSERS
+        .iter()
+        .find(|spec| spec.id.eq_ignore_ascii_case(id.trim()))
 }
 
 pub(crate) fn resolve_browser(
@@ -148,6 +161,7 @@ mod tests {
             "com.brave.Browser",
             "com.microsoft.edgemac",
             "com.vivaldi.Vivaldi",
+            "org.mozilla.firefox",
             "COM.GOOGLE.CHROME",
         ] {
             assert!(
@@ -162,6 +176,9 @@ mod tests {
         assert!(resolve_browser(Some("com.google.Chrome.helper"), None).is_none());
         assert!(resolve_browser(None, None).is_none());
         assert!(resolve_browser(None, Some("Google Chrome")).is_some());
+        assert!(resolve_browser(None, Some("Chromium")).is_some());
+        assert!(resolve_browser(None, Some("Firefox")).is_some());
+        assert!(resolve_browser(None, Some("Mozilla Firefox")).is_some());
         assert!(resolve_browser(None, Some("google chrome.app")).is_some());
         assert!(resolve_browser(None, Some("Brave Browser")).is_some());
         assert!(resolve_browser(None, Some("Microsoft Edge")).is_some());
@@ -182,5 +199,6 @@ mod tests {
         assert_eq!(allowed_app_name(&chrome), Some("Google Chrome"));
         chrome.id = "chrome-evil";
         assert!(allowed_app_name(&chrome).is_none());
+        assert!(allowed_app_name(spec_by_id("firefox").unwrap()).is_none());
     }
 }

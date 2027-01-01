@@ -43,10 +43,16 @@ pub fn list_open_tabs(enabled: EnabledBrowsers) -> Vec<BrowserTab> {
     {
         return tabs;
     }
-    let mut tabs = Vec::new();
-    for spec in browsers_to_query(enabled) {
-        tabs.extend(platform::list_tabs(*spec));
-    }
+    #[cfg(target_os = "macos")]
+    let mut tabs = {
+        let mut collected = Vec::new();
+        for spec in browsers_to_query(enabled) {
+            collected.extend(platform::list_tabs(*spec));
+        }
+        collected
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut tabs = platform::list_open_tabs(enabled);
     sort_open_tabs(&mut tabs, None);
     tabs
 }
@@ -89,6 +95,7 @@ pub fn parse_focus_target(payload: &str) -> Option<FocusTarget> {
     })
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(crate) fn browsers_to_query(
     enabled: EnabledBrowsers,
 ) -> Vec<&'static crate::catalog::BrowserSpec> {

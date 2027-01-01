@@ -9,6 +9,7 @@ pub(crate) fn list_script(spec: BrowserSpec) -> Option<String> {
     match spec.engine {
         BrowserEngine::Chromium => Some(chromium_list_script(allowed_app_name(&spec)?)),
         BrowserEngine::Safari => Some(safari_list_script()),
+        BrowserEngine::Firefox => None,
     }
 }
 
@@ -16,6 +17,7 @@ pub(crate) fn active_script(spec: BrowserSpec) -> Option<String> {
     match spec.engine {
         BrowserEngine::Chromium => Some(chromium_active_script(allowed_app_name(&spec)?)),
         BrowserEngine::Safari => Some(safari_active_script()),
+        BrowserEngine::Firefox => None,
     }
 }
 
@@ -30,6 +32,7 @@ pub(crate) fn focus_script(spec: BrowserSpec, window_index: u32, tab_index: u32)
             tab_index,
         )),
         BrowserEngine::Safari => Some(safari_focus_script(window_index, tab_index)),
+        BrowserEngine::Firefox => None,
     }
 }
 
@@ -51,6 +54,7 @@ pub(crate) fn page_script(spec: BrowserSpec) -> Option<String> {
              end tell\n"
                 .replace("{js}", PAGE_JS),
         ),
+        BrowserEngine::Firefox => None,
     }
 }
 

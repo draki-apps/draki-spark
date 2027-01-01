@@ -175,7 +175,6 @@ pub(super) fn preview_svg(
             height,
         ));
     }
-    #[cfg(target_os = "macos")]
     if let Some(image) = cached_render(path, 0, || platform_quicklook(path)) {
         let (thumb_w, thumb_h) = png_file_dimensions(&image).unwrap_or((width, height));
         return Some(image_file_preview(

@@ -2,13 +2,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::engine::{
-    os_macos_extensions, portable_extensions, render_core, render_os_macos, render_portable,
+    os_linux_extensions, os_macos_extensions, os_windows_extensions, portable_extensions,
+    render_core, render_os_linux, render_os_macos, render_os_windows, render_portable,
 };
 use crate::model::FilePreview;
 use crate::provider::{PreviewPlatform, PreviewProvider, PreviewProviderMeta};
 
 enum BuiltinRoute {
     OsMacos,
+    OsLinux,
+    OsWindows,
     Portable,
     Core,
 }
@@ -26,6 +29,8 @@ impl PreviewProvider for BuiltinProvider {
     fn render(&self, path: &Path, page: u32) -> Option<FilePreview> {
         match self.route {
             BuiltinRoute::OsMacos => render_os_macos(path, page),
+            BuiltinRoute::OsLinux => render_os_linux(path, page),
+            BuiltinRoute::OsWindows => render_os_windows(path, page),
             BuiltinRoute::Portable => render_portable(path, page),
             BuiltinRoute::Core => render_core(path, page),
         }
@@ -42,6 +47,24 @@ pub(crate) fn providers() -> Vec<Arc<dyn PreviewProvider>> {
             os_macos_extensions(),
             80,
             BuiltinRoute::OsMacos,
+        )),
+        Arc::new(builtin(
+            "builtin:os-linux",
+            "Linux GNOME Thumbnails",
+            vec![PreviewPlatform::Linux],
+            vec![PreviewPlatform::Linux],
+            os_linux_extensions(),
+            80,
+            BuiltinRoute::OsLinux,
+        )),
+        Arc::new(builtin(
+            "builtin:os-windows",
+            "Windows Shell Thumbnails",
+            vec![PreviewPlatform::Windows],
+            vec![PreviewPlatform::Windows],
+            os_windows_extensions(),
+            80,
+            BuiltinRoute::OsWindows,
         )),
         Arc::new(builtin(
             "builtin:portable-docs",
