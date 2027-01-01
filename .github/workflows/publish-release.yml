@@ -334,6 +334,71 @@ jobs:
       - name: Build release binary
         run: cargo build --release -p spark
 
+      - name: Import macOS signing certificate
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then
+            echo "::notice::APPLE_CERTIFICATE is not configured; falling back to ad-hoc macOS signing (-)."
+            echo "MACOS_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if [ -z "${APPLE_CERTIFICATE_PASSWORD:-}" ]; then
+            echo "::error::APPLE_CERTIFICATE is set but APPLE_CERTIFICATE_PASSWORD is empty"
+            exit 1
+          fi
+
+          umask 077
+          CERT_PATH="${RUNNER_TEMP}/spark-signing-cert.p12"
+          KEYCHAIN_PATH="${RUNNER_TEMP}/spark-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 32 | tr -d '\n')"
+          echo "::add-mask::${KEYCHAIN_PASSWORD}"
+
+          printf '%s' "$APPLE_CERTIFICATE" | tr -d '[:space:]' | base64 --decode > "$CERT_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 \
+            -k "$KEYCHAIN_PATH"
+          rm -f "$CERT_PATH"
+
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+
+          # Prepend temporary keychain to user search list while preserving existing keychains.
+          existing_kcs=()
+          while IFS= read -r line; do
+            kc="$(printf '%s' "$line" | sed -E 's/^[[:space:]]*"([^"]+)".*$/\1/')"
+            [ -n "$kc" ] && existing_kcs+=("$kc")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$KEYCHAIN_PATH" "${existing_kcs[@]}"
+
+          # List all code-signing identities (without -v so self-signed certificates are visible too).
+          identities_output="$(security find-identity -p codesigning "$KEYCHAIN_PATH")"
+          echo "$identities_output"
+
+          signing_identity="${APPLE_SIGNING_IDENTITY:-}"
+          if [ -z "$signing_identity" ]; then
+            signing_identity="$(printf '%s\n' "$identities_output" | sed -nE 's/^[[:space:]]*[0-9]+\)[[:space:]]+[0-9A-Fa-f]{40}[[:space:]]+"([^"]+)".*/\1/p' | head -n 1)"
+          fi
+          if [ -z "$signing_identity" ]; then
+            echo "::error::No code signing identity found in imported certificate"
+            exit 1
+          fi
+          if ! grep -Fq "\"${signing_identity}\"" <<<"$identities_output"; then
+            echo "::error::Configured APPLE_SIGNING_IDENTITY (${signing_identity}) not found in temporary keychain"
+            exit 1
+          fi
+
+          echo "MACOS_KEYCHAIN_PATH=${KEYCHAIN_PATH}" >> "$GITHUB_ENV"
+          echo "MACOS_SIGNING_IDENTITY=${signing_identity}" >> "$GITHUB_ENV"
+
       - name: Bundle installers
         run: |
           set -euo pipefail
@@ -359,6 +424,24 @@ jobs:
           rm -f draki.release.json
           test -f "$OUT_DIR/update-manifest.json"
           ls -laR "$OUT_DIR"
+
+      - name: Sign and verify macOS .app and .dmg
+        if: runner.os == 'macOS'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="dist/bundle-${{ matrix.platform }}"
+          sign_args=(
+            --out-dir "$OUT_DIR"
+            --identity "${MACOS_SIGNING_IDENTITY:--}"
+          )
+          if [ -n "${MACOS_KEYCHAIN_PATH:-}" ]; then
+            sign_args+=(--keychain "$MACOS_KEYCHAIN_PATH")
+          fi
+          bash scripts/sign-macos-bundle.sh "${sign_args[@]}"
 
       - name: Collect distributable bundles
         run: |
@@ -434,7 +517,7 @@ jobs:
               cp "$blockmap" "$upload_dir/"
             done
             app_name="$(basename "${apps[0]}")"
-            tar -czf "${upload_dir}/spark-${platform}.app.tar.gz" -C "$out_dir/macos" "$app_name"
+            COPYFILE_DISABLE=1 tar -czf "${upload_dir}/spark-${platform}.app.tar.gz" -C "$out_dir/macos" "$app_name"
             cp_canonical "spark-${platform}.dmg" "${dmgs[@]}"
           elif [ "${RUNNER_OS}" = "Linux" ]; then
             debs=( "$out_dir"/deb/*.deb )
@@ -521,3 +604,12 @@ jobs:
         run: |
           set -euo pipefail
           gh release upload "${RELEASE_TAG}" dist/upload-${{ matrix.platform }}/* --clobber
+
+      - name: Clean up temporary macOS keychain
+        if: always() && runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP}/spark-signing-cert.p12"
+          if [ -n "${MACOS_KEYCHAIN_PATH:-}" ] && [ -f "${MACOS_KEYCHAIN_PATH}" ]; then
+            security delete-keychain "${MACOS_KEYCHAIN_PATH}" || rm -f "${MACOS_KEYCHAIN_PATH}"
+          fi
