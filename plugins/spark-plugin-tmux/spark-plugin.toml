@@ -1,0 +1,57 @@
+id = "tmux"
+name = "tmux"
+version = "0.2.0"
+description = "Use the focused tmux pane's directory as terminal context and jump to any tmux pane"
+entry = "spark_plugin_tmux.wasm"
+trigger = "tmux"
+icon_key = "terminal"
+accent_hex = "#1BB91F"
+placeholder = "Filter tmux panes by session, window, command, or path"
+debounce_ms = 80
+
+[permissions]
+capabilities = ["exec"]
+allowed_commands = ["ps", "tmux"]
+max_memory_mb = 32
+
+[provides.context_provider]
+platforms = ["macos", "linux"]
+bundles = [
+  "com.mitchellh.ghostty",
+  "com.googlecode.iterm2",
+  "com.apple.Terminal",
+  "dev.warp.Warp-Stable",
+  "dev.warp.Warp",
+  "com.github.wez.wezterm",
+  "org.wezfurlong.wezterm",
+  "org.alacritty",
+  "io.alacritty.Alacritty",
+  "net.kovidgoyal.kitty",
+  "org.tabby",
+  "co.zeit.hyper",
+  "org.gnome.Terminal",
+  "org.gnome.Ptyxis",
+  "org.kde.konsole",
+  "com.raphaelamorim.rio",
+]
+app_names = [
+  "Ghostty",
+  "iTerm2",
+  "iTerm",
+  "Terminal",
+  "Warp",
+  "WezTerm",
+  "wezterm-gui",
+  "Alacritty",
+  "kitty",
+  "Tabby",
+  "Hyper",
+  "Rio",
+  "gnome-terminal",
+  "gnome-terminal-server",
+  "Ptyxis",
+  "konsole",
+  "foot",
+  "xterm",
+]
+priority = 80

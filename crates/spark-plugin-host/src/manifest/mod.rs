@@ -1,6 +1,7 @@
 //! Static plugin manifests. Parsing them does not compile or instantiate Wasm.
 
 mod badges;
+mod context_provider;
 mod global_match;
 mod os_permissions;
 mod resolve;
@@ -13,6 +14,7 @@ use serde::Deserialize;
 
 use crate::permissions::{PermissionGuard, PluginPermissions};
 
+pub use context_provider::ContextProviderCapabilityManifest;
 pub use global_match::{GlobalMatchManifest, MatchEnv};
 pub use surface::{ContextActionManifest, ContextManifest, ViewModeManifest, ViewsManifest};
 
@@ -69,6 +71,8 @@ pub struct PluginProvides {
     pub preview: Option<PreviewCapabilityManifest>,
     #[serde(default)]
     pub ocr: Option<OcrCapabilityManifest>,
+    #[serde(default)]
+    pub context_provider: Option<ContextProviderCapabilityManifest>,
     #[serde(default)]
     pub context_actions: Vec<ContextActionManifest>,
 }
@@ -233,3 +237,5 @@ fn load_manifest_file(path: &Path) -> Result<PluginRecord, String> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_context;

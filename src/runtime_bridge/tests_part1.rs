@@ -225,11 +225,34 @@ fn context_provider_summon_plan_covers_finder_terminals_and_editors() {
     assert_eq!(registry.matching_provider_id(&ghostty), Some("terminal"));
     assert_eq!(registry.matching_provider_id(&vscode), Some("editor"));
     for app in [&finder, &ghostty, &terminal, &vscode, &cursor, &zed] {
-        assert_eq!(plan_plain_summon(app, true), PlainSummonPlan::ActiveContext);
-        assert_eq!(plan_plain_summon(app, false), PlainSummonPlan::Empty);
+        assert_eq!(
+            plan_plain_summon(app, true, false),
+            PlainSummonPlan::ActiveContext
+        );
+        assert_eq!(plan_plain_summon(app, false, false), PlainSummonPlan::Empty);
     }
-    assert_eq!(plan_plain_summon(&safari, true), PlainSummonPlan::Context);
-    assert_eq!(plan_plain_summon(&safari, false), PlainSummonPlan::Context);
+    assert_eq!(
+        plan_plain_summon(&safari, true, false),
+        PlainSummonPlan::Context
+    );
+    assert_eq!(
+        plan_plain_summon(&safari, false, false),
+        PlainSummonPlan::Context
+    );
+    let plugin_only = app_ref(18, Some("com.example.NewTerm"), Some("NewTerm"));
+    assert_eq!(
+        plan_plain_summon(&plugin_only, true, false),
+        PlainSummonPlan::Context
+    );
+    assert_eq!(
+        plan_plain_summon(&plugin_only, true, true),
+        PlainSummonPlan::ActiveContext,
+        "a plugin [provides.context_provider] claim routes to the active-context probe"
+    );
+    assert_eq!(
+        plan_plain_summon(&plugin_only, false, true),
+        PlainSummonPlan::Empty
+    );
     assert!(spark_cap_browser::is_supported_browser(
         safari.bundle_id.as_deref(),
         safari.name.as_deref(),

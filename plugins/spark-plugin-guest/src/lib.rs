@@ -19,9 +19,9 @@ pub use actions::{
 pub use bindings::draki::spark_plugin::host;
 pub use bindings::draki::spark_plugin::types::{
     ActionKind, ActionOutcome, ActiveContext, BrowserTab, ChoicesControl, ControlChoice,
-    ExecRequest, ExecResponse, FsDirEntry, FsStat, HttpHeader, HttpRequest, HttpResponse,
-    ItemAction, ItemControl, PluginInfo, PreviewDirEntry, PreviewDocument, QueryInput, ResultItem,
-    ToggleControl, WindowInfo,
+    ExecRequest, ExecResponse, FrontmostApp, FsDirEntry, FsStat, HttpHeader, HttpRequest,
+    HttpResponse, ItemAction, ItemControl, PluginInfo, PreviewDirEntry, PreviewDocument,
+    ProvidedContext, QueryInput, ResultItem, ToggleControl, WindowInfo,
 };
 pub use host_api::{HostApi, WasmHost};
 pub use outcomes::{outcome_copy, outcome_refresh, outcome_replace, outcome_toast};
@@ -36,6 +36,11 @@ pub trait SparkGuestPlugin {
         Ok(None)
     }
     fn ocr_image(_path: String) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    /// Active directory / selection for apps claimed by `[provides.context_provider]`.
+    /// `Ok(None)` lets the next provider (or Spark's built-in registry) handle the app.
+    fn resolve_context(_app: FrontmostApp) -> Result<Option<ProvidedContext>, String> {
         Ok(None)
     }
 }
@@ -78,6 +83,14 @@ macro_rules! export_spark_plugin {
                 ::std::string::String,
             > {
                 <$ty as $crate::SparkGuestPlugin>::ocr_image(path)
+            }
+            fn resolve_context(
+                app: $crate::FrontmostApp,
+            ) -> ::core::result::Result<
+                ::core::option::Option<$crate::ProvidedContext>,
+                ::std::string::String,
+            > {
+                <$ty as $crate::SparkGuestPlugin>::resolve_context(app)
             }
         }
         $crate::bindings::export_spark_plugin_raw!(__SparkGuestAdapter with_types_in $crate::bindings);
@@ -132,9 +145,15 @@ mod tests {
     export_spark_plugin!(Demo);
 
     #[test]
-    fn defaults_leave_preview_and_ocr_unhandled() {
+    fn defaults_leave_preview_ocr_and_context_unhandled() {
         assert!(Demo::preview_file("a.png".to_owned(), 0).unwrap().is_none());
         assert!(Demo::ocr_image("a.png".to_owned()).unwrap().is_none());
+        let app = FrontmostApp {
+            pid: Some(42),
+            bundle_id: Some("com.mitchellh.ghostty".to_owned()),
+            name: Some("Ghostty".to_owned()),
+        };
+        assert!(Demo::resolve_context(app).unwrap().is_none());
         assert!(
             Demo::query(QueryInput {
                 raw_query: "demo hi".to_owned(),

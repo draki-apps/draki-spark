@@ -1,4 +1,7 @@
-use super::{OcrCapabilityManifest, PluginManifest, PreviewCapabilityManifest};
+use super::{
+    ContextProviderCapabilityManifest, OcrCapabilityManifest, PluginManifest,
+    PreviewCapabilityManifest,
+};
 use crate::permissions::normalize_caps;
 
 impl PluginManifest {
@@ -37,6 +40,9 @@ impl PluginManifest {
         if let Some(ocr) = &self.provides.ocr {
             badges.push(ocr_badge(ocr));
         }
+        if let Some(provider) = &self.provides.context_provider {
+            badges.push(context_provider_badge(provider));
+        }
         badges
     }
 }
@@ -63,6 +69,10 @@ fn preview_badge(preview: &PreviewCapabilityManifest) -> String {
 
 fn ocr_badge(ocr: &OcrCapabilityManifest) -> String {
     compose_badge("ocr", &[], &ocr.platforms)
+}
+
+fn context_provider_badge(provider: &ContextProviderCapabilityManifest) -> String {
+    compose_badge("context", &provider.badge_targets(), &provider.platforms)
 }
 
 fn compose_badge(name: &str, targets: &[String], platforms: &[String]) -> String {

@@ -341,6 +341,7 @@ impl PluginHub {
     }
 }
 
+mod context;
 mod provider;
 mod state;
 mod surface;

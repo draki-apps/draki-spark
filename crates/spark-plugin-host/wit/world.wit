@@ -123,6 +123,19 @@ interface types {
         desktop-dir: option<string>,
     }
 
+    /// App that was frontmost when Spark was summoned (input to `resolve-context`).
+    record frontmost-app {
+        pid: option<u32>,
+        bundle-id: option<string>,
+        name: option<string>,
+    }
+
+    /// Directory and selection a context provider plugin resolved for the frontmost app.
+    record provided-context {
+        active-dir: option<string>,
+        selected-files: list<string>,
+    }
+
     record fs-stat {
         exists: bool,
         is-dir: bool,
@@ -261,7 +274,10 @@ interface host {
 world spark-plugin {
     import host;
 
-    use types.{action-outcome, plugin-info, preview-document, query-input, result-item};
+    use types.{
+        action-outcome, frontmost-app, plugin-info, preview-document, provided-context,
+        query-input, result-item,
+    };
 
     /// Returns static plugin identity metadata.
     export info: func() -> plugin-info;
@@ -277,4 +293,8 @@ world spark-plugin {
 
     /// Optional bidirectional OCR provider; return `ok(none)` when unhandled.
     export ocr-image: func(path: string) -> result<option<string>, string>;
+
+    /// Optional active file/directory context provider for `[provides.context_provider]` apps;
+    /// return `ok(none)` to let the next provider (or the built-in registry) handle it.
+    export resolve-context: func(app: frontmost-app) -> result<option<provided-context>, string>;
 }

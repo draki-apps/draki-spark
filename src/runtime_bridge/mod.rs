@@ -5,6 +5,7 @@ mod browse;
 mod buffer;
 mod catalog;
 mod clipboard;
+mod context_probe;
 mod grep_preview;
 mod launcher;
 mod mapping;

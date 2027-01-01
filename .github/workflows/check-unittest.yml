@@ -46,7 +46,7 @@ jobs:
           rm -rf "$stage"
           mkdir -p "$stage"
           shopt -s nullglob
-          min_plugins=36
+          min_plugins=37
           count=0
           names=()
           for plugin_dir in plugins/spark-plugin-*; do
@@ -142,7 +142,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          min_plugins=36
+          min_plugins=37
           count=0
           host_dir="plugins/target/wasm32-wasip2/release"
           root_dir="target/wasm32-wasip2/release"

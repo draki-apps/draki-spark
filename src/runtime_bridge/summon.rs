@@ -111,12 +111,16 @@ pub(in crate::runtime_bridge) fn active_context_navigation(
         select_path,
     }
 }
+/// Plugins that claim `app` through `[provides.context_provider]` count as a match even when no
+/// built-in provider does, so new tools never need a hardcoded rule in core.
 pub(in crate::runtime_bridge) fn plan_plain_summon(
     app: &FrontmostAppRef,
     files_enabled: bool,
+    plugin_claims_context: bool,
 ) -> PlainSummonPlan {
     let registry = ContextProviderRegistry::with_defaults();
-    let matched = registry.matching_provider_id(app).is_some()
+    let matched = plugin_claims_context
+        || registry.matching_provider_id(app).is_some()
         || crate::window_focus::is_finder_frontmost(app.bundle_id.as_deref(), app.name.as_deref());
     if matched && files_enabled {
         PlainSummonPlan::ActiveContext
@@ -167,13 +171,15 @@ pub(in crate::runtime_bridge) fn queue_plain_summon(
 ) {
     // Finder, terminals, and editors keep the active-context probe. Every other app, including
     // browsers, keeps the 80ms text-field probe. The browser-tab probe is queued separately.
-    let pending = match plan_plain_summon(app, files_enabled) {
-        PlainSummonPlan::ActiveContext => {
-            PendingSummon::ActiveContext(spawn_active_context_probe(&runtime.tokio, app.clone()))
-        }
-        PlainSummonPlan::Context => PendingSummon::Context(spawn_context_probe(&runtime.tokio)),
-        PlainSummonPlan::Empty => PendingSummon::Empty,
-    };
+    let plugin_claims = runtime.hub.plugin_claims_context(app);
+    let pending =
+        match plan_plain_summon(app, files_enabled, plugin_claims) {
+            PlainSummonPlan::ActiveContext => PendingSummon::ActiveContext(
+                spawn_active_context_probe(&runtime.tokio, Arc::clone(&runtime.hub), app.clone()),
+            ),
+            PlainSummonPlan::Context => PendingSummon::Context(spawn_context_probe(&runtime.tokio)),
+            PlainSummonPlan::Empty => PendingSummon::Empty,
+        };
     replace_pending(runtime, pending);
 }
 pub(in crate::runtime_bridge) fn browser_summon_target(
@@ -273,14 +279,13 @@ pub(in crate::runtime_bridge) fn apply_browser_probe(
         .hub
         .set_active_browser_context(probe.bundle_id, probe.tab);
 }
+/// Plugin context providers run first; the built-in registry is the fallback.
 pub(in crate::runtime_bridge) fn spawn_active_context_probe(
     runtime: &tokio::runtime::Runtime,
+    hub: Arc<PluginHub>,
     app: FrontmostAppRef,
 ) -> tokio::task::JoinHandle<Option<ActiveContext>> {
-    runtime.spawn(async move {
-        let registry = Arc::new(ContextProviderRegistry::with_defaults());
-        registry.probe_async(app, Duration::from_millis(320)).await
-    })
+    runtime.spawn(super::context_probe::probe_active_context(hub, app))
 }
 pub(in crate::runtime_bridge) fn spawn_context_probe(
     runtime: &tokio::runtime::Runtime,

@@ -116,6 +116,12 @@ impl SparkRuntime {
         };
 
         let hub = Arc::new(PluginHub::new(config_dir.clone(), wasm_host));
+        #[cfg(not(test))]
+        {
+            // Compile context-provider plugins now so the first terminal summon stays fast.
+            let _runtime = tokio.enter();
+            hub.warm_context_providers();
+        }
         let engine = SparkEngine::new(clipboard, Arc::clone(&hub) as Arc<dyn AsyncPluginProvider>);
         hub.apply_core_states(&engine);
         let updater = Arc::new(

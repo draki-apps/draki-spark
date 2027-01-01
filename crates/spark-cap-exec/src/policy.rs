@@ -138,6 +138,7 @@ pub(crate) fn resolve_program(policy: &ExecPolicy, program: &str) -> anyhow::Res
     if let Some(path) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&path));
     }
+    dirs.extend(fallback_dirs());
     for dir in dirs {
         for name in candidate_names(program) {
             let candidate = dir.join(&name);
@@ -147,6 +148,40 @@ pub(crate) fn resolve_program(policy: &ExecPolicy, program: &str) -> anyhow::Res
         }
     }
     anyhow::bail!("command not found: {program}")
+}
+
+/// Package-manager bin dirs searched after `PATH`. A macOS app launched from Finder or launchd
+/// inherits `/usr/bin:/bin:/usr/sbin:/sbin`, which misses Homebrew, MacPorts, and Nix tools such
+/// as `tmux`. Only allowlisted bare names are ever resolved here.
+fn fallback_dirs() -> Vec<PathBuf> {
+    #[cfg(unix)]
+    {
+        let mut dirs: Vec<PathBuf> = [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/opt/local/bin",
+            "/run/current-system/sw/bin",
+            "/nix/var/nix/profiles/default/bin",
+            "/home/linuxbrew/.linuxbrew/bin",
+            "/snap/bin",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+        if let Some(user) = std::env::var_os("USER") {
+            dirs.push(Path::new("/etc/profiles/per-user").join(user).join("bin"));
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            dirs.push(home.join(".nix-profile").join("bin"));
+            dirs.push(home.join(".local").join("bin"));
+        }
+        dirs
+    }
+    #[cfg(not(unix))]
+    {
+        Vec::new()
+    }
 }
 
 /// Candidate sidecar binary directories relative to the running Spark executable.

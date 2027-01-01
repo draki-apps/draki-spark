@@ -23,6 +23,7 @@ use crate::permissions::PermissionGuard;
 
 mod cache;
 mod delegate;
+mod delegate_context;
 mod dispatch;
 mod host;
 mod host_ax;

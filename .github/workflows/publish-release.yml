@@ -108,7 +108,7 @@ jobs:
           rm -rf "$stage"
           mkdir -p "$stage"
           shopt -s nullglob
-          min_plugins=36
+          min_plugins=37
           count=0
           names=()
           for plugin_dir in plugins/spark-plugin-*; do
@@ -278,13 +278,13 @@ jobs:
           rm -rf dist/bundle-resources dist/rg-tmp
           mkdir -p dist/bundle-resources/bin dist/bundle-resources/plugins dist/rg-tmp
 
-          # Extract all 36 WASM plugins so installers work out of the box.
+          # Extract all 37 WASM plugins so installers work out of the box.
           archive="$(ls dist/wasm-archive/spark-wasm-plugins-*.tar.gz | head -n 1)"
           test -s "$archive"
           tar -xzf "$archive" -C dist/bundle-resources/plugins
           plugin_count="$(find dist/bundle-resources/plugins -mindepth 2 -maxdepth 2 -name spark-plugin.toml | wc -l | tr -d ' ')"
-          if [ "$plugin_count" -lt 36 ]; then
-            echo "::error::expected at least 36 bundled WASM plugins, got ${plugin_count}"
+          if [ "$plugin_count" -lt 37 ]; then
+            echo "::error::expected at least 37 bundled WASM plugins, got ${plugin_count}"
             exit 1
           fi
 

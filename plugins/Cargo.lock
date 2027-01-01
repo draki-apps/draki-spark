@@ -874,6 +874,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "spark-plugin-tmux"
+version = "0.2.0"
+dependencies = [
+ "spark-plugin-guest",
+]
+
+[[package]]
 name = "spark-plugin-totp-vault"
 version = "0.2.0"
 dependencies = [

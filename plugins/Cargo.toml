@@ -33,6 +33,7 @@ members = [
   "spark-plugin-snippets",
   "spark-plugin-ssh",
   "spark-plugin-tailscale",
+  "spark-plugin-tmux",
   "spark-plugin-totp-vault",
   "spark-plugin-translate",
   "spark-plugin-web-clipper",

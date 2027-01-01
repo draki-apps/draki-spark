@@ -5,9 +5,9 @@ mod permissions;
 mod runtime;
 
 pub use manifest::{
-    ContextActionManifest, ContextManifest, GlobalMatchManifest, MatchEnv, OcrCapabilityManifest,
-    PluginManifest, PluginProvides, PluginRecord, PreviewCapabilityManifest, ViewModeManifest,
-    ViewsManifest, discover_plugins,
+    ContextActionManifest, ContextManifest, ContextProviderCapabilityManifest, GlobalMatchManifest,
+    MatchEnv, OcrCapabilityManifest, PluginManifest, PluginProvides, PluginRecord,
+    PreviewCapabilityManifest, ViewModeManifest, ViewsManifest, discover_plugins,
 };
 pub use permissions::{PermissionError, PermissionGuard, PluginPermissions};
 pub use runtime::WasmPluginHost;
