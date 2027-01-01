@@ -29,4 +29,6 @@ pub(crate) use webdav::*;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_autostart;
+#[cfg(test)]
 mod tests_help;

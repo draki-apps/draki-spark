@@ -56,6 +56,9 @@ pub struct AppPreferences {
     /// Check for updates on launch. Defaults to on.
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
+    /// Launch Spark automatically in the background at OS login. Defaults to off.
+    #[serde(default)]
+    pub launch_at_login: bool,
 }
 
 impl Default for AppPreferences {
@@ -65,6 +68,7 @@ impl Default for AppPreferences {
             locale: default_locale(),
             vim_mode: default_true(),
             auto_check_updates: default_true(),
+            launch_at_login: false,
         }
     }
 }
@@ -225,6 +229,7 @@ mod tests {
         assert_eq!(loaded.locale, "system");
         assert!(loaded.vim_mode);
         assert!(loaded.auto_check_updates);
+        assert!(!loaded.launch_at_login);
         assert!(!dir.path().join(FILE_NAME).exists());
         assert_eq!(loaded.effective_locale(), detect_system_locale());
         assert!(matches!(detect_system_locale(), "en" | "zh-CN"));
@@ -239,6 +244,7 @@ mod tests {
             locale: "zh-CN".to_owned(),
             vim_mode: false,
             auto_check_updates: false,
+            launch_at_login: true,
         };
         prefs.save(&config_dir).expect("save");
         let path = config_dir.join(FILE_NAME);
@@ -246,8 +252,26 @@ mod tests {
         assert!(!config_dir.join("preferences.json.tmp").exists());
         let text = fs::read_to_string(&path).expect("read");
         assert!(text.ends_with('\n'));
-        assert!(text.contains("\"theme\": \"dark\""));
+        let raw_json: serde_json::Value = serde_json::from_str(&text).expect("valid json");
+        assert_eq!(raw_json["theme"], "dark");
+        assert_eq!(raw_json["locale"], "zh-CN");
+        assert_eq!(raw_json["vim_mode"], false);
+        assert_eq!(raw_json["auto_check_updates"], false);
+        assert_eq!(raw_json["launch_at_login"], true);
         assert_eq!(AppPreferences::load_or_default(&config_dir), prefs);
+    }
+
+    #[test]
+    fn save_cleans_up_temp_file_when_atomic_rename_fails() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let blocking_dir = dir.path().join(FILE_NAME);
+        fs::create_dir(&blocking_dir).expect("create blocking directory");
+        let err = AppPreferences::default()
+            .save(dir.path())
+            .expect_err("saving over a directory must fail");
+        assert!(err.to_string().contains("replace"));
+        assert!(!dir.path().join("preferences.json.tmp").exists());
+        assert!(blocking_dir.is_dir());
     }
 
     #[test]
@@ -261,7 +285,19 @@ mod tests {
         assert_eq!(loaded.locale, "system");
         assert!(!loaded.vim_mode);
         assert!(loaded.auto_check_updates);
+        assert!(!loaded.launch_at_login);
         assert_eq!(fs::read_to_string(&path).expect("read"), raw);
+
+        let autostart_only = tempfile::tempdir().expect("tempdir");
+        fs::write(
+            autostart_only.path().join(FILE_NAME),
+            r#"{"launch_at_login":true}"#,
+        )
+        .expect("write");
+        let autostart_loaded = AppPreferences::load_or_default(autostart_only.path());
+        assert!(autostart_loaded.launch_at_login);
+        assert_eq!(autostart_loaded.theme, "system");
+        assert!(autostart_loaded.vim_mode);
     }
 
     #[test]
@@ -302,5 +338,18 @@ mod tests {
             AppPreferences::default().effective_locale(),
             detect_system_locale()
         );
+
+        assert_eq!(classify_runtime_locale(""), None);
+        assert_eq!(classify_runtime_locale("C"), None);
+        assert_eq!(classify_runtime_locale("POSIX"), None);
+        assert_eq!(classify_runtime_locale("C.UTF-8"), None);
+        assert_eq!(classify_runtime_locale("zh_CN.UTF-8"), Some("zh-CN"));
+        assert_eq!(
+            classify_runtime_locale("\"zh_CN.UTF-8@currency=CNY\""),
+            Some("zh-CN")
+        );
+        assert_eq!(classify_runtime_locale("zh-Hans-CN"), Some("zh-CN"));
+        assert_eq!(classify_runtime_locale("en_US.UTF-8"), Some("en"));
+        assert_eq!(classify_runtime_locale("fr_FR.UTF-8"), Some("en"));
     }
 }

@@ -25,6 +25,61 @@ impl State {
             Err(err) => self.status_toast = format!("Could not save language: {err}"),
         }
     }
+    pub(crate) fn do_toggle_launch_at_login(&mut self) {
+        let desired = !self.launch_at_login;
+        let outcome = crate::runtime_bridge::set_autostart_enabled(desired);
+        self.apply_autostart_toggle(outcome);
+    }
+    pub(crate) fn apply_autostart_view(&mut self, view: crate::runtime_bridge::AutostartView) {
+        self.launch_at_login = view.enabled;
+        self.autostart_error = if view.error.is_empty() {
+            String::new()
+        } else {
+            self.format_autostart_ui_error(&view.error)
+        };
+    }
+    pub(crate) fn apply_autostart_toggle(
+        &mut self,
+        outcome: Result<bool, crate::runtime_bridge::AutostartToggleError>,
+    ) {
+        match outcome {
+            Ok(enabled) => {
+                self.launch_at_login = enabled;
+                self.autostart_error.clear();
+            }
+            Err(err) => {
+                self.launch_at_login = err.actual_enabled;
+                let formatted = self.format_autostart_ui_error(&err.message);
+                self.autostart_error = formatted.clone();
+                self.status_toast = formatted;
+            }
+        }
+    }
+    pub(crate) fn do_on_autostart_status(&mut self, payload: String) {
+        if let Ok(status) =
+            serde_json::from_str::<draki_plugin_autostart::AutostartStatus>(&payload)
+            && (status.app_name.is_empty()
+                || status.app_name == crate::autostart::SPARK_AUTOSTART_APP_ID)
+        {
+            self.launch_at_login = status.enabled;
+            self.autostart_error.clear();
+        }
+    }
+    pub(crate) fn do_on_autostart_error(&mut self, payload: String) {
+        let cleaned = crate::autostart::sanitize_autostart_error_text(&payload, None);
+        let formatted = self.format_autostart_ui_error(&cleaned);
+        self.launch_at_login = crate::runtime_bridge::load_autostart_view().enabled;
+        self.autostart_error = formatted.clone();
+        self.status_toast = formatted;
+    }
+    fn format_autostart_ui_error(&self, detail: &str) -> String {
+        let prefix = if self.effective_locale.eq_ignore_ascii_case("zh-CN") {
+            "无法更新开机自启"
+        } else {
+            "Could not update Launch at Login"
+        };
+        format!("{prefix}: {detail}")
+    }
     pub(crate) fn do_toggle_vim_mode(&mut self) {
         self.vim_mode = !self.vim_mode;
         if let Err(err) = crate::runtime_bridge::save_vim_mode(self.vim_mode) {
@@ -102,6 +157,7 @@ impl State {
         self.theme_pref = crate::runtime_bridge::load_theme_pref();
         self.locale_pref = crate::runtime_bridge::load_locale_pref();
         self.effective_locale = crate::runtime_bridge::effective_locale();
+        self.apply_autostart_view(crate::runtime_bridge::load_autostart_view());
         self.vim_mode = crate::runtime_bridge::load_vim_mode();
         self.apply_update_state(crate::runtime_bridge::updater_snapshot());
         let hotkey = crate::runtime_bridge::current_hotkey_view();

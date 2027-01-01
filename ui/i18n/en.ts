@@ -82,6 +82,10 @@ export const en = {
         english: 'English',
         zhCN: '简体中文',
       },
+      autostart: {
+        title: 'Launch at Login',
+        hint: 'Start Spark automatically in the background when you sign in',
+      },
       vim: {
         title: 'Vim / Leap Mode',
         hint: 'Drive the launcher from the keyboard',

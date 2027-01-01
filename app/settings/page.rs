@@ -92,6 +92,8 @@ pub struct State {
     pub theme_pref: String,
     pub locale_pref: String,
     pub effective_locale: String,
+    pub launch_at_login: bool,
+    pub autostart_error: String,
     pub vim_mode: bool,
     pub updater_status: String,
     pub updater_current_version: String,
@@ -179,6 +181,20 @@ impl State {
 
     pub fn set_locale_pref(&mut self, pref: String) {
         self.do_set_locale_pref(pref)
+    }
+
+    pub fn toggle_launch_at_login(&mut self) {
+        self.do_toggle_launch_at_login()
+    }
+
+    #[draki(on_plugin_event = "autostart:status")]
+    pub fn on_autostart_status(&mut self, payload: String) {
+        self.do_on_autostart_status(payload)
+    }
+
+    #[draki(on_plugin_event = "autostart:error")]
+    pub fn on_autostart_error(&mut self, payload: String) {
+        self.do_on_autostart_error(payload)
     }
 
     pub fn toggle_vim_mode(&mut self) {

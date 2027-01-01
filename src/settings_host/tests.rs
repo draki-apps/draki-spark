@@ -153,3 +153,191 @@ fn open_and_close_settings_do_not_panic_without_a_window() {
     close_settings_for(false);
     assert!(!super::super::launcher_is_visible());
 }
+
+struct FailingToggleBackend {
+    enabled: std::sync::atomic::AtomicBool,
+    fail_enable: bool,
+    fail_disable: bool,
+    fail_query: bool,
+}
+
+impl draki_plugin_autostart::AutostartBackend for FailingToggleBackend {
+    fn enable(
+        &self,
+        _config: &draki_plugin_autostart::AutostartConfig,
+    ) -> Result<(), draki_plugin_autostart::AutostartError> {
+        if self.fail_enable {
+            return Err(draki_plugin_autostart::AutostartError::BackendFailed {
+                operation: "enable",
+                message: "app path doesn't exist: /Users/dev_user/target/debug/spark".to_string(),
+            });
+        }
+        self.enabled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn disable(
+        &self,
+        _config: &draki_plugin_autostart::AutostartConfig,
+    ) -> Result<(), draki_plugin_autostart::AutostartError> {
+        if self.fail_disable {
+            return Err(draki_plugin_autostart::AutostartError::BackendFailed {
+                operation: "disable",
+                message:
+                    "permission denied: /Users/dev_user/Library/LaunchAgents/dev.draki.spark.plist"
+                        .to_string(),
+            });
+        }
+        self.enabled
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn is_enabled(
+        &self,
+        _config: &draki_plugin_autostart::AutostartConfig,
+    ) -> Result<bool, draki_plugin_autostart::AutostartError> {
+        if self.fail_query {
+            return Err(draki_plugin_autostart::AutostartError::BackendFailed {
+                operation: "is_enabled",
+                message: "stat denied: /Users/dev_user/Library/LaunchAgents".to_string(),
+            });
+        }
+        Ok(self.enabled.load(std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+fn sample_autostart_config() -> draki_plugin_autostart::AutostartConfig {
+    #[cfg(windows)]
+    let exe = std::path::PathBuf::from(r"C:\Program Files\Spark\spark.exe");
+    #[cfg(not(windows))]
+    let exe = std::path::PathBuf::from("/Applications/Spark.app/Contents/MacOS/spark");
+    draki_plugin_autostart::AutostartConfig::new(crate::autostart::SPARK_AUTOSTART_APP_ID, exe)
+        .expect("valid sample config")
+        .with_hidden(true)
+}
+
+#[test]
+fn autostart_host_persists_preferences_queries_live_os_state_and_reports_failures() {
+    let dir = super::super::tests_support::TestTemp::new("spark-autostart-host");
+    let prefs_path = dir.path().join("preferences.json");
+    std::fs::write(&prefs_path, br#"{"theme":"dark","custom_flag":7}"#).unwrap();
+
+    let backend = std::sync::Arc::new(draki_plugin_autostart::InMemoryAutostartBackend::new());
+    let autostart =
+        crate::autostart::SparkAutostart::new(sample_autostart_config(), backend.clone());
+
+    assert_eq!(
+        load_autostart_view_with(&autostart),
+        AutostartView {
+            enabled: false,
+            error: String::new(),
+        }
+    );
+
+    assert_eq!(
+        set_autostart_enabled_with(&autostart, dir.path(), true),
+        Ok(true)
+    );
+    assert_eq!(
+        load_autostart_view_with(&autostart),
+        AutostartView {
+            enabled: true,
+            error: String::new(),
+        }
+    );
+    let stored: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&prefs_path).unwrap()).unwrap();
+    assert_eq!(stored["launch_at_login"], true);
+    assert_eq!(stored["theme"], "dark");
+    assert_eq!(stored["custom_flag"], 7);
+    let typed_prefs = spark_core::AppPreferences::load_or_default(dir.path());
+    assert!(typed_prefs.launch_at_login);
+    assert_eq!(typed_prefs.theme, "dark");
+
+    // External OS removal (e.g. user removed Login Item in System Settings) overrides cached JSON.
+    draki_plugin_autostart::AutostartBackend::disable(&*backend, autostart.config()).unwrap();
+    assert_eq!(
+        load_autostart_view_with(&autostart),
+        AutostartView {
+            enabled: false,
+            error: String::new(),
+        }
+    );
+
+    // Query failure returns enabled=false with sanitized error message.
+    let fail_query = crate::autostart::SparkAutostart::new(
+        sample_autostart_config(),
+        std::sync::Arc::new(FailingToggleBackend {
+            enabled: std::sync::atomic::AtomicBool::new(true),
+            fail_enable: false,
+            fail_disable: false,
+            fail_query: true,
+        }),
+    );
+    assert_eq!(
+        load_autostart_view_with(&fail_query),
+        AutostartView {
+            enabled: false,
+            error: "is_enabled failed: stat denied: <path>".to_string(),
+        }
+    );
+
+    // Failed OS enable reports actual_enabled=false, sanitizes paths, and does not write true.
+    let fail_dir = super::super::tests_support::TestTemp::new("spark-autostart-fail");
+    let fail_enable = crate::autostart::SparkAutostart::new(
+        sample_autostart_config(),
+        std::sync::Arc::new(FailingToggleBackend {
+            enabled: std::sync::atomic::AtomicBool::new(false),
+            fail_enable: true,
+            fail_disable: false,
+            fail_query: false,
+        }),
+    );
+    let err = set_autostart_enabled_with(&fail_enable, fail_dir.path(), true)
+        .expect_err("enable failure must surface error");
+    assert!(!err.actual_enabled);
+    assert_eq!(
+        err.message,
+        "application executable was not found (run Spark from an installed app bundle)"
+    );
+    assert!(!fail_dir.path().join("preferences.json").exists());
+
+    // Failed OS disable preserves actual_enabled=true and keeps existing preferences.json intact.
+    let disable_dir = super::super::tests_support::TestTemp::new("spark-autostart-disable-fail");
+    std::fs::write(
+        disable_dir.path().join("preferences.json"),
+        br#"{"launch_at_login":true,"theme":"dark"}"#,
+    )
+    .unwrap();
+    let fail_disable = crate::autostart::SparkAutostart::new(
+        sample_autostart_config(),
+        std::sync::Arc::new(FailingToggleBackend {
+            enabled: std::sync::atomic::AtomicBool::new(true),
+            fail_enable: false,
+            fail_disable: true,
+            fail_query: false,
+        }),
+    );
+    let disable_err = set_autostart_enabled_with(&fail_disable, disable_dir.path(), false)
+        .expect_err("disable failure must surface error");
+    assert!(disable_err.actual_enabled);
+    assert_eq!(
+        disable_err.message,
+        "disable failed: permission denied: <path>"
+    );
+    assert!(spark_core::AppPreferences::load_or_default(disable_dir.path()).launch_at_login);
+
+    // Preference write failure (directory at preferences.json) reports actual OS state (`true`).
+    let blocked_dir = super::super::tests_support::TestTemp::new("spark-autostart-blocked");
+    std::fs::create_dir_all(blocked_dir.path().join("preferences.json")).unwrap();
+    let persist_err = set_autostart_enabled_with(&autostart, blocked_dir.path(), true)
+        .expect_err("unwritable preferences.json must report persistence error");
+    assert!(persist_err.actual_enabled);
+    assert!(
+        persist_err
+            .message
+            .starts_with("failed to persist preferences (write preferences.json:")
+    );
+}

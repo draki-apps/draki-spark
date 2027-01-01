@@ -83,6 +83,10 @@ export const zhCN = {
         english: 'English',
         zhCN: '简体中文',
       },
+      autostart: {
+        title: '开机自启',
+        hint: '登录系统时在后台自动启动 Spark',
+      },
       vim: {
         title: 'Vim / Leap 模式',
         hint: '用键盘驱动启动器',

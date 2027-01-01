@@ -80,6 +80,7 @@ draki-runtime = { git = "https://github.com/draki-apps/draki.git", branch = "mai
 draki-gpui-core = { git = "https://github.com/draki-apps/draki.git", branch = "main", features = [
   "motion",
 ] }
+draki-plugin-autostart = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
 draki-plugin-clipboard = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
 draki-plugin-global-hotkey = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
 draki-plugin-i18n = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
@@ -124,6 +125,7 @@ reqwest.workspace = true
 semver = "1"
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 url.workspace = true
@@ -133,6 +135,7 @@ draki-contract.workspace = true
 draki-ops.workspace = true
 draki-runtime.workspace = true
 draki-gpui-core.workspace = true
+draki-plugin-autostart.workspace = true
 draki-plugin-clipboard.workspace = true
 draki-plugin-global-hotkey.workspace = true
 draki-plugin-i18n.workspace = true

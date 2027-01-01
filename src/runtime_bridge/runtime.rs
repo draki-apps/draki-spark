@@ -55,6 +55,7 @@ pub(in crate::runtime_bridge) struct LatestSearch {
 pub struct SparkRuntime {
     pub(in crate::runtime_bridge) tokio: tokio::runtime::Runtime,
     pub(in crate::runtime_bridge) updater: Arc<crate::updater::SparkUpdater>,
+    pub(in crate::runtime_bridge) autostart: Arc<crate::autostart::SparkAutostart>,
     pub(in crate::runtime_bridge) engine: SparkEngine,
     pub(in crate::runtime_bridge) hub: Arc<PluginHub>,
     pub(in crate::runtime_bridge) opener: Mutex<OpenerPlugin>,
@@ -128,6 +129,11 @@ impl SparkRuntime {
             crate::updater::SparkUpdater::with_default_manifest()
                 .expect("spark updater configuration"),
         );
+        let autostart = Arc::new(build_runtime_autostart());
+        if let Some(handle) = APP_HANDLE.get().cloned() {
+            updater.attach_app_handle(handle.clone());
+            autostart.attach_app_handle(handle);
+        }
 
         let clipboard_io = Mutex::new(match ClipboardPlugin::system() {
             Ok(plugin) => Some(plugin),
@@ -140,6 +146,7 @@ impl SparkRuntime {
         Self {
             tokio,
             updater,
+            autostart,
             engine,
             hub,
             opener: Mutex::new(OpenerPlugin::system()),
@@ -242,5 +249,16 @@ impl SparkRuntime {
     ) -> T {
         let mut manager = lock_mutex(&self.hotkeys);
         operation(&mut manager)
+    }
+}
+
+fn build_runtime_autostart() -> crate::autostart::SparkAutostart {
+    let use_in_memory = cfg!(test)
+        || std::env::var_os("SPARK_HEADLESS_TEST").is_some()
+        || std::env::var_os("DRAKI_DEVTOOLS").is_some();
+    if use_in_memory {
+        crate::autostart::SparkAutostart::in_memory()
+    } else {
+        crate::autostart::SparkAutostart::system()
     }
 }

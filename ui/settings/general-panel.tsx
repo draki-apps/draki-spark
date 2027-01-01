@@ -9,7 +9,12 @@ import {
   Text,
 } from '@draki/core';
 import { KitButton } from '@draki/gpui-kit';
-import { MonitorIcon, MoonIcon, SunIcon } from '@phosphor-icons/react/ssr';
+import {
+  MonitorIcon,
+  MoonIcon,
+  SunIcon,
+  WarningCircleIcon,
+} from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
 import { CARD, HINT, INK, SEG, SEG_TRACK, TITLE } from './styles';
@@ -167,6 +172,49 @@ export function GeneralPanel({
             </Row>
           </Container>
         </Row>
+      </Container>
+      <Container data-testid="spark-autostart-card" class={CARD}>
+        <Column class="w-full gap-2">
+          <Row class="w-full gap-4 items-center">
+            <Column class="flex-1 min-w-0 gap-1">
+              <Text
+                data-testid="spark-autostart-title"
+                style={{ fontFamily: geist }}
+                class={`${TITLE} truncate`}
+              >
+                {tx('Launch at Login', '开机自启')}
+              </Text>
+              <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
+                {tx(
+                  'Start Spark automatically in the background when you sign in',
+                  '登录系统时在后台自动启动 Spark',
+                )}
+              </Text>
+            </Column>
+            <Container class="shrink-0">
+              <Switch
+                data-testid="spark-autostart-switch"
+                checked={model.launch_at_login}
+                onToggle={actions.toggleLaunchAtLogin}
+              />
+            </Container>
+          </Row>
+          {model.autostart_error
+            .isEmpty()
+            .not()
+            .branch(
+              <Row class="w-full gap-2 items-center pt-0.5">
+                <WarningCircleIcon className="size-3.5 shrink-0 text-[#c46a00] dark:text-[#f5a756]" />
+                <Text
+                  data-testid="spark-autostart-error"
+                  style={{ fontFamily: geist }}
+                  class="flex-1 min-w-0 text-[11px] text-[#8a4b00] dark:text-[#f5a756]"
+                >
+                  {model.autostart_error}
+                </Text>
+              </Row>,
+            )}
+        </Column>
       </Container>
       <Container class={CARD}>
         <Row class="w-full gap-4 items-center">

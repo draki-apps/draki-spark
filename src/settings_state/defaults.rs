@@ -3,6 +3,8 @@ pub(crate) fn default_state() -> super::super::State {
         theme_pref: "system".to_string(),
         locale_pref: "system".to_string(),
         effective_locale: "en".to_string(),
+        launch_at_login: false,
+        autostart_error: String::new(),
         vim_mode: true,
         updater_status: "idle".to_string(),
         updater_current_version: env!("CARGO_PKG_VERSION").to_string(),

@@ -288,8 +288,14 @@ fn normalize_theme(raw: &str) -> &'static str {
 fn mutate_preferences(
     update: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
 ) -> anyhow::Result<()> {
-    let dir = super::spark_config_dir();
-    std::fs::create_dir_all(&dir).context("create spark config dir")?;
+    mutate_preferences_in(&super::spark_config_dir(), update)
+}
+
+pub(super) fn mutate_preferences_in(
+    dir: &Path,
+    update: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
+) -> anyhow::Result<()> {
+    std::fs::create_dir_all(dir).context("create spark config dir")?;
     let path = dir.join(super::PREFERENCES_FILE);
     let mut value = std::fs::read(&path)
         .ok()
@@ -314,10 +320,19 @@ fn map_quicklink(entry: spark_core::QuicklinkEntry) -> QuicklinkCard {
     }
 }
 
+mod autostart;
 mod nav;
 mod permissions;
 mod webdav;
 
+#[cfg(test)]
+pub(crate) use autostart::ClearAutostartGuard;
+pub use autostart::{
+    AutostartToggleError, AutostartView, autostart_plugin, load_autostart_view,
+    set_autostart_enabled,
+};
+#[allow(unused_imports)]
+pub(crate) use autostart::{load_autostart_view_with, set_autostart_enabled_with};
 pub use nav::{
     current_settings_tab, navigate_settings, save_settings_tab, set_return_to_help_index,
     settings_sidebar_counts, take_return_to_help_index,

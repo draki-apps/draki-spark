@@ -1,5 +1,6 @@
 mod allocator;
 mod app_icons;
+mod autostart;
 mod generated;
 mod hotkey_backend;
 mod plugin_hub;
@@ -77,6 +78,7 @@ fn main() {
     let _runtime = runtime_bridge::install();
     let disable_os_integrations =
         std::env::var("SPARK_HEADLESS_TEST").is_ok() || std::env::var("DRAKI_DEVTOOLS").is_ok();
+    let start_hidden = !disable_os_integrations && autostart::should_start_hidden_from_os_args();
     window_focus::set_auto_hide_enabled(!disable_os_integrations);
 
     let builder = App::builder()
@@ -153,6 +155,8 @@ fn main() {
     builder
         .plugin(multi_window)
         .expect("register multi-window")
+        .plugin(runtime_bridge::autostart_plugin())
+        .expect("register autostart")
         .plugin(runtime_bridge::updater_plugin())
         .expect("register updater")
         .plugin(i18n)
@@ -187,11 +191,15 @@ fn main() {
             }
             _ => {}
         })
-        .on_window_ready(|_ctx, window| {
+        .on_window_ready(move |_ctx, window| {
             if window.window_id() != draki_runtime::PRIMARY_WINDOW_LABEL {
                 return Ok(());
             }
-            runtime_bridge::show_launcher();
+            if start_hidden {
+                runtime_bridge::hide_launcher();
+            } else {
+                runtime_bridge::show_launcher();
+            }
             Ok(())
         })
         .on_shutdown(|_| runtime_bridge::cancel_runtime())

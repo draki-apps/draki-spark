@@ -54,7 +54,8 @@ pub fn install() -> Arc<SparkRuntime> {
 pub fn install_app_handle(handle: AppHandle) {
     let _ = APP_HANDLE.set(handle.clone());
     if let Some(runtime) = RUNTIME.get() {
-        runtime.updater.attach_app_handle(handle);
+        runtime.updater.attach_app_handle(handle.clone());
+        runtime.autostart.attach_app_handle(handle);
     }
 }
 pub fn current_app_handle() -> Option<AppHandle> {
