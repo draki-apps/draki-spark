@@ -15,8 +15,12 @@ use tokio_util::sync::CancellationToken;
 mod command_util;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_child;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "linux", test))]
+mod portal;
 #[cfg(all(test, target_os = "macos"))]
 mod render;
 #[cfg(test)]

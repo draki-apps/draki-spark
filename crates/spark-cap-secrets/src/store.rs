@@ -23,7 +23,7 @@ fn memory_slots() -> &'static Mutex<MemoryMap> {
     SLOTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Keychain-backed secret store. Construct [`SecretStore::unsupported`] in tests.
+/// OS-backed secret store. Construct [`SecretStore::unsupported`] in tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SecretStore {
     backend: Backend,
@@ -90,6 +90,31 @@ impl SecretStore {
             Backend::Unsupported => false,
             #[cfg(test)]
             Backend::Memory => false,
+        }
+    }
+
+    pub fn has_secret(&self, service: &str, account: &str) -> anyhow::Result<bool> {
+        validate_label("service", service)?;
+        validate_label("account", account)?;
+        match self.backend {
+            Backend::Platform => {
+                if let Some(fixture) = spark_core::bdd_fixture::active()
+                    && let Some(value) = fixture.get_secret(service, account)
+                {
+                    if let Some(mut raw) = value {
+                        crate::secret::zeroize_slice(&mut raw);
+                        return Ok(true);
+                    }
+                    return Ok(false);
+                }
+                platform_has_secret(service, account)
+            }
+            Backend::Unsupported => Err(Unsupported.into()),
+            #[cfg(test)]
+            Backend::Memory => Ok(memory_slots()
+                .lock()
+                .expect("secret memory lock")
+                .contains_key(&(service.to_string(), account.to_string()))),
         }
     }
 
@@ -175,12 +200,40 @@ impl SecretStore {
     }
 }
 
+fn platform_has_secret(service: &str, account: &str) -> anyhow::Result<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        Ok(crate::keychain::get_secret(service, account)?.is_some())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows::has_secret(service, account)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux::has_secret(service, account)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (service, account);
+        Err(Unsupported.into())
+    }
+}
+
 fn platform_get_secret(service: &str, account: &str) -> anyhow::Result<Option<SecretBytes>> {
     #[cfg(target_os = "macos")]
     {
         crate::keychain::get_secret(service, account)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows::get_secret(service, account)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux::get_secret(service, account)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = (service, account);
         Err(Unsupported.into())
@@ -197,7 +250,15 @@ fn platform_set_secret(
     {
         crate::keychain::set_secret(service, account, secret, require_biometry)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows::set_secret(service, account, secret, require_biometry)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux::set_secret(service, account, secret, require_biometry)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = (service, account, secret, require_biometry);
         Err(Unsupported.into())
@@ -209,7 +270,15 @@ fn platform_delete_secret(service: &str, account: &str) -> anyhow::Result<()> {
     {
         crate::keychain::delete_secret(service, account)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows::delete_secret(service, account)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux::delete_secret(service, account)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = (service, account);
         Err(Unsupported.into())

@@ -3,10 +3,17 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use anyhow::Context;
 use tokio_util::sync::CancellationToken;
 
 use super::command_util;
+use super::linux_child::{ChildEnd, run_child};
+use super::portal::{
+    GJS_PORTAL_SCREENSHOT, PORTAL_CAPTURE_TIMEOUT, PORTAL_UNAVAILABLE_EXIT, PY_PORTAL_SCREENSHOT,
+    PortalScreenshotOutcome, cleanup_portal_stdout_file, is_gnome_session, parse_file_uri_to_path,
+    parse_portal_screenshot_response, relocate_and_cleanup_portal_file,
+};
+
+const CAPTURE_CHILD_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) fn read_clipboard_png() -> Option<(Vec<u8>, u32, u32)> {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
@@ -38,11 +45,21 @@ pub(super) async fn capture(
     }
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
     let x11 = std::env::var_os("DISPLAY").is_some();
-    let mut shots = Vec::new();
-    if wayland || !x11 {
-        shots.push(Shot::Grim);
+    let gnome = is_gnome_session();
+    let mut shots = vec![Shot::Portal];
+    if gnome {
+        shots.push(Shot::Gnome);
+        if wayland || !x11 {
+            shots.push(Shot::Grim);
+        }
+        shots.extend([Shot::Spectacle, Shot::Xfce, Shot::Import]);
+    } else {
+        if wayland || !x11 {
+            shots.push(Shot::Grim);
+        }
+        shots.extend([Shot::Gnome, Shot::Spectacle, Shot::Xfce, Shot::Import]);
     }
-    shots.extend([Shot::Spectacle, Shot::Gnome, Shot::Xfce, Shot::Import]);
+
     let mut attempted = false;
     let mut last_failure = None;
     for shot in shots {
@@ -70,7 +87,7 @@ pub(super) async fn capture(
             "headless"
         };
         anyhow::bail!(
-            "no screenshot tool is installed for {session}; install one of: grim and slurp (Wayland), spectacle, gnome-screenshot, xfce4-screenshooter, or ImageMagick import"
+            "no screenshot tool is installed for {session}; enable `xdg-desktop-portal` (`org.freedesktop.portal.Screenshot`) or install one of: gnome-screenshot, grim and slurp (Wayland), spectacle, xfce4-screenshooter, or ImageMagick import"
         );
     }
     if let Some(message) = last_failure {
@@ -81,6 +98,7 @@ pub(super) async fn capture(
 
 #[derive(Clone, Copy)]
 enum Shot {
+    Portal,
     Grim,
     Spectacle,
     Gnome,
@@ -129,6 +147,7 @@ async fn run_shot(
         return Ok(CaptureResult::Unavailable);
     }
     match shot {
+        Shot::Portal => capture_portal(out_path, cancel).await,
         Shot::Grim => capture_grim(out_path, cancel).await,
         Shot::Spectacle => {
             let mut command = tokio::process::Command::new("spectacle");
@@ -155,6 +174,13 @@ async fn run_shot(
 
 fn shot_available(shot: Shot) -> bool {
     match shot {
+        Shot::Portal => {
+            (std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
+                || std::env::var_os("WAYLAND_DISPLAY").is_some()
+                || std::env::var_os("DISPLAY").is_some())
+                && (command_util::command_on_path("gjs")
+                    || command_util::command_on_path("python3"))
+        }
         Shot::Grim => {
             command_util::command_on_path("grim") && command_util::command_on_path("slurp")
         }
@@ -165,17 +191,90 @@ fn shot_available(shot: Shot) -> bool {
     }
 }
 
+async fn capture_portal(
+    out_path: &Path,
+    cancel: &CancellationToken,
+) -> anyhow::Result<CaptureResult> {
+    for (program, script) in [
+        ("gjs", GJS_PORTAL_SCREENSHOT),
+        ("python3", PY_PORTAL_SCREENSHOT),
+    ] {
+        if !command_util::command_on_path(program) {
+            continue;
+        }
+        let mut command = tokio::process::Command::new(program);
+        command.args(["-c", script]);
+        match run_child(&mut command, cancel, PORTAL_CAPTURE_TIMEOUT).await? {
+            ChildEnd::Missing => continue,
+            ChildEnd::TimedOut => {
+                let _ = std::fs::remove_file(out_path);
+                return Ok(CaptureResult::Failed(format!(
+                    "xdg-desktop-portal Screenshot timed out after {}s",
+                    PORTAL_CAPTURE_TIMEOUT.as_secs()
+                )));
+            }
+            ChildEnd::Cancelled(partial_stdout) => {
+                cleanup_portal_stdout_file(&partial_stdout);
+                let _ = std::fs::remove_file(out_path);
+                return Ok(CaptureResult::Cancelled);
+            }
+            ChildEnd::Finished(collected) => {
+                if collected.status.code() == Some(PORTAL_UNAVAILABLE_EXIT)
+                    || !collected.status.success()
+                {
+                    continue;
+                }
+                let text = String::from_utf8_lossy(&collected.stdout);
+                match parse_portal_screenshot_response(&text) {
+                    PortalScreenshotOutcome::Cancelled => {
+                        let _ = std::fs::remove_file(out_path);
+                        return Ok(CaptureResult::Cancelled);
+                    }
+                    PortalScreenshotOutcome::Unavailable | PortalScreenshotOutcome::Malformed => {
+                        continue;
+                    }
+                    PortalScreenshotOutcome::SavedUri(uri) => {
+                        let Some(portal_path) = parse_file_uri_to_path(&uri) else {
+                            return Ok(CaptureResult::Failed(
+                                "xdg-desktop-portal returned an invalid screenshot file URI"
+                                    .to_owned(),
+                            ));
+                        };
+                        if let Err(err) = relocate_and_cleanup_portal_file(&portal_path, out_path) {
+                            let _ = std::fs::remove_file(out_path);
+                            return Ok(CaptureResult::Failed(format!(
+                                "failed to read portal screenshot: {err}"
+                            )));
+                        }
+                        if super::captured_png(out_path) {
+                            return Ok(CaptureResult::Saved(out_path.to_path_buf()));
+                        }
+                        return Ok(CaptureResult::Failed(
+                            "xdg-desktop-portal screenshot was not a valid PNG".to_owned(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(CaptureResult::Unavailable)
+}
+
 async fn capture_grim(
     out_path: &Path,
     cancel: &CancellationToken,
 ) -> anyhow::Result<CaptureResult> {
     let mut command = tokio::process::Command::new("slurp");
-    let ended = run_child(&mut command, cancel).await?;
+    let ended = run_child(&mut command, cancel, CAPTURE_CHILD_TIMEOUT).await?;
     let collected = match ended {
         ChildEnd::Missing => return Ok(CaptureResult::Unavailable),
-        ChildEnd::Cancelled => {
+        ChildEnd::Cancelled(_) => {
             let _ = std::fs::remove_file(out_path);
             return Ok(CaptureResult::Cancelled);
+        }
+        ChildEnd::TimedOut => {
+            let _ = std::fs::remove_file(out_path);
+            return Ok(CaptureResult::Failed("slurp timed out".to_owned()));
         }
         ChildEnd::Finished(collected) => collected,
     };
@@ -188,11 +287,15 @@ async fn capture_grim(
     {
         let mut grim = tokio::process::Command::new("grim");
         grim.arg("-g").arg(geometry).arg(out_path);
-        let ended = run_child(&mut grim, cancel).await?;
+        let ended = run_child(&mut grim, cancel, CAPTURE_CHILD_TIMEOUT).await?;
         return match ended {
-            ChildEnd::Cancelled => {
+            ChildEnd::Cancelled(_) => {
                 let _ = std::fs::remove_file(out_path);
                 Ok(CaptureResult::Cancelled)
+            }
+            ChildEnd::TimedOut => {
+                let _ = std::fs::remove_file(out_path);
+                Ok(CaptureResult::Failed("grim timed out".to_owned()))
             }
             ChildEnd::Finished(_) if super::captured_png(out_path) => {
                 Ok(CaptureResult::Saved(out_path.to_path_buf()))
@@ -226,12 +329,16 @@ async fn run_interactive(
     cancel: &CancellationToken,
     name: &str,
 ) -> anyhow::Result<CaptureResult> {
-    let ended = run_child(&mut command, cancel).await?;
+    let ended = run_child(&mut command, cancel, CAPTURE_CHILD_TIMEOUT).await?;
     Ok(match ended {
         ChildEnd::Missing => CaptureResult::Unavailable,
-        ChildEnd::Cancelled => {
+        ChildEnd::Cancelled(_) => {
             let _ = std::fs::remove_file(out_path);
             CaptureResult::Cancelled
+        }
+        ChildEnd::TimedOut => {
+            let _ = std::fs::remove_file(out_path);
+            CaptureResult::Failed(format!("{name} timed out"))
         }
         ChildEnd::Finished(collected) => {
             if super::captured_png(out_path) {
@@ -252,74 +359,4 @@ async fn run_interactive(
             }
         }
     })
-}
-
-struct Collected {
-    status: std::process::ExitStatus,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-    elapsed: Duration,
-}
-
-enum ChildEnd {
-    Finished(Collected),
-    Cancelled,
-    Missing,
-}
-
-async fn run_child(
-    command: &mut tokio::process::Command,
-    cancel: &CancellationToken,
-) -> anyhow::Result<ChildEnd> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ChildEnd::Missing);
-        }
-        Err(err) => return Err(err.into()),
-    };
-    let started = std::time::Instant::now();
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
-    let stdout_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stdout_pipe {
-            let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut buf).await;
-        }
-        buf
-    });
-    let stderr_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stderr_pipe {
-            let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut buf).await;
-        }
-        buf
-    });
-    let status = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => {
-            stdout_task.abort();
-            stderr_task.abort();
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-            return Ok(ChildEnd::Cancelled);
-        }
-        status = child.wait() => status.context("failed to wait for screenshot tool")?,
-    };
-    let stdout = stdout_task.await.unwrap_or_default();
-    let stderr = stderr_task.await.unwrap_or_default();
-    if cancel.is_cancelled() {
-        return Ok(ChildEnd::Cancelled);
-    }
-    Ok(ChildEnd::Finished(Collected {
-        status,
-        stdout,
-        stderr,
-        elapsed: started.elapsed(),
-    }))
 }

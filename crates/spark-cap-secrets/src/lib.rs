@@ -1,12 +1,17 @@
 //! OS secret storage for Spark plugins.
 //!
-//! macOS items are written through Security.framework with a biometry-or-passcode
-//! access-control list when requested. Other platforms return [`Unsupported`]
-//! and never shell out to a keychain CLI.
+//! - **macOS**: Security.framework generic-password items with optional biometry-or-passcode ACL.
+//! - **Windows**: Credential Manager (`advapi32` DPAPI-backed `CRED_TYPE_GENERIC`) under
+//!   `dev.draki.spark:<service>:<account>`.
+//! - **Linux**: GNOME Keyring / Freedesktop Secret Service via `secret-tool` (`stdin`-only secret
+//!   piping with bounded 10s timeout).
+//! - **Other platforms**: Return [`Unsupported`].
 
 mod acl;
+mod linux;
 mod secret;
 mod store;
+mod windows;
 
 #[cfg(target_os = "macos")]
 mod keychain;
@@ -17,3 +22,5 @@ pub use store::SecretStore;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_platform;

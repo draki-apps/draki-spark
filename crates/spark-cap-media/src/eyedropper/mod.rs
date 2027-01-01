@@ -1,7 +1,9 @@
 //! Screen eyedropper.
 //!
-//! macOS uses `NSColorSampler` (no Screen Recording permission). Linux tries
-//! `hyprpicker`, `xcolor`, then `zenity`. Windows returns a clear error.
+//! macOS uses `NSColorSampler` (no Screen Recording permission). Linux tries GNOME
+//! `org.freedesktop.portal.Screenshot.PickColor` over GDBus first, then falls back
+//! to `hyprpicker`, `xcolor`, and `zenity`. Windows samples the desktop pixel at
+//! the cursor click (`GetCursorPos` + `GetDC(NULL)` / `GetPixel`, `Esc` to cancel).
 
 mod parse;
 
@@ -9,6 +11,8 @@ mod parse;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "windows", test))]
+mod windows;
 
 use tokio_util::sync::CancellationToken;
 
@@ -40,11 +44,8 @@ async fn sample_screen_color() -> anyhow::Result<Option<String>> {
 }
 
 #[cfg(target_os = "windows")]
-fn sample_screen_color() -> impl std::future::Future<Output = anyhow::Result<Option<String>>> + Send
-{
-    std::future::ready(Err(anyhow::anyhow!(
-        "Screen color picking is not available on Windows yet. Copy a #RRGGBB value and search `color #RRGGBB`."
-    )))
+async fn sample_screen_color() -> anyhow::Result<Option<String>> {
+    windows::sample_screen_color().await
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
@@ -55,7 +56,10 @@ fn sample_screen_color() -> impl std::future::Future<Output = anyhow::Result<Opt
     )))
 }
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "linux", test)),
+    allow(dead_code)
+)]
 pub(crate) fn srgb_components_to_hex(red: f64, green: f64, blue: f64) -> String {
     fn channel(value: f64) -> u8 {
         if value.is_nan() {
@@ -74,6 +78,7 @@ pub(crate) fn srgb_components_to_hex(red: f64, green: f64, blue: f64) -> String 
 
 #[cfg(test)]
 mod tests {
+    use super::parse::{PortalColorOutcome, parse_gdbus_pick_color};
     use super::*;
 
     #[test]
@@ -89,6 +94,72 @@ mod tests {
             srgb_components_to_hex(56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0),
             "#38BDF8"
         );
+    }
+
+    #[test]
+    fn gdbus_pick_color_parses_edges_clamps_out_of_range_and_handles_cancel_or_malformed() {
+        assert_eq!(
+            parse_gdbus_pick_color("(uint32 0, {'color': <(0.0, 0.0, 0.0)>})"),
+            PortalColorOutcome::Picked("#000000".to_owned())
+        );
+        assert_eq!(
+            parse_gdbus_pick_color("(uint32 0, {'color': <(1.0, 1.0, 1.0)>})"),
+            PortalColorOutcome::Picked("#FFFFFF".to_owned())
+        );
+        assert_eq!(
+            parse_gdbus_pick_color(
+                "(uint32 0, {'color': <(0.2196078431372549, 0.7411764705882353, 0.9725490196078431)>})"
+            ),
+            PortalColorOutcome::Picked("#38BDF8".to_owned())
+        );
+        assert_eq!(
+            parse_gdbus_pick_color("(uint32 0, {'color': <(double 0.2, double 0.4, double 0.6)>})"),
+            PortalColorOutcome::Picked("#336699".to_owned())
+        );
+        assert_eq!(
+            parse_gdbus_pick_color("({'color': <(0.5, 0.25, 0.75)>},)"),
+            PortalColorOutcome::Picked("#8040BF".to_owned())
+        );
+        assert_eq!(
+            parse_gdbus_pick_color("(0.0, 0.5, 1.0)"),
+            PortalColorOutcome::Picked("#0080FF".to_owned())
+        );
+        assert_eq!(
+            parse_gdbus_pick_color("(uint32 0, {'color': <(-0.35, 1.65, 0.5)>})"),
+            PortalColorOutcome::Picked("#00FF80".to_owned())
+        );
+
+        assert_eq!(
+            parse_gdbus_pick_color("(uint32 1, @a{sv} {})"),
+            PortalColorOutcome::Cancelled
+        );
+        assert_eq!(
+            parse_gdbus_pick_color("(1, {})"),
+            PortalColorOutcome::Cancelled
+        );
+        assert_eq!(
+            parse_gdbus_pick_color("(uint32 2, @a{sv} {})"),
+            PortalColorOutcome::Unavailable
+        );
+
+        for malformed in [
+            "",
+            "   ",
+            "Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown",
+            "(objectpath '/org/freedesktop/portal/desktop/request/1_99/spark_1',)",
+            "(uint32 0, @a{sv} {})",
+            "(uint32 9, {'color': <(0.1, 0.2, 0.3)>})",
+            "(uint32 0, {'color': <(0.1, 0.2)>})",
+            "(uint32 0, {'color': <(0.1, 0.2, 0.3, 0.4)>})",
+            "(uint32 0, {'color': <(nan, 0.5, 0.5)>})",
+            "(uint32 0, {'color': <(inf, 0.5, 0.5)>})",
+        ] {
+            assert_eq!(
+                parse_gdbus_pick_color(malformed),
+                PortalColorOutcome::Malformed,
+                "expected Malformed for {malformed:?}"
+            );
+        }
     }
 
     #[test]
