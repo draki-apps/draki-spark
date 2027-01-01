@@ -157,3 +157,60 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 4
 debug = false
+
+# Cranelift is the runtime JIT that compiles the bundled Wasm plugins on first use (and again
+# whenever a plugin `.wasm` changes, which invalidates the wasmtime disk cache). Left at
+# `opt-level = 0`, a debug build needs ~2-3 CPU-seconds per plugin, so typing the first
+# global query after `just build-wasm` pegs every core for seconds before results appear.
+# Optimizing only the compiler crates keeps Spark's own code fully debuggable.
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+
+[profile.dev.package.cranelift-entity]
+opt-level = 3
+
+[profile.dev.package.cranelift-bforest]
+opt-level = 3
+
+[profile.dev.package.cranelift-bitset]
+opt-level = 3
+
+[profile.dev.package.cranelift-control]
+opt-level = 3
+
+[profile.dev.package.cranelift-frontend]
+opt-level = 3
+
+[profile.dev.package.cranelift-assembler-x64]
+opt-level = 3
+
+[profile.dev.package.regalloc2]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
+
+[profile.dev.package.wasmtime-environ]
+opt-level = 3
+
+[profile.dev.package.wasmparser]
+opt-level = 3
+
+[profile.dev.package.gimli]
+opt-level = 3
+
+# The preview pane renders file contents as a fenced code block, and gpui-component highlights
+# it synchronously inside `Window::draw` on the main thread (syntect over fancy-regex). At
+# `opt-level = 0` that costs ~25 ms of main-thread time per selection change, so arrowing
+# through file results drops frames in debug builds.
+[profile.dev.package.syntect]
+opt-level = 3
+
+[profile.dev.package.fancy-regex]
+opt-level = 3
+
+[profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.regex-syntax]
+opt-level = 3
