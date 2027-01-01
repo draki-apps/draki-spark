@@ -1,6 +1,8 @@
 use super::sandbox;
+use crate::io::{atomic_tmp_name, write_tmp};
 use crate::{
-    MAX_CHUNK_BYTES, fs_list_dir, fs_read_bytes, fs_read_chunk, fs_stat, fs_write_bytes, to_json,
+    MAX_CHUNK_BYTES, fs_authorize_write, fs_list_dir, fs_read_bytes, fs_read_chunk, fs_stat,
+    fs_write_bytes, to_json,
 };
 
 #[test]
@@ -48,6 +50,8 @@ fn stat_list_chunk_and_atomic_write() {
     scope.allowed_paths = vec!["$CONFIG".into()];
     std::fs::write(scope.config_dir.join("settings.json"), b"{}").unwrap();
     std::fs::write(scope.config_dir.join("webdav.json"), b"secret").unwrap();
+    assert!(fs_authorize_write(&scope, scope.config_dir.join("settings.json")).is_ok());
+    assert!(fs_authorize_write(&scope, scope.config_dir.join("webdav.json")).is_err());
     let names: Vec<_> = fs_list_dir(&scope, &scope.config_dir, 10)
         .unwrap()
         .into_iter()
@@ -55,4 +59,30 @@ fn stat_list_chunk_and_atomic_write() {
         .collect();
     assert!(names.contains(&"settings.json".to_owned()));
     assert!(!names.iter().any(|name| name == "webdav.json"));
+}
+
+#[test]
+fn atomic_tmp_uses_unique_suffix_and_refuses_preexisting_or_symlink_targets() {
+    let first = atomic_tmp_name(std::ffi::OsStr::new("notes.txt"));
+    let second = atomic_tmp_name(std::ffi::OsStr::new("notes.txt"));
+    assert_ne!(first, second);
+    let first_str = first.to_string_lossy();
+    assert!(first_str.starts_with(".notes.txt."));
+    assert!(first_str.ends_with(".tmp"));
+
+    let dir = tempfile::tempdir().unwrap();
+    let colliding = dir.path().join(".notes.txt.collision.tmp");
+    std::fs::write(&colliding, b"existing").unwrap();
+    assert!(write_tmp(&colliding, b"overwrite", true).is_err());
+    assert_eq!(std::fs::read(&colliding).unwrap(), b"existing");
+
+    #[cfg(unix)]
+    {
+        let victim = dir.path().join("victim.txt");
+        std::fs::write(&victim, b"intact").unwrap();
+        let link = dir.path().join(".notes.txt.symlink.tmp");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        assert!(write_tmp(&link, b"hijack", true).is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"intact");
+    }
 }

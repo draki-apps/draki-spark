@@ -1,4 +1,7 @@
-use crate::{SEC_ACCESS_USER_PRESENCE, SecretStore, Unsupported, biometric_or_passcode_flags};
+use crate::{
+    SEC_ACCESS_USER_PRESENCE, SecretBytes, SecretStore, Unsupported, biometric_or_passcode_flags,
+    zeroize_slice,
+};
 
 #[test]
 fn acl_is_biometry_or_passcode() {
@@ -7,6 +10,74 @@ fn acl_is_biometry_or_passcode() {
     assert_ne!(flags & (1 << 3), 0, "biometry current set");
     assert_ne!(flags & (1 << 4), 0, "device passcode");
     assert_ne!(flags & (1 << 14), 0, "or");
+}
+
+#[test]
+fn secret_bytes_zeroizes_memory_and_redacts_debug() {
+    let mut raw = vec![0xAA, 0xBB, 0xCC, 0xDD];
+    zeroize_slice(&mut raw);
+    assert_eq!(raw, [0, 0, 0, 0]);
+
+    let secret = SecretBytes::new(b"top-secret-token".to_vec());
+    let debug = format!("{secret:?}");
+    assert!(!debug.contains("top-secret-token"));
+    assert!(debug.contains("REDACTED"));
+    assert_eq!(secret.as_slice(), b"top-secret-token");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn keychain_upsert_updates_first_and_preserves_secret_on_cancel() {
+    use crate::keychain::{
+        ERR_SEC_ITEM_NOT_FOUND, ERR_SEC_SUCCESS, prepare_upsert, upsert_with_ops,
+    };
+    use std::cell::Cell;
+
+    // CoreFoundation objects & ACL build cleanly in-memory before any Keychain mutation.
+    unsafe {
+        assert!(prepare_upsert("dev.draki.spark.test", "acc", b"s3cr3t", false).is_ok());
+        assert!(prepare_upsert("dev.draki.spark.test", "acc", b"s3cr3t", true).is_ok());
+        assert!(prepare_upsert("bad\0label", "acc", b"s3cr3t", false).is_err());
+    }
+
+    // 1. Existing item: SecItemUpdate succeeds -> SecItemAdd is never called.
+    let add_called = Cell::new(false);
+    upsert_with_ops(
+        || ERR_SEC_SUCCESS,
+        || {
+            add_called.set(true);
+            ERR_SEC_SUCCESS
+        },
+    )
+    .unwrap();
+    assert!(!add_called.get());
+
+    // 2. Missing item: SecItemUpdate returns errSecItemNotFound (-25300) -> SecItemAdd runs once.
+    let add_count = Cell::new(0);
+    upsert_with_ops(
+        || ERR_SEC_ITEM_NOT_FOUND,
+        || {
+            add_count.set(add_count.get() + 1);
+            ERR_SEC_SUCCESS
+        },
+    )
+    .unwrap();
+    assert_eq!(add_count.get(), 1);
+
+    // 3. Biometry cancel (-128) or auth failure (-25293): aborts without deleting or adding.
+    for status in [-128, -25293] {
+        let added = Cell::new(false);
+        let err = upsert_with_ops(
+            || status,
+            || {
+                added.set(true);
+                ERR_SEC_SUCCESS
+            },
+        )
+        .unwrap_err();
+        assert!(!added.get(), "add must not run after status {status}");
+        assert!(err.to_string().contains(&status.to_string()), "{err}");
+    }
 }
 
 #[test]
@@ -145,7 +216,6 @@ fn bdd_fixture_serves_secrets_in_memory_without_keychain() {
             .unwrap();
         assert_eq!(migrated.as_deref(), Some(b"seeded-secret".as_slice()));
 
-        // Verify the secret was actually copied forward into the new service namespace.
         store
             .delete_secret("dev.draki.spark.totp", "master")
             .unwrap();
@@ -178,7 +248,6 @@ fn bdd_fixture_serves_secrets_in_memory_without_keychain() {
                 .is_none()
         );
 
-        // Label validation must still reject empty and control-character inputs under fixture.
         for (service, account) in [("", "account"), ("service", ""), ("bad\nname", "account")] {
             let err = store
                 .set_secret(service, account, b"val", false)
@@ -189,7 +258,6 @@ fn bdd_fixture_serves_secrets_in_memory_without_keychain() {
             );
         }
 
-        // Explicit unsupported backend must remain unsupported even when a fixture is active.
         let unsupported = SecretStore::unsupported();
         assert!(!unsupported.is_biometric_supported());
         assert!(
@@ -215,7 +283,6 @@ fn bdd_fixture_serves_secrets_in_memory_without_keychain() {
         );
     });
 
-    // A fixture with `secrets: None` must not force `is_biometric_supported()` on non-macOS.
     with_test_fixture(BddFixture::default(), || {
         let store = SecretStore::new();
         assert_eq!(store.is_biometric_supported(), cfg!(target_os = "macos"));

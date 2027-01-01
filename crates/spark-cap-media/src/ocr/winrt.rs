@@ -1,11 +1,79 @@
 //! Windows.Media.Ocr via PowerShell. The image path is an environment variable, not script text.
 
+use std::io::Read;
 use std::path::Path;
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub(crate) const WINRT_OCR_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const MAX_WINRT_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub(crate) fn output_with_timeout(
+    command: &mut Command,
+    timeout: Duration,
+    max_bytes: usize,
+    label: &str,
+) -> std::io::Result<std::process::Output> {
+    let mut child = command.spawn()?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let stdout_task = thread::spawn(move || drain_capped(stdout, max_bytes));
+    let stderr_task = thread::spawn(move || drain_capped(stderr, max_bytes));
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_task.join();
+                let _ = stderr_task.join();
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("{label} timed out after {}ms", timeout.as_millis()),
+                ));
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_task.join();
+                let _ = stderr_task.join();
+                return Err(err);
+            }
+        }
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: stdout_task.join().unwrap_or_default(),
+        stderr: stderr_task.join().unwrap_or_default(),
+    })
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn drain_capped(pipe: Option<impl Read>, max_bytes: usize) -> Vec<u8> {
+    let mut buf = Vec::new();
+    let Some(mut pipe) = pipe else {
+        return buf;
+    };
+    let _ = (&mut pipe).take(max_bytes as u64).read_to_end(&mut buf);
+    if buf.len() >= max_bytes {
+        let mut discard = [0u8; 4096];
+        while matches!(pipe.read(&mut discard), Ok(n) if n > 0) {}
+    }
+    buf
+}
 
 #[cfg(target_os = "windows")]
 mod windows {
     use std::path::Path;
     use std::process::{Command, Stdio};
+
+    use super::{MAX_WINRT_OUTPUT_BYTES, WINRT_OCR_TIMEOUT, output_with_timeout};
 
     const OCR_SCRIPT: &str = r"
         $ErrorActionPreference = 'Stop'
@@ -91,9 +159,13 @@ mod windows {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x0800_0000);
         }
-        let output = command
-            .output()
-            .map_err(|err| anyhow::anyhow!("Windows OCR failed: {err}"))?;
+        let output = output_with_timeout(
+            &mut command,
+            WINRT_OCR_TIMEOUT,
+            MAX_WINRT_OUTPUT_BYTES,
+            "Windows OCR",
+        )
+        .map_err(|err| anyhow::anyhow!("Windows OCR failed: {err}"))?;
         if output.status.success() {
             return Ok(normalize(&output.stdout));
         }
@@ -131,5 +203,33 @@ pub(super) fn recognize_winrt(path: &Path) -> anyhow::Result<String> {
     {
         let _ = path;
         anyhow::bail!("Windows OCR is only available on Windows");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Stdio;
+
+    use super::*;
+
+    #[test]
+    fn winrt_timeout_kills_hung_subprocess_and_caps_output() {
+        assert_eq!(WINRT_OCR_TIMEOUT, Duration::from_secs(15));
+        assert_eq!(MAX_WINRT_OUTPUT_BYTES, 4 * 1024 * 1024);
+
+        #[cfg(unix)]
+        {
+            let mut hung = Command::new("/bin/sleep");
+            hung.arg("5")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let started = Instant::now();
+            let err =
+                output_with_timeout(&mut hung, Duration::from_millis(60), 1024, "Windows OCR")
+                    .unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+            assert!(started.elapsed() < Duration::from_secs(2));
+        }
     }
 }

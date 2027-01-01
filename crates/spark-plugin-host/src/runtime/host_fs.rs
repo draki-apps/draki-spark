@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::StoreState;
 use super::draki::spark_plugin::types::{FsDirEntry, FsStat as WitStat};
@@ -19,7 +19,7 @@ impl StoreState {
         self.read_scope()
     }
 
-    fn broad_scope(&self) -> FsScope {
+    pub(super) fn broad_scope(&self) -> FsScope {
         let context = lock(&self.host.active_context);
         let config = lock(&self.host.config_dir);
         self.guard.build_fs_scope(
@@ -46,7 +46,7 @@ impl StoreState {
         spark_cap_fs::fs_stat(&self.broad_scope(), &self.host.cache_dir).is_ok()
     }
 
-    fn deny_delegated_write(&self, path: &str) -> Result<(), String> {
+    pub(super) fn deny_delegated_write(&self, path: &str) -> Result<(), String> {
         let Some(exact) = &self.call_ctx.delegated_read_path else {
             return Ok(());
         };
@@ -56,9 +56,23 @@ impl StoreState {
         Ok(())
     }
 
+    pub(super) fn ensure_write_path(&self, path: &str) -> Result<PathBuf, String> {
+        self.require_cap("fs:write")?;
+        self.deny_delegated_write(path)?;
+        let scope = self.broad_scope();
+        let owned = path.to_owned();
+        run_fs_blocking(move || {
+            spark_cap_fs::fs_authorize_write(&scope, &owned).map_err(|err| err.to_string())
+        })
+    }
+
     pub(super) fn stat_path(&self, path: &str) -> Result<WitStat, String> {
         self.require_cap("fs:read")?;
-        let stat = spark_cap_fs::fs_stat(&self.fs_scope(), path).map_err(|err| err.to_string())?;
+        let scope = self.fs_scope();
+        let owned = path.to_owned();
+        let stat = run_fs_blocking(move || {
+            spark_cap_fs::fs_stat(&scope, &owned).map_err(|err| err.to_string())
+        })?;
         Ok(WitStat {
             exists: stat.exists,
             is_dir: stat.is_dir,
@@ -70,8 +84,11 @@ impl StoreState {
 
     pub(super) fn list_dir(&self, path: &str) -> Result<Vec<FsDirEntry>, String> {
         self.require_cap("fs:read")?;
-        let entries = spark_cap_fs::fs_list_dir(&self.fs_scope(), path, LIST_CAP)
-            .map_err(|err| err.to_string())?;
+        let scope = self.fs_scope();
+        let owned = path.to_owned();
+        let entries = run_fs_blocking(move || {
+            spark_cap_fs::fs_list_dir(&scope, &owned, LIST_CAP).map_err(|err| err.to_string())
+        })?;
         let root = Path::new(path);
         Ok(entries
             .into_iter()
@@ -86,15 +103,22 @@ impl StoreState {
 
     pub(super) fn read_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
         self.require_cap("fs:read")?;
-        spark_cap_fs::fs_read_bytes(&self.fs_scope(), path, MAX_READ_BYTES)
-            .map_err(|err| err.to_string())
+        let scope = self.fs_scope();
+        let owned = path.to_owned();
+        run_fs_blocking(move || {
+            spark_cap_fs::fs_read_bytes(&scope, &owned, MAX_READ_BYTES)
+                .map_err(|err| err.to_string())
+        })
     }
 
     pub(super) fn read_chunk(&self, path: &str, offset: u64, len: u32) -> Result<Vec<u8>, String> {
         self.require_cap("fs:read")?;
         let len = usize::try_from(len).unwrap_or(MAX_CHUNK_BYTES);
-        spark_cap_fs::fs_read_chunk(&self.fs_scope(), path, offset, len)
-            .map_err(|err| err.to_string())
+        let scope = self.fs_scope();
+        let owned = path.to_owned();
+        run_fs_blocking(move || {
+            spark_cap_fs::fs_read_chunk(&scope, &owned, offset, len).map_err(|err| err.to_string())
+        })
     }
 
     pub(super) fn write_bytes(
@@ -105,8 +129,13 @@ impl StoreState {
     ) -> Result<(), String> {
         self.require_cap("fs:write")?;
         self.deny_delegated_write(path)?;
-        spark_cap_fs::fs_write_bytes(&self.broad_scope(), path, data, owner_only)
-            .map_err(|err| err.to_string())
+        let scope = self.broad_scope();
+        let owned_path = path.to_owned();
+        let owned_data = data.to_vec();
+        run_fs_blocking(move || {
+            spark_cap_fs::fs_write_bytes(&scope, &owned_path, &owned_data, owner_only)
+                .map_err(|err| err.to_string())
+        })
     }
 
     pub(super) fn sqlite_query(
@@ -117,15 +146,41 @@ impl StoreState {
     ) -> Result<String, String> {
         self.require_cap("fs:read")?;
         let params = parse_params(params_json)?;
-        let rows = spark_cap_fs::fs_sqlite_query(&self.fs_scope(), db_path, sql, &params, SQL_ROWS)
-            .map_err(|err| err.to_string())?;
+        let scope = self.fs_scope();
+        let owned_db = db_path.to_owned();
+        let owned_sql = sql.to_owned();
+        let rows = run_fs_blocking(move || {
+            spark_cap_fs::fs_sqlite_query(&scope, &owned_db, &owned_sql, &params, SQL_ROWS)
+                .map_err(|err| err.to_string())
+        })?;
         serde_json::to_string(&rows).map_err(|err| err.to_string())
     }
 
     pub(super) fn ensure_scope_path(&self, path: &str) -> Result<(), String> {
-        spark_cap_fs::fs_stat(&self.read_scope(), path)
-            .map(|_| ())
-            .map_err(|err| err.to_string())
+        let scope = self.read_scope();
+        let owned = path.to_owned();
+        run_fs_blocking(move || {
+            spark_cap_fs::fs_stat(&scope, &owned)
+                .map(|_| ())
+                .map_err(|err| err.to_string())
+        })
+    }
+}
+
+fn run_fs_blocking<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(|| {
+                handle
+                    .block_on(tokio::task::spawn_blocking(work))
+                    .map_err(|err| format!("blocking fs task failed: {err}"))?
+            })
+        }
+        _ => work(),
     }
 }
 
@@ -160,4 +215,17 @@ fn parse_params(params_json: &str) -> Result<Vec<String>, String> {
             other => other.to_string(),
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run_fs_blocking;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn run_fs_blocking_offloads_to_spawn_blocking_pool() {
+        let caller_thread = std::thread::current().id();
+        let worker_thread =
+            run_fs_blocking(|| Ok(std::thread::current().id())).expect("blocking call succeeds");
+        assert_ne!(caller_thread, worker_thread);
+    }
 }

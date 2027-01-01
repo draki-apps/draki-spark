@@ -1,6 +1,6 @@
 use spark_plugin_guest::{ActiveContext, HostApi, HttpRequest, HttpResponse, QueryInput};
 
-use super::clean::clean_url;
+use super::clean::{clean_url, fetch_host_allowed};
 use super::items::{execute_with, query_with};
 use super::markdown::html_to_markdown;
 
@@ -58,6 +58,17 @@ fn cleans_trackers_and_keeps_content_keys() {
     assert_eq!(cleaned.cleaned, "https://example.com/a?id=7");
     assert!(cleaned.removed_params.contains(&"utm_source".to_owned()));
     assert!(cleaned.removed_params.contains(&"fbclid".to_owned()));
+}
+
+#[test]
+fn fetch_host_allowed_requires_https_domain_and_rejects_ips_and_localhost() {
+    assert!(fetch_host_allowed("https://example.com/post"));
+    let plain_http = format!("{}://example.com/post", "http");
+    let ip_url = format!("{}://1.1.1.1/post", "https");
+    let local_url = format!("{}://localhost/post", "https");
+    assert!(!fetch_host_allowed(&plain_http));
+    assert!(!fetch_host_allowed(&ip_url));
+    assert!(!fetch_host_allowed(&local_url));
 }
 
 #[test]

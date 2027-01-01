@@ -1,14 +1,50 @@
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use anyhow::Context;
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use wasmtime::component::{HasSelf, Linker};
 use wasmtime::{Engine, StoreLimits, StoreLimitsBuilder};
 
 use crate::manifest::PluginManifest;
+use crate::permissions::is_blocked_ip;
 
 use super::{SparkPlugin, StoreState};
+
+struct SsrfSafeDnsResolver;
+
+impl Resolve for SsrfSafeDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let resolved: Vec<SocketAddr> =
+                tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            let validated = validate_resolved_addrs(resolved)?;
+            let iter: Addrs = Box::new(validated.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
+pub(super) fn validate_resolved_addrs(
+    addrs: Vec<SocketAddr>,
+) -> Result<Vec<SocketAddr>, std::io::Error> {
+    if addrs.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AddrNotAvailable,
+            "dns resolution returned no addresses",
+        ));
+    }
+    if addrs.iter().any(|addr| is_blocked_ip(addr.ip())) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "blocked ssrf address",
+        ));
+    }
+    Ok(addrs)
+}
 
 pub(super) fn truncate_chars(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
@@ -115,6 +151,7 @@ pub(super) fn wt<T>(result: wasmtime::Result<T>) -> anyhow::Result<T> {
 
 pub(super) fn build_http() -> anyhow::Result<reqwest::Client> {
     reqwest::Client::builder()
+        .dns_resolver(Arc::new(SsrfSafeDnsResolver))
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .timeout(Duration::from_millis(4_000))
@@ -149,4 +186,46 @@ pub(super) fn expand_tilde(path: &Path) -> PathBuf {
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().expect("wasm plugin host mutex poisoned")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use super::*;
+
+    #[test]
+    fn dns_rebinding_validator_rejects_any_private_or_special_ip() {
+        assert!(validate_resolved_addrs(Vec::new()).is_err());
+        let public = vec![
+            "1.1.1.1:443".parse().unwrap(),
+            "8.8.8.8:443".parse().unwrap(),
+        ];
+        assert_eq!(validate_resolved_addrs(public.clone()).unwrap(), public);
+
+        for rebind in [
+            "127.0.0.1:443",
+            "169.254.169.254:80",
+            "100.64.0.1:443",
+            "224.0.0.1:443",
+            "[::1]:443",
+            "[ff02::1]:443",
+            "[64:ff9b::1.1.1.1]:443",
+        ] {
+            let mixed = vec!["1.1.1.1:443".parse().unwrap(), rebind.parse().unwrap()];
+            let err = validate_resolved_addrs(mixed).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{rebind}");
+            assert!(err.to_string().contains("blocked ssrf"), "{err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn custom_dns_resolver_blocks_localhost_before_connect() {
+        let name = Name::from_str("localhost").unwrap();
+        let err = match SsrfSafeDnsResolver.resolve(name).await {
+            Ok(_) => panic!("expected localhost DNS resolution to be blocked"),
+            Err(err) => err,
+        };
+        assert!(err.to_string().contains("blocked ssrf"), "{err}");
+    }
 }

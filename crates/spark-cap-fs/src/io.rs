@@ -1,6 +1,8 @@
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 use anyhow::Context;
@@ -9,6 +11,15 @@ use crate::pathutil::is_credential_file;
 use crate::scope::{Access, Intent};
 use crate::types::{FsDirEntry, FsScope, FsStat};
 use crate::{MAX_CHUNK_BYTES, MAX_READ_BYTES};
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Authorizes `path` against `scope` with [`Intent::Write`] and returns the resolved target path.
+pub fn fs_authorize_write(scope: &FsScope, path: impl AsRef<Path>) -> anyhow::Result<PathBuf> {
+    scope
+        .authorize(path.as_ref(), Intent::Write)
+        .map(|access| access.path)
+}
 
 pub fn fs_stat(scope: &FsScope, path: impl AsRef<Path>) -> anyhow::Result<FsStat> {
     let access = scope.authorize(path.as_ref(), Intent::Stat)?;
@@ -147,14 +158,18 @@ fn modified_ms(meta: &std::fs::Metadata) -> Option<i64> {
     i64::try_from(millis).ok()
 }
 
+pub(crate) fn atomic_tmp_name(file_name: &std::ffi::OsStr) -> OsString {
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let mut tmp_name = OsString::from(".");
+    tmp_name.push(file_name);
+    tmp_name.push(format!(".{pid}.{seq}.tmp"));
+    tmp_name
+}
+
 fn write_atomic(path: &Path, data: &[u8], mode_0600: bool) -> anyhow::Result<()> {
-    let file_name = path
-        .file_name()
-        .context("path has no file name")?
-        .to_os_string();
-    let mut tmp_name = file_name;
-    tmp_name.push(".tmp");
-    let tmp = path.with_file_name(tmp_name);
+    let file_name = path.file_name().context("path has no file name")?;
+    let tmp = path.with_file_name(atomic_tmp_name(file_name));
     let result = write_tmp(&tmp, data, mode_0600).and_then(|_| {
         std::fs::rename(&tmp, path).with_context(|| format!("rename into {}", path.display()))
     });
@@ -164,28 +179,67 @@ fn write_atomic(path: &Path, data: &[u8], mode_0600: bool) -> anyhow::Result<()>
     result
 }
 
-fn write_tmp(tmp: &Path, data: &[u8], mode_0600: bool) -> anyhow::Result<()> {
+#[cfg(unix)]
+pub(crate) const fn unix_o_nofollow() -> i32 {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    ))]
+    {
+        0x0100
+    }
+    #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+    {
+        0o100000
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "aarch64", target_arch = "arm"))
+    ))]
+    {
+        0o400000
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "linux"
+    )))]
+    {
+        0
+    }
+}
+
+pub(crate) fn write_tmp(tmp: &Path, data: &[u8], mode_0600: bool) -> anyhow::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        use std::os::unix::fs::OpenOptionsExt;
         if mode_0600 {
             options.mode(0o600);
         }
-        let mut file = options
-            .open(tmp)
-            .with_context(|| format!("write {}", tmp.display()))?;
-        file.write_all(data)?;
-        if mode_0600 {
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        let nofollow = unix_o_nofollow();
+        if nofollow != 0 {
+            options.custom_flags(nofollow);
         }
-        file.sync_all()?;
-        Ok(())
     }
     #[cfg(not(unix))]
-    {
-        let _ = mode_0600;
-        std::fs::write(tmp, data).with_context(|| format!("write {}", tmp.display()))
+    let _ = mode_0600;
+    let mut file = options
+        .open(tmp)
+        .with_context(|| format!("write {}", tmp.display()))?;
+    file.write_all(data)?;
+    #[cfg(unix)]
+    if mode_0600 {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     }
+    file.sync_all()?;
+    Ok(())
 }

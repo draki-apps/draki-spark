@@ -38,6 +38,17 @@ fn allows_exact_and_wildcard_https_domains() {
         wild.check_http_url("https://github.com.evil.com/x")
             .is_err()
     );
+
+    let star = allow(&["*"]);
+    assert!(star.check_http_url("https://api.github.com/x").is_ok());
+    assert!(matches!(
+        star.check_http_url("https://1.1.1.1/"),
+        Err(PermissionError::DomainDenied { .. })
+    ));
+    assert!(matches!(
+        star.check_http_url("https://localhost/"),
+        Err(PermissionError::SsrfBlocked { .. })
+    ));
 }
 
 #[test]
@@ -117,6 +128,37 @@ fn blocks_ssrf_targets_even_when_allowlisted() {
             guard.check_http_url(url)
         );
     }
+    for host in [
+        "100.64.0.1",
+        "100.127.255.254",
+        "224.0.0.1",
+        "239.255.255.250",
+        "255.255.255.255",
+        "[ff00::1]",
+        "[ff02::1]",
+        "[64:ff9b::127.0.0.1]",
+        "[64:ff9b::1.1.1.1]",
+        "[64:ff9b:1::1]",
+    ] {
+        let url = format!("{}://{host}/", "https");
+        assert!(
+            matches!(
+                guard.check_http_url(&url),
+                Err(PermissionError::SsrfBlocked { .. })
+            ),
+            "{url} -> {:?}",
+            guard.check_http_url(&url)
+        );
+    }
+    assert!(!super::is_blocked_ip("1.1.1.1".parse().unwrap()));
+    assert!(!super::is_blocked_ip("100.63.255.255".parse().unwrap()));
+    assert!(!super::is_blocked_ip("100.128.0.1".parse().unwrap()));
+    assert!(super::is_blocked_ip("100.64.0.1".parse().unwrap()));
+    assert!(super::is_blocked_ip("224.0.0.251".parse().unwrap()));
+    assert!(super::is_blocked_ip("255.255.255.255".parse().unwrap()));
+    assert!(super::is_blocked_ip("ff02::fb".parse().unwrap()));
+    assert!(super::is_blocked_ip("64:ff9b::808:808".parse().unwrap()));
+    assert!(super::is_blocked_ip("::ffff:100.64.1.1".parse().unwrap()));
 }
 
 #[test]

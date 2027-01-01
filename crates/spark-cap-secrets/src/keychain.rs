@@ -9,9 +9,10 @@ use std::ffi::{CString, c_char, c_void};
 use std::os::raw::c_int;
 
 use crate::acl::{SEC_ACCESS_USER_PRESENCE, biometric_or_passcode_flags};
+use crate::secret::SecretBytes;
 
-const ERR_SEC_SUCCESS: i32 = 0;
-const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+pub(crate) const ERR_SEC_SUCCESS: i32 = 0;
+pub(crate) const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 const CF_STRING_UTF8: u32 = 0x0800_0100;
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -54,6 +55,7 @@ unsafe extern "C" {
     static kSecUseDataProtectionKeychain: *const c_void;
     fn SecItemAdd(attributes: *const c_void, result: *mut *const c_void) -> c_int;
     fn SecItemCopyMatching(query: *const c_void, result: *mut *const c_void) -> c_int;
+    fn SecItemUpdate(query: *const c_void, attributes_to_update: *const c_void) -> c_int;
     fn SecItemDelete(query: *const c_void) -> c_int;
     fn SecAccessControlCreateWithFlags(
         allocator: *const c_void,
@@ -84,7 +86,17 @@ impl Drop for CfRef {
     }
 }
 
-pub(crate) fn get_secret(service: &str, account: &str) -> anyhow::Result<Option<Vec<u8>>> {
+pub(crate) struct PreparedUpsert {
+    _service: CfRef,
+    _account: CfRef,
+    _secret: CfRef,
+    _access: Option<CfRef>,
+    query: CfRef,
+    update_attributes: CfRef,
+    add_attributes: CfRef,
+}
+
+pub(crate) fn get_secret(service: &str, account: &str) -> anyhow::Result<Option<SecretBytes>> {
     refuse_interactive_test();
     unsafe { copy_secret(service, account) }
 }
@@ -97,14 +109,37 @@ pub(crate) fn set_secret(
 ) -> anyhow::Result<()> {
     refuse_interactive_test();
     unsafe {
-        delete_item(service, account)?;
-        add_item(service, account, secret, require_biometry)
+        // Construct all CF strings, secret data, ACL, and dictionaries BEFORE mutating Keychain.
+        let prepared = prepare_upsert(service, account, secret, require_biometry)?;
+        upsert_with_ops(
+            || SecItemUpdate(prepared.query.as_ptr(), prepared.update_attributes.as_ptr()),
+            || SecItemAdd(prepared.add_attributes.as_ptr(), std::ptr::null_mut()),
+        )
     }
 }
 
 pub(crate) fn delete_secret(service: &str, account: &str) -> anyhow::Result<()> {
     refuse_interactive_test();
     unsafe { delete_item(service, account) }
+}
+
+/// Executes atomic `SecItemUpdate` first and falls back to `SecItemAdd` only on `errSecItemNotFound`.
+pub(crate) fn upsert_with_ops(
+    update: impl FnOnce() -> i32,
+    add: impl FnOnce() -> i32,
+) -> anyhow::Result<()> {
+    let status = update();
+    if status == ERR_SEC_SUCCESS {
+        return Ok(());
+    }
+    if status != ERR_SEC_ITEM_NOT_FOUND {
+        anyhow::bail!("keychain update failed ({status})");
+    }
+    let add_status = add();
+    if add_status != ERR_SEC_SUCCESS {
+        anyhow::bail!("keychain write failed ({add_status})");
+    }
+    Ok(())
 }
 
 fn refuse_interactive_test() {
@@ -114,7 +149,7 @@ fn refuse_interactive_test() {
     panic!("refusing to touch the keychain from unit tests");
 }
 
-unsafe fn copy_secret(service: &str, account: &str) -> anyhow::Result<Option<Vec<u8>>> {
+unsafe fn copy_secret(service: &str, account: &str) -> anyhow::Result<Option<SecretBytes>> {
     let service = cf_string(service)?;
     let account = cf_string(account)?;
     let query = cf_dict(&[
@@ -141,23 +176,25 @@ unsafe fn copy_secret(service: &str, account: &str) -> anyhow::Result<Option<Vec
     if len < 0 {
         anyhow::bail!("keychain secret has an invalid length");
     }
-    let mut secret = vec![0u8; len as usize];
+    let mut secret = SecretBytes::zeroed(len as usize);
     if len > 0 {
         let bytes = unsafe { CFDataGetBytePtr(data.as_ptr()) };
         if bytes.is_null() {
             anyhow::bail!("keychain secret is unreadable");
         }
-        unsafe { std::ptr::copy_nonoverlapping(bytes, secret.as_mut_ptr(), len as usize) };
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes, secret.as_mut_slice().as_mut_ptr(), len as usize);
+        }
     }
     Ok(Some(secret))
 }
 
-unsafe fn add_item(
+pub(crate) unsafe fn prepare_upsert(
     service: &str,
     account: &str,
     secret: &[u8],
     require_biometry: bool,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<PreparedUpsert> {
     let service = cf_string(service)?;
     let account = cf_string(account)?;
     let secret = cf_data(secret)?;
@@ -166,27 +203,37 @@ unsafe fn add_item(
     } else {
         None
     };
-    let mut pairs = vec![
+    let query = cf_dict(&[
+        (kSecClass, kSecClassGenericPassword),
+        (kSecAttrService, service.as_ptr()),
+        (kSecAttrAccount, account.as_ptr()),
+        (kSecUseDataProtectionKeychain, kCFBooleanTrue),
+    ])?;
+    let policy_pair = match access.as_ref() {
+        Some(access) => (kSecAttrAccessControl, access.as_ptr()),
+        None => (
+            kSecAttrAccessible,
+            kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ),
+    };
+    let update_attributes = cf_dict(&[(kSecValueData, secret.as_ptr()), policy_pair])?;
+    let add_attributes = cf_dict(&[
         (kSecClass, kSecClassGenericPassword),
         (kSecAttrService, service.as_ptr()),
         (kSecAttrAccount, account.as_ptr()),
         (kSecValueData, secret.as_ptr()),
         (kSecUseDataProtectionKeychain, kCFBooleanTrue),
-    ];
-    if let Some(access) = access.as_ref() {
-        pairs.push((kSecAttrAccessControl, access.as_ptr()));
-    } else {
-        pairs.push((
-            kSecAttrAccessible,
-            kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-        ));
-    }
-    let attributes = cf_dict(&pairs)?;
-    let status = unsafe { SecItemAdd(attributes.as_ptr(), std::ptr::null_mut()) };
-    if status != ERR_SEC_SUCCESS {
-        anyhow::bail!("keychain write failed ({status})");
-    }
-    Ok(())
+        policy_pair,
+    ])?;
+    Ok(PreparedUpsert {
+        _service: service,
+        _account: account,
+        _secret: secret,
+        _access: access,
+        query,
+        update_attributes,
+        add_attributes,
+    })
 }
 
 unsafe fn delete_item(service: &str, account: &str) -> anyhow::Result<()> {

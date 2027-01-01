@@ -1,3 +1,4 @@
+use std::error::Error as StdError;
 use std::time::Duration;
 
 use super::{MAX_HTTP_BODY, StoreState, draki};
@@ -52,7 +53,7 @@ impl StoreState {
             _ = scope_cancel.cancelled() => return Err("canceled".to_string()),
             response = builder.send() => response,
         };
-        let response = response.map_err(|err| err.to_string())?;
+        let response = response.map_err(|err| sanitize_http_error(&err))?;
         let status = response.status().as_u16();
         let headers = response_headers(response.headers());
         let body = read_body(response).await?;
@@ -62,6 +63,39 @@ impl StoreState {
             body,
         })
     }
+}
+
+pub(super) fn sanitize_http_error(err: &reqwest::Error) -> String {
+    if error_chain_mentions_ssrf(err) {
+        return "http error: blocked ssrf target".to_string();
+    }
+    if err.is_timeout() {
+        return "http error: request timed out".to_string();
+    }
+    if err.is_redirect() {
+        return "http error: redirects are not allowed".to_string();
+    }
+    if err.is_connect() {
+        return "http error: connection failed".to_string();
+    }
+    if err.is_body() || err.is_decode() {
+        return "http error: failed to read response body".to_string();
+    }
+    if err.is_request() {
+        return "http error: invalid request".to_string();
+    }
+    "http error: transport failure".to_string()
+}
+
+fn error_chain_mentions_ssrf(err: &(dyn StdError + 'static)) -> bool {
+    let mut current: Option<&(dyn StdError + 'static)> = Some(err);
+    while let Some(cause) = current {
+        if cause.to_string().contains("blocked ssrf") {
+            return true;
+        }
+        current = cause.source();
+    }
+    false
 }
 
 fn allowed_method(method: &reqwest::Method) -> bool {
@@ -126,7 +160,11 @@ async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, String> {
         return Err("response body exceeds 1 MiB".to_string());
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|err| err.to_string())? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|err| sanitize_http_error(&err))?
+    {
         if body.len() >= MAX_HTTP_BODY {
             break;
         }
@@ -142,7 +180,8 @@ async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{allowed_method, usable_header};
+    use super::{allowed_method, sanitize_http_error, usable_header};
+    use crate::runtime::setup::build_http;
 
     #[test]
     fn header_and_method_guards_block_smuggling_and_crlf() {
@@ -159,5 +198,25 @@ mod tests {
         assert!(allowed_method(&reqwest::Method::POST));
         assert!(!allowed_method(&reqwest::Method::CONNECT));
         assert!(!allowed_method(&reqwest::Method::TRACE));
+    }
+
+    #[tokio::test]
+    async fn sanitize_http_error_strips_urls_tokens_and_flags_ssrf_dns() {
+        let client = build_http().unwrap();
+        let secret_url = format!("{}://localhost:9/path?api_key=super_secret_token", "https");
+        let err = client.get(&secret_url).send().await.unwrap_err();
+        let sanitized = sanitize_http_error(&err);
+        assert_eq!(sanitized, "http error: blocked ssrf target");
+        assert!(!sanitized.contains("localhost"));
+        assert!(!sanitized.contains("super_secret_token"));
+
+        let closed_ip = format!("{}://127.0.0.1:1/secret-endpoint?token=abc", "http");
+        let raw_client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let conn_err = raw_client.get(&closed_ip).send().await.unwrap_err();
+        let conn_msg = sanitize_http_error(&conn_err);
+        assert!(!conn_msg.contains("127.0.0.1"));
+        assert!(!conn_msg.contains("secret-endpoint"));
+        assert!(!conn_msg.contains("token=abc"));
+        assert!(conn_msg.starts_with("http error:"));
     }
 }

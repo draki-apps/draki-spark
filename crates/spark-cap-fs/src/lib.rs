@@ -9,8 +9,10 @@ mod scope;
 mod sqlite;
 mod types;
 
-pub use io::{fs_list_dir, fs_read_bytes, fs_read_chunk, fs_stat, fs_write_bytes};
-pub use sqlite::fs_sqlite_query;
+pub use io::{
+    fs_authorize_write, fs_list_dir, fs_read_bytes, fs_read_chunk, fs_stat, fs_write_bytes,
+};
+pub use sqlite::{MAX_SQLITE_SNAPSHOT_BYTES, fs_sqlite_query};
 pub use types::{FsDirEntry, FsScope, FsStat};
 
 /// Hard ceiling for [`fs_read_bytes`].

@@ -9,7 +9,7 @@ description = "Capability-gated filesystem access for Spark plugins"
 [dependencies]
 anyhow.workspace = true
 dirs.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["hooks"] }
 serde.workspace = true
 serde_json.workspace = true
 url.workspace = true

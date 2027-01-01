@@ -1,7 +1,11 @@
 //! Detects a running browser without launching it.
 
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const PGREP_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub(crate) fn is_running(bundle_id: &str, app_name: &str) -> bool {
     match ns_bundle_is_running(bundle_id) {
@@ -19,13 +23,34 @@ fn process_name_is_running(app_name: &str) -> bool {
     {
         return false;
     }
-    Command::new("/usr/bin/pgrep")
+    let mut command = Command::new("/usr/bin/pgrep");
+    command
         .args(["-x", app_name])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+        .stderr(Stdio::null());
+    status_with_timeout(&mut command, PGREP_TIMEOUT).is_some_and(|status| status.success())
+}
+
+fn status_with_timeout(command: &mut Command, timeout: Duration) -> Option<ExitStatus> {
+    let mut child = command.spawn().ok()?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if started.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(5)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
 }
 
 fn ns_bundle_is_running(bundle_id: &str) -> Option<bool> {
@@ -167,4 +192,28 @@ unsafe extern "C" {
     fn objc_msgSend();
     fn objc_autoreleasePoolPush() -> *mut c_void;
     fn objc_autoreleasePoolPop(pool: *mut c_void);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pgrep_timeout_kills_hung_command_and_fast_command_returns_status() {
+        assert_eq!(PGREP_TIMEOUT, Duration::from_millis(500));
+        let mut fast = Command::new("/usr/bin/true");
+        fast.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        assert!(status_with_timeout(&mut fast, PGREP_TIMEOUT).is_some_and(|s| s.success()));
+
+        let mut slow = Command::new("/bin/sleep");
+        slow.arg("5")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let started = Instant::now();
+        assert!(status_with_timeout(&mut slow, Duration::from_millis(50)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
 }

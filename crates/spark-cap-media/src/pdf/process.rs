@@ -6,9 +6,11 @@ use std::time::Duration;
 
 use anyhow::Context;
 use spark_plugin_sdk::util::{self, HostOs};
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::sync::CancellationToken;
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const MAX_TOOL_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 const TOOL_HINT_PREFIX: &str = "tool-missing: ";
 
 pub(crate) struct ProgramOutput {
@@ -65,27 +67,59 @@ pub(crate) async fn run_argv(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .env_remove("GS_OPTIONS");
-    let child = command
+    let mut child = command
         .spawn()
         .with_context(|| format!("failed to run {}", program_name(program)))?;
-    let mut wait = Box::pin(child.wait_with_output());
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let collect = async {
+        tokio::join!(
+            read_capped_pipe(stdout_pipe, MAX_TOOL_OUTPUT_BYTES),
+            read_capped_pipe(stderr_pipe, MAX_TOOL_OUTPUT_BYTES),
+            child.wait(),
+        )
+    };
     let mut timeout = Box::pin(tokio::time::sleep(TOOL_TIMEOUT));
-    let finished = tokio::select! {
+    let (stdout, stderr, status) = tokio::select! {
         biased;
         _ = cancel.cancelled() => {
+            let _ = child.kill().await;
             anyhow::bail!("cancelled");
         }
         () = &mut timeout => {
+            let _ = child.kill().await;
             anyhow::bail!("{} timed out", program_name(program));
         }
-        result = &mut wait => result,
+        done = collect => done,
     };
-    let output = finished.with_context(|| format!("{} failed", program_name(program)))?;
+    let status = status.with_context(|| format!("{} failed", program_name(program)))?;
+    let stdout = stdout.with_context(|| format!("{} stdout read failed", program_name(program)))?;
+    let stderr = stderr.with_context(|| format!("{} stderr read failed", program_name(program)))?;
     Ok(ProgramOutput {
-        ok: output.status.success(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        ok: status.success(),
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
     })
+}
+
+async fn read_capped_pipe<R: AsyncRead + Unpin>(
+    pipe: Option<R>,
+    max_bytes: usize,
+) -> std::io::Result<Vec<u8>> {
+    let Some(mut pipe) = pipe else {
+        return Ok(Vec::new());
+    };
+    let mut buf = Vec::new();
+    (&mut pipe)
+        .take(max_bytes as u64)
+        .read_to_end(&mut buf)
+        .await?;
+    if buf.len() >= max_bytes {
+        let mut discard = [0u8; 8192];
+        while pipe.read(&mut discard).await? > 0 {}
+    }
+    Ok(buf)
 }
 
 pub(crate) fn program_failure(program: &str, output: &ProgramOutput) -> anyhow::Error {
@@ -146,5 +180,20 @@ pub(crate) fn page_count_hint() -> String {
         HostOs::Macos => "Could not read the PDF page count.".to_owned(),
         HostOs::Linux => "Could not read the PDF page count. Install poppler-utils (`sudo apt install poppler-utils`) or qpdf.".to_owned(),
         HostOs::Windows => "Could not read the PDF page count. Install qpdf or Poppler (pdfinfo) and add it to PATH.".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn read_capped_pipe_bounds_memory_and_drains_remainder() {
+        let oversized = vec![b'X'; 40_960];
+        let cursor = std::io::Cursor::new(oversized);
+        let capped = read_capped_pipe(Some(cursor), 1024).await.unwrap();
+        assert_eq!(capped.len(), 1024);
+        assert!(capped.iter().all(|byte| *byte == b'X'));
+        assert_eq!(MAX_TOOL_OUTPUT_BYTES, 4 * 1024 * 1024);
     }
 }

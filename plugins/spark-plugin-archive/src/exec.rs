@@ -8,8 +8,7 @@ use super::argv::{
     is_tar, powershell_args, powershell_compress, powershell_extract, seven_zip_compress,
     seven_zip_extract, tar_extract, tar_list, unzip_argv, zip_argv,
 };
-use super::names::is_zip_file;
-use super::names::success_toast;
+use super::names::{is_zip_file, sanitize_stem, success_toast};
 use super::plan::{JobPayload, redact};
 use super::zip_bytes::ByteSource;
 use super::zip_safety::inspect_zip;
@@ -30,6 +29,13 @@ pub fn run_job(
     }
 }
 
+fn validated_stem(raw: &str) -> Result<String, String> {
+    match sanitize_stem(raw) {
+        Some(clean) if clean == raw => Ok(clean),
+        _ => Err("refusing an unsafe archive stem".into()),
+    }
+}
+
 fn compress(
     host: &impl HostApi,
     job: &JobPayload,
@@ -38,8 +44,9 @@ fn compress(
     if job.sources.is_empty() {
         return Err("nothing to compress".into());
     }
+    let stem = validated_stem(&job.stem)?;
     let directory = PathBuf::from(&job.directory);
-    let destination = directory.join(format!("{}.zip", job.stem));
+    let destination = directory.join(format!("{stem}.zip"));
     if occupied(host, &destination) {
         return Err(format!("refusing to overwrite {}", destination.display()));
     }
@@ -80,6 +87,7 @@ fn extract(
     if job.sources.len() != 1 {
         return Err("choose one .zip to extract".into());
     }
+    let stem = validated_stem(&job.stem)?;
     let archive = PathBuf::from(&job.sources[0]);
     if !is_zip_file(&archive) && !is_tar(&archive) {
         return Err("select a .zip file to extract".into());
@@ -88,13 +96,12 @@ fn extract(
     if job.encrypted && secret.is_none() {
         return Err("password expired, run the search again".into());
     }
-    let destination = PathBuf::from(&job.directory).join(&job.stem);
+    let destination = PathBuf::from(&job.directory).join(&stem);
     if occupied(host, &destination) {
         return Err(format!("refusing to overwrite {}", destination.display()));
     }
     if is_zip_file(&archive) {
-        let bytes = host.fs_read_bytes(&archive.display().to_string())?;
-        inspect_zip(&bytes)?;
+        inspect_archive_path(host, &archive.display().to_string())?;
     } else {
         let listed = exec(host, "tar", &tar_list(&archive), None, secret)?;
         if listed.exit_code != 0 {
@@ -144,7 +151,6 @@ fn ensure_listing_safe(listing: &str, secret: Option<&str>) -> Result<(), String
     Ok(())
 }
 
-#[allow(dead_code)]
 struct HostBytes<'a, H> {
     host: &'a H,
     path: &'a str,
@@ -168,7 +174,6 @@ impl<H: HostApi> ByteSource for HostBytes<'_, H> {
     }
 }
 
-#[allow(dead_code)]
 pub fn inspect_archive_path(host: &impl HostApi, path: &str) -> Result<(), String> {
     let stat = host.fs_stat(path)?;
     if !stat.is_file {

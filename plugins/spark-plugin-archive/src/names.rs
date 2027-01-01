@@ -31,9 +31,11 @@ pub(crate) fn non_clobber(
 pub(crate) fn sanitize_stem(stem: &str) -> Option<String> {
     let trimmed = stem.trim().trim_matches('.');
     if trimmed.is_empty()
+        || trimmed.starts_with('-')
         || trimmed.contains('/')
         || trimmed.contains('\\')
         || trimmed.contains('\0')
+        || trimmed.chars().any(char::is_control)
         || trimmed == ".."
     {
         return None;

@@ -1,9 +1,11 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use spark_plugin_guest::{ActiveContext, ExecRequest, ExecResponse, FsStat, HostApi, QueryInput};
 
+use super::argv::{tar_extract, tar_list, unzip_argv, zip_argv};
 use super::exec::run_job;
+use super::names::sanitize_stem;
 use super::plan::{PASSWORD_MASK, items_for, parse_archive_args, redact};
 use super::zip_safety::{inspect_zip, unsafe_zip_path};
 
@@ -51,11 +53,18 @@ impl HostApi for MemHost {
         })
     }
 
-    fn fs_read_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
-        self.files
-            .get(path)
-            .cloned()
-            .ok_or_else(|| "missing".into())
+    fn fs_read_bytes(&self, _path: &str) -> Result<Vec<u8>, String> {
+        Err("full-RAM fs_read_bytes must not be used for zip inspection".into())
+    }
+
+    fn fs_read_chunk(&self, path: &str, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+        let bytes = self.files.get(path).ok_or_else(|| "missing".to_owned())?;
+        let start = usize::try_from(offset).unwrap_or(bytes.len());
+        if start >= bytes.len() {
+            return Ok(Vec::new());
+        }
+        let end = start.saturating_add(len as usize).min(bytes.len());
+        Ok(bytes[start..end].to_vec())
     }
 
     fn exec_command(&self, req: &ExecRequest) -> Result<ExecResponse, String> {
@@ -144,14 +153,18 @@ fn rejects_zip_slip_symlink_and_declared_bomb() {
 }
 
 #[test]
-fn extract_does_not_call_unzip_after_a_bomb() {
+fn extract_uses_chunked_inspection_and_blocks_bombs_without_full_ram_read() {
     let bomb = zip_with(b"bomb", 1, (64 * 1024 * 1024) + 2, 20, 0);
+    let safe = zip_with(b"notes.txt", 4, 4, 20, 0);
     let host = MemHost {
-        files: HashMap::from([("/work/bomb.zip".into(), bomb)]),
+        files: HashMap::from([
+            ("/work/bomb.zip".into(), bomb),
+            ("/work/safe.zip".into(), safe),
+        ]),
         os: "macos".into(),
         execs: std::sync::Mutex::new(Vec::new()),
     };
-    let job = super::plan::JobPayload {
+    let bomb_job = super::plan::JobPayload {
         op: "extract".into(),
         sources: vec!["/work/bomb.zip".into()],
         directory: "/work".into(),
@@ -159,9 +172,66 @@ fn extract_does_not_call_unzip_after_a_bomb() {
         secret_id: None,
         encrypted: false,
     };
-    let err = run_job(&host, &job, None).unwrap_err();
+    let err = run_job(&host, &bomb_job, None).unwrap_err();
     assert!(err.contains("ZIP bomb"), "{err}");
     assert!(host.execs.lock().unwrap().is_empty());
+
+    let safe_job = super::plan::JobPayload {
+        op: "extract".into(),
+        sources: vec!["/work/safe.zip".into()],
+        directory: "/work".into(),
+        stem: "safe".into(),
+        secret_id: None,
+        encrypted: false,
+    };
+    run_job(&host, &safe_job, None).unwrap();
+    assert_eq!(host.execs.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn argv_and_stems_prevent_flag_injection() {
+    assert!(sanitize_stem("-TT").is_none());
+    assert!(sanitize_stem(".-evil").is_none());
+    assert_eq!(sanitize_stem("release-1").as_deref(), Some("release-1"));
+
+    let zip_args = zip_argv(
+        Path::new("-out.zip"),
+        &[PathBuf::from("-TT"), PathBuf::from("notes.txt")],
+        None,
+    );
+    assert!(zip_args.contains(&"./-out.zip".to_owned()));
+    assert!(zip_args.contains(&"./-TT".to_owned()));
+    assert!(zip_args.contains(&"./notes.txt".to_owned()));
+    assert!(!zip_args.contains(&"-TT".to_owned()));
+
+    let unzip_args = unzip_argv(Path::new("-evil.zip"), Path::new("-dest"), None);
+    let sep = unzip_args.iter().position(|arg| arg == "--").unwrap();
+    assert_eq!(unzip_args[sep + 1], "./-evil.zip");
+    assert!(unzip_args.contains(&"./-dest".to_owned()));
+
+    let list_args = tar_list(Path::new("-archive.tar"));
+    assert_eq!(list_args, vec!["-tf", "./-archive.tar", "--"]);
+    let extract_args = tar_extract(Path::new("-archive.tar"), Path::new("-dest"));
+    assert_eq!(
+        extract_args,
+        vec!["-xf", "./-archive.tar", "-C", "./-dest", "--"]
+    );
+
+    let host = MemHost {
+        files: HashMap::new(),
+        os: "macos".into(),
+        execs: std::sync::Mutex::new(Vec::new()),
+    };
+    let bad_stem_job = super::plan::JobPayload {
+        op: "compress".into(),
+        sources: vec!["/work/notes.txt".into()],
+        directory: "/work".into(),
+        stem: "-TT".into(),
+        secret_id: None,
+        encrypted: false,
+    };
+    let err = run_job(&host, &bad_stem_job, None).unwrap_err();
+    assert!(err.contains("unsafe archive stem"), "{err}");
 }
 
 #[test]

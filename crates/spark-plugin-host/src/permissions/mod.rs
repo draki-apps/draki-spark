@@ -11,6 +11,7 @@ use serde::Deserialize;
 use thiserror::Error;
 use url::Url;
 
+pub(crate) use matchhost::is_blocked_ip;
 #[cfg(test)]
 use matchhost::is_loopback;
 use matchhost::{display_host, is_ssrf, normalized_host, pattern_matches};

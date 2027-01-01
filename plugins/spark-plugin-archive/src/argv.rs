@@ -2,6 +2,25 @@
 
 use std::path::{Path, PathBuf};
 
+/// Prefixes relative paths with `./` so leading `-` names (or GNU tar `host:file` forms)
+/// are never parsed as CLI flags or remote targets.
+pub(crate) fn safe_path_arg(path: &Path) -> String {
+    let text = path.display().to_string();
+    if text.is_empty() {
+        return ".".into();
+    }
+    if path.is_absolute()
+        || text.starts_with("./")
+        || text.starts_with("../")
+        || text.starts_with('/')
+        || text.starts_with('\\')
+    {
+        text
+    } else {
+        format!("./{text}")
+    }
+}
+
 pub(crate) fn zip_argv(
     destination: &Path,
     relatives: &[PathBuf],
@@ -12,8 +31,8 @@ pub(crate) fn zip_argv(
         args.push("-P".into());
         args.push(password.to_owned());
     }
-    args.push(destination.display().to_string());
-    args.extend(relatives.iter().map(|path| path.display().to_string()));
+    args.push(safe_path_arg(destination));
+    args.extend(relatives.iter().map(|path| safe_path_arg(path)));
     args.extend(
         [
             "-x",
@@ -37,9 +56,10 @@ pub(crate) fn unzip_argv(
         args.push("-P".into());
         args.push(password.to_owned());
     }
-    args.push(archive.display().to_string());
     args.push("-d".into());
-    args.push(destination.display().to_string());
+    args.push(safe_path_arg(destination));
+    args.push("--".into());
+    args.push(safe_path_arg(archive));
     args
 }
 
@@ -57,9 +77,9 @@ pub(crate) fn seven_zip_compress(
     if let Some(password) = password {
         args.push(format!("-p{password}"));
     }
-    args.push(destination.display().to_string());
+    args.push(safe_path_arg(destination));
     args.push("--".into());
-    args.extend(relatives.iter().map(|path| format!("./{}", path.display())));
+    args.extend(relatives.iter().map(|path| safe_path_arg(path)));
     args
 }
 
@@ -72,21 +92,23 @@ pub(crate) fn seven_zip_extract(
     if let Some(password) = password {
         args.push(format!("-p{password}"));
     }
-    args.push(format!("-o{}", destination.display()));
-    args.push(archive.display().to_string());
+    args.push(format!("-o{}", safe_path_arg(destination)));
+    args.push("--".into());
+    args.push(safe_path_arg(archive));
     args
 }
 
 pub(crate) fn tar_list(archive: &Path) -> Vec<String> {
-    vec!["-tf".into(), archive.display().to_string()]
+    vec!["-tf".into(), safe_path_arg(archive), "--".into()]
 }
 
 pub(crate) fn tar_extract(archive: &Path, destination: &Path) -> Vec<String> {
     vec![
         "-xf".into(),
-        archive.display().to_string(),
+        safe_path_arg(archive),
         "-C".into(),
-        destination.display().to_string(),
+        safe_path_arg(destination),
+        "--".into(),
     ]
 }
 

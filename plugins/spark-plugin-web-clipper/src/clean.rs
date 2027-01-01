@@ -1,6 +1,6 @@
 //! Tracking-parameter cleanup for http(s) URLs.
 
-use url::Url;
+use url::{Host, Url};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CleanUrlResult {
@@ -91,17 +91,17 @@ pub fn fetch_host_allowed(raw: &str) -> bool {
     let Ok(parsed) = Url::parse(raw.trim()) else {
         return false;
     };
-    if !matches!(parsed.scheme(), "http" | "https") {
+    if parsed.scheme() != "https" {
         return false;
     }
-    match parsed.host_str() {
-        Some(host) => {
-            let host = host.trim_end_matches('.').to_ascii_lowercase();
-            host != "localhost"
+    match parsed.host() {
+        Some(Host::Domain(domain)) => {
+            let host = domain.trim_end_matches('.').to_ascii_lowercase();
+            !host.is_empty()
+                && host != "localhost"
                 && !host.ends_with(".localhost")
-                && host != "127.0.0.1"
-                && host != "::1"
+                && host.parse::<std::net::Ipv4Addr>().is_err()
         }
-        None => false,
+        _ => false,
     }
 }

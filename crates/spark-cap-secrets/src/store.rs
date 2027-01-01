@@ -1,4 +1,5 @@
 use crate::acl::Unsupported;
+use crate::secret::SecretBytes;
 
 #[cfg(test)]
 use std::collections::HashMap;
@@ -64,7 +65,7 @@ impl SecretStore {
         service: &str,
         legacy_service: Option<&str>,
         account: &str,
-    ) -> anyhow::Result<Option<Vec<u8>>> {
+    ) -> anyhow::Result<Option<SecretBytes>> {
         if let Some(bytes) = self.get_secret(service, account)? {
             return Ok(Some(bytes));
         }
@@ -92,7 +93,7 @@ impl SecretStore {
         }
     }
 
-    pub fn get_secret(&self, service: &str, account: &str) -> anyhow::Result<Option<Vec<u8>>> {
+    pub fn get_secret(&self, service: &str, account: &str) -> anyhow::Result<Option<SecretBytes>> {
         validate_label("service", service)?;
         validate_label("account", account)?;
         match self.backend {
@@ -100,7 +101,7 @@ impl SecretStore {
                 if let Some(fixture) = spark_core::bdd_fixture::active()
                     && let Some(value) = fixture.get_secret(service, account)
                 {
-                    return Ok(value);
+                    return Ok(value.map(SecretBytes::new));
                 }
                 platform_get_secret(service, account)
             }
@@ -110,7 +111,8 @@ impl SecretStore {
                 .lock()
                 .expect("secret memory lock")
                 .get(&(service.to_string(), account.to_string()))
-                .cloned()),
+                .cloned()
+                .map(SecretBytes::new)),
         }
     }
 
@@ -173,7 +175,7 @@ impl SecretStore {
     }
 }
 
-fn platform_get_secret(service: &str, account: &str) -> anyhow::Result<Option<Vec<u8>>> {
+fn platform_get_secret(service: &str, account: &str) -> anyhow::Result<Option<SecretBytes>> {
     #[cfg(target_os = "macos")]
     {
         crate::keychain::get_secret(service, account)
