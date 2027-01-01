@@ -1,6 +1,6 @@
 id = "case-converter"
 name = "Case Converter"
-version = "0.2.0"
+version = "0.3.0"
 description = "Convert text between identifier case styles"
 entry = "spark_plugin_case.wasm"
 trigger = "case"

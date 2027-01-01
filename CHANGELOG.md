@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.3.0](https://github.com/draki-apps/spark/compare/v0.2.0...v0.3.0) (2027-01-01)
+
+### Features
+
+- **marks:** add global single-letter marks (`marks.nvim` / Harpoon style) with
+  stacked query-bar chips (`'a`..`'z`), Vim Normal `m`+`<a-z>` pinning and `'`
+  jump list, `mk` trigger, Action Drawer pin/remove, and Settings -> Marks
+  manager (closes #9)
+- **plugins:** add pluggable context providers (`[provides.context]`) and
+  bundled `tmux` plugin (37 bundled `wasm32-wasip2` plugins total)
+- **ui:** upgrade to Draki `v0.2.3`, removing 1,100+ lines of custom
+  scroll-observer and macOS ObjC FFI workarounds in favor of native
+  `WindowBlurred`, `PreviewClosed`, `exclude_from_switcher`,
+  `<ScrollArea scrollToIndex disabled>`, borderless CSD `windowDrag`, live
+  runtime tray menu localization, container `fontFamily`, and native
+  `flex-1 min-w-0 truncate`
+- **testing:** add deterministic `SPARK_BDD_FIXTURE` I/O mock runtime and
+  replace CLI shortcuts with a 3-OS recorded GPUI E2E BDD suite across 16
+  scenarios
+
+### Bug Fixes
+
+- **windows:** support Windows disk prefixes (`C:\...`) in `spark-cap-fs`,
+  drive-letter path browsing and Live Grep across host & WASM plugins, and
+  reserve a 16 MiB MSVC main-thread stack in `build.rs`
+- **launcher:** prevent long Live Grep path pills from overflowing the query bar
+  and keep Settings Sync action buttons anchored above status text
+- **plugin-host:** stop superseded queries from restarting WASM plugin compiles
+
 ## [0.2.0](https://github.com/draki-apps/spark/compare/v0.1.1...v0.2.0) (2027-01-01)
 
 ### Features

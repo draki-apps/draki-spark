@@ -1,6 +1,6 @@
 id = "translate"
 name = "Translate"
-version = "0.2.0"
+version = "0.3.0"
 description = "Translate between English and Chinese with dictionary lookups"
 entry = "spark_plugin_translate.wasm"
 trigger = "tr"
