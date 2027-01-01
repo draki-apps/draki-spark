@@ -216,7 +216,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libgtk-3-0 libxcb1 libxcb-randr0 libxcb-res0 libxcb-shape0 libxcb-shm0 libxcb-xfixes0 \
+            libgtk-3-0 libpipewire-0.3-0 libxcb1 libxcb-randr0 libxcb-res0 libxcb-shape0 libxcb-shm0 libxcb-xfixes0 \
             libx11-6 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libwayland-client0 \
             libvulkan1 libasound2t64 libdbus-1-3 libgl1 libglx-mesa0 mesa-vulkan-drivers \
             xvfb openbox xdotool x11-utils xclip wmctrl dbus-x11 dunst ffmpeg ripgrep \
