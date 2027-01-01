@@ -1,0 +1,288 @@
+use crate::items::make_item;
+use crate::model::*;
+
+pub(crate) fn plugin_metadata() -> PluginMetadata {
+    PluginMetadata {
+        id: "ai",
+        name: "AI Chat & Models",
+        version: env!("CARGO_PKG_VERSION"),
+        description: "Start new AI chat sessions in ChatGPT, Grok, Claude, Gemini, or Perplexity with model selection",
+        default_trigger: "gpt",
+        icon_key: "sparkle",
+        accent_hex: "#10A37F",
+        placeholder: "Ask GPT or type @model <prompt> (e.g. @o3, @grok, @claude)...",
+    }
+}
+
+pub(crate) fn handle_query(
+    input: &QueryRequest,
+    host: &dyn PluginHost,
+) -> Result<Vec<Item>, String> {
+    if host.is_canceled() {
+        return Ok(Vec::new());
+    }
+
+    let mut parsed = parse_query(input);
+    let saved = saved_default(host);
+    if host.is_canceled() {
+        return Ok(Vec::new());
+    }
+
+    let mut models = select_models(&parsed, saved);
+    if models.is_empty() && parsed.model_filter.is_some() {
+        parsed.prompt = parsed.body.clone();
+        parsed.model_filter = None;
+        models = select_models(&parsed, saved);
+    }
+
+    let top_explicit = explicit_top_match(&parsed, &models);
+    let mut items = Vec::with_capacity(models.len());
+    for (index, model) in models.iter().enumerate() {
+        items.push(make_item(model, &parsed, saved, index, top_explicit));
+    }
+
+    let limit = input.limit as usize;
+    if items.len() > limit {
+        items.truncate(limit);
+    }
+    Ok(items)
+}
+
+pub(crate) fn handle_execute(
+    action_id: &str,
+    payload: &str,
+    host: &dyn PluginHost,
+) -> Result<Outcome, String> {
+    if host.is_canceled() {
+        return Ok(Outcome::default());
+    }
+    if action_id != "set_default_model" {
+        return Err(format!("unknown action `{action_id}`"));
+    }
+    let model = resolve_model(payload).ok_or_else(|| format!("unknown model `{payload}`"))?;
+    host.kv_set(DEFAULT_MODEL_KEY, model.id)?;
+    Ok(Outcome {
+        close_launcher: false,
+        toast: Some(format!("Default AI model set to {}", model.browse_title)),
+        copy_text: None,
+        open_url: None,
+        replace_query: None,
+    })
+}
+
+pub(crate) fn parse_query(input: &QueryRequest) -> ParsedQuery {
+    let (keyword, body) = resolve_keyword_and_body(input);
+    let body = body.trim().to_string();
+    let (model_filter, prompt) = split_model_filter(&body);
+    ParsedQuery {
+        scope: scope_for(&keyword),
+        keyword,
+        model_filter,
+        prompt,
+        body,
+    }
+}
+
+pub(crate) fn resolve_keyword_and_body(input: &QueryRequest) -> (String, String) {
+    if let Some(trigger) = input.trigger.as_deref() {
+        let keyword = trigger.trim().to_ascii_lowercase();
+        if is_ai_trigger(&keyword) {
+            return (keyword, input.terms.clone());
+        }
+    }
+    if let Some(split) = split_leading_trigger(&input.terms) {
+        return split;
+    }
+    if let Some(split) = split_leading_trigger(&input.raw_query) {
+        return split;
+    }
+    (DEFAULT_KEYWORD.to_string(), input.terms.clone())
+}
+
+pub(crate) fn split_leading_trigger(text: &str) -> Option<(String, String)> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let (first, rest) = match text.split_once(char::is_whitespace) {
+        Some((first, rest)) => (first, rest.trim()),
+        None => (text, ""),
+    };
+    let keyword = first.to_ascii_lowercase();
+    if is_ai_trigger(&keyword) {
+        Some((keyword, rest.to_string()))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn split_model_filter(body: &str) -> (Option<String>, String) {
+    let Some(after) = body.strip_prefix('@') else {
+        return (None, body.to_string());
+    };
+    let after = after.trim_start();
+    if after.is_empty() {
+        return (None, String::new());
+    }
+    let (token, prompt) = match after.split_once(char::is_whitespace) {
+        Some((token, prompt)) => (token.trim(), prompt.trim()),
+        None => (after.trim(), ""),
+    };
+    if token.is_empty() {
+        return (None, body.to_string());
+    }
+    (Some(token.to_string()), prompt.to_string())
+}
+
+pub(crate) fn is_ai_trigger(keyword: &str) -> bool {
+    TRIGGERS.contains(&keyword)
+}
+
+pub(crate) fn scope_for(keyword: &str) -> Option<Provider> {
+    match keyword {
+        "claude" => Some(Provider::Claude),
+        "grok" => Some(Provider::Grok),
+        "gemini" => Some(Provider::Gemini),
+        "pplx" => Some(Provider::Perplexity),
+        _ => None,
+    }
+}
+
+pub(crate) fn saved_default(host: &dyn PluginHost) -> Option<&'static Model> {
+    let value = host.kv_get(DEFAULT_MODEL_KEY)?;
+    resolve_model(value.trim())
+}
+
+pub(crate) fn resolve_model(token: &str) -> Option<&'static Model> {
+    let token = token.trim();
+    if token.is_empty() {
+        return None;
+    }
+    MODELS.iter().find(|model| {
+        model.id.eq_ignore_ascii_case(token)
+            || model
+                .aliases
+                .iter()
+                .any(|alias| alias.eq_ignore_ascii_case(token))
+    })
+}
+
+pub(crate) fn select_models(parsed: &ParsedQuery, saved: Option<&Model>) -> Vec<&'static Model> {
+    if let Some(filter) = parsed.model_filter.as_deref() {
+        let mut matched: Vec<&Model> = MODELS
+            .iter()
+            .filter(|model| match_quality(model, filter).is_some())
+            .collect();
+        matched.sort_by_key(|model| rank(model, filter, saved));
+        return matched;
+    }
+
+    let preferred = effective_default(parsed.scope, saved);
+    let ids: Vec<&str> = if let Some(provider) = parsed.scope {
+        MODELS
+            .iter()
+            .filter(|model| model.provider == provider)
+            .map(|model| model.id)
+            .collect()
+    } else if parsed.prompt.is_empty() {
+        BROWSE_IDS.to_vec()
+    } else {
+        PROMPT_IDS.to_vec()
+    };
+    order_with_default(&ids, preferred)
+}
+
+pub(crate) fn effective_default(
+    scope: Option<Provider>,
+    saved: Option<&Model>,
+) -> Option<&'static Model> {
+    match scope {
+        None => saved
+            .map(|model| model.id)
+            .and_then(model_by_id)
+            .or_else(|| model_by_id(BUILTIN_DEFAULT_MODEL)),
+        Some(provider) => saved
+            .filter(|model| model.provider == provider)
+            .map(|model| model.id)
+            .and_then(model_by_id)
+            .or_else(|| MODELS.iter().find(|model| model.provider == provider)),
+    }
+}
+
+pub(crate) fn order_with_default(
+    ids: &[&str],
+    preferred: Option<&'static Model>,
+) -> Vec<&'static Model> {
+    let mut ordered = Vec::with_capacity(ids.len().saturating_add(1));
+    if let Some(model) = preferred {
+        ordered.push(model);
+    }
+    for id in ids {
+        if preferred.is_some_and(|model| model.id == *id) {
+            continue;
+        }
+        if let Some(model) = model_by_id(id) {
+            if ordered.iter().any(|existing| existing.id == model.id) {
+                continue;
+            }
+            ordered.push(model);
+        }
+    }
+    ordered
+}
+
+pub(crate) fn model_by_id(id: &str) -> Option<&'static Model> {
+    MODELS
+        .iter()
+        .find(|model| model.id.eq_ignore_ascii_case(id))
+}
+
+pub(crate) fn match_quality(model: &Model, filter: &str) -> Option<u8> {
+    if filter.is_empty() {
+        return None;
+    }
+    if model.id.eq_ignore_ascii_case(filter)
+        || model
+            .aliases
+            .iter()
+            .any(|alias| alias.eq_ignore_ascii_case(filter))
+    {
+        return Some(0);
+    }
+    let filter_lower = filter.to_ascii_lowercase();
+    let id_lower = model.id.to_ascii_lowercase();
+    if id_lower.starts_with(&filter_lower)
+        || model
+            .aliases
+            .iter()
+            .any(|alias| alias.to_ascii_lowercase().starts_with(&filter_lower))
+    {
+        return Some(1);
+    }
+    None
+}
+
+pub(crate) fn rank(model: &Model, filter: &str, saved: Option<&Model>) -> (u8, u8, u16) {
+    let quality = match_quality(model, filter).unwrap_or(u8::MAX);
+    let default_penalty = if saved.is_some_and(|saved| saved.id == model.id) {
+        0
+    } else {
+        1
+    };
+    (quality, default_penalty, model.index)
+}
+
+pub(crate) fn explicit_top_match(parsed: &ParsedQuery, models: &[&Model]) -> bool {
+    let Some(filter) = parsed.model_filter.as_deref() else {
+        return false;
+    };
+    match models {
+        [_] => true,
+        [first, ..] => model_is_exact(first, filter),
+        [] => false,
+    }
+}
+
+pub(crate) fn model_is_exact(model: &Model, filter: &str) -> bool {
+    match_quality(model, filter) == Some(0)
+}

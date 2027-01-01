@@ -1,0 +1,15 @@
+id = "case-converter"
+name = "Case Converter"
+version = "0.1.1"
+description = "Convert text between identifier case styles"
+entry = "spark_plugin_case.wasm"
+trigger = "case"
+icon_key = "code"
+accent_hex = "#06B6D4"
+placeholder = "Type text to convert case (e.g. helloWorld)"
+debounce_ms = 0
+global = false
+
+[permissions]
+allowed_domains = []
+max_memory_mb = 32

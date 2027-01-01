@@ -1,0 +1,114 @@
+package draki:spark-plugin@0.1.0;
+
+/// Pure data types exchanged between Spark host and data-only WASM plugins.
+/// Plugins never declare UI trees or widgets; the native GPUI host renders all items.
+interface types {
+    record http-header {
+        name: string,
+        value: string,
+    }
+
+    record http-request {
+        method: string,
+        url: string,
+        headers: list<http-header>,
+        body: option<list<u8>>,
+        timeout-ms: option<u32>,
+    }
+
+    record http-response {
+        status: u16,
+        headers: list<http-header>,
+        body: list<u8>,
+    }
+
+    enum action-kind {
+        open-url,
+        copy-text,
+        copy-path,
+        reveal-in-finder,
+        open-path,
+        complete-query,
+        plugin-execute,
+    }
+
+    record item-action {
+        id: string,
+        label: string,
+        shortcut-hint: string,
+        kind: action-kind,
+        target: string,
+    }
+
+    record result-item {
+        id: string,
+        title: string,
+        subtitle: string,
+        icon-key: string,
+        badge: option<string>,
+        path: option<string>,
+        preview-text: option<string>,
+        autocomplete: option<string>,
+        score: s64,
+        primary-action: item-action,
+        secondary-actions: list<item-action>,
+    }
+
+    record query-input {
+        raw-query: string,
+        trigger: option<string>,
+        terms: string,
+        limit: u32,
+    }
+
+    record plugin-info {
+        id: string,
+        name: string,
+        version: string,
+        description: string,
+        default-trigger: string,
+        icon-key: string,
+        accent-hex: string,
+        placeholder: string,
+    }
+
+    record action-outcome {
+        close-launcher: bool,
+        toast: option<string>,
+        copy-text: option<string>,
+        open-url: option<string>,
+        replace-query: option<string>,
+    }
+}
+
+interface host {
+    use types.{http-request, http-response};
+
+    /// Cooperative cancellation probe; returns true when superseded by a newer query.
+    is-canceled: func() -> bool;
+
+    /// Capability-gated HTTP fetch enforcing domain allowlist and SSRF bans.
+    http-fetch: func(req: http-request) -> result<http-response, string>;
+
+    /// Isolated per-plugin key-value storage.
+    kv-get: func(key: string) -> option<string>;
+    kv-set: func(key: string, value: string) -> result<_, string>;
+
+    /// Structured host log sink.
+    log: func(level: string, message: string);
+}
+
+world spark-plugin {
+    import host;
+
+    use types.{action-outcome, plugin-info, query-input, result-item};
+
+    /// Returns static plugin identity metadata.
+    export info: func() -> plugin-info;
+
+    /// Computes ranked data-only results for the current query.
+    export query: func(input: query-input) -> result<list<result-item>, string>;
+
+    /// Executes a plugin-owned action (`action-kind.plugin-execute`).
+    export execute: func(action-id: string, payload: string) -> result<action-outcome, string>;
+}
