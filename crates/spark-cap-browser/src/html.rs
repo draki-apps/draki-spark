@@ -20,6 +20,11 @@ pub fn read_active_tab_page_html(
     bundle_id: Option<&str>,
     app_name: Option<&str>,
 ) -> Option<ActiveTabPage> {
+    if let Some(fixture) = spark_core::bdd_fixture::active()
+        && fixture.has_browser_data()
+    {
+        return crate::fixture::read_active_tab_html(&fixture, enabled, bundle_id, app_name);
+    }
     let spec = resolve_browser(bundle_id, app_name)?;
     if !enabled.allows(spec.id) {
         return None;

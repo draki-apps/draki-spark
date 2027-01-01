@@ -139,6 +139,11 @@ impl HostInner {
         path: &Path,
         cancel: &CancellationToken,
     ) -> Result<String, String> {
+        if let Some(fixture) = spark_core::bdd_fixture::active()
+            && let Some(text) = fixture.ocr_text()
+        {
+            return Ok(text);
+        }
         let registry = self.ocr_registry();
         let Some(provider) = registry.select(host_os()) else {
             return Err("no OCR provider is enabled on this operating system".to_string());

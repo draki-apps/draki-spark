@@ -36,6 +36,11 @@ pub fn compute_preset_rect(
 }
 
 pub fn list_displays() -> Result<Vec<DisplayInfo>, AxCallError> {
+    if let Some(fixture) = spark_core::bdd_fixture::active()
+        && fixture.has_ax_windows()
+    {
+        return Ok(crate::fixture::default_displays());
+    }
     if platform_access() == PlatformAccess::Unsupported {
         return Err(AxCallError::Unsupported);
     }
@@ -48,6 +53,41 @@ pub async fn list_displays_async() -> Result<Vec<DisplayInfo>, AxCallError> {
 
 /// Move the frontmost window of `pid` to `preset`. The returned frame is the one written.
 pub fn apply_window_preset(pid: i32, preset: WindowPreset) -> Result<AxRect, AxCallError> {
+    if let Some(fixture) = spark_core::bdd_fixture::active() {
+        if fixture.is_accessibility_denied() {
+            return Err(AxCallError::Untrusted);
+        }
+        if fixture.has_ax_windows() {
+            if pid <= 0 {
+                return Err(failed("invalid application"));
+            }
+            let displays = crate::fixture::default_displays();
+            let screens: Vec<AxRect> = displays.into_iter().map(|d| d.visible_ax).collect();
+            let current = fixture
+                .ax_window_frame(pid)
+                .map(crate::fixture::rect_from_array)
+                .ok_or_else(|| failed("couldn't reach that application"))?;
+            let active = geom::screen_containing(current, &screens).unwrap_or(current);
+            let saved = fixture
+                .saved_window_frame(pid)
+                .map(crate::fixture::rect_from_array);
+            let (target, bounds) = planned_frame(preset, current, active, &screens, saved)?;
+            let applied = geom::snap_for_apply(
+                preset == WindowPreset::Center,
+                preset == WindowPreset::Restore,
+                target,
+                bounds,
+            );
+            fixture.commit_window_preset(
+                pid,
+                preset.id(),
+                preset == WindowPreset::Restore,
+                crate::fixture::rect_to_array(current),
+                crate::fixture::rect_to_array(applied),
+            );
+            return Ok(applied);
+        }
+    }
     if platform_access() == PlatformAccess::Unsupported {
         return Err(AxCallError::Unsupported);
     }
@@ -91,6 +131,19 @@ pub async fn apply_window_preset_async(
 
 /// Write an Accessibility-space frame. Width and height must be finite and positive.
 pub fn set_window_frame(pid: i32, rect: AxRect) -> Result<(), AxCallError> {
+    if let Some(fixture) = spark_core::bdd_fixture::active() {
+        if fixture.is_accessibility_denied() {
+            return Err(AxCallError::Untrusted);
+        }
+        if fixture.has_ax_windows() {
+            if pid <= 0 || !geom::finite_rect(rect) || rect.width <= 0.0 || rect.height <= 0.0 {
+                return Err(failed("invalid window frame"));
+            }
+            return fixture
+                .commit_window_frame(pid, crate::fixture::rect_to_array(rect))
+                .map_err(|detail| failed(&detail));
+        }
+    }
     if platform_access() == PlatformAccess::Unsupported {
         return Err(AxCallError::Unsupported);
     }

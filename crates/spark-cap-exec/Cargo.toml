@@ -8,5 +8,6 @@ description = "Capability-gated command execution for Spark plugins"
 
 [dependencies]
 anyhow.workspace = true
+spark-core.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

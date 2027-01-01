@@ -5,12 +5,16 @@
 //! and every process is spawned with argv (no shell).
 
 mod catalog;
+mod fixture;
 mod html;
 mod parse;
 mod platform;
 mod script;
 mod sort;
 mod tabs;
+
+#[cfg(test)]
+mod fixture_tests;
 
 pub use catalog::{ActiveBrowserTab, BrowserTab};
 pub use html::{ActiveTabPage, read_active_tab_page_html};

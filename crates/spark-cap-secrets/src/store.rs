@@ -7,8 +7,7 @@ use std::sync::{Mutex, OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Backend {
-    #[cfg(target_os = "macos")]
-    Keychain,
+    Platform,
     Unsupported,
     #[cfg(test)]
     Memory,
@@ -38,10 +37,7 @@ impl Default for SecretStore {
 impl SecretStore {
     pub fn new() -> Self {
         Self {
-            #[cfg(target_os = "macos")]
-            backend: Backend::Keychain,
-            #[cfg(not(target_os = "macos"))]
-            backend: Backend::Unsupported,
+            backend: Backend::Platform,
         }
     }
 
@@ -84,8 +80,12 @@ impl SecretStore {
 
     pub fn is_biometric_supported(&self) -> bool {
         match self.backend {
-            #[cfg(target_os = "macos")]
-            Backend::Keychain => true,
+            Backend::Platform => {
+                if spark_core::bdd_fixture::active().is_some_and(|fixture| fixture.has_secrets()) {
+                    return true;
+                }
+                cfg!(target_os = "macos")
+            }
             Backend::Unsupported => false,
             #[cfg(test)]
             Backend::Memory => false,
@@ -96,8 +96,14 @@ impl SecretStore {
         validate_label("service", service)?;
         validate_label("account", account)?;
         match self.backend {
-            #[cfg(target_os = "macos")]
-            Backend::Keychain => crate::keychain::get_secret(service, account),
+            Backend::Platform => {
+                if let Some(fixture) = spark_core::bdd_fixture::active()
+                    && let Some(value) = fixture.get_secret(service, account)
+                {
+                    return Ok(value);
+                }
+                platform_get_secret(service, account)
+            }
             Backend::Unsupported => Err(Unsupported.into()),
             #[cfg(test)]
             Backend::Memory => Ok(memory_slots()
@@ -118,9 +124,13 @@ impl SecretStore {
         validate_label("service", service)?;
         validate_label("account", account)?;
         match self.backend {
-            #[cfg(target_os = "macos")]
-            Backend::Keychain => {
-                crate::keychain::set_secret(service, account, secret, require_biometry)
+            Backend::Platform => {
+                if let Some(fixture) = spark_core::bdd_fixture::active()
+                    && fixture.set_secret(service, account, secret)
+                {
+                    return Ok(());
+                }
+                platform_set_secret(service, account, secret, require_biometry)
             }
             Backend::Unsupported => {
                 let _ = (secret, require_biometry);
@@ -142,8 +152,14 @@ impl SecretStore {
         validate_label("service", service)?;
         validate_label("account", account)?;
         match self.backend {
-            #[cfg(target_os = "macos")]
-            Backend::Keychain => crate::keychain::delete_secret(service, account),
+            Backend::Platform => {
+                if let Some(fixture) = spark_core::bdd_fixture::active()
+                    && fixture.delete_secret(service, account)
+                {
+                    return Ok(());
+                }
+                platform_delete_secret(service, account)
+            }
             Backend::Unsupported => Err(Unsupported.into()),
             #[cfg(test)]
             Backend::Memory => {
@@ -154,6 +170,47 @@ impl SecretStore {
                 Ok(())
             }
         }
+    }
+}
+
+fn platform_get_secret(service: &str, account: &str) -> anyhow::Result<Option<Vec<u8>>> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::keychain::get_secret(service, account)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (service, account);
+        Err(Unsupported.into())
+    }
+}
+
+fn platform_set_secret(
+    service: &str,
+    account: &str,
+    secret: &[u8],
+    require_biometry: bool,
+) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::keychain::set_secret(service, account, secret, require_biometry)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (service, account, secret, require_biometry);
+        Err(Unsupported.into())
+    }
+}
+
+fn platform_delete_secret(service: &str, account: &str) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::keychain::delete_secret(service, account)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (service, account);
+        Err(Unsupported.into())
     }
 }
 

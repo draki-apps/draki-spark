@@ -85,12 +85,26 @@ impl ContextProviderRegistry {
 
     /// Id of the highest-priority provider that claims `app`.
     pub fn matching_provider_id(&self, app: &FrontmostAppRef) -> Option<&'static str> {
-        self.best_match(app).map(|provider| provider.id())
+        if let Some(matched) = self.best_match(app).map(|provider| provider.id()) {
+            return Some(matched);
+        }
+        if let Some(fixture) = crate::bdd_fixture::active()
+            && let Some(ctx) = fixture.active_context()
+            && !ctx.is_empty()
+        {
+            return Some("bdd-fixture");
+        }
+        None
     }
 
     /// Probes the highest-priority matching provider. A match that returns `None`
     /// does not fall through, so a more specific provider can intentionally abstain.
     pub fn probe(&self, app: &FrontmostAppRef) -> Option<ActiveContext> {
+        if let Some(fixture) = crate::bdd_fixture::active()
+            && let Some(ctx) = fixture.active_context()
+        {
+            return Some(ctx);
+        }
         self.best_match(app)
             .and_then(|provider| provider.probe(app))
     }
@@ -104,6 +118,11 @@ impl ContextProviderRegistry {
         app: FrontmostAppRef,
         timeout: Duration,
     ) -> Option<ActiveContext> {
+        if let Some(fixture) = crate::bdd_fixture::active()
+            && let Some(ctx) = fixture.active_context()
+        {
+            return Some(ctx);
+        }
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let registry = Arc::clone(&self);
         let worker = tokio::task::spawn_blocking(move || {

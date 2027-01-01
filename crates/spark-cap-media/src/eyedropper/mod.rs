@@ -17,6 +17,11 @@ pub async fn pick_screen_color(cancel: &CancellationToken) -> anyhow::Result<Opt
     if cancel.is_cancelled() {
         return Ok(None);
     }
+    if let Some(fixture) = spark_core::bdd_fixture::active()
+        && let Some(color) = fixture.picked_color()
+    {
+        return Ok(Some(color));
+    }
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Ok(None),
@@ -110,5 +115,24 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         assert!(pick_screen_color(&cancel).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn bdd_fixture_returns_deterministic_picked_color_and_respects_cancel() {
+        use spark_core::bdd_fixture::{BddFixture, with_test_fixture_async};
+
+        let fixture = BddFixture {
+            picked_color: Some("  #38BDF8 \n".to_owned()),
+            ..BddFixture::default()
+        };
+        with_test_fixture_async(fixture, async {
+            let color = pick_screen_color(&CancellationToken::new()).await.unwrap();
+            assert_eq!(color.as_deref(), Some("#38BDF8"));
+
+            let cancelled = CancellationToken::new();
+            cancelled.cancel();
+            assert!(pick_screen_color(&cancelled).await.unwrap().is_none());
+        })
+        .await;
     }
 }

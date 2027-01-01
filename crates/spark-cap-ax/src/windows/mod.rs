@@ -13,6 +13,14 @@ const FOCUS_CAP: Duration = Duration::from_secs(2);
 
 /// Visible, focusable windows. Minimized windows stay, because focusing them restores them.
 pub fn list_windows() -> Result<Vec<WindowInfo>, AxCallError> {
+    if let Some(fixture) = spark_core::bdd_fixture::active() {
+        if fixture.is_accessibility_denied() {
+            return Err(AxCallError::Untrusted);
+        }
+        if let Some(windows) = fixture.ax_windows() {
+            return Ok(crate::fixture::windows_to_info(windows));
+        }
+    }
     match platform_access() {
         PlatformAccess::Unsupported => Err(AxCallError::Unsupported),
         PlatformAccess::Untrusted => Err(AxCallError::Untrusted),
@@ -31,6 +39,16 @@ pub fn focus_window(pid: i32, title_hint: &str, window_id: u32) -> Result<String
             &AxCallError::Failed("invalid window target".to_owned()),
             "Window switch",
         )));
+    }
+    if let Some(fixture) = spark_core::bdd_fixture::active() {
+        if fixture.is_accessibility_denied() {
+            return Err(AxCallError::Untrusted);
+        }
+        if fixture.has_ax_windows() {
+            return fixture
+                .focus_ax_window(pid, title_hint, window_id)
+                .map_err(|detail| clarify(AxCallError::Failed(detail), "Window switch"));
+        }
     }
     match platform_access() {
         PlatformAccess::Unsupported => return Err(AxCallError::Unsupported),

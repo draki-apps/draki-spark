@@ -8,3 +8,4 @@ description = "Capability-gated keychain secret storage for Spark plugins"
 
 [dependencies]
 anyhow.workspace = true
+spark-core.workspace = true

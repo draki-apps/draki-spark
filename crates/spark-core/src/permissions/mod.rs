@@ -75,6 +75,12 @@ pub fn list_os_permissions() -> Vec<OsPermissionStatus> {
 pub fn probe_os_permissions_with_consumers(
     consumers: &HashMap<String, Vec<String>>,
 ) -> Vec<OsPermissionStatus> {
+    if let Some(fixture) = crate::bdd_fixture::active()
+        && let Some(mut cards) = fixture.permission_cards()
+    {
+        overlay_permission_consumers(&mut cards, consumers);
+        return cards;
+    }
     let mut cards = cache::global_cache().get_or_load(load_permission_cards);
     overlay_permission_consumers(&mut cards, consumers);
     cards
@@ -85,6 +91,11 @@ pub fn probe_os_permissions_with_consumers(
 /// Non-macOS platforms always return an empty list so Linux and Windows plugins are never
 /// blocked on macOS TCC permissions.
 pub fn missing_required_os_permissions(required: &[String]) -> Vec<OsPermissionStatus> {
+    if let Some(fixture) = crate::bdd_fixture::active()
+        && let Some(statuses) = fixture.permission_cards()
+    {
+        return missing_from_statuses(required, &statuses);
+    }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = required;
@@ -152,6 +163,11 @@ pub fn permission_guidance_item(
 /// Triggers the OS permission prompt (where supported) and opens the matching Settings pane.
 pub fn request_os_permission(permission_id: &str) -> anyhow::Result<String> {
     let id = permission_id.trim().to_ascii_lowercase();
+    if let Some(fixture) = crate::bdd_fixture::active()
+        && let Some(result) = fixture.request_permission(&id)
+    {
+        return result;
+    }
     #[cfg(target_os = "macos")]
     {
         macos::request_permission(&id)

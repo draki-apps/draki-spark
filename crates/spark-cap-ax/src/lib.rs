@@ -4,9 +4,13 @@
 //! every platform. Live CoreGraphics and Accessibility calls return
 //! [`AxCallError::Unsupported`] outside macOS.
 
+mod fixture;
 mod platform;
 mod task;
 mod types;
+
+#[cfg(test)]
+mod fixture_tests;
 
 pub mod layout;
 pub mod menu;

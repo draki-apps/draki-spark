@@ -3,7 +3,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 
-use crate::policy::{output_limit, prepare, timeout_duration};
+use crate::policy::{output_limit, resolve_program, timeout_duration, validate};
 use crate::{ExecPolicy, ExecRequest};
 
 /// Captured result of an allowlisted command.
@@ -24,9 +24,15 @@ pub async fn exec_command(
     if cancel.is_cancelled() {
         anyhow::bail!("cancelled");
     }
-    let program = prepare(policy, req)?;
-    let timeout = timeout_duration(req.timeout_ms);
+    validate(policy, req)?;
     let limit = output_limit(req.max_output_bytes);
+    if let Some(fixture) = spark_core::bdd_fixture::active()
+        && let Some(stub) = fixture.match_exec(&req.program, &req.args)
+    {
+        return Ok(stub_to_output(stub, limit));
+    }
+    let program = resolve_program(policy, &req.program)?;
+    let timeout = timeout_duration(req.timeout_ms);
     let child = spawn_child(&program, req, true)?;
     let label = req.program.clone();
     let work = collect(child, limit);
@@ -47,13 +53,42 @@ pub async fn spawn_detached(
     if cancel.is_cancelled() {
         anyhow::bail!("cancelled");
     }
-    let program = prepare(policy, req)?;
+    validate(policy, req)?;
+    if let Some(fixture) = spark_core::bdd_fixture::active()
+        && fixture.match_exec(&req.program, &req.args).is_some()
+    {
+        return Ok(());
+    }
+    let program = resolve_program(policy, &req.program)?;
     let child = spawn_child(&program, req, false)?;
     tokio::spawn(async move {
         let mut child = child;
         let _ = child.wait().await;
     });
     Ok(())
+}
+
+fn stub_to_output(stub: spark_core::bdd_fixture::ExecStubMatch, limit: usize) -> ExecOutput {
+    let (stdout, out_trunc) = truncate_utf8(stub.stdout, limit);
+    let (stderr, err_trunc) = truncate_utf8(stub.stderr, limit);
+    ExecOutput {
+        exit_code: stub.exit_code,
+        ok: stub.exit_code == 0,
+        stdout,
+        stderr,
+        truncated: out_trunc || err_trunc,
+    }
+}
+
+fn truncate_utf8(text: String, limit: usize) -> (String, bool) {
+    if text.len() <= limit {
+        return (text, false);
+    }
+    let mut end = limit;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (text[..end].to_owned(), true)
 }
 
 fn spawn_child(

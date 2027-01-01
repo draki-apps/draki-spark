@@ -19,6 +19,14 @@ pub fn collect_app_menu_bar(pid: i32) -> Result<MenuCollect, AxCallError> {
     if pid <= 0 {
         return Err(menu_failed("Menu lookup", "invalid application"));
     }
+    if let Some(fixture) = spark_core::bdd_fixture::active() {
+        if fixture.is_accessibility_denied() {
+            return Err(AxCallError::Untrusted);
+        }
+        if let Some(items) = fixture.ax_menus() {
+            return Ok(crate::fixture::build_menu_collect(&items));
+        }
+    }
     match platform_access() {
         PlatformAccess::Unsupported => Err(AxCallError::Unsupported),
         PlatformAccess::Untrusted => Err(AxCallError::Untrusted),
@@ -36,6 +44,18 @@ pub fn invoke_menu_path(pid: i32, path: &[usize]) -> Result<String, AxCallError>
     validate_menu_path(path)?;
     if pid <= 0 {
         return Err(menu_failed("Menu command", "invalid application"));
+    }
+    if let Some(fixture) = spark_core::bdd_fixture::active() {
+        if fixture.is_accessibility_denied() {
+            return Err(AxCallError::Untrusted);
+        }
+        if let Some(items) = fixture.ax_menus() {
+            let collected = crate::fixture::build_menu_collect(&items);
+            let (title, title_path) = crate::fixture::resolve_menu_target(&collected.root, path)
+                .map_err(|detail| menu_failed("Menu command", &detail))?;
+            fixture.record_menu_invocation(pid, path.to_vec(), title_path);
+            return Ok(title);
+        }
     }
     match platform_access() {
         PlatformAccess::Unsupported => Err(AxCallError::Unsupported),

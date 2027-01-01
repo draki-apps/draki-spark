@@ -1,6 +1,7 @@
 //! GUI-free domain engine for Draki Spark.
 
 pub mod apps;
+pub mod bdd_fixture;
 pub mod calculator;
 pub mod clipboard;
 pub mod context_provider;
@@ -57,8 +58,8 @@ pub use webdav_sync::{
 };
 
 pub use stores::{
-    QuicklinkEntry, QuicklinkStore, SnippetEntry, SnippetImportReport, SnippetImportSource,
-    SnippetPlaceholder, SnippetStore, discover_vscode_snippet_sources, has_snippet_placeholders,
-    import_vscode_snippets, parse_snippet_placeholders, parse_vscode_snippets_jsonc,
-    render_snippet_with_values,
+    MarkEntry, MarkKind, MarkStore, QuicklinkEntry, QuicklinkStore, SnippetEntry,
+    SnippetImportReport, SnippetImportSource, SnippetPlaceholder, SnippetStore,
+    discover_vscode_snippet_sources, has_snippet_placeholders, import_vscode_snippets,
+    parse_snippet_placeholders, parse_vscode_snippets_jsonc, render_snippet_with_values,
 };

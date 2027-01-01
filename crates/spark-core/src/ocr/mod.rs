@@ -89,6 +89,11 @@ fn read_be_u32(bytes: &[u8], offset: usize) -> Option<u32> {
 /// macOS always has Vision. Linux looks for `tesseract`. Windows accepts Tesseract or the
 /// built-in WinRT OCR engine.
 pub fn ocr_backend_available() -> bool {
+    if let Some(fixture) = crate::bdd_fixture::active()
+        && fixture.ocr_text().is_some()
+    {
+        return true;
+    }
     #[cfg(target_os = "macos")]
     {
         true
@@ -113,6 +118,11 @@ pub fn ocr_backend_available() -> bool {
 /// `tesseract`. Linux uses `tesseract`. A missing file is an error on every platform. When no
 /// OCR backend is installed on Linux or Windows, this returns an empty string.
 pub fn recognize_text_from_image(path: &Path) -> anyhow::Result<String> {
+    if let Some(fixture) = crate::bdd_fixture::active()
+        && let Some(text) = fixture.ocr_text()
+    {
+        return Ok(text);
+    }
     if !path.is_file() {
         let display = path.display();
         anyhow::bail!("image file does not exist: {display}");
@@ -147,6 +157,11 @@ pub async fn recognize_text_async(
     if cancel.is_cancelled() {
         return Ok(String::new());
     }
+    if let Some(fixture) = crate::bdd_fixture::active()
+        && let Some(text) = fixture.ocr_text()
+    {
+        return Ok(text);
+    }
     let cancel_for_task = cancel.clone();
     let task = tokio::task::spawn_blocking(move || {
         if cancel_for_task.is_cancelled() {
@@ -174,6 +189,13 @@ pub async fn capture_screen_region_png(
     if cancel.is_cancelled() {
         return Ok(None);
     }
+    if let Some(fixture) = crate::bdd_fixture::active()
+        && fixture.ocr_text().is_some()
+    {
+        let out_path = unique_png("spark-bdd-capture");
+        std::fs::write(&out_path, MINIMAL_1X1_PNG)?;
+        return Ok(Some(out_path));
+    }
     #[cfg(target_os = "macos")]
     {
         capture_macos(unique_png("spark-capture"), cancel).await
@@ -192,7 +214,14 @@ pub async fn capture_screen_region_png(
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+const MINIMAL_1X1_PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
+];
+
 fn unique_png(prefix: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
 

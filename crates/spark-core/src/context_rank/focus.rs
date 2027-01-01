@@ -47,6 +47,11 @@ pub fn is_text_input_role(role: &str) -> bool {
 /// accessibility role. Permission denial, probe failure, timeout, and non-macOS hosts
 /// all resolve to [`SummonContext::default`] (`focused_in_text_input = false`).
 pub async fn detect_summon_context() -> SummonContext {
+    if let Some(fixture) = crate::bdd_fixture::active()
+        && let Some(summon) = fixture.summon_context()
+    {
+        return summon;
+    }
     #[cfg(target_os = "macos")]
     {
         match tokio::time::timeout(FOCUS_PROBE_TIMEOUT, query_macos_focus()).await {

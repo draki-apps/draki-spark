@@ -36,6 +36,9 @@ impl OcrProvider for VisionOcr {
     }
 
     fn recognize_file(&self, path: &Path) -> anyhow::Result<String> {
+        if let Some(text) = fixture_ocr_text() {
+            return Ok(text);
+        }
         #[cfg(target_os = "macos")]
         {
             spark_core::ocr::recognize_text_from_image(path)
@@ -63,6 +66,9 @@ impl OcrProvider for WinRtOcr {
     }
 
     fn recognize_file(&self, path: &Path) -> anyhow::Result<String> {
+        if let Some(text) = fixture_ocr_text() {
+            return Ok(text);
+        }
         recognize_winrt(path)
     }
 }
@@ -82,6 +88,13 @@ impl OcrProvider for TesseractOcr {
     }
 
     fn recognize_file(&self, path: &Path) -> anyhow::Result<String> {
+        if let Some(text) = fixture_ocr_text() {
+            return Ok(text);
+        }
         recognize_tesseract(path)
     }
+}
+
+fn fixture_ocr_text() -> Option<String> {
+    spark_core::bdd_fixture::active().and_then(|fixture| fixture.ocr_text())
 }

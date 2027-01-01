@@ -69,6 +69,11 @@ impl OcrRegistry {
     }
 
     pub fn recognize_file(&self, path: &Path) -> anyhow::Result<String> {
+        if let Some(fixture) = spark_core::bdd_fixture::active()
+            && let Some(text) = fixture.ocr_text()
+        {
+            return Ok(text);
+        }
         let Some(provider) = self.select(host_os()) else {
             anyhow::bail!("no OCR provider is enabled on this operating system");
         };
@@ -219,5 +224,29 @@ mod tests {
             },
         }));
         assert_eq!(registry.select(HostOs::Macos).unwrap().meta().priority, 5);
+    }
+
+    #[test]
+    fn bdd_fixture_returns_deterministic_ocr_text_including_empty_string() {
+        use spark_core::bdd_fixture::{BddFixture, with_test_fixture};
+
+        let registry = OcrRegistry::with_builtins();
+        let fixture = BddFixture {
+            ocr_text: Some("Deterministic OCR Result".to_owned()),
+            ..BddFixture::default()
+        };
+        with_test_fixture(fixture, || {
+            let text = registry.recognize_file(Path::new("virtual.png")).unwrap();
+            assert_eq!(text, "Deterministic OCR Result");
+        });
+
+        let empty_fixture = BddFixture {
+            ocr_text: Some(String::new()),
+            ..BddFixture::default()
+        };
+        with_test_fixture(empty_fixture, || {
+            let text = registry.recognize_file(Path::new("virtual.png")).unwrap();
+            assert_eq!(text, "");
+        });
     }
 }

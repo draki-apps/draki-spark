@@ -42,6 +42,11 @@ pub struct AppIndex {
 impl AppIndex {
     /// Scans macOS application folders, or XDG `.desktop` directories elsewhere.
     pub fn scan_system() -> Self {
+        if let Some(fixture) = crate::bdd_fixture::active()
+            && let Some(entries) = fixture.apps()
+        {
+            return Self::from_entries(entries);
+        }
         let entries = if cfg!(target_os = "macos") {
             collect_macos_apps()
         } else {

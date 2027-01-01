@@ -71,7 +71,7 @@ impl ExecRequest {
     }
 }
 
-pub(crate) fn prepare(policy: &ExecPolicy, req: &ExecRequest) -> anyhow::Result<PathBuf> {
+pub(crate) fn validate(policy: &ExecPolicy, req: &ExecRequest) -> anyhow::Result<()> {
     ensure_bare(&req.program)?;
     for arg in &req.args {
         if arg.as_bytes().contains(&0) {
@@ -89,7 +89,7 @@ pub(crate) fn prepare(policy: &ExecPolicy, req: &ExecRequest) -> anyhow::Result<
     {
         anyhow::bail!("working directory does not exist");
     }
-    resolve_program(policy, &req.program)
+    Ok(())
 }
 
 pub(crate) fn timeout_duration(timeout_ms: Option<u64>) -> std::time::Duration {
@@ -130,7 +130,7 @@ fn is_allowlisted(policy: &ExecPolicy, program: &str) -> bool {
         .any(|allowed| allowed == program)
 }
 
-fn resolve_program(policy: &ExecPolicy, program: &str) -> anyhow::Result<PathBuf> {
+pub(crate) fn resolve_program(policy: &ExecPolicy, program: &str) -> anyhow::Result<PathBuf> {
     let mut dirs = policy.extra_dirs.clone();
     if let Ok(exe) = std::env::current_exe() {
         dirs.extend(bundled_bin_dirs_for_exe(&exe));

@@ -16,4 +16,6 @@ pub const DEFAULT_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 
 #[cfg(test)]
+mod fixture_tests;
+#[cfg(test)]
 mod tests;

@@ -66,14 +66,18 @@ impl ClipboardStore {
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."))
             .join("clipboard-images");
-        schema::initialize(conn, true, image_dir, false)
+        let store = schema::initialize(conn, true, image_dir, false)?;
+        seed_from_fixture(&store)?;
+        Ok(store)
     }
 
     /// Opens an in-memory database for tests and ephemeral sessions.
     pub fn open_in_memory() -> anyhow::Result<Self> {
         let conn =
             Connection::open_in_memory().context("failed to open in-memory clipboard database")?;
-        schema::initialize(conn, false, image_io::ephemeral_image_dir(), true)
+        let store = schema::initialize(conn, false, image_io::ephemeral_image_dir(), true)?;
+        seed_from_fixture(&store)?;
+        Ok(store)
     }
 
     pub fn default_excluded_apps() -> &'static [&'static str] {
@@ -301,4 +305,15 @@ impl ClipboardStore {
         }
         Ok(())
     }
+}
+
+fn seed_from_fixture(store: &ClipboardStore) -> anyhow::Result<()> {
+    let Some(fixture) = crate::bdd_fixture::active() else {
+        return Ok(());
+    };
+    if fixture.clipboard_seed().is_empty() || store.count()? > 0 {
+        return Ok(());
+    }
+    let _ = fixture.seed_clipboard(store)?;
+    Ok(())
 }

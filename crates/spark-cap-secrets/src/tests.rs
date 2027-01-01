@@ -116,3 +116,108 @@ fn legacy_lookup_on_the_unsupported_backend_does_not_prompt() {
         .unwrap_err();
     assert!(err.downcast_ref::<Unsupported>().is_some(), "{err}");
 }
+
+#[test]
+fn bdd_fixture_serves_secrets_in_memory_without_keychain() {
+    use std::collections::BTreeMap;
+
+    use spark_core::bdd_fixture::{BddFixture, with_test_fixture};
+
+    let mut seeded = BTreeMap::new();
+    seeded.insert(
+        "dev.draki.spark.totp/master".to_owned(),
+        "seeded-secret".to_owned(),
+    );
+    let fixture = BddFixture {
+        secrets: Some(seeded),
+        ..BddFixture::default()
+    };
+
+    with_test_fixture(fixture, || {
+        let store = SecretStore::new();
+        assert!(store.is_biometric_supported());
+        let migrated = store
+            .get_secret_with_legacy(
+                "dev.draki.spark.plugin.totp-vault",
+                Some("dev.draki.spark.totp"),
+                "master",
+            )
+            .unwrap();
+        assert_eq!(migrated.as_deref(), Some(b"seeded-secret".as_slice()));
+
+        // Verify the secret was actually copied forward into the new service namespace.
+        store
+            .delete_secret("dev.draki.spark.totp", "master")
+            .unwrap();
+        assert_eq!(
+            store
+                .get_secret("dev.draki.spark.plugin.totp-vault", "master")
+                .unwrap()
+                .as_deref(),
+            Some(b"seeded-secret".as_slice())
+        );
+
+        store
+            .set_secret("dev.draki.spark.plugin.ai", "token", b"sk-test", true)
+            .unwrap();
+        assert_eq!(
+            store
+                .get_secret("dev.draki.spark.plugin.ai", "token")
+                .unwrap()
+                .as_deref(),
+            Some(b"sk-test".as_slice())
+        );
+
+        store
+            .delete_secret("dev.draki.spark.plugin.ai", "token")
+            .unwrap();
+        assert!(
+            store
+                .get_secret("dev.draki.spark.plugin.ai", "token")
+                .unwrap()
+                .is_none()
+        );
+
+        // Label validation must still reject empty and control-character inputs under fixture.
+        for (service, account) in [("", "account"), ("service", ""), ("bad\nname", "account")] {
+            let err = store
+                .set_secret(service, account, b"val", false)
+                .unwrap_err();
+            assert!(
+                err.to_string().contains("empty") || err.to_string().contains("control"),
+                "{err}"
+            );
+        }
+
+        // Explicit unsupported backend must remain unsupported even when a fixture is active.
+        let unsupported = SecretStore::unsupported();
+        assert!(!unsupported.is_biometric_supported());
+        assert!(
+            unsupported
+                .get_secret("dev.draki.spark.plugin.ai", "token")
+                .unwrap_err()
+                .downcast_ref::<Unsupported>()
+                .is_some()
+        );
+        assert!(
+            unsupported
+                .set_secret("dev.draki.spark.plugin.ai", "token", b"x", false)
+                .unwrap_err()
+                .downcast_ref::<Unsupported>()
+                .is_some()
+        );
+        assert!(
+            unsupported
+                .delete_secret("dev.draki.spark.plugin.ai", "token")
+                .unwrap_err()
+                .downcast_ref::<Unsupported>()
+                .is_some()
+        );
+    });
+
+    // A fixture with `secrets: None` must not force `is_biometric_supported()` on non-macOS.
+    with_test_fixture(BddFixture::default(), || {
+        let store = SecretStore::new();
+        assert_eq!(store.is_biometric_supported(), cfg!(target_os = "macos"));
+    });
+}

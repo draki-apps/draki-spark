@@ -9,5 +9,6 @@ description = "Native Accessibility capability for Spark window, layout, and men
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+spark-core.workspace = true
 spark-plugin-sdk.workspace = true
 tokio.workspace = true

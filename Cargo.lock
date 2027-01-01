@@ -7834,6 +7834,7 @@ version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
+ "spark-core",
  "spark-plugin-sdk",
  "tokio",
 ]
@@ -7856,6 +7857,7 @@ name = "spark-cap-exec"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "spark-core",
  "tokio",
  "tokio-util",
 ]
@@ -7891,6 +7893,7 @@ name = "spark-cap-secrets"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "spark-core",
 ]
 
 [[package]]

@@ -28,11 +28,21 @@ pub fn probe_active_tab_for_app(
     app_name: Option<&str>,
 ) -> Option<ActiveBrowserTab> {
     let spec = resolve_browser(bundle_id, app_name)?;
+    if let Some(fixture) = spark_core::bdd_fixture::active()
+        && fixture.has_browser_data()
+    {
+        return crate::fixture::probe_active_tab(&fixture, spec);
+    }
     platform::active_tab(*spec)
 }
 
 /// Open tabs for every enabled browser that is already running.
 pub fn list_open_tabs(enabled: EnabledBrowsers) -> Vec<BrowserTab> {
+    if let Some(fixture) = spark_core::bdd_fixture::active()
+        && let Some(tabs) = crate::fixture::list_open_tabs(&fixture, enabled)
+    {
+        return tabs;
+    }
     let mut tabs = Vec::new();
     for spec in browsers_to_query(enabled) {
         tabs.extend(platform::list_tabs(*spec));
@@ -56,6 +66,11 @@ pub fn focus_browser_tab(
     };
     if !enabled.allows(spec.id) {
         anyhow::bail!("browser source disabled");
+    }
+    if let Some(fixture) = spark_core::bdd_fixture::active()
+        && fixture.has_browser_tabs()
+    {
+        return crate::fixture::focus_tab(&fixture, spec, window_index, tab_index);
     }
     platform::focus(*spec, window_index, tab_index)
 }

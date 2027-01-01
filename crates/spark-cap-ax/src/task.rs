@@ -16,7 +16,10 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T, AxCallError> + Send + 'static,
 {
-    let work = tokio::task::spawn_blocking(work);
+    let captured = spark_core::bdd_fixture::active();
+    let work = tokio::task::spawn_blocking(move || {
+        spark_core::bdd_fixture::run_with_fixture(captured, work)
+    });
     match tokio::time::timeout(limit, work).await {
         Ok(Ok(result)) => result,
         Ok(Err(join)) => Err(AxCallError::Failed(format!(
