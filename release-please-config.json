@@ -16,8 +16,8 @@
         },
         {
           "type": "toml",
-          "path": "crates/spark-plugins-builtin/Cargo.toml",
-          "jsonpath": "$.package.version"
+          "path": "plugins/Cargo.toml",
+          "jsonpath": "$.workspace.package.version"
         },
         {
           "type": "json",
@@ -26,38 +26,43 @@
         },
         {
           "type": "toml",
-          "path": "plugins/spark-plugin-github/Cargo.toml",
-          "jsonpath": "$.package.version"
-        },
-        {
-          "type": "toml",
-          "path": "plugins/spark-plugin-github/spark-plugin.toml",
-          "jsonpath": "$.version"
-        },
-        {
-          "type": "toml",
-          "path": "plugins/spark-plugin-ai/Cargo.toml",
-          "jsonpath": "$.package.version"
-        },
-        {
-          "type": "toml",
           "path": "plugins/spark-plugin-ai/spark-plugin.toml",
           "jsonpath": "$.version"
         },
         {
           "type": "toml",
-          "path": "plugins/spark-plugin-emoji/Cargo.toml",
-          "jsonpath": "$.package.version"
-        },
-        {
-          "type": "toml",
-          "path": "plugins/spark-plugin-emoji/spark-plugin.toml",
+          "path": "plugins/spark-plugin-archive/spark-plugin.toml",
           "jsonpath": "$.version"
         },
         {
           "type": "toml",
-          "path": "plugins/spark-plugin-devtools/Cargo.toml",
-          "jsonpath": "$.package.version"
+          "path": "plugins/spark-plugin-bitwarden/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-bookmarks/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-browser-history/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-browser-tabs/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-case/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-color/spark-plugin.toml",
+          "jsonpath": "$.version"
         },
         {
           "type": "toml",
@@ -66,12 +71,137 @@
         },
         {
           "type": "toml",
-          "path": "plugins/spark-plugin-translate/Cargo.toml",
-          "jsonpath": "$.package.version"
+          "path": "plugins/spark-plugin-docker/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-editor-projects/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-emoji/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-github/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-hash/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-image-tools/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-jwt-cert/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-k8s/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-kill-process/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-live-grep/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-menu-bar/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-ocr-qr/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-os-system/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-pdf-tools/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-pkg-registry/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-port-killer/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-process-manager/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-qr/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-quicklinks/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-snippets/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-ssh/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-tailscale/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-totp-vault/spark-plugin.toml",
+          "jsonpath": "$.version"
         },
         {
           "type": "toml",
           "path": "plugins/spark-plugin-translate/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-web-clipper/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-window-manager/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-window-switcher/spark-plugin.toml",
           "jsonpath": "$.version"
         }
       ]

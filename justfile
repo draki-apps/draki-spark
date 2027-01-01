@@ -19,20 +19,17 @@ build-website: build-web-preview
 [script("bash")]
 build-wasm:
     set -euo pipefail
-    for name in github ai emoji devtools translate; do
-      cargo build --manifest-path "plugins/spark-plugin-${name}/Cargo.toml" --target wasm32-wasip2 --release
-    done
+    cargo build --manifest-path plugins/Cargo.toml --workspace --exclude spark-plugin-guest --target wasm32-wasip2 --release
 
 # Native tests, clippy, and wasm32-wasip2 release builds for bundled plugins
 [script("bash")]
 test-wasm:
     set -euo pipefail
-    for name in github ai emoji devtools translate; do
-      manifest="plugins/spark-plugin-${name}/Cargo.toml"
-      cargo test --manifest-path "$manifest"
-      cargo clippy --manifest-path "$manifest" --all-targets -- -D warnings
-      cargo build --manifest-path "$manifest" --target wasm32-wasip2 --release
-    done
+    cargo fmt --manifest-path plugins/Cargo.toml --all -- --check
+    cargo test --manifest-path plugins/Cargo.toml --workspace
+    cargo clippy --manifest-path plugins/Cargo.toml --workspace --all-targets -- -D warnings
+    cargo clippy --manifest-path plugins/Cargo.toml --workspace --exclude spark-plugin-guest --target wasm32-wasip2 -- -D warnings
+    cargo build --manifest-path plugins/Cargo.toml --workspace --exclude spark-plugin-guest --target wasm32-wasip2 --release
 
 # Codegen and run workspace tests
 test-rust: codegen

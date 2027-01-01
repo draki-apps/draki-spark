@@ -14,10 +14,10 @@ parser covers tags, rules, scenarios, and scenario outlines.
 
 from __future__ import annotations
 
-from collections import Counter
-from pathlib import Path
 import re
 import sys
+from collections import Counter
+from pathlib import Path
 
 try:
     import yaml
@@ -43,8 +43,7 @@ class ScenarioRecord:
 
 def _tag_name(tag: object) -> str:
     text = str(tag).strip()
-    if text.startswith("@"):
-        text = text[1:]
+    text = text.removeprefix("@")
     return text
 
 
@@ -113,7 +112,9 @@ def parse_feature_text(text: str, feature_rel: str) -> list[ScenarioRecord]:
             pending = []
             continue
         if not saw_feature:
-            raise ValueError(f"{feature_rel}:{line_number}: scenario appears before Feature")
+            raise ValueError(
+                f"{feature_rel}:{line_number}: scenario appears before Feature"
+            )
         tags = set(feature_tags + rule_tags + pending)
         current = ScenarioRecord(
             feature_rel=feature_rel,
@@ -127,10 +128,39 @@ def parse_feature_text(text: str, feature_rel: str) -> list[ScenarioRecord]:
     return scenarios
 
 
+def _feature_parse_errors():
+    """Failures that should be reported or retried with the fallback parser."""
+    errors = (
+        ArithmeticError,
+        AssertionError,
+        AttributeError,
+        BufferError,
+        EOFError,
+        ImportError,
+        LookupError,
+        MemoryError,
+        NameError,
+        OSError,
+        ReferenceError,
+        RuntimeError,
+        StopIteration,
+        SyntaxError,
+        SystemError,
+        TypeError,
+        ValueError,
+        Warning,
+    )
+    try:
+        from behave.parser import ParserError
+    except ImportError:
+        return errors
+    return (*errors, ParserError)
+
+
 def _load_behave_parser():
     try:
         from behave.parser import parse_file
-    except Exception:
+    except ImportError:
         return None
     return parse_file
 
@@ -141,7 +171,7 @@ def parse_feature_file(path: Path, feature_rel: str) -> list[ScenarioRecord]:
         return parse_feature_text(path.read_text(encoding="utf-8"), feature_rel)
     try:
         feature = parse_file(str(path))
-    except Exception:
+    except _feature_parse_errors():
         return parse_feature_text(path.read_text(encoding="utf-8"), feature_rel)
     if feature is None:
         raise ValueError(f"{feature_rel}: behave could not parse the feature")
@@ -149,7 +179,9 @@ def parse_feature_file(path: Path, feature_rel: str) -> list[ScenarioRecord]:
 
     def consume(scenarios, line_prefix: str) -> None:
         for scenario in scenarios or []:
-            tags = {_tag_name(tag) for tag in getattr(scenario, "effective_tags", []) or []}
+            tags = {
+                _tag_name(tag) for tag in getattr(scenario, "effective_tags", []) or []
+            }
             name = str(getattr(scenario, "name", "") or "").strip()
             line = getattr(scenario, "line", 0) or 0
             records.append(
@@ -172,7 +204,9 @@ def shard_names_from_workflow(workflow: dict) -> list[str]:
     try:
         matrix = workflow["jobs"]["bddtest-shard"]["strategy"]["matrix"]
     except (KeyError, TypeError) as exc:
-        raise SystemExit("bddtest-shard matrix is missing from check-bddtest.yml") from exc
+        raise SystemExit(
+            "bddtest-shard matrix is missing from check-bddtest.yml"
+        ) from exc
     names: list[str] = []
     include = matrix.get("include") if isinstance(matrix, dict) else None
     if isinstance(include, list) and include:
@@ -202,7 +236,11 @@ def pair_recorded(status: str, feature_rel: str, scenario_name: str) -> bool:
         window = " ".join(lines[max(0, index - 1) : index + 2])
         if scenario_name not in window:
             continue
-        if feature_rel in window or repo_rel in window or feature_pattern.search(window):
+        if (
+            feature_rel in window
+            or repo_rel in window
+            or feature_pattern.search(window)
+        ):
             return True
     return False
 
@@ -210,7 +248,9 @@ def pair_recorded(status: str, feature_rel: str, scenario_name: str) -> bool:
 def evaluate(root: Path) -> tuple[list[str], Counter]:
     workflow_path = root / ".github/workflows/check-bddtest.yml"
     if yaml is None:
-        raise SystemExit("PyYAML is required to read .github/workflows/check-bddtest.yml")
+        raise SystemExit(
+            "PyYAML is required to read .github/workflows/check-bddtest.yml"
+        )
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
     names = shard_names_from_workflow(workflow)
     shards = {f"bdd_{name}" for name in names}
@@ -233,7 +273,7 @@ def evaluate(root: Path) -> tuple[list[str], Counter]:
         feature_rel = path.relative_to(root / "tests/bdd").as_posix()
         try:
             records = parse_feature_file(path, feature_rel)
-        except Exception as exc:
+        except _feature_parse_errors() as exc:
             errors.append(f"{feature_rel}: {exc}")
             continue
         if not records:

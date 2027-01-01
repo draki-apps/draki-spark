@@ -104,52 +104,60 @@ jobs:
       - name: Stage plugin archive
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          plugins=(github ai emoji devtools translate)
           stage="dist/wasm-plugins-stage"
           rm -rf "$stage"
           mkdir -p "$stage"
-          for name in "${plugins[@]}"; do
-            plugin_dir="plugins/spark-plugin-${name}"
+          shopt -s nullglob
+          min_plugins=36
+          count=0
+          names=()
+          for plugin_dir in plugins/spark-plugin-*; do
+            [ -d "$plugin_dir" ] || continue
+            dir_name="$(basename "$plugin_dir")"
             manifest="${plugin_dir}/spark-plugin.toml"
             if [ ! -f "$manifest" ]; then
+              if [ "$dir_name" = "spark-plugin-guest" ]; then
+                continue
+              fi
               echo "::error::missing ${manifest}"
               exit 1
             fi
-            dest="${stage}/spark-plugin-${name}"
-            mkdir -p "$dest"
-            cp "$manifest" "${dest}/spark-plugin.toml"
+            crate_stem="${dir_name//-/_}"
+            entry="$(sed -nE 's/^entry[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$manifest")"
+            entry="${entry%%$'\n'*}"
+            if [ -z "$entry" ] || [ "$entry" != "${crate_stem}.wasm" ]; then
+              echo "::error::${manifest} entry '${entry}' does not match ${crate_stem}.wasm"
+              exit 1
+            fi
             found=""
             for dir in \
+              "plugins/target/wasm32-wasip2/release" \
               "${plugin_dir}/target/wasm32-wasip2/release" \
               "target/wasm32-wasip2/release"
             do
               [ -d "$dir" ] || continue
-              for wasm in "$dir/spark_plugin_${name}.wasm" "$dir/libspark_plugin_${name}.wasm"; do
-                if [ -s "$wasm" ]; then
-                  found="$wasm"
-                  break
-                fi
-              done
-              if [ -n "$found" ]; then
+              wasm="${dir}/${entry}"
+              if [ -s "$wasm" ]; then
+                found="$wasm"
                 break
               fi
             done
             if [ -z "$found" ]; then
-              local_dir="${plugin_dir}/target/wasm32-wasip2/release"
-              if [ -d "$local_dir" ]; then
-                wasms=( "$local_dir"/*.wasm )
-                if [ "${#wasms[@]}" -eq 1 ] && [ -s "${wasms[0]}" ]; then
-                  found="${wasms[0]}"
-                fi
-              fi
-            fi
-            if [ -z "$found" ]; then
-              echo "::error::missing wasm artifact for spark-plugin-${name}"
+              echo "::error::missing wasm artifact ${entry} for ${dir_name}"
               exit 1
             fi
-            cp "$found" "${dest}/$(basename "$found")"
+            dest="${stage}/${dir_name}"
+            mkdir -p "$dest"
+            cp "$manifest" "${dest}/spark-plugin.toml"
+            cp "$found" "${dest}/${entry}"
+            names+=("$dir_name")
+            count=$((count + 1))
+            printf 'staged %s\n' "${dest}/${entry}"
           done
+          if [ "$count" -lt "$min_plugins" ]; then
+            echo "::error::staged ${count} wasm plugins, expected at least ${min_plugins}"
+            exit 1
+          fi
           tag="${RELEASE_TAG:-dev}"
           case "$tag" in
             *[/\\]*)
@@ -157,10 +165,6 @@ jobs:
               exit 1
               ;;
           esac
-          names=()
-          for name in "${plugins[@]}"; do
-            names+=("spark-plugin-${name}")
-          done
           archive="dist/spark-wasm-plugins-${tag}.tar.gz"
           tar -czf "$archive" -C "$stage" "${names[@]}"
           if command -v sha256sum >/dev/null 2>&1; then
