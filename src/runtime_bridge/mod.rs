@@ -58,7 +58,7 @@ pub use catalog::{
 };
 pub use grep_preview::{load_grep_preview_async, parse_grep_item_id};
 #[cfg(test)]
-pub(crate) use launcher::clear_file_buffer_for_test;
+pub(crate) use launcher::{LauncherVisibilityGuard, clear_file_buffer_for_test};
 pub use launcher::{
     current_app_handle, discard_pending_summon, enabled_plugin_hotkeys, hide_launcher, install,
     install_app_handle, launcher_is_visible, pending_summon_is_explicit, safe_startup_hotkey,

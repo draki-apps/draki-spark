@@ -175,3 +175,80 @@ fn allows_only_standard_windows_disk_prefixes() {
     assert!(lexical_absolute(Path::new("relative/file.txt")).is_err());
     assert!(lexical_absolute(&dir.path().join("..").join("escape")).is_err());
 }
+
+#[test]
+fn missing_desktop_or_home_dir_does_not_block_cache_or_config_grants() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scope = sandbox(dir.path());
+    let desktop = scope.desktop_dir.take().unwrap();
+    let home = scope.home_dir.take().unwrap();
+    std::fs::write(scope.config_dir.join("settings.json"), b"cfg").unwrap();
+    std::fs::write(scope.config_dir.join("webdav.json"), b"secret").unwrap();
+    std::fs::write(desktop.join("screen"), b"desk").unwrap();
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    std::fs::write(home.join(".ssh/config"), b"ssh").unwrap();
+
+    scope.allowed_paths = vec![
+        "$CACHE".into(),
+        "$CONFIG".into(),
+        "$DESKTOP".into(),
+        "~".into(),
+        "~/".into(),
+        "~/.ssh".into(),
+    ];
+    let qr_png = scope.cache_dir.join("spark/qr/test.png");
+    fs_write_bytes(&scope, &qr_png, b"png-bytes", false).unwrap();
+    assert_eq!(fs_read_bytes(&scope, &qr_png, 32).unwrap(), b"png-bytes");
+    assert_eq!(
+        fs_read_bytes(&scope, scope.config_dir.join("settings.json"), 16).unwrap(),
+        b"cfg"
+    );
+    let cred_err = fs_read_bytes(&scope, scope.config_dir.join("webdav.json"), 16).unwrap_err();
+    assert!(
+        cred_err.to_string().contains("credential file blocked"),
+        "{cred_err}"
+    );
+    for denied in [
+        dir.path().join("outside.txt"),
+        desktop.join("screen"),
+        home.join(".ssh/config"),
+    ] {
+        let err = fs_write_bytes(&scope, &denied, b"nope", false).unwrap_err();
+        assert!(
+            err.to_string().contains("outside the allowed scope"),
+            "{err}"
+        );
+    }
+
+    scope.allowed_paths = vec!["$DESKTOP".into(), "~".into(), "~/".into(), "~/.ssh".into()];
+    let err = fs_read_bytes(&scope, &qr_png, 32).unwrap_err();
+    assert!(
+        err.to_string().contains("outside the allowed scope"),
+        "{err}"
+    );
+
+    scope.home_dir = Some(home.clone());
+    assert_eq!(
+        fs_read_bytes(&scope, home.join(".ssh/config"), 16).unwrap(),
+        b"ssh"
+    );
+    assert!(
+        fs_read_bytes(&scope, desktop.join("screen"), 16)
+            .unwrap_err()
+            .to_string()
+            .contains("outside the allowed scope")
+    );
+
+    scope.home_dir = None;
+    scope.desktop_dir = Some(desktop.clone());
+    assert_eq!(
+        fs_read_bytes(&scope, desktop.join("screen"), 16).unwrap(),
+        b"desk"
+    );
+    assert!(
+        fs_read_bytes(&scope, home.join(".ssh/config"), 16)
+            .unwrap_err()
+            .to_string()
+            .contains("outside the allowed scope")
+    );
+}

@@ -192,6 +192,7 @@ impl State {
         self.internal.engine_query = engine.clone();
         self.reconcile_surface();
         self.searching = true;
+        self.internal.preserve_toast_on_reload = false;
         self.status_toast.clear();
         crate::runtime_bridge::search_async(engine)
     }
@@ -258,7 +259,11 @@ impl State {
         }
         self.effective_locale = crate::runtime_bridge::effective_locale();
         self.refresh_mark_chips();
+        if !self.mark_mode.is_empty() {
+            return crate::runtime_bridge::stale_search();
+        }
         if crate::runtime_bridge::launcher_is_visible() {
+            self.internal.preserve_toast_on_reload = !self.status_toast.is_empty();
             self.searching = true;
             crate::runtime_bridge::search_async(self.compose_engine_query())
         } else {
@@ -334,7 +339,10 @@ impl State {
                 self.selected_index = index;
             }
         }
-        self.status_toast = snapshot.status_hint;
+        let preserve_toast = std::mem::take(&mut self.internal.preserve_toast_on_reload);
+        if !preserve_toast {
+            self.status_toast = snapshot.status_hint;
+        }
         self.buffer_count = snapshot.buffer_count;
         self.sync_selection();
         let list_changed = previous_ids.len() != self.items.len()

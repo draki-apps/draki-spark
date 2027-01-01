@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::Context;
-
 use crate::pathutil::{
     is_credential_file, is_explicit_config_credential, join_relative, resolve_path,
 };
@@ -143,36 +141,30 @@ impl FsScope {
             return Ok(());
         }
         if token == "$DESKTOP" {
-            let desktop = self
-                .desktop_dir
-                .as_ref()
-                .context("desktop directory is unavailable")?;
-            grants.push(Grant::Tree {
-                root: desktop.clone(),
-                block_credentials: false,
-            });
+            if let Some(desktop) = self.desktop_dir.as_ref() {
+                grants.push(Grant::Tree {
+                    root: desktop.clone(),
+                    block_credentials: false,
+                });
+            }
             return Ok(());
         }
         if token == "~" || token == "~/" {
-            let home = self
-                .home_dir
-                .as_ref()
-                .context("home directory is unavailable")?;
-            grants.push(Grant::Tree {
-                root: home.clone(),
-                block_credentials: false,
-            });
+            if let Some(home) = self.home_dir.as_ref() {
+                grants.push(Grant::Tree {
+                    root: home.clone(),
+                    block_credentials: false,
+                });
+            }
             return Ok(());
         }
         if let Some(rel) = token.strip_prefix("~/") {
-            let home = self
-                .home_dir
-                .as_ref()
-                .context("home directory is unavailable")?;
-            grants.push(Grant::Tree {
-                root: join_relative(home, rel)?,
-                block_credentials: false,
-            });
+            if let Some(home) = self.home_dir.as_ref() {
+                grants.push(Grant::Tree {
+                    root: join_relative(home, rel)?,
+                    block_credentials: false,
+                });
+            }
             return Ok(());
         }
         let path = PathBuf::from(token);

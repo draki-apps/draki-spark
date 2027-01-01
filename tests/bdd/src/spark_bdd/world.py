@@ -86,9 +86,37 @@ class ScenarioWorld:
     def settings(self) -> SettingsWindowPage:
         return self.ensure_app_running().settings
 
-    def browse_work_dir(self) -> None:
-        query = self.workspace.work_dir.resolve().as_posix().rstrip("/") + "/"
+    def browse_work_dir(self, *, timeout: float = config.UI_TIMEOUT) -> None:
+        work_dir = self.workspace.work_dir.resolve()
+        query = work_dir.as_posix().rstrip("/") + "/"
         self.launcher.search(query, trigger_pill=False)
+        self.launcher.require_pill("Files", timeout=timeout)
+        expected_entries = {entry.name for entry in work_dir.iterdir() if not entry.name.startswith(".")}
+        deadline = time.monotonic() + timeout
+        last_titles: list[str] = []
+        last_searching = False
+        while time.monotonic() < deadline:
+            nodes = self.launcher.visible_nodes()
+            last_searching = any(node.test_id == "spark-searching-pill" for node in nodes)
+            last_titles = [
+                node.text.strip()
+                for node in nodes
+                if node.test_id == "spark-result-title" and node.text and node.text.strip()
+            ]
+            settled = (
+                (not last_titles)
+                if not expected_entries
+                else (bool(last_titles) and set(last_titles).issubset(expected_entries))
+            )
+            if not last_searching and settled:
+                self.last_results = last_titles
+                return
+            time.sleep(config.POLL_INTERVAL)
+        raise AssertionError(
+            f"Directory listing for {query!r} did not settle "
+            f"(expected subset of {sorted(expected_entries)!r}, "
+            f"saw titles={last_titles!r}, searching={last_searching!r})"
+        )
 
     def wait_first_result(self, expected: str, *, timeout: float = config.UI_TIMEOUT) -> list[str]:
         deadline = time.monotonic() + timeout

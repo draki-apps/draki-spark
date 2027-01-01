@@ -96,4 +96,5 @@ pub(crate) struct InternalState {
     pub(crate) clean_query: String,
     pub(crate) engine_query: String,
     pub(crate) marks_restore: Option<MarksRestoreSnapshot>,
+    pub(crate) preserve_toast_on_reload: bool,
 }

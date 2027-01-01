@@ -118,6 +118,7 @@ pub(crate) fn default_state() -> super::super::State {
             clean_query: String::new(),
             engine_query: String::new(),
             marks_restore: None,
+            preserve_toast_on_reload: false,
         },
     }
 }

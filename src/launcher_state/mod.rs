@@ -36,6 +36,8 @@ mod tests_preview;
 #[cfg(test)]
 mod tests_query;
 #[cfg(test)]
+mod tests_reload_toast;
+#[cfg(test)]
 mod tests_rows;
 #[cfg(test)]
 mod tests_support;

@@ -239,3 +239,23 @@ pub fn take_pending_summon_async() -> SearchFuture {
         joined.await.unwrap_or_else(|_| SearchSnapshot::stale())
     })
 }
+
+#[cfg(test)]
+pub(crate) struct LauncherVisibilityGuard {
+    previous: bool,
+}
+
+#[cfg(test)]
+impl LauncherVisibilityGuard {
+    pub(crate) fn set(visible: bool) -> Self {
+        let previous = LAUNCHER_VISIBLE.swap(visible, Ordering::SeqCst);
+        Self { previous }
+    }
+}
+
+#[cfg(test)]
+impl Drop for LauncherVisibilityGuard {
+    fn drop(&mut self) {
+        LAUNCHER_VISIBLE.store(self.previous, Ordering::SeqCst);
+    }
+}
