@@ -14,3 +14,43 @@ global = true
 capabilities = ["context:read", "fs:read", "media:ocr", "media:capture"]
 allowed_paths = ["$ACTIVE_CONTEXT", "$CACHE"]
 max_memory_mb = 128
+[global_match]
+exact_keywords = [
+  "ocr",
+  "scan qr",
+  "qr scan",
+  "scan qrcode",
+  "扫码",
+  "扫二维码",
+  "识字",
+  "识别文字",
+  "截屏识字",
+  "截图扫码",
+]
+require_context = ["selection"]
+extensions = ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "heic"]
+
+[context]
+scopes = ["selection"]
+extensions = ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "heic"]
+require_context = true
+tab_order = 60
+
+[views]
+default = "ocr"
+modes = [{ id = "ocr", label = "OCR" }, { id = "qr", label = "QR" }]
+
+[[provides.context_actions]]
+id = "ocr-file"
+label = "Recognize Text"
+icon_key = "scan"
+targets = ["file"]
+extensions = ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "heic"]
+action_id = "ocr-file"
+
+[[provides.context_actions]]
+id = "qr-file"
+label = "Scan QR"
+targets = ["file"]
+extensions = ["png", "jpg", "jpeg", "webp", "bmp"]
+action_id = "qr-file"

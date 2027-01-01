@@ -22,3 +22,32 @@ allowed_commands = [
   "uptime",
 ]
 max_memory_mb = 64
+[global_match]
+exact_keywords = [
+  "top",
+  "cpu",
+  "mem",
+  "memory",
+  "ram",
+  "processes",
+  "process",
+  "进程",
+  "内存",
+  "监控",
+  "任务管理器",
+]
+
+[context]
+scopes = []
+require_context = false
+tab_order = 10
+
+[views]
+default = "cpu"
+modes = [{ id = "cpu", label = "CPU" }, { id = "memory", label = "Memory" }]
+
+[[provides.context_actions]]
+id = "sort-cpu"
+label = "Sort by CPU"
+targets = []
+action_id = "sort-cpu"

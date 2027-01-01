@@ -22,3 +22,29 @@ platforms = ["macos", "linux", "windows"]
 extensions = ["pem", "crt", "cer", "der"]
 filenames = []
 priority = 90
+[global_match]
+prefixes = ["eyJ", "-----BEGIN"]
+keywords = ["jwt", "cert", "x509", "证书", "校验证书"]
+require_context = ["selection"]
+extensions = ["pem", "crt", "cer", "der"]
+
+[context]
+scopes = ["selection"]
+extensions = ["pem", "crt", "cer", "der"]
+require_context = true
+tab_order = 40
+
+[views]
+default = "decode"
+modes = [
+  { id = "decode", label = "Decode" },
+  { id = "certificate", label = "Certificate" },
+]
+
+[[provides.context_actions]]
+id = "inspect-cert"
+label = "Inspect Certificate"
+icon_key = "key"
+targets = ["file"]
+extensions = ["pem", "crt", "cer", "der"]
+action_id = "copy"

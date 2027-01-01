@@ -14,3 +14,39 @@ global = true
 capabilities = ["context:read", "fs:read", "fs:write", "media:pdf", "media:ocr"]
 allowed_paths = ["$ACTIVE_CONTEXT"]
 max_memory_mb = 256
+[global_match]
+keywords = ["pdf", "merge pdf", "合并pdf", "提取文字", "转图片"]
+require_context = ["selection"]
+extensions = ["pdf"]
+
+[context]
+scopes = ["selection"]
+extensions = ["pdf"]
+filenames = []
+require_context = true
+tab_order = 100
+
+[views]
+default = "pdf"
+modes = [{ id = "pdf", label = "PDF" }]
+
+[[provides.context_actions]]
+id = "merge"
+label = "Merge PDFs"
+targets = ["file"]
+extensions = ["pdf"]
+action_id = "merge"
+
+[[provides.context_actions]]
+id = "extract-text"
+label = "Extract Text"
+targets = ["file"]
+extensions = ["pdf"]
+action_id = "extract-text"
+
+[[provides.context_actions]]
+id = "export-png"
+label = "Export Pages"
+targets = ["file"]
+extensions = ["pdf"]
+action_id = "export-png"

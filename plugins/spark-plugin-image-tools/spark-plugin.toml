@@ -14,3 +14,49 @@ global = true
 capabilities = ["context:read", "fs:read", "fs:write"]
 allowed_paths = ["$ACTIVE_CONTEXT"]
 max_memory_mb = 256
+[global_match]
+keywords = [
+  "scan",
+  "dewarp",
+  "red seal",
+  "webp",
+  "exif",
+  "扫描件",
+  "红章",
+  "去红章",
+  "转pdf",
+  "图片转",
+]
+require_context = ["selection"]
+extensions = ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "heic"]
+
+[context]
+scopes = ["selection"]
+extensions = ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "heic"]
+require_context = true
+tab_order = 90
+
+[views]
+default = "image"
+modes = [{ id = "image", label = "Image" }]
+
+[[provides.context_actions]]
+id = "scan-color"
+label = "Scan"
+targets = ["file"]
+extensions = ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "heic"]
+action_id = "scan_color"
+
+[[provides.context_actions]]
+id = "to-webp"
+label = "Convert to WebP"
+targets = ["file"]
+extensions = ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "heic"]
+action_id = "to_webp"
+
+[[provides.context_actions]]
+id = "strip-exif"
+label = "Strip EXIF"
+targets = ["file"]
+extensions = ["jpg", "jpeg", "webp", "tiff", "heic"]
+action_id = "strip_exif"

@@ -23,3 +23,33 @@ allowed_commands = [
   "open",
 ]
 max_memory_mb = 32
+[global_match]
+keywords = [
+  "dark",
+  "light",
+  "appearance",
+  "theme",
+  "wifi",
+  "wi-fi",
+  "mute",
+  "volume",
+  "sound",
+  "dock",
+  "hidden",
+  "extension",
+  "desktop",
+  "awake",
+  "caffeinate",
+  "深色",
+  "暗黑",
+  "浅色",
+  "外观",
+  "静音",
+  "音量",
+  "程序坞",
+  "隐藏文件",
+  "扩展名",
+  "桌面",
+  "防休眠",
+  "保持唤醒",
+]

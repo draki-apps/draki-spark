@@ -16,6 +16,10 @@ impl StoreState {
     }
 
     pub(super) fn fs_scope(&self) -> FsScope {
+        self.read_scope()
+    }
+
+    fn broad_scope(&self) -> FsScope {
         let context = lock(&self.host.active_context);
         let config = lock(&self.host.config_dir);
         self.guard.build_fs_scope(
@@ -24,6 +28,32 @@ impl StoreState {
             &config,
             &self.host.cache_dir,
         )
+    }
+
+    fn read_scope(&self) -> FsScope {
+        let Some(exact) = &self.call_ctx.delegated_read_path else {
+            return self.broad_scope();
+        };
+        let config = lock(&self.host.config_dir).clone();
+        let mut allowed = vec![exact.display().to_string()];
+        if self.cache_granted() {
+            allowed.push("$CACHE".to_string());
+        }
+        spark_cap_fs::FsScope::new(allowed, config, self.host.cache_dir.clone())
+    }
+
+    fn cache_granted(&self) -> bool {
+        spark_cap_fs::fs_stat(&self.broad_scope(), &self.host.cache_dir).is_ok()
+    }
+
+    fn deny_delegated_write(&self, path: &str) -> Result<(), String> {
+        let Some(exact) = &self.call_ctx.delegated_read_path else {
+            return Ok(());
+        };
+        if same_path(path, exact) {
+            return Err("writes to the delegated file are forbidden".to_string());
+        }
+        Ok(())
     }
 
     pub(super) fn stat_path(&self, path: &str) -> Result<WitStat, String> {
@@ -74,7 +104,8 @@ impl StoreState {
         owner_only: bool,
     ) -> Result<(), String> {
         self.require_cap("fs:write")?;
-        spark_cap_fs::fs_write_bytes(&self.fs_scope(), path, data, owner_only)
+        self.deny_delegated_write(path)?;
+        spark_cap_fs::fs_write_bytes(&self.broad_scope(), path, data, owner_only)
             .map_err(|err| err.to_string())
     }
 
@@ -92,9 +123,23 @@ impl StoreState {
     }
 
     pub(super) fn ensure_scope_path(&self, path: &str) -> Result<(), String> {
-        spark_cap_fs::fs_stat(&self.fs_scope(), path)
+        spark_cap_fs::fs_stat(&self.read_scope(), path)
             .map(|_| ())
             .map_err(|err| err.to_string())
+    }
+}
+
+fn same_path(path: &str, exact: &std::path::Path) -> bool {
+    let requested = std::path::Path::new(path);
+    let left = std::fs::canonicalize(requested)
+        .ok()
+        .or_else(|| std::path::absolute(requested).ok());
+    let right = std::fs::canonicalize(exact)
+        .ok()
+        .or_else(|| std::path::absolute(exact).ok());
+    match (left, right) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
     }
 }
 

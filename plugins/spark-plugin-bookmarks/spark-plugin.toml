@@ -19,3 +19,5 @@ allowed_paths = [
   "~/.mozilla",
 ]
 max_memory_mb = 64
+[global_match]
+min_chars = 2

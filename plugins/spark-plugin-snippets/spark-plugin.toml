@@ -15,3 +15,5 @@ capabilities = ["context:read", "fs:read"]
 allowed_domains = []
 allowed_paths = ["$CONFIG/snippets.json"]
 max_memory_mb = 32
+[global_match]
+min_chars = 2

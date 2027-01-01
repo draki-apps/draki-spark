@@ -1,10 +1,26 @@
 use crate::acl::Unsupported;
 
+#[cfg(test)]
+use std::collections::HashMap;
+#[cfg(test)]
+use std::sync::{Mutex, OnceLock};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Backend {
     #[cfg(target_os = "macos")]
     Keychain,
     Unsupported,
+    #[cfg(test)]
+    Memory,
+}
+
+#[cfg(test)]
+type MemoryMap = HashMap<(String, String), Vec<u8>>;
+
+#[cfg(test)]
+fn memory_slots() -> &'static Mutex<MemoryMap> {
+    static SLOTS: OnceLock<Mutex<MemoryMap>> = OnceLock::new();
+    SLOTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Keychain-backed secret store. Construct [`SecretStore::unsupported`] in tests.
@@ -36,11 +52,43 @@ impl SecretStore {
         }
     }
 
+    /// In-memory backend for migration tests. Never touches the OS keychain.
+    #[cfg(test)]
+    pub fn memory() -> Self {
+        Self {
+            backend: Backend::Memory,
+        }
+    }
+
+    /// Reads `service`. When that item is missing and `legacy_service` is set, copies it forward.
+    ///
+    /// The copy is written without biometry so later reads stay on the current namespace.
+    pub fn get_secret_with_legacy(
+        &self,
+        service: &str,
+        legacy_service: Option<&str>,
+        account: &str,
+    ) -> anyhow::Result<Option<Vec<u8>>> {
+        if let Some(bytes) = self.get_secret(service, account)? {
+            return Ok(Some(bytes));
+        }
+        let Some(legacy) = legacy_service.filter(|legacy| *legacy != service) else {
+            return Ok(None);
+        };
+        let Some(bytes) = self.get_secret(legacy, account)? else {
+            return Ok(None);
+        };
+        self.set_secret(service, account, &bytes, false)?;
+        Ok(Some(bytes))
+    }
+
     pub fn is_biometric_supported(&self) -> bool {
         match self.backend {
             #[cfg(target_os = "macos")]
             Backend::Keychain => true,
             Backend::Unsupported => false,
+            #[cfg(test)]
+            Backend::Memory => false,
         }
     }
 
@@ -51,6 +99,12 @@ impl SecretStore {
             #[cfg(target_os = "macos")]
             Backend::Keychain => crate::keychain::get_secret(service, account),
             Backend::Unsupported => Err(Unsupported.into()),
+            #[cfg(test)]
+            Backend::Memory => Ok(memory_slots()
+                .lock()
+                .expect("secret memory lock")
+                .get(&(service.to_string(), account.to_string()))
+                .cloned()),
         }
     }
 
@@ -72,6 +126,15 @@ impl SecretStore {
                 let _ = (secret, require_biometry);
                 Err(Unsupported.into())
             }
+            #[cfg(test)]
+            Backend::Memory => {
+                let _ = require_biometry;
+                memory_slots()
+                    .lock()
+                    .expect("secret memory lock")
+                    .insert((service.to_string(), account.to_string()), secret.to_vec());
+                Ok(())
+            }
         }
     }
 
@@ -82,6 +145,14 @@ impl SecretStore {
             #[cfg(target_os = "macos")]
             Backend::Keychain => crate::keychain::delete_secret(service, account),
             Backend::Unsupported => Err(Unsupported.into()),
+            #[cfg(test)]
+            Backend::Memory => {
+                memory_slots()
+                    .lock()
+                    .expect("secret memory lock")
+                    .remove(&(service.to_string(), account.to_string()));
+                Ok(())
+            }
         }
     }
 }

@@ -15,3 +15,6 @@ capabilities = ["media:eyedropper"]
 allowed_domains = []
 allowed_paths = []
 max_memory_mb = 32
+[global_match]
+prefixes = ["#", "0x", "rgb(", "rgba(", "hsl(", "hsla(", "oklch("]
+keywords = ["color", "colour", "pick", "eyedropper", "拾色", "取色", "颜色"]

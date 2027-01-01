@@ -1,7 +1,10 @@
 //! Static plugin manifests. Parsing them does not compile or instantiate Wasm.
 
 mod badges;
+mod global_match;
+mod os_permissions;
 mod resolve;
+mod surface;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,6 +12,9 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::permissions::{PermissionGuard, PluginPermissions};
+
+pub use global_match::{GlobalMatchManifest, MatchEnv};
+pub use surface::{ContextActionManifest, ContextManifest, ViewModeManifest, ViewsManifest};
 
 use resolve::resolve_wasm_path;
 
@@ -63,6 +69,8 @@ pub struct PluginProvides {
     pub preview: Option<PreviewCapabilityManifest>,
     #[serde(default)]
     pub ocr: Option<OcrCapabilityManifest>,
+    #[serde(default)]
+    pub context_actions: Vec<ContextActionManifest>,
 }
 
 /// On-disk identity of a data-only plugin. Enough to route triggers before Wasm starts.
@@ -91,6 +99,12 @@ pub struct PluginManifest {
     pub permissions: PluginPermissions,
     #[serde(default)]
     pub provides: PluginProvides,
+    #[serde(default)]
+    pub global_match: Option<GlobalMatchManifest>,
+    #[serde(default)]
+    pub context: Option<ContextManifest>,
+    #[serde(default)]
+    pub views: Option<ViewsManifest>,
 }
 
 impl PluginManifest {

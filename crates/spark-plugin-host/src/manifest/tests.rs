@@ -172,3 +172,96 @@ fn load_inline(text: &str) -> PluginManifest {
     fs::write(dir.path().join("spark-plugin.toml"), text).unwrap();
     load_plugin_path(dir.path()).unwrap().manifest
 }
+
+#[test]
+fn infers_os_permissions_and_keeps_automation_optional() {
+    let mut manifest = load_inline(WIT02);
+    manifest.permissions.capabilities.extend([
+        "ax:read".into(),
+        "ax:control".into(),
+        "media:capture".into(),
+        "browser:read".into(),
+    ]);
+    manifest
+        .permissions
+        .allowed_paths
+        .push("~/Library/Safari".into());
+    manifest
+        .permissions
+        .os_permissions
+        .push("microphone".into());
+    manifest
+        .permissions
+        .optional_os_permissions
+        .push("accessibility".into());
+    let (required, optional) = manifest.effective_os_permissions();
+    assert_eq!(
+        required,
+        vec![
+            "accessibility".to_string(),
+            "microphone".to_string(),
+            "screen_recording".to_string(),
+        ]
+    );
+    assert_eq!(
+        optional,
+        vec!["automation".to_string(), "full_disk_access".to_string()]
+    );
+}
+
+#[test]
+fn unrelated_global_queries_skip_heavy_bundled_plugins() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let records = discover_plugins(&[root]);
+    let env = MatchEnv::default();
+    let heavy = [
+        "process-manager",
+        "port-killer",
+        "docker-manager",
+        "k8s-manager",
+        "ssh-connect",
+        "os-system",
+        "window-manager",
+        "color-picker",
+        "jwt-cert",
+        "web-clipper",
+        "qr-code",
+        "ocr-qr",
+        "totp-vault",
+        "bitwarden",
+        "hash-tools",
+        "archive-compress",
+        "image-tools",
+        "pdf-tools",
+    ];
+    for terms in ["safari", "spark nomatch xyzzy!", ""] {
+        let awake: Vec<_> = records
+            .iter()
+            .filter(|record| record.manifest.global)
+            .filter(|record| {
+                record
+                    .manifest
+                    .global_match
+                    .as_ref()
+                    .is_some_and(|matcher| matcher.matches(terms, &env))
+            })
+            .map(|record| record.manifest.id.clone())
+            .collect();
+        assert!(
+            awake.iter().all(|id| !heavy.contains(&id.as_str())),
+            "{terms} woke {awake:?}"
+        );
+    }
+    let one = records
+        .iter()
+        .filter(|record| {
+            record.manifest.global
+                && record
+                    .manifest
+                    .global_match
+                    .as_ref()
+                    .is_some_and(|matcher| matcher.matches("a", &env))
+        })
+        .count();
+    assert_eq!(one, 0);
+}

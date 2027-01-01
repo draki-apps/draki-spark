@@ -52,3 +52,67 @@ fn platform_biometric_flag_matches_the_os() {
     let store = SecretStore::new();
     assert_eq!(store.is_biometric_supported(), cfg!(target_os = "macos"));
 }
+
+#[test]
+fn legacy_secret_is_copied_into_the_current_service() {
+    let store = SecretStore::memory();
+    store
+        .set_secret("dev.draki.spark.totp", "vault", b"legacy-key", true)
+        .unwrap();
+    let first = store
+        .get_secret_with_legacy(
+            "dev.draki.spark.plugin.totp-vault",
+            Some("dev.draki.spark.totp"),
+            "vault",
+        )
+        .unwrap();
+    assert_eq!(first.as_deref(), Some(b"legacy-key".as_slice()));
+    assert_eq!(
+        store
+            .get_secret("dev.draki.spark.plugin.totp-vault", "vault")
+            .unwrap()
+            .as_deref(),
+        Some(b"legacy-key".as_slice())
+    );
+    store
+        .set_secret(
+            "dev.draki.spark.plugin.totp-vault",
+            "vault",
+            b"current",
+            false,
+        )
+        .unwrap();
+    store
+        .set_secret("dev.draki.spark.totp", "vault", b"stale", false)
+        .unwrap();
+    let current = store
+        .get_secret_with_legacy(
+            "dev.draki.spark.plugin.totp-vault",
+            Some("dev.draki.spark.totp"),
+            "vault",
+        )
+        .unwrap();
+    assert_eq!(current.as_deref(), Some(b"current".as_slice()));
+    assert_eq!(
+        store
+            .get_secret("dev.draki.spark.totp", "vault")
+            .unwrap()
+            .as_deref(),
+        Some(b"stale".as_slice())
+    );
+    assert!(
+        store
+            .get_secret_with_legacy("dev.draki.spark.plugin.other", None, "missing")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn legacy_lookup_on_the_unsupported_backend_does_not_prompt() {
+    let store = SecretStore::unsupported();
+    let err = store
+        .get_secret_with_legacy("dev.draki.spark.plugin.totp-vault", Some("old"), "vault")
+        .unwrap_err();
+    assert!(err.downcast_ref::<Unsupported>().is_some(), "{err}");
+}

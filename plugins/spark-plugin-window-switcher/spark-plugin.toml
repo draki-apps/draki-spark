@@ -14,3 +14,5 @@ enabled_on = ["macos"]
 [permissions]
 capabilities = ["ax:read", "ax:control"]
 max_memory_mb = 32
+[global_match]
+min_chars = 2

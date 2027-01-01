@@ -6,6 +6,7 @@ use super::draki::spark_plugin::types::{ExecRequest, ExecResponse};
 impl StoreState {
     pub(super) async fn run_command(&mut self, req: ExecRequest) -> Result<ExecResponse, String> {
         self.require_cap("exec")?;
+        self.ensure_cwd(req.cwd.as_deref())?;
         let policy = self.guard.exec_policy();
         let mapped = to_exec_request(req)?;
         let cancel = self.cancel.clone();
@@ -21,6 +22,7 @@ impl StoreState {
 
     pub(super) async fn spawn_command(&mut self, req: ExecRequest) -> Result<(), String> {
         self.require_cap("exec")?;
+        self.ensure_cwd(req.cwd.as_deref())?;
         let policy = self.guard.exec_policy();
         let mapped = to_exec_request(req)?;
         let cancel = self.cancel.clone();
@@ -28,6 +30,13 @@ impl StoreState {
             .await
             .map(|_| ())
             .map_err(|err| err.to_string())
+    }
+
+    fn ensure_cwd(&self, cwd: Option<&str>) -> Result<(), String> {
+        if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
+            self.ensure_scope_path(cwd)?;
+        }
+        Ok(())
     }
 }
 

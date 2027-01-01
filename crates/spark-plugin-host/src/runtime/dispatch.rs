@@ -5,9 +5,12 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use wasmtime::Engine;
 
+use crate::manifest::{MatchEnv, PluginManifest};
+
 use super::invoke::{run_execute_call, run_query_call};
 use super::mapping::sort_scored;
-use super::{EPOCH_INTERVAL, HostInner, PluginEntry, QUERY_TIMEOUT, WasmPluginHost};
+use super::setup::{current_os, lock, trigger_matches};
+use super::{EPOCH_INTERVAL, HostInner, PluginEntry, QUERY_TIMEOUT, WasmPluginHost, entry_enabled};
 
 impl WasmPluginHost {
     pub(super) async fn query_plugins(
@@ -140,8 +143,8 @@ async fn invoke_query(
     cancel: CancellationToken,
 ) -> Vec<(i32, SearchItem)> {
     let priority = entry.record.manifest.priority;
-    let component = match inner.load_component(&entry.record.wasm_path).await {
-        Ok(component) => component,
+    let compiled = match inner.load_compiled(&entry.record.wasm_path).await {
+        Ok(compiled) => compiled,
         Err(err) => {
             eprintln!("spark-plugin-host: {}: {err:#}", entry.record.manifest.id);
             return Vec::new();
@@ -150,7 +153,7 @@ async fn invoke_query(
     if cancel.is_cancelled() || inner.scope_token.is_cancelled() {
         return Vec::new();
     }
-    let run = run_query_call(&inner, &entry, &component, &ctx, &cancel);
+    let run = run_query_call(&inner, &entry, &compiled, &ctx, &cancel);
     let items = match tokio::time::timeout(QUERY_TIMEOUT, run).await {
         Ok(Ok(items)) => items,
         Ok(Err(err)) => {
@@ -178,13 +181,50 @@ async fn invoke_execute(
     payload: String,
     cancel: CancellationToken,
 ) -> anyhow::Result<PluginActionOutcome> {
-    let component = inner.load_component(&entry.record.wasm_path).await?;
+    let compiled = inner.load_compiled(&entry.record.wasm_path).await?;
     if cancel.is_cancelled() || inner.scope_token.is_cancelled() {
         anyhow::bail!("canceled");
     }
-    let run = run_execute_call(&inner, &entry, &component, &action_id, &payload, &cancel);
+    let run = run_execute_call(&inner, &entry, &compiled, &action_id, &payload, &cancel);
     match tokio::time::timeout(QUERY_TIMEOUT, run).await {
         Ok(result) => result,
         Err(_) => anyhow::bail!("{} execute timed out", entry.record.manifest.id),
+    }
+}
+
+impl HostInner {
+    pub(super) fn matching(&self, ctx: &QueryContext) -> Vec<PluginEntry> {
+        let overrides = lock(&self.user_overrides).clone();
+        let os = current_os();
+        let active = lock(&self.active_context).clone();
+        let browser = lock(&self.active_browser_tab).clone();
+        let env = MatchEnv {
+            active_dir: active.active_dir.as_deref(),
+            selected_files: &active.selected_files,
+            browser: browser.is_some(),
+            window: active.source_pid.is_some()
+                || !active.source_app.trim().is_empty()
+                || !active.source_bundle_id.trim().is_empty(),
+        };
+        lock(&self.plugins)
+            .iter()
+            .filter(|entry| entry_enabled(entry, &overrides, os))
+            .filter(|entry| trigger_matches(&entry.record.manifest, ctx.trigger.as_deref()))
+            .filter(|entry| global_prefilter(&entry.record.manifest, ctx, &env))
+            .cloned()
+            .collect()
+    }
+}
+
+fn global_prefilter(manifest: &PluginManifest, ctx: &QueryContext, env: &MatchEnv<'_>) -> bool {
+    if ctx.trigger.is_some() || !manifest.global {
+        return ctx.trigger.is_some();
+    }
+    if ctx.terms.trim().is_empty() {
+        return false;
+    }
+    match &manifest.global_match {
+        Some(matcher) => matcher.matches(&ctx.terms, env),
+        None => true,
     }
 }

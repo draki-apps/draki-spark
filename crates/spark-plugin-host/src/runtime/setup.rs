@@ -87,11 +87,17 @@ pub(super) fn build_linker(engine: &Engine) -> anyhow::Result<Linker<StoreState>
     let mut linker = Linker::new(engine);
     wt(wasmtime_wasi::p2::add_to_linker_async(&mut linker))?;
     wt(SparkPlugin::add_to_linker::<StoreState, HasSelf<StoreState>>(&mut linker, host_state))?;
-    wt(super::legacy::guest::SparkPlugin::add_to_linker::<
-        StoreState,
-        HasSelf<StoreState>,
-    >(&mut linker, host_state))?;
     Ok(linker)
+}
+
+pub(super) fn current_os() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "linux"
+    }
 }
 
 pub(super) fn wt<T>(result: wasmtime::Result<T>) -> anyhow::Result<T> {

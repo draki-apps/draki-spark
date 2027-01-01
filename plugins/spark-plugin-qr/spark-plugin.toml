@@ -15,3 +15,22 @@ capabilities = ["context:read", "fs:write"]
 allowed_domains = []
 allowed_paths = ["$CACHE", "$DESKTOP"]
 max_memory_mb = 48
+[global_match]
+prefixes = ["http://", "https://", "www."]
+keywords = ["qr", "qrcode", "qr code", "二维码", "生成二维码", "扫码"]
+
+[context]
+scopes = ["browser"]
+require_context = false
+tab_order = 55
+
+[views]
+default = "qr"
+modes = [{ id = "qr", label = "QR Code" }]
+
+[[provides.context_actions]]
+id = "preview"
+label = "Generate QR"
+icon_key = "qrcode"
+targets = ["browser"]
+action_id = "preview"

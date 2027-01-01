@@ -1,31 +1,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::Context;
-use wasmtime::component::Component;
-
 use super::HostInner;
 use super::setup::lock;
 
 impl HostInner {
-    pub(super) async fn load_component(&self, path: &Path) -> anyhow::Result<Component> {
-        if let Some(cached) = lock(&self.components).get(path).cloned() {
-            return Ok(cached);
-        }
-        let engine = self.engine.clone();
-        let wasm_path = path.to_path_buf();
-        let component = tokio::task::spawn_blocking(move || -> anyhow::Result<Component> {
-            let bytes = std::fs::read(&wasm_path)
-                .with_context(|| format!("read wasm {}", wasm_path.display()))?;
-            Component::from_binary(&engine, &bytes)
-                .map_err(|err| anyhow::anyhow!("compile {}: {err:#}", wasm_path.display()))
-        })
-        .await
-        .context("wasm compile task failed")??;
-        lock(&self.components).insert(path.to_path_buf(), component.clone());
-        Ok(component)
-    }
-
     pub(super) fn kv_get(&self, plugin_id: &str, key: &str) -> Option<String> {
         let id = sanitize_id(plugin_id);
         let path = self.kv_path(&id);

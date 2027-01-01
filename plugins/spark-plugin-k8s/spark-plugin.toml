@@ -23,3 +23,25 @@ allowed_commands = [
   "cmd",
 ]
 max_memory_mb = 64
+[global_match]
+exact_keywords = ["k8s", "kube", "kubectl", "kubernetes", "pods", "pod"]
+
+[context]
+scopes = []
+require_context = false
+tab_order = 30
+
+[views]
+default = "pods"
+modes = [
+  { id = "pods", label = "Pods" },
+  { id = "contexts", label = "Contexts" },
+  { id = "namespaces", label = "Namespaces" },
+  { id = "port-forward", label = "Port Forward" },
+]
+
+[[provides.context_actions]]
+id = "pods"
+label = "List Pods"
+targets = []
+action_id = "pods"

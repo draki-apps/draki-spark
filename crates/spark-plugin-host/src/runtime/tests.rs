@@ -6,7 +6,7 @@ use spark_preview::PreviewPlatform;
 
 use super::WasmPluginHost;
 use super::draki::spark_plugin::types::{self, ActionKind};
-use super::host_secrets::secret_service;
+use super::host_secrets::{legacy_secret_service, secret_service};
 use super::mapping::{map_action, map_outcome, map_result, sort_scored};
 
 const LINUX_PLUGIN: &str = r##"
@@ -176,8 +176,16 @@ fn maps_new_actions_controls_outcome_and_priority() {
 }
 
 #[test]
-fn totp_vault_keeps_the_legacy_secret_service() {
-    assert_eq!(secret_service("totp-vault"), "dev.draki.spark.totp");
+fn totp_vault_reads_through_the_legacy_secret_service() {
+    assert_eq!(
+        secret_service("totp-vault"),
+        "dev.draki.spark.plugin.totp-vault"
+    );
+    assert_eq!(
+        legacy_secret_service("totp-vault"),
+        Some("dev.draki.spark.totp")
+    );
+    assert_eq!(legacy_secret_service("github"), None);
     assert_eq!(secret_service("github"), "dev.draki.spark.plugin.github");
 }
 

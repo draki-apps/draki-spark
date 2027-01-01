@@ -3,40 +3,37 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use super::StoreState;
-use super::depth;
 use super::draki::spark_plugin::types::PreviewDocument;
 use super::mapping::preview_to_wit;
 
 impl StoreState {
-    pub(super) fn preview_path(
+    pub(super) async fn preview_path(
         &mut self,
         path: &str,
         page: u32,
     ) -> Result<PreviewDocument, String> {
         self.require_cap("preview:read")?;
-        if self.preview_depth >= 1 || depth::preview_depth() >= 1 {
-            return Err("preview recursion limit".to_string());
+        if self.call_ctx.depth >= 1 {
+            return Err("cross-plugin recursion limit".to_string());
         }
         self.ensure_scope_path(path)?;
-        let registry = self.host.build_preview_registry();
-        let owned = PathBuf::from(path);
-        let preview = tokio::task::block_in_place(|| registry.render(&owned, page));
+        let canonical = std::fs::canonicalize(path).map_err(|err| err.to_string())?;
+        let host = std::sync::Arc::clone(&self.host);
+        let cancel = self.cancel.clone();
+        let preview = host.dispatch_preview(&canonical, page, &cancel).await?;
         Ok(preview_to_wit(preview))
     }
 
-    pub(super) fn recognize_image(&mut self, path: &str) -> Result<String, String> {
+    pub(super) async fn recognize_image(&mut self, path: &str) -> Result<String, String> {
         self.require_cap("media:ocr")?;
-        if self.ocr_depth >= 1 || depth::ocr_depth() >= 1 {
-            return Err("ocr recursion limit".to_string());
+        if self.call_ctx.depth >= 1 {
+            return Err("cross-plugin recursion limit".to_string());
         }
         self.ensure_scope_path(path)?;
-        let registry = self.host.build_ocr_registry();
-        let owned = PathBuf::from(path);
-        tokio::task::block_in_place(|| {
-            registry
-                .recognize_file(&owned)
-                .map_err(|err| err.to_string())
-        })
+        let canonical = std::fs::canonicalize(path).map_err(|err| err.to_string())?;
+        let host = std::sync::Arc::clone(&self.host);
+        let cancel = self.cancel.clone();
+        host.dispatch_ocr(&canonical, &cancel).await
     }
 
     pub(super) async fn capture_region(&mut self) -> Result<Option<String>, String> {

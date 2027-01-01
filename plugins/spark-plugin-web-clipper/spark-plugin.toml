@@ -15,3 +15,39 @@ capabilities = ["context:read", "browser:read", "http"]
 allowed_domains = ["*"]
 allowed_paths = []
 max_memory_mb = 64
+[global_match]
+prefixes = ["http://", "https://", "www."]
+keywords = [
+  "clean url",
+  "strip tracking",
+  "去追踪",
+  "干净链接",
+  "净化链接",
+  "剪藏",
+  "clip page",
+  "markdown clip",
+  "复制md",
+  "网页转markdown",
+]
+
+[context]
+scopes = ["browser"]
+require_context = false
+tab_order = 50
+
+[views]
+default = "clip"
+modes = [{ id = "clip", label = "Clip" }, { id = "clean", label = "Clean URL" }]
+
+[[provides.context_actions]]
+id = "clip-markdown"
+label = "Clip as Markdown"
+icon_key = "globe"
+targets = ["browser"]
+action_id = "clip_markdown"
+
+[[provides.context_actions]]
+id = "copy-clean"
+label = "Copy Clean URL"
+targets = ["browser"]
+action_id = "copy-clean"

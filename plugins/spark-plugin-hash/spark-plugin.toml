@@ -16,3 +16,34 @@ capabilities = ["context:read", "fs:read"]
 allowed_domains = []
 allowed_paths = ["$ACTIVE_CONTEXT"]
 max_memory_mb = 64
+[global_match]
+keywords = [
+  "hash",
+  "sha256",
+  "sha1",
+  "sha512",
+  "md5",
+  "blake2",
+  "sm3",
+  "b64",
+  "base64",
+  "哈希",
+  "校验",
+]
+hex_lengths = [32, 40, 64, 128]
+require_context = ["selection"]
+
+[context]
+scopes = ["selection"]
+require_context = true
+tab_order = 70
+
+[views]
+default = "hash"
+modes = [{ id = "hash", label = "Hash" }, { id = "base64", label = "Base64" }]
+
+[[provides.context_actions]]
+id = "sha256"
+label = "SHA-256"
+targets = ["file"]
+action_id = "compute-sha256"

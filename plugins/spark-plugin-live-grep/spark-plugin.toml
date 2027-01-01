@@ -14,3 +14,17 @@ global = false
 capabilities = ["context:read", "exec"]
 allowed_commands = ["rg"]
 max_memory_mb = 64
+[context]
+scopes = ["directory"]
+require_context = true
+tab_order = 5
+
+[views]
+default = "matches"
+modes = [{ id = "matches", label = "Matches" }]
+
+[[provides.context_actions]]
+id = "search-here"
+label = "Search in Folder"
+icon_key = "search"
+targets = ["directory"]

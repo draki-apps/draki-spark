@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use spark_core::{
@@ -15,13 +15,14 @@ use spark_core::{
     QueryContext, SearchItem, TaskScope,
 };
 use tokio_util::sync::CancellationToken;
-use wasmtime::component::{Component, Linker, ResourceTable};
+use wasmtime::component::{Linker, ResourceTable};
 use wasmtime::{Engine, StoreLimits};
 
 use crate::manifest::{PluginManifest, PluginRecord, discover_plugins, load_plugin_path};
 use crate::permissions::PermissionGuard;
 
-mod depth;
+mod cache;
+mod delegate;
 mod dispatch;
 mod host;
 mod host_ax;
@@ -34,16 +35,15 @@ mod host_secrets;
 mod http;
 mod invoke;
 mod kv;
-mod legacy;
 mod mapping;
+mod os_perms;
 mod providers;
 mod setup;
 mod store;
 
-use depth::current_os;
 use providers::override_key;
 use setup::{
-    build_engine, build_http, build_linker, lock, memory_limit_bytes, prepare_dir, trigger_matches,
+    build_engine, build_http, build_linker, current_os, lock, memory_limit_bytes, prepare_dir,
 };
 
 wasmtime::component::bindgen!({
@@ -68,7 +68,11 @@ struct HostInner {
     http: reqwest::Client,
     plugins: Mutex<Vec<PluginEntry>>,
     user_overrides: Mutex<HashMap<String, bool>>,
-    components: Mutex<HashMap<PathBuf, Component>>,
+    components: Mutex<HashMap<PathBuf, Arc<tokio::sync::OnceCell<cache::CompiledPlugin>>>>,
+    compiles: AtomicUsize,
+    preview_cache: Mutex<Option<Arc<spark_preview::PreviewRegistry>>>,
+    ocr_cache: Mutex<Option<Arc<spark_cap_media::ocr::OcrRegistry>>>,
+    runtime_handle: Mutex<Option<tokio::runtime::Handle>>,
     data_dir: PathBuf,
     cache_dir: PathBuf,
     config_dir: Mutex<PathBuf>,
@@ -95,8 +99,7 @@ struct StoreState {
     plugin_id: String,
     http: reqwest::Client,
     host: Arc<HostInner>,
-    preview_depth: u32,
-    ocr_depth: u32,
+    call_ctx: store::CallContext,
 }
 
 impl PluginEntry {
@@ -134,6 +137,10 @@ impl WasmPluginHost {
             plugins: Mutex::new(plugins),
             user_overrides: Mutex::new(HashMap::new()),
             components: Mutex::new(HashMap::new()),
+            compiles: AtomicUsize::new(0),
+            preview_cache: Mutex::new(None),
+            ocr_cache: Mutex::new(None),
+            runtime_handle: Mutex::new(tokio::runtime::Handle::try_current().ok()),
             cache_dir: cache_dir.clone(),
             config_dir: Mutex::new(data_dir.clone()),
             active_context: Mutex::new(empty_context()),
@@ -154,6 +161,7 @@ impl WasmPluginHost {
     pub fn register_plugin_dir(&self, manifest_path: &Path) -> anyhow::Result<()> {
         let record = load_plugin_path(manifest_path).map_err(anyhow::Error::msg)?;
         lock(&self.inner.components).remove(&record.wasm_path);
+        self.inner.invalidate_registries();
         let entry = PluginEntry::from_record(record);
         let mut plugins = lock(&self.inner.plugins);
         if let Some(existing) = plugins
@@ -196,10 +204,12 @@ impl WasmPluginHost {
 
     pub fn set_enabled(&self, plugin_id: &str, enabled: bool) {
         lock(&self.inner.user_overrides).insert(override_key(plugin_id), enabled);
+        self.inner.invalidate_registries();
     }
 
     pub fn clear_override(&self, plugin_id: &str) {
         lock(&self.inner.user_overrides).remove(&override_key(plugin_id));
+        self.inner.invalidate_registries();
     }
 
     pub fn user_overrides_snapshot(&self) -> HashMap<String, bool> {
@@ -220,7 +230,9 @@ impl WasmPluginHost {
     }
 
     fn arm_epoch(&self) {
-        if tokio::runtime::Handle::try_current().is_err() {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            *lock(&self.inner.runtime_handle) = Some(handle);
+        } else {
             return;
         }
         if self.epoch_started.swap(true, Ordering::SeqCst) {
@@ -238,14 +250,7 @@ impl WasmPluginHost {
     }
 
     fn matching(&self, ctx: &QueryContext) -> Vec<PluginEntry> {
-        let overrides = lock(&self.inner.user_overrides).clone();
-        let os = current_os();
-        lock(&self.inner.plugins)
-            .iter()
-            .filter(|entry| entry_enabled(entry, &overrides, os))
-            .filter(|entry| trigger_matches(&entry.record.manifest, ctx.trigger.as_deref()))
-            .cloned()
-            .collect()
+        self.inner.matching(ctx)
     }
 
     fn find_plugin(&self, plugin_id: &str) -> Option<PluginEntry> {
@@ -315,5 +320,7 @@ impl AsyncPluginProvider for WasmPluginHost {
     }
 }
 
+#[cfg(test)]
+mod guard_tests;
 #[cfg(test)]
 mod tests;

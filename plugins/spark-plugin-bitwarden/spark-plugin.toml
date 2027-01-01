@@ -14,3 +14,15 @@ global = true
 capabilities = ["context:read", "exec"]
 allowed_commands = ["bw"]
 max_memory_mb = 64
+[global_match]
+exact_keywords = [
+  "bw",
+  "bitwarden",
+  "vault",
+  "password",
+  "passwords",
+  "login",
+  "密码",
+  "登录",
+]
+require_context = ["browser"]

@@ -109,7 +109,7 @@ impl draki::spark_plugin::host::Host for StoreState {
         path: String,
         page: u32,
     ) -> wasmtime::Result<Result<draki::spark_plugin::types::PreviewDocument, String>> {
-        Ok(self.preview_path(&path, page))
+        Ok(self.preview_path(&path, page).await)
     }
 
     async fn browser_list_tabs(
@@ -141,7 +141,7 @@ impl draki::spark_plugin::host::Host for StoreState {
         &mut self,
         image_path: String,
     ) -> wasmtime::Result<Result<String, String>> {
-        Ok(self.recognize_image(&image_path))
+        Ok(self.recognize_image(&image_path).await)
     }
 
     async fn capture_screen_region(&mut self) -> wasmtime::Result<Result<Option<String>, String>> {

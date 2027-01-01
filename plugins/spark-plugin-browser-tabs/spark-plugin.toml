@@ -13,3 +13,5 @@ global = true
 [permissions]
 capabilities = ["context:read", "browser:read", "browser:control"]
 max_memory_mb = 64
+[global_match]
+min_chars = 2

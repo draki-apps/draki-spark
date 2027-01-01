@@ -15,3 +15,7 @@ global = true
 capabilities = ["context:read", "fs:read", "fs:write", "secrets"]
 allowed_paths = ["$CONFIG/totp_vault.enc.json"]
 max_memory_mb = 128
+[global_match]
+prefixes = ["otpauth://", "pw", "ed25519"]
+exact_keywords = ["otp", "totp", "2fa", "mfa", "验证码", "动态口令", "两步验证"]
+require_context = ["browser"]

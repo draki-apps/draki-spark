@@ -22,3 +22,27 @@ platforms = ["macos", "linux", "windows"]
 filenames = ["Cargo.toml", "package.json"]
 extensions = []
 priority = 90
+[context]
+scopes = ["selection"]
+extensions = ["toml", "json"]
+filenames = ["Cargo.toml", "package.json"]
+require_context = true
+tab_order = 15
+
+[views]
+default = "search"
+modes = [{ id = "search", label = "Search" }, { id = "audit", label = "Audit" }]
+
+[[provides.context_actions]]
+id = "update-dep"
+label = "Update Dependency"
+targets = ["file"]
+extensions = ["toml", "json"]
+action_id = "update-dep"
+
+[[provides.context_actions]]
+id = "update-all"
+label = "Update All"
+targets = ["file"]
+extensions = ["toml", "json"]
+action_id = "update-all"

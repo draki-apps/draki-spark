@@ -5,8 +5,9 @@ use super::StoreState;
 impl StoreState {
     pub(super) fn read_secret(&self, account: &str) -> Result<Option<String>, String> {
         self.require_cap("secrets")?;
+        let service = secret_service(&self.plugin_id);
         let bytes = SecretStore::new()
-            .get_secret(&secret_service(&self.plugin_id), account)
+            .get_secret_with_legacy(&service, legacy_secret_service(&self.plugin_id), account)
             .map_err(|err| err.to_string())?;
         bytes
             .map(|bytes| String::from_utf8(bytes).map_err(|err| err.to_string()))
@@ -39,9 +40,13 @@ impl StoreState {
 }
 
 pub(super) fn secret_service(plugin_id: &str) -> String {
-    if plugin_id == "totp-vault" {
-        "dev.draki.spark.totp".to_string()
-    } else {
-        format!("dev.draki.spark.plugin.{plugin_id}")
+    format!("dev.draki.spark.plugin.{plugin_id}")
+}
+
+/// Deprecated pre-namespace service. Reads of totp-vault copy this forward once.
+pub(super) fn legacy_secret_service(plugin_id: &str) -> Option<&'static str> {
+    match plugin_id {
+        "totp-vault" => Some("dev.draki.spark.totp"),
+        _ => None,
     }
 }

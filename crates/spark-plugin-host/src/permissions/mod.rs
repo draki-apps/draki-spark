@@ -30,6 +30,10 @@ pub struct PluginPermissions {
     pub allowed_commands: Vec<String>,
     #[serde(default)]
     pub allowed_paths: Vec<String>,
+    #[serde(default)]
+    pub os_permissions: Vec<String>,
+    #[serde(default)]
+    pub optional_os_permissions: Vec<String>,
     #[serde(default = "default_memory_mb")]
     pub max_memory_mb: u64,
 }
@@ -41,6 +45,8 @@ impl Default for PluginPermissions {
             allowed_domains: Vec::new(),
             allowed_commands: Vec::new(),
             allowed_paths: Vec::new(),
+            os_permissions: Vec::new(),
+            optional_os_permissions: Vec::new(),
             max_memory_mb: default_memory_mb(),
         }
     }

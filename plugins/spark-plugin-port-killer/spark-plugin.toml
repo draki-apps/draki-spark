@@ -14,3 +14,5 @@ global = true
 capabilities = ["context:read", "exec"]
 allowed_commands = ["lsof", "ss", "kill", "netstat", "tasklist", "taskkill"]
 max_memory_mb = 64
+[global_match]
+keywords = ["port", "ports", "端口", "占用端口", "杀端口"]

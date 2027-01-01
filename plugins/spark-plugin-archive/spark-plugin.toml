@@ -15,3 +15,28 @@ capabilities = ["context:read", "fs:read", "fs:write", "exec"]
 allowed_paths = ["$ACTIVE_CONTEXT"]
 allowed_commands = ["zip", "unzip", "tar", "7z", "powershell"]
 max_memory_mb = 64
+[global_match]
+keywords = ["zip", "unzip", "compress", "extract", "archive", "压缩", "解压"]
+require_context = ["selection"]
+
+[context]
+scopes = ["selection"]
+require_context = true
+tab_order = 80
+
+[views]
+default = "archive"
+modes = [{ id = "archive", label = "Archive" }]
+
+[[provides.context_actions]]
+id = "compress"
+label = "Compress"
+targets = ["file", "directory"]
+action_id = "compress"
+
+[[provides.context_actions]]
+id = "extract"
+label = "Extract"
+targets = ["file"]
+extensions = ["zip"]
+action_id = "extract"

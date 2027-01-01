@@ -14,3 +14,5 @@ global = true
 capabilities = ["context:read", "fs:read"]
 allowed_paths = ["~/Library/Application Support", "~/.config", "~/.local/share"]
 max_memory_mb = 64
+[global_match]
+min_chars = 2

@@ -14,3 +14,26 @@ enabled_on = ["macos"]
 [permissions]
 capabilities = ["context:read", "ax:read", "ax:control"]
 max_memory_mb = 32
+[global_match]
+keywords = [
+  "left",
+  "right",
+  "top",
+  "bottom",
+  "half",
+  "third",
+  "maximize",
+  "center",
+  "display",
+  "screen",
+  "window",
+  "左半",
+  "右半",
+  "上半",
+  "下半",
+  "最大化",
+  "居中",
+  "分屏",
+  "显示器",
+  "窗口",
+]

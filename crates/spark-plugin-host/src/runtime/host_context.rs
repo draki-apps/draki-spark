@@ -1,6 +1,6 @@
 use super::StoreState;
-use super::depth::current_os;
 use super::draki::spark_plugin::types::ActiveContext as WitContext;
+use super::setup::current_os;
 use super::setup::lock;
 
 impl StoreState {

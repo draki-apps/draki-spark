@@ -23,3 +23,5 @@ allowed_commands = [
   "cmd",
 ]
 max_memory_mb = 64
+[global_match]
+exact_keywords = ["ssh", "连接服务器", "远程连接"]

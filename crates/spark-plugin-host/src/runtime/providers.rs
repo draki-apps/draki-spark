@@ -1,18 +1,12 @@
-use std::path::Path;
 use std::sync::Arc;
 
 use spark_cap_media::ocr::{OcrProvider, OcrProviderMeta, OcrRegistry};
 use spark_plugin_sdk::util::HostOs;
-use spark_preview::{
-    FilePreview, PreviewPlatform, PreviewProvider, PreviewProviderMeta, PreviewRegistry,
-};
+use spark_preview::{PreviewPlatform, PreviewProvider, PreviewProviderMeta, PreviewRegistry};
 
-use super::depth::{self, OcrGuard, PreviewGuard};
-use super::invoke::imports_v2;
-use super::mapping::preview_from_wit;
-use super::setup::{lock, wt};
-use super::store::open_store;
-use super::{HostInner, PluginEntry, SparkPlugin, WasmPluginHost};
+use super::delegate::{WasmOcrProvider, WasmPreviewProvider};
+use super::setup::lock;
+use super::{HostInner, PluginEntry, WasmPluginHost};
 
 impl WasmPluginHost {
     pub fn preview_providers(&self) -> Vec<Arc<dyn PreviewProvider>> {
@@ -20,15 +14,55 @@ impl WasmPluginHost {
     }
 
     pub fn build_preview_registry(&self) -> PreviewRegistry {
-        self.inner.build_preview_registry()
+        (*self.preview_registry()).clone()
+    }
+
+    pub fn preview_registry(&self) -> Arc<PreviewRegistry> {
+        self.inner.preview_registry()
     }
 
     pub fn build_ocr_registry(&self) -> OcrRegistry {
-        self.inner.build_ocr_registry()
+        let _cached = self.ocr_registry();
+        self.inner.assemble_ocr()
+    }
+
+    pub fn ocr_registry(&self) -> Arc<OcrRegistry> {
+        self.inner.ocr_registry()
     }
 }
 
 impl HostInner {
+    pub(super) fn preview_registry(self: &Arc<Self>) -> Arc<PreviewRegistry> {
+        if let Some(cached) = lock(&self.preview_cache).clone() {
+            return cached;
+        }
+        let built = Arc::new(self.assemble_preview());
+        let mut slot = lock(&self.preview_cache);
+        if let Some(cached) = slot.clone() {
+            return cached;
+        }
+        *slot = Some(Arc::clone(&built));
+        built
+    }
+
+    pub(super) fn ocr_registry(self: &Arc<Self>) -> Arc<OcrRegistry> {
+        if let Some(cached) = lock(&self.ocr_cache).clone() {
+            return cached;
+        }
+        let built = Arc::new(self.assemble_ocr());
+        let mut slot = lock(&self.ocr_cache);
+        if let Some(cached) = slot.clone() {
+            return cached;
+        }
+        *slot = Some(Arc::clone(&built));
+        built
+    }
+
+    pub(super) fn invalidate_registries(&self) {
+        *lock(&self.preview_cache) = None;
+        *lock(&self.ocr_cache) = None;
+    }
+
     pub(super) fn preview_providers(self: &Arc<Self>) -> Vec<Arc<dyn PreviewProvider>> {
         lock(&self.plugins)
             .iter()
@@ -36,7 +70,7 @@ impl HostInner {
             .collect()
     }
 
-    pub(super) fn build_preview_registry(self: &Arc<Self>) -> PreviewRegistry {
+    fn assemble_preview(self: &Arc<Self>) -> PreviewRegistry {
         let mut registry = PreviewRegistry::with_builtin_defaults();
         for provider in self.preview_providers() {
             registry.register(provider);
@@ -45,7 +79,7 @@ impl HostInner {
         registry
     }
 
-    pub(super) fn build_ocr_registry(self: &Arc<Self>) -> OcrRegistry {
+    pub(super) fn assemble_ocr(self: &Arc<Self>) -> OcrRegistry {
         let mut registry = OcrRegistry::with_builtins();
         for provider in self.ocr_providers() {
             registry.register(provider);
@@ -66,108 +100,6 @@ impl HostInner {
             .iter()
             .find(|entry| entry.record.manifest.id.eq_ignore_ascii_case(plugin_id))
             .cloned()
-    }
-
-    pub(super) async fn invoke_preview(
-        self: &Arc<Self>,
-        plugin_id: &str,
-        path: &Path,
-        page: u32,
-    ) -> anyhow::Result<Option<FilePreview>> {
-        let entry = self
-            .find_entry(plugin_id)
-            .ok_or_else(|| anyhow::anyhow!("unknown plugin `{plugin_id}`"))?;
-        let component = self.load_component(&entry.record.wasm_path).await?;
-        if !imports_v2(&self.engine, &component) {
-            anyhow::bail!("preview export requires draki:spark-plugin@0.2.0");
-        }
-        let cancel = self.scope_token.child_token();
-        let mut store = open_store(self, &entry, &cancel);
-        let instance =
-            wt(SparkPlugin::instantiate_async(&mut store, &component, &self.linker).await)?;
-        let path = path.display().to_string();
-        let (output,) = wt(instance
-            .func_preview_file()
-            .call_async(&mut store, (path.as_str(), page))
-            .await)?;
-        Ok(output.map_err(anyhow::Error::msg)?.map(preview_from_wit))
-    }
-
-    pub(super) async fn invoke_ocr(
-        self: &Arc<Self>,
-        plugin_id: &str,
-        path: &Path,
-    ) -> anyhow::Result<Option<String>> {
-        let entry = self
-            .find_entry(plugin_id)
-            .ok_or_else(|| anyhow::anyhow!("unknown plugin `{plugin_id}`"))?;
-        let component = self.load_component(&entry.record.wasm_path).await?;
-        if !imports_v2(&self.engine, &component) {
-            anyhow::bail!("ocr export requires draki:spark-plugin@0.2.0");
-        }
-        let cancel = self.scope_token.child_token();
-        let mut store = open_store(self, &entry, &cancel);
-        let instance =
-            wt(SparkPlugin::instantiate_async(&mut store, &component, &self.linker).await)?;
-        let path = path.display().to_string();
-        let (output,) = wt(instance
-            .func_ocr_image()
-            .call_async(&mut store, (path.as_str(),))
-            .await)?;
-        output.map_err(anyhow::Error::msg)
-    }
-}
-
-struct WasmPreviewProvider {
-    host: Arc<HostInner>,
-    plugin_id: String,
-    meta: PreviewProviderMeta,
-}
-
-impl PreviewProvider for WasmPreviewProvider {
-    fn meta(&self) -> &PreviewProviderMeta {
-        &self.meta
-    }
-
-    fn render(&self, path: &Path, page: u32) -> Option<FilePreview> {
-        if depth::preview_depth() >= 1 {
-            return None;
-        }
-        let _guard = PreviewGuard::enter();
-        let host = Arc::clone(&self.host);
-        let plugin_id = self.plugin_id.clone();
-        let path = path.to_path_buf();
-        match depth::block_on(async move { host.invoke_preview(&plugin_id, &path, page).await }) {
-            Ok(preview) => preview,
-            Err(err) => {
-                eprintln!("spark-plugin-host: preview provider failed: {err:#}");
-                None
-            }
-        }
-    }
-}
-
-struct WasmOcrProvider {
-    host: Arc<HostInner>,
-    plugin_id: String,
-    meta: OcrProviderMeta,
-}
-
-impl OcrProvider for WasmOcrProvider {
-    fn meta(&self) -> &OcrProviderMeta {
-        &self.meta
-    }
-
-    fn recognize_file(&self, path: &Path) -> anyhow::Result<String> {
-        if depth::ocr_depth() >= 1 {
-            anyhow::bail!("ocr recursion limit");
-        }
-        let _guard = OcrGuard::enter();
-        let host = Arc::clone(&self.host);
-        let plugin_id = self.plugin_id.clone();
-        let path = path.to_path_buf();
-        let text = depth::block_on(async move { host.invoke_ocr(&plugin_id, &path).await })?;
-        text.ok_or_else(|| anyhow::anyhow!("ocr provider returned none"))
     }
 }
 
