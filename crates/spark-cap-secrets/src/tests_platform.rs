@@ -1,11 +1,15 @@
 //! Cross-OS unit tests for Windows Credential Manager & Linux GNOME Keyring backends.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use crate::linux::{
     APPLICATION_ID, SECRET_TOOL_TIMEOUT, build_clear_args, build_lookup_args, build_store_args,
-    format_item_label, parse_lookup_output, run_secret_command, validate_secret_tool_attr,
+    format_item_label, validate_secret_tool_attr,
 };
+#[cfg(unix)]
+use crate::linux::{parse_lookup_output, run_secret_command};
 use crate::windows::{
     CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, TARGET_PREFIX,
     encode_wide_nul, extract_and_zeroize_raw_blob, format_target_name, validate_blob_len,

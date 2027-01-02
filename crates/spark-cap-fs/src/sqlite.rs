@@ -149,12 +149,15 @@ fn create_private_snapshot_dir() -> anyhow::Result<PathBuf> {
     let seq = SNAPSHOT_SEQ.fetch_add(1, Ordering::Relaxed);
     let dir =
         std::env::temp_dir().join(format!("spark-cap-fs-{}-{nanos}-{seq}", std::process::id()));
-    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let builder = {
         use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
         builder.mode(0o700);
-    }
+        builder
+    };
+    #[cfg(not(unix))]
+    let builder = std::fs::DirBuilder::new();
     builder
         .create(&dir)
         .with_context(|| format!("create snapshot dir {}", dir.display()))?;

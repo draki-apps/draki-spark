@@ -166,7 +166,7 @@ impl SparkPackageInstaller {
     }
 
     /// Overrides the macOS `.app` bundle path replaced by `.app.tar.gz` installs.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(target_os = "macos", test)), allow(dead_code))]
     pub fn with_macos_target_app(mut self, target_app: impl Into<PathBuf>) -> Self {
         self.macos_target_app = Some(target_app.into());
         self

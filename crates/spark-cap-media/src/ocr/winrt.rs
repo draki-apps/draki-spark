@@ -208,6 +208,7 @@ pub(super) fn recognize_winrt(path: &Path) -> anyhow::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::process::Stdio;
 
     use super::*;

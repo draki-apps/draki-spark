@@ -49,7 +49,10 @@ fn linux_firefox_profile_roots() -> Vec<PathBuf> {
     if let Some(primary) = firefox_profiles_dir() {
         roots.push(primary);
     }
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
         for extra in [
             home.join(".var/app/org.mozilla.firefox/.mozilla/firefox"),
             home.join("snap/firefox/common/.mozilla/firefox"),

@@ -1,18 +1,25 @@
+#[cfg(target_os = "macos")]
 use std::fs;
 use std::path::Path;
 
+#[cfg(target_os = "macos")]
 use draki_plugin_updater::UpdateInstaller;
 
+#[cfg(target_os = "macos")]
 use super::baseline::BaselineCache;
 use super::macos_bundle::{
     MacosSigningRequirement, parse_designated_requirement, resolve_running_macos_app_bundle,
     validate_macos_app_archive_entries,
 };
-use super::package::{
-    PackageFormat, SparkPackageInstaller, detect_package_format, plan_package_launch,
-};
+#[cfg(target_os = "macos")]
+use super::package::SparkPackageInstaller;
+use super::package::{PackageFormat, detect_package_format, plan_package_launch};
+#[cfg(target_os = "macos")]
 use super::tests_part1::TempTree;
-use super::tests_part2::{assert_no_shell, sample_update};
+use super::tests_part2::assert_no_shell;
+#[cfg(target_os = "macos")]
+use super::tests_part2::sample_update;
+#[cfg(target_os = "macos")]
 use super::transport::{DEFAULT_RELEASE_BASE_URL, current_manifest_platform};
 
 #[test]

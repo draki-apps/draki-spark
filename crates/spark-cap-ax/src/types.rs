@@ -30,6 +30,7 @@ pub struct DisplayInfo {
 }
 
 /// CoreGraphics window row consumed by the cross-platform filter.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CgRecord {
     pub window_id: u32,

@@ -4,6 +4,7 @@ use std::process::Command;
 
 use draki_plugin_updater::UpdaterError;
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::updater) enum MacosSigningRequirement {
     Unsigned,
@@ -116,6 +117,7 @@ pub(in crate::updater) fn resolve_running_macos_app_bundle(exe_path: &Path) -> O
     is_valid_app_bundle_name(app_name).then(|| app_dir.to_path_buf())
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(in crate::updater) fn parse_designated_requirement(
     stdout: &str,
     stderr: &str,
@@ -147,6 +149,7 @@ pub(in crate::updater) fn parse_designated_requirement(
     )))
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn is_adhoc_cdhash_requirement(requirement: &str) -> bool {
     requirement.split(" or ").all(|clause| {
         let Some(hex_quoted) = clause.trim().strip_prefix("cdhash ") else {

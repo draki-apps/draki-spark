@@ -4,7 +4,7 @@
 //! variables), tagged with `application=dev.draki.spark`, `service=<service>`,
 //! and `account=<account>`, and bounded by a 10-second timeout with child kill.
 
-#![cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#![cfg_attr(not(any(target_os = "linux", all(test, unix))), allow(dead_code))]
 
 use std::io::{Read, Write};
 use std::process::{Command, ExitStatus, Stdio};

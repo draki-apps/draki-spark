@@ -243,6 +243,7 @@ fn extract_exe_candidate(bundle: &str) -> Option<&str> {
     None
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(super) fn bundle_missing(app: &FrontmostAppRef) -> bool {
     app.bundle_id
         .as_deref()
@@ -251,6 +252,7 @@ pub(super) fn bundle_missing(app: &FrontmostAppRef) -> bool {
         .unwrap_or(true)
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(super) fn has_bundle(app: &FrontmostAppRef, expected: &str) -> bool {
     app.bundle_id
         .as_deref()

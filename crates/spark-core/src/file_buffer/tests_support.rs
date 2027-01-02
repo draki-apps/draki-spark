@@ -19,6 +19,7 @@ pub(super) fn touch(path: &Path, bytes: &[u8]) {
     fs::write(path, bytes).unwrap();
 }
 
+#[cfg(unix)]
 pub(super) fn assert_zip(path: &Path) {
     let bytes = fs::read(path).unwrap();
     assert!(bytes.len() > 4, "{}", path.display());

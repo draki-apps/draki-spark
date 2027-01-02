@@ -2,9 +2,12 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(super) const APPLESCRIPT_TIMEOUT: Duration = Duration::from_millis(300);
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(super) const AUX_COMMAND_TIMEOUT: Duration = Duration::from_millis(200);
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(super) fn run_osascript(script: &str, timeout: Duration) -> Option<String> {
     #[cfg(target_os = "macos")]
     {
@@ -17,15 +20,18 @@ pub(super) fn run_osascript(script: &str, timeout: Duration) -> Option<String> {
     }
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(crate) fn run_command_utf8(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
     let bytes = run_command_with_env(program, args, &[], timeout)?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(super) fn run_command(program: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
     run_command_with_env(program, args, &[], timeout)
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(super) fn run_command_with_env(
     program: &str,
     args: &[&str],

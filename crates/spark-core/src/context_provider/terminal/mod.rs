@@ -7,9 +7,12 @@ mod linux_proc;
 #[cfg(any(target_os = "windows", test))]
 mod windows_cwd;
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(super) const MAX_PROCESS_DEPTH: u8 = 5;
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(super) const MAX_DESCENDANTS: usize = 64;
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 const TERMINAL_TTY_SCRIPT: &str = r#"try
   tell application id "com.apple.Terminal"
     if (count of windows) is 0 then
@@ -21,6 +24,7 @@ on error
   return ""
 end try"#;
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 const ITERM_TTY_SCRIPT: &str = r#"try
   tell application id "com.googlecode.iterm2"
     if (count of windows) is 0 then
@@ -47,6 +51,7 @@ pub(super) fn probe_terminal_cwd(app: &FrontmostAppRef) -> Option<PathBuf> {
     }
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(super) fn front_tab_script(app: &FrontmostAppRef) -> Option<&'static str> {
     if super::rules::has_bundle(app, "com.apple.Terminal")
         || (super::rules::bundle_missing(app) && super::rules::name_eq(app, "Terminal"))
@@ -62,6 +67,7 @@ pub(super) fn front_tab_script(app: &FrontmostAppRef) -> Option<&'static str> {
     None
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(super) fn cwd_from_tty_script(script: &str) -> Option<PathBuf> {
     let output = super::platform::run_osascript(script, super::platform::APPLESCRIPT_TIMEOUT)?;
     let tty = first_tty(&output)?;
@@ -70,6 +76,7 @@ pub(super) fn cwd_from_tty_script(script: &str) -> Option<PathBuf> {
     accept_directory(cwd, is_interactive_shell(&name))
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn first_tty(output: &str) -> Option<&str> {
     let line = output.lines().next()?.trim();
     if line.is_empty() || !line.contains("tty") {
@@ -78,6 +85,7 @@ fn first_tty(output: &str) -> Option<&str> {
     Some(line)
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn tty_arg(tty: &str) -> &str {
     tty.trim().strip_prefix("/dev/").unwrap_or(tty.trim())
 }
@@ -90,6 +98,7 @@ pub(super) struct Descendant {
     pub foreground: bool,
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(super) fn cwd_from_process_tree(root_pid: i32) -> Option<PathBuf> {
     if root_pid <= 0 {
         return None;
@@ -107,6 +116,7 @@ pub(super) fn cwd_from_process_tree(root_pid: i32) -> Option<PathBuf> {
     accept_directory(cwd, is_interactive_shell(&chosen.name))
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn collect_descendants(root_pid: i32) -> Vec<Descendant> {
     #[cfg(target_os = "linux")]
     {
@@ -188,6 +198,7 @@ fn parse_lsof_cwd(output: &str) -> Option<PathBuf> {
     cwd
 }
 
+#[cfg_attr(all(target_os = "windows", not(test)), allow(dead_code))]
 fn parse_pgrep_children(output: &str) -> Vec<(i32, String)> {
     let mut children = Vec::new();
     for line in output.lines() {
@@ -209,6 +220,7 @@ fn parse_pgrep_children(output: &str) -> Vec<(i32, String)> {
     children
 }
 
+#[cfg_attr(all(target_os = "windows", not(test)), allow(dead_code))]
 fn parse_ps_tty(output: &str) -> Option<(i32, String)> {
     let mut rows = Vec::new();
     for line in output.lines() {
@@ -243,6 +255,7 @@ fn parse_ps_tty(output: &str) -> Option<(i32, String)> {
     Some((*pid, name.clone()))
 }
 
+#[cfg_attr(all(target_os = "windows", not(test)), allow(dead_code))]
 pub(super) fn accept_directory(path: PathBuf, allow_root: bool) -> Option<PathBuf> {
     if path.as_os_str().is_empty() || !path.is_dir() {
         return None;
@@ -253,6 +266,7 @@ pub(super) fn accept_directory(path: PathBuf, allow_root: bool) -> Option<PathBu
     Some(path)
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn read_process_cwd(pid: i32) -> Option<PathBuf> {
     if pid <= 0 {
         return None;
@@ -276,6 +290,7 @@ fn read_process_cwd(pid: i32) -> Option<PathBuf> {
     }
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn children_of(parent: i32) -> Vec<(i32, String)> {
     #[cfg(target_os = "linux")]
     if let Some(children) = linux_proc::proc_children_at(Path::new("/proc"), parent) {
@@ -291,6 +306,7 @@ fn children_of(parent: i32) -> Vec<(i32, String)> {
     parse_pgrep_children(&String::from_utf8_lossy(&bytes))
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn pgrep_program() -> &'static str {
     if Path::new("/usr/bin/pgrep").is_file() {
         "/usr/bin/pgrep"
@@ -299,6 +315,7 @@ fn pgrep_program() -> &'static str {
     }
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn foreground_on_tty(tty: &str) -> Option<(i32, String)> {
     let spec = tty_arg(tty).to_string();
     let bytes = super::platform::run_command(

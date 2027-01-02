@@ -35,6 +35,7 @@ pub struct WindowInfo {
     pub minimized: bool,
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(crate) fn candidate_apps(
     cg: &[CgRecord],
     self_pid: u32,
@@ -53,6 +54,7 @@ pub(crate) fn candidate_apps(
     apps
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(crate) fn assemble(
     cg: &[CgRecord],
     ax_apps: &[AxApp],
@@ -92,6 +94,7 @@ pub(crate) fn assemble(
     rows
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(crate) fn resolve_focus(
     windows: &[WindowInfo],
     pid: i32,
@@ -163,6 +166,7 @@ fn score_window(window: &WindowInfo, needle: &str) -> Option<i64> {
     best
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn push_cg_fallback(
     rows: &mut Vec<WindowInfo>,
     cg: &[CgRecord],
@@ -191,6 +195,7 @@ fn push_cg_fallback(
     }
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn take_window_id(cg: &[CgRecord], used: &mut HashSet<u32>, pid: i32, title: &str) -> u32 {
     let Some(record) = cg.iter().find(|record| {
         record.pid == pid
@@ -205,6 +210,7 @@ fn take_window_id(cg: &[CgRecord], used: &mut HashSet<u32>, pid: i32, title: &st
     record.window_id
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn cg_window_is_candidate(window: &CgRecord, self_pid: u32, self_names: &[&str]) -> bool {
     window.pid > 0
         && window.layer == 0
@@ -214,6 +220,7 @@ fn cg_window_is_candidate(window: &CgRecord, self_pid: u32, self_names: &[&str])
         && !is_system_chrome(&window.owner)
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn ax_window_listed(window: &AxWindow) -> bool {
     if is_decoration_title(&window.title) {
         return false;
@@ -245,10 +252,12 @@ pub(crate) fn is_decoration_title(title: &str) -> bool {
     title.is_empty() || title == "Item-0" || title.eq_ignore_ascii_case("menubar")
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn visible_alpha(alpha: f64) -> bool {
     alpha.is_finite() && alpha > 0.01
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn preferred_name(primary: &str, fallback: &str) -> String {
     let primary = primary.trim();
     if primary.is_empty() {
@@ -258,6 +267,7 @@ fn preferred_name(primary: &str, fallback: &str) -> String {
     }
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn prefer_title(hint: &str, stored: &str) -> String {
     let hint = hint.trim();
     if hint.is_empty() {

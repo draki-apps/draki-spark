@@ -1,3 +1,5 @@
+#![cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -14,6 +16,7 @@ struct FinderPaths {
     desktop: Option<PathBuf>,
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) const FINDER_SCRIPT: &str = r#"set selectedPaths to ""
 set windowPath to ""
 set desktopPath to ""

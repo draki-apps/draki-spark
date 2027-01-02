@@ -159,6 +159,7 @@ pub(super) fn parse_gio_info_local_path(stdout: &str) -> Option<PathBuf> {
     })
 }
 
+#[cfg_attr(not(any(target_os = "linux", all(test, unix))), allow(dead_code))]
 pub(super) fn parse_selection_lines(text: &str) -> Vec<PathBuf> {
     text.lines()
         .filter_map(|line| {

@@ -1,9 +1,9 @@
 use super::FrontmostApp;
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(test)))]
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(test)))]
 #[link(name = "user32")]
 unsafe extern "system" {
     fn GetForegroundWindow() -> isize;
@@ -11,7 +11,7 @@ unsafe extern "system" {
     fn GetWindowTextW(hwnd: isize, text: *mut u16, max_count: i32) -> i32;
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(test)))]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> isize;
@@ -24,10 +24,10 @@ unsafe extern "system" {
     fn CloseHandle(handle: isize) -> i32;
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(test)))]
 struct ProcessHandle(isize);
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(test)))]
 impl Drop for ProcessHandle {
     fn drop(&mut self) {
         if self.0 == 0 {
