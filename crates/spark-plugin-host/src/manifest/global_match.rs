@@ -40,17 +40,211 @@ pub struct MatchEnv<'a> {
     pub window: bool,
 }
 
+/// Pre-normalized query terms shared across all global plugins on a single keystroke.
+pub(crate) struct PreparedQuery<'a> {
+    trimmed: &'a str,
+    char_count: usize,
+    lower: String,
+    phrase: String,
+    hex_len: Option<usize>,
+    base64_len: Option<usize>,
+    selected_exts: Vec<String>,
+}
+
+impl<'a> PreparedQuery<'a> {
+    pub(crate) fn new(terms: &'a str, selected_files: &[PathBuf]) -> Self {
+        let trimmed = terms.trim();
+        if trimmed.is_empty() {
+            return Self {
+                trimmed,
+                char_count: 0,
+                lower: String::new(),
+                phrase: String::new(),
+                hex_len: None,
+                base64_len: None,
+                selected_exts: Vec::new(),
+            };
+        }
+        let selected_exts = if selected_files.is_empty() {
+            Vec::new()
+        } else {
+            selected_files.iter().filter_map(|p| file_ext(p)).collect()
+        };
+        Self {
+            trimmed,
+            char_count: trimmed.chars().count(),
+            lower: trimmed.to_lowercase(),
+            phrase: normalize_phrase(trimmed),
+            hex_len: hex_compact_len(trimmed),
+            base64_len: base64_compact_len(trimmed),
+            selected_exts,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.trimmed.is_empty()
+    }
+}
+
+#[derive(Debug, Clone)]
+enum CompiledKeyword {
+    Token(String),
+    Substring(String),
+}
+
+/// Precompiled `[global_match]` representation for zero-allocation per-plugin evaluation.
+#[derive(Debug, Clone)]
+pub(crate) struct CompiledGlobalMatch {
+    min_chars: usize,
+    require_selection: bool,
+    require_directory: bool,
+    require_browser: bool,
+    require_window: bool,
+    has_unknown_context: bool,
+    extensions: Vec<String>,
+    prefixes: Vec<String>,
+    exact_keywords: Vec<String>,
+    keywords: Vec<CompiledKeyword>,
+    hex_lengths: Vec<usize>,
+    base64_min_len: Option<usize>,
+    has_text_rules: bool,
+}
+
+impl CompiledGlobalMatch {
+    pub(crate) fn compile(manifest: &GlobalMatchManifest) -> Self {
+        let mut require_selection = false;
+        let mut require_directory = false;
+        let mut require_browser = false;
+        let mut require_window = false;
+        let mut has_unknown_context = false;
+        for kind in &manifest.require_context {
+            match kind.trim().to_ascii_lowercase().as_str() {
+                "selection" => require_selection = true,
+                "directory" => require_directory = true,
+                "browser" => require_browser = true,
+                "window" => require_window = true,
+                _ => has_unknown_context = true,
+            }
+        }
+        let prefixes: Vec<String> = manifest
+            .prefixes
+            .iter()
+            .map(|prefix| prefix.trim().to_lowercase())
+            .filter(|prefix| !prefix.is_empty())
+            .collect();
+        let exact_keywords: Vec<String> = manifest
+            .exact_keywords
+            .iter()
+            .map(|keyword| normalize_phrase(keyword))
+            .filter(|keyword| !keyword.is_empty())
+            .collect();
+        let keywords: Vec<CompiledKeyword> = manifest
+            .keywords
+            .iter()
+            .filter_map(|raw| {
+                let keyword = raw.trim().to_lowercase();
+                if keyword.is_empty() {
+                    return None;
+                }
+                if keyword.chars().any(|ch| !ch.is_ascii_alphanumeric()) {
+                    Some(CompiledKeyword::Substring(keyword))
+                } else {
+                    Some(CompiledKeyword::Token(keyword))
+                }
+            })
+            .collect();
+        let has_text_rules = manifest.has_text_rules();
+        Self {
+            min_chars: manifest.min_chars,
+            require_selection,
+            require_directory,
+            require_browser,
+            require_window,
+            has_unknown_context,
+            extensions: normalized_exts(&manifest.extensions),
+            prefixes,
+            exact_keywords,
+            keywords,
+            hex_lengths: manifest.hex_lengths.clone(),
+            base64_min_len: manifest.base64_min_len,
+            has_text_rules,
+        }
+    }
+
+    pub(crate) fn matches_prepared(&self, query: &PreparedQuery<'_>, env: &MatchEnv<'_>) -> bool {
+        if query.is_empty() || query.char_count < self.min_chars || self.has_unknown_context {
+            return false;
+        }
+        if self.require_directory && env.active_dir.is_none() {
+            return false;
+        }
+        if self.require_browser && !env.browser {
+            return false;
+        }
+        if self.require_window && !env.window {
+            return false;
+        }
+        if self.require_selection && !self.selection_hit_prepared(env.selected_files, query) {
+            return false;
+        }
+        !self.has_text_rules || self.text_hit_prepared(query)
+    }
+
+    fn selection_hit_prepared(&self, files: &[PathBuf], query: &PreparedQuery<'_>) -> bool {
+        if files.is_empty() {
+            return false;
+        }
+        if self.extensions.is_empty() {
+            return true;
+        }
+        query
+            .selected_exts
+            .iter()
+            .any(|ext| self.extensions.iter().any(|wanted| wanted == ext))
+    }
+
+    fn text_hit_prepared(&self, query: &PreparedQuery<'_>) -> bool {
+        if self
+            .prefixes
+            .iter()
+            .any(|prefix| query.lower.starts_with(prefix.as_str()))
+        {
+            return true;
+        }
+        if self.exact_keywords.contains(&query.phrase) {
+            return true;
+        }
+        if self.keywords.iter().any(|keyword| match keyword {
+            CompiledKeyword::Substring(sub) => query.lower.contains(sub.as_str()),
+            CompiledKeyword::Token(tok) => query
+                .phrase
+                .split(|ch: char| !ch.is_ascii_alphanumeric())
+                .any(|token| token == tok),
+        }) {
+            return true;
+        }
+        if !self.hex_lengths.is_empty()
+            && query
+                .hex_len
+                .is_some_and(|len| self.hex_lengths.contains(&len))
+        {
+            return true;
+        }
+        match (self.base64_min_len, query.base64_len) {
+            (Some(min_len), Some(len)) => len >= min_len,
+            _ => false,
+        }
+    }
+}
+
 impl GlobalMatchManifest {
     /// False when `terms` is empty, shorter than `min_chars`, or `require_context` is unsatisfied.
     pub fn matches(&self, terms: &str, env: &MatchEnv<'_>) -> bool {
-        let trimmed = terms.trim();
-        if trimmed.is_empty() || trimmed.chars().count() < self.min_chars {
+        let prepared = PreparedQuery::new(terms, env.selected_files);
+        if prepared.is_empty() {
             return false;
         }
-        if !self.require_context.is_empty() && !self.context_hit(env) {
-            return false;
-        }
-        !self.has_text_rules() || self.text_hit(trimmed)
+        CompiledGlobalMatch::compile(self).matches_prepared(&prepared, env)
     }
 
     fn has_text_rules(&self) -> bool {
@@ -60,111 +254,49 @@ impl GlobalMatchManifest {
             || !self.hex_lengths.is_empty()
             || self.base64_min_len.is_some()
     }
-
-    fn text_hit(&self, trimmed: &str) -> bool {
-        let lower = trimmed.to_lowercase();
-        let phrase = normalize_phrase(trimmed);
-        if self
-            .prefixes
-            .iter()
-            .any(|prefix| lower.starts_with(&prefix.trim().to_lowercase()))
-        {
-            return true;
-        }
-        if self
-            .exact_keywords
-            .iter()
-            .any(|keyword| phrase == normalize_phrase(keyword))
-        {
-            return true;
-        }
-        if self
-            .keywords
-            .iter()
-            .any(|keyword| keyword_hit(&phrase, &lower, keyword))
-        {
-            return true;
-        }
-        if hex_hit(trimmed, &self.hex_lengths) {
-            return true;
-        }
-        self.base64_min_len
-            .is_some_and(|min_len| base64_hit(trimmed, min_len))
-    }
-
-    fn context_hit(&self, env: &MatchEnv<'_>) -> bool {
-        !self.require_context.is_empty()
-            && self
-                .require_context
-                .iter()
-                .all(|kind| self.one_context(kind, env))
-    }
-
-    fn one_context(&self, kind: &str, env: &MatchEnv<'_>) -> bool {
-        match kind.trim().to_ascii_lowercase().as_str() {
-            "selection" => self.selection_hit(env.selected_files),
-            "directory" => env.active_dir.is_some(),
-            "browser" => env.browser,
-            "window" => env.window,
-            _ => false,
-        }
-    }
-
-    fn selection_hit(&self, files: &[PathBuf]) -> bool {
-        if files.is_empty() {
-            return false;
-        }
-        let wanted = normalized_exts(&self.extensions);
-        if wanted.is_empty() {
-            return true;
-        }
-        files.iter().any(|path| {
-            file_ext(path).is_some_and(|ext| wanted.iter().any(|wanted| wanted == &ext))
-        })
-    }
 }
 
-fn keyword_hit(phrase: &str, lower: &str, keyword: &str) -> bool {
-    let keyword = keyword.trim().to_lowercase();
-    if keyword.is_empty() {
-        return false;
+fn hex_compact_len(trimmed: &str) -> Option<usize> {
+    let mut len = 0usize;
+    for ch in trimmed.chars() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if !ch.is_ascii_hexdigit() {
+            return None;
+        }
+        len += 1;
     }
-    if keyword.chars().any(|ch| !ch.is_ascii_alphanumeric()) {
-        return lower.contains(&keyword);
-    }
-    phrase
-        .split(|ch: char| !ch.is_ascii_alphanumeric())
-        .any(|token| token == keyword)
+    (len >= 2).then_some(len)
 }
 
-fn hex_hit(trimmed: &str, lengths: &[usize]) -> bool {
-    if lengths.is_empty() {
-        return false;
+fn base64_compact_len(trimmed: &str) -> Option<usize> {
+    let mut len = 0usize;
+    let mut trailing_pad = 0usize;
+    for ch in trimmed.chars() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if !ch.is_ascii() {
+            return None;
+        }
+        let byte = ch as u8;
+        let is_b64_char = byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=');
+        if !is_b64_char {
+            return None;
+        }
+        len += 1;
+        if byte == b'=' {
+            trailing_pad += 1;
+        } else {
+            trailing_pad = 0;
+        }
     }
-    let compact: String = trimmed.chars().filter(|ch| !ch.is_whitespace()).collect();
-    compact.len() >= 2
-        && lengths.contains(&compact.len())
-        && compact.chars().all(|ch| ch.is_ascii_hexdigit())
-}
-
-fn base64_hit(trimmed: &str, min_len: usize) -> bool {
-    let compact: String = trimmed.chars().filter(|ch| !ch.is_whitespace()).collect();
-    if compact.len() < min_len || !compact.len().is_multiple_of(4) {
-        return false;
-    }
-    let pad = compact
-        .bytes()
-        .rev()
-        .take_while(|byte| *byte == b'=')
-        .count();
-    pad <= 2
-        && compact
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
+    (len > 0 && len.is_multiple_of(4) && trailing_pad <= 2).then_some(len)
 }
 
 fn normalize_phrase(text: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(text.len());
     let mut spaced = false;
     for ch in text.trim().chars() {
         if ch.is_whitespace() {
@@ -198,184 +330,5 @@ fn file_ext(path: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::manifest::discover_plugins;
-
-    use super::*;
-
-    fn env<'a>(files: &'a [PathBuf], browser: bool) -> MatchEnv<'a> {
-        MatchEnv {
-            active_dir: None,
-            selected_files: files,
-            browser,
-            window: false,
-        }
-    }
-
-    fn jwt() -> GlobalMatchManifest {
-        GlobalMatchManifest {
-            prefixes: vec!["eyJ".into(), "-----BEGIN".into()],
-            keywords: vec!["jwt".into(), "cert".into(), "x509".into(), "证书".into()],
-            require_context: vec!["selection".into()],
-            extensions: vec!["pem".into(), "crt".into(), "cer".into(), "der".into()],
-            ..GlobalMatchManifest::default()
-        }
-    }
-
-    fn archive() -> GlobalMatchManifest {
-        GlobalMatchManifest {
-            keywords: vec!["zip".into(), "unzip".into(), "压缩".into()],
-            require_context: vec!["selection".into()],
-            ..GlobalMatchManifest::default()
-        }
-    }
-
-    #[test]
-    fn empty_and_short_queries_never_wake() {
-        let bookmarks = GlobalMatchManifest {
-            min_chars: 2,
-            ..GlobalMatchManifest::default()
-        };
-        let blank = env(&[], false);
-        assert!(!bookmarks.matches("", &blank));
-        assert!(!bookmarks.matches("   ", &blank));
-        assert!(!bookmarks.matches("a", &blank));
-        assert!(bookmarks.matches("ab", &blank));
-        assert!(!jwt().matches("", &blank));
-    }
-
-    #[test]
-    fn require_context_strictly_gates_selection_and_extensions() {
-        let matcher = jwt();
-        let blank = env(&[], false);
-        let header = ["ey", "JhbGci"].concat();
-        let pem = vec![PathBuf::from("/tmp/id.PEM")];
-        let txt = vec![PathBuf::from("/tmp/notes.txt")];
-
-        // Missing selection context blocks even matching text rules.
-        assert!(!matcher.matches(&header, &blank));
-        assert!(!matcher.matches("decode this jwt", &blank));
-
-        // Satisfied selection with wrong extension still stays asleep.
-        assert!(!matcher.matches("decode this jwt", &env(&txt, false)));
-
-        // Satisfied selection with matching extension STILL requires text match, never waking on
-        // unrelated keystrokes.
-        assert!(!matcher.matches("safari", &env(&pem, false)));
-        assert!(!matcher.matches("x", &env(&pem, false)));
-        assert!(matcher.matches(&header, &env(&pem, false)));
-        assert!(matcher.matches("-----begin certificate", &env(&pem, false)));
-        assert!(matcher.matches("decode this jwt", &env(&pem, false)));
-        assert!(matcher.matches("校验证书", &env(&pem, false)));
-    }
-
-    #[test]
-    fn archive_and_browser_require_both_context_and_keyword() {
-        let matcher = archive();
-        let blank = env(&[], false);
-        let file = vec![PathBuf::from("/tmp/report.bin")];
-        assert!(!matcher.matches("unzip", &blank));
-        assert!(matcher.matches("unzip", &env(&file, false)));
-        assert!(matcher.matches("请压缩", &env(&file, false)));
-        assert!(!matcher.matches("safari", &env(&file, false)));
-        assert!(!matcher.matches("spark nomatch xyzzy!", &env(&file, false)));
-        assert!(!matcher.matches("", &env(&file, false)));
-
-        let vault = GlobalMatchManifest {
-            prefixes: vec!["otpauth://".into()],
-            exact_keywords: vec!["otp".into(), "totp".into(), "pw".into()],
-            require_context: vec!["browser".into()],
-            ..GlobalMatchManifest::default()
-        };
-        assert!(!vault.matches("otp", &env(&[], false)));
-        assert!(vault.matches("otp", &env(&[], true)));
-        assert!(vault.matches("pw", &env(&[], true)));
-        assert!(!vault.matches("pwd", &env(&[], true)));
-        assert!(!vault.matches("safari", &env(&[], true)));
-        assert!(!vault.matches("OTP please", &env(&[], true)));
-
-        let context_only = GlobalMatchManifest {
-            require_context: vec!["directory".into(), "window".into()],
-            ..GlobalMatchManifest::default()
-        };
-        let active_env = MatchEnv {
-            active_dir: Some(Path::new("/tmp")),
-            selected_files: &[],
-            browser: false,
-            window: true,
-        };
-        assert!(context_only.matches("any", &active_env));
-        assert!(!context_only.matches("any", &blank));
-    }
-
-    #[test]
-    fn active_browser_and_selection_do_not_wake_heavy_plugins_on_unrelated_keystrokes() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-        let records = discover_plugins(&[root]);
-        let files = vec![
-            PathBuf::from("/tmp/doc.pdf"),
-            PathBuf::from("/tmp/photo.png"),
-            PathBuf::from("/tmp/cert.pem"),
-            PathBuf::from("/tmp/archive.zip"),
-        ];
-        let rich_env = MatchEnv {
-            active_dir: Some(Path::new("/tmp")),
-            selected_files: &files,
-            browser: true,
-            window: true,
-        };
-        let gated = [
-            "bitwarden",
-            "totp-vault",
-            "archive-compress",
-            "hash-tools",
-            "image-tools",
-            "pdf-tools",
-            "ocr-qr",
-            "jwt-cert",
-        ];
-        for query in ["s", "safari", "spark nomatch xyzzy!", "pwd", "pwsh", "pwc"] {
-            let awake: Vec<_> = records
-                .iter()
-                .filter(|record| record.manifest.global)
-                .filter(|record| {
-                    record
-                        .manifest
-                        .global_match
-                        .as_ref()
-                        .is_some_and(|matcher| matcher.matches(query, &rich_env))
-                })
-                .map(|record| record.manifest.id.as_str())
-                .collect();
-            assert!(
-                awake.iter().all(|id| !gated.contains(id)),
-                "query `{query}` unexpectedly woke {awake:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn exact_keywords_hex_and_word_boundaries_hold() {
-        let matcher = GlobalMatchManifest {
-            exact_keywords: vec!["top".into(), "cpu".into(), "进程".into()],
-            keywords: vec!["port".into(), "dark".into(), "wi-fi".into(), "左半".into()],
-            hex_lengths: vec![32, 40, 64, 128],
-            base64_min_len: Some(16),
-            ..GlobalMatchManifest::default()
-        };
-        let blank = env(&[], false);
-        assert!(matcher.matches("CPU", &blank));
-        assert!(matcher.matches("进程", &blank));
-        assert!(!matcher.matches("desktop", &blank));
-        assert!(!matcher.matches("top cpu", &blank));
-        assert!(matcher.matches("port 3000", &blank));
-        assert!(!matcher.matches("portrait", &blank));
-        assert!(matcher.matches("dark mode", &blank));
-        assert!(!matcher.matches("darkmode", &blank));
-        assert!(matcher.matches("toggle wi-fi now", &blank));
-        assert!(matcher.matches("窗口左半", &blank));
-        assert!(matcher.matches(&"ab".repeat(16), &blank));
-        assert!(!matcher.matches("sha256", &blank));
-        assert!(matcher.matches(&"QQ==".repeat(4), &blank));
-    }
-}
+#[path = "global_match_tests.rs"]
+mod tests;

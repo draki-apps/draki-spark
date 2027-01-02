@@ -3,28 +3,32 @@
 //! Plugins stay unloaded until a query routes to them. Each query runs on its own store so a slow
 //! guest cannot block its siblings or the UI thread.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use spark_core::{
     ActiveContext, AsyncClose, AsyncPluginProvider, PluginActionOutcome, PluginTriggerMeta,
     QueryContext, SearchItem, TaskScope,
 };
+use tokio::sync::{Notify, OnceCell, Semaphore};
 use tokio_util::sync::CancellationToken;
 use wasmtime::component::{Linker, ResourceTable};
 use wasmtime::{Engine, StoreLimits};
 
-use crate::manifest::{PluginManifest, PluginRecord, discover_plugins, load_plugin_path};
+use crate::manifest::{PluginManifest, discover_plugins, load_plugin_path};
 use crate::permissions::PermissionGuard;
 
 mod cache;
 mod delegate;
 mod delegate_context;
 mod dispatch;
+mod entry;
+mod epoch;
 mod host;
 mod host_ax;
 mod host_browser;
@@ -42,9 +46,10 @@ mod providers;
 mod setup;
 mod store;
 
+use entry::{PluginEntry, entry_enabled};
 use providers::override_key;
 use setup::{
-    build_engine, build_http, build_linker, current_os, lock, memory_limit_bytes, prepare_dir,
+    build_engine, build_http, build_linker, build_loopback_http, current_os, lock, prepare_dir,
 };
 
 wasmtime::component::bindgen!({
@@ -53,27 +58,36 @@ wasmtime::component::bindgen!({
     imports: { default: async | trappable },
 });
 
-const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
-const EXECUTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-const INTERACTIVE_EXECUTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
-const EPOCH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const QUERY_TIMEOUT: Duration = Duration::from_secs(4);
+const EXECUTE_TIMEOUT: Duration = Duration::from_secs(30);
+const INTERACTIVE_EXECUTE_TIMEOUT: Duration = Duration::from_secs(120);
+const EPOCH_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_HTTP_BODY: usize = 1024 * 1024;
+const MAX_CONCURRENT_WASM_CALLS: usize = 16;
+const MAX_CONCURRENT_COMPILES: usize = 4;
 
 pub struct WasmPluginHost {
     inner: Arc<HostInner>,
     scope: TaskScope,
-    epoch_started: AtomicBool,
 }
 
 struct HostInner {
     engine: Engine,
     linker: Linker<StoreState>,
     http: reqwest::Client,
+    http_loopback: reqwest::Client,
+    wasm_permits: Semaphore,
+    compile_permits: Semaphore,
     plugins: Mutex<Vec<Arc<PluginEntry>>>,
     user_overrides: Mutex<HashMap<String, bool>>,
     triggers_cache: Mutex<Option<Arc<Vec<PluginTriggerMeta>>>>,
-    components: Mutex<HashMap<PathBuf, Arc<tokio::sync::OnceCell<cache::CompiledPlugin>>>>,
+    components: Mutex<HashMap<PathBuf, cache::CompileCell>>,
     compiles: AtomicUsize,
+    active_stores: AtomicUsize,
+    epoch_running: AtomicBool,
+    epoch_ticks: AtomicUsize,
+    epoch_wake: Notify,
+    epoch_idle: Notify,
     preview_cache: Mutex<Option<Arc<spark_preview::PreviewRegistry>>>,
     ocr_cache: Mutex<Option<Arc<spark_cap_media::ocr::OcrRegistry>>>,
     runtime_handle: Mutex<Option<tokio::runtime::Handle>>,
@@ -82,16 +96,10 @@ struct HostInner {
     config_dir: Mutex<PathBuf>,
     active_context: Mutex<ActiveContext>,
     active_browser_tab: Mutex<Option<spark_cap_browser::ActiveBrowserTab>>,
-    kv: Mutex<HashMap<String, BTreeMap<String, String>>>,
+    kv: Mutex<HashMap<String, Arc<kv::PluginKvBucket>>>,
     scope_token: CancellationToken,
     /// Host-lifetime tasks that must outlive a single query, such as shared plugin compiles.
     tasks: TaskScope,
-}
-
-struct PluginEntry {
-    record: PluginRecord,
-    guard: PermissionGuard,
-    memory_bytes: usize,
 }
 
 struct StoreState {
@@ -103,20 +111,10 @@ struct StoreState {
     scope_cancel: CancellationToken,
     plugin_id: String,
     http: reqwest::Client,
+    http_loopback: reqwest::Client,
     host: Arc<HostInner>,
     call_ctx: store::CallContext,
-}
-
-impl PluginEntry {
-    fn from_record(record: PluginRecord) -> Self {
-        let memory_bytes = memory_limit_bytes(record.manifest.permissions.max_memory_mb);
-        let guard = record.manifest.permission_guard();
-        Self {
-            record,
-            guard,
-            memory_bytes,
-        }
-    }
+    _epoch_lease: epoch::EpochLease,
 }
 
 impl WasmPluginHost {
@@ -130,20 +128,37 @@ impl WasmPluginHost {
         let engine = build_engine(&cache_dir)?;
         let linker = build_linker(&engine)?;
         let http = build_http()?;
+        let http_loopback = build_loopback_http()?;
+        let mut components: HashMap<PathBuf, cache::CompileCell> = HashMap::new();
         let plugins = discover_plugins(&plugin_dirs)
             .into_iter()
-            .map(|record| Arc::new(PluginEntry::from_record(record)))
+            .map(|record| {
+                let cell = Arc::clone(
+                    components
+                        .entry(record.wasm_path.clone())
+                        .or_insert_with(|| Arc::new(OnceCell::new())),
+                );
+                Arc::new(PluginEntry::from_record(record, cell))
+            })
             .collect();
         let scope = TaskScope::new();
         let inner = Arc::new(HostInner {
             engine,
             linker,
             http,
+            http_loopback,
+            wasm_permits: Semaphore::new(MAX_CONCURRENT_WASM_CALLS),
+            compile_permits: Semaphore::new(MAX_CONCURRENT_COMPILES),
             plugins: Mutex::new(plugins),
             user_overrides: Mutex::new(HashMap::new()),
             triggers_cache: Mutex::new(None),
-            components: Mutex::new(HashMap::new()),
+            components: Mutex::new(components),
             compiles: AtomicUsize::new(0),
+            active_stores: AtomicUsize::new(0),
+            epoch_running: AtomicBool::new(false),
+            epoch_ticks: AtomicUsize::new(0),
+            epoch_wake: Notify::new(),
+            epoch_idle: Notify::new(),
             preview_cache: Mutex::new(None),
             ocr_cache: Mutex::new(None),
             runtime_handle: Mutex::new(tokio::runtime::Handle::try_current().ok()),
@@ -156,19 +171,20 @@ impl WasmPluginHost {
             scope_token: scope.token(),
             tasks: scope.clone(),
         });
-        let host = Self {
-            inner,
-            scope,
-            epoch_started: AtomicBool::new(false),
-        };
+        let host = Self { inner, scope };
         host.arm_epoch();
         Ok(host)
     }
 
     pub fn register_plugin_dir(&self, manifest_path: &Path) -> anyhow::Result<()> {
         let record = load_plugin_path(manifest_path).map_err(anyhow::Error::msg)?;
-        lock(&self.inner.components).remove(&record.wasm_path);
-        let entry = Arc::new(PluginEntry::from_record(record));
+        let cell = {
+            let mut map = lock(&self.inner.components);
+            let fresh = Arc::new(OnceCell::new());
+            map.insert(record.wasm_path.clone(), Arc::clone(&fresh));
+            fresh
+        };
+        let entry = Arc::new(PluginEntry::from_record(record, cell));
         {
             let mut plugins = lock(&self.inner.plugins);
             if let Some(existing) = plugins
@@ -209,10 +225,11 @@ impl WasmPluginHost {
         if let Some(enabled) = lock(&self.inner.user_overrides).get(&key).copied() {
             return enabled;
         }
+        let os = current_os();
         lock(&self.inner.plugins)
             .iter()
-            .find(|entry| override_key(&entry.record.manifest.id) == key)
-            .map(|entry| entry.record.manifest.is_enabled_by_default_on(current_os()))
+            .find(|entry| entry.id_key == key)
+            .map(|entry| entry.is_default_enabled_on(os))
             .unwrap_or(true)
     }
 
@@ -241,26 +258,6 @@ impl WasmPluginHost {
     pub fn set_config_dir(&self, dir: PathBuf) {
         let prepared = prepare_dir(dir.clone()).unwrap_or(dir);
         *lock(&self.inner.config_dir) = prepared;
-    }
-
-    fn arm_epoch(&self) {
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            *lock(&self.inner.runtime_handle) = Some(handle);
-        } else {
-            return;
-        }
-        if self.epoch_started.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let engine = self.inner.engine.clone();
-        let shutdown = self.scope.token();
-        self.scope.spawn(async move {
-            tokio::select! {
-                biased;
-                _ = shutdown.cancelled() => {}
-                _ = dispatch::epoch_pump(engine) => {}
-            }
-        });
     }
 
     fn matching(&self, ctx: &QueryContext) -> Vec<Arc<PluginEntry>> {
@@ -306,17 +303,9 @@ impl HostInner {
         enabled.sort_by(|left, right| left.record.manifest.id.cmp(&right.record.manifest.id));
         enabled
             .iter()
-            .flat_map(|entry| entry.record.manifest.to_trigger_metas())
+            .flat_map(|entry| entry.trigger_metas.iter().cloned())
             .collect()
     }
-}
-
-fn entry_enabled(entry: &PluginEntry, overrides: &HashMap<String, bool>, os: &str) -> bool {
-    let key = override_key(&entry.record.manifest.id);
-    overrides
-        .get(&key)
-        .copied()
-        .unwrap_or_else(|| entry.record.manifest.is_enabled_by_default_on(os))
 }
 
 fn empty_context() -> ActiveContext {
@@ -375,6 +364,8 @@ impl AsyncPluginProvider for WasmPluginHost {
 
 #[cfg(test)]
 mod cache_tests;
+#[cfg(test)]
+mod concurrency_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]

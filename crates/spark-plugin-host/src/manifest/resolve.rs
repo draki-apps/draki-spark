@@ -1,10 +1,15 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub(super) fn resolve_wasm_path(manifest_path: &Path, entry: &str) -> PathBuf {
-    let entry_path = PathBuf::from(entry);
-    if entry_path.is_absolute() {
-        return entry_path;
-    }
+    let sanitized: PathBuf = Path::new(entry)
+        .components()
+        .filter(|comp| matches!(comp, Component::Normal(_)))
+        .collect();
+    let entry_path = if sanitized.as_os_str().is_empty() {
+        PathBuf::from("plugin.wasm")
+    } else {
+        sanitized
+    };
     let base = manifest_path.parent().unwrap_or(Path::new("."));
     let candidates = [
         base.join(&entry_path),

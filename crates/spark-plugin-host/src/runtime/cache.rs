@@ -15,10 +15,12 @@ use std::sync::atomic::Ordering;
 
 use anyhow::Context;
 use tokio::sync::OnceCell;
-
-use super::setup::{lock, wt};
-use super::{HostInner, SparkPluginPre, StoreState};
 use wasmtime::component::Component;
+
+#[cfg(test)]
+use super::setup::lock;
+use super::setup::wt;
+use super::{HostInner, PluginEntry, SparkPluginPre, StoreState};
 
 #[derive(Clone)]
 pub(super) struct CompiledPlugin {
@@ -28,9 +30,21 @@ pub(super) struct CompiledPlugin {
     pub pre: SparkPluginPre<StoreState>,
 }
 
-type CompileCell = Arc<OnceCell<CompiledPlugin>>;
+pub(super) type CompileCell = Arc<OnceCell<CompiledPlugin>>;
 
 impl HostInner {
+    pub(super) async fn load_compiled_entry(
+        self: &Arc<Self>,
+        entry: &PluginEntry,
+    ) -> anyhow::Result<CompiledPlugin> {
+        if let Some(compiled) = entry.compile_cell.get() {
+            return Ok(compiled.clone());
+        }
+        self.load_compiled_cell(&entry.compile_cell, &entry.record.wasm_path)
+            .await
+    }
+
+    #[cfg(test)]
     pub(super) async fn load_compiled(
         self: &Arc<Self>,
         path: &Path,
@@ -39,6 +53,15 @@ impl HostInner {
         if let Some(compiled) = cell.get() {
             return Ok(compiled.clone());
         }
+        self.load_compiled_cell(&cell, path).await
+    }
+
+    async fn load_compiled_cell(
+        self: &Arc<Self>,
+        cell: &CompileCell,
+        path: &Path,
+    ) -> anyhow::Result<CompiledPlugin> {
+        let cell = Arc::clone(cell);
         let inner = Arc::clone(self);
         let wasm_path = path.to_path_buf();
         let shutdown = self.tasks.token();
@@ -54,14 +77,24 @@ impl HostInner {
         init.await.context("wasm compile task failed")?
     }
 
-    fn compile_cell(&self, path: &Path) -> CompileCell {
-        lock(&self.components)
-            .entry(path.to_path_buf())
-            .or_insert_with(|| Arc::new(OnceCell::new()))
-            .clone()
+    #[cfg(test)]
+    pub(super) fn compile_cell(&self, path: &Path) -> CompileCell {
+        let mut map = lock(&self.components);
+        if let Some(existing) = map.get(path) {
+            return Arc::clone(existing);
+        }
+        Arc::clone(
+            map.entry(path.to_path_buf())
+                .or_insert_with(|| Arc::new(OnceCell::new())),
+        )
     }
 
     async fn compile_path(&self, path: &Path) -> anyhow::Result<CompiledPlugin> {
+        let _permit = self
+            .compile_permits
+            .acquire()
+            .await
+            .map_err(|_| anyhow::anyhow!("plugin host is shutting down"))?;
         self.compiles.fetch_add(1, Ordering::SeqCst);
         let engine = self.engine.clone();
         let wasm_path = path.to_path_buf();

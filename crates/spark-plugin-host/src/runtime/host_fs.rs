@@ -20,8 +20,8 @@ impl StoreState {
     }
 
     pub(super) fn broad_scope(&self) -> FsScope {
-        let context = lock(&self.host.active_context);
-        let config = lock(&self.host.config_dir);
+        let context = lock(&self.host.active_context).clone();
+        let config = lock(&self.host.config_dir).clone();
         self.guard.build_fs_scope(
             context.active_dir.as_deref(),
             &context.selected_files,

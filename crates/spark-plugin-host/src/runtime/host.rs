@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::setup::truncate_chars;
@@ -19,11 +20,25 @@ impl draki::spark_plugin::host::Host for StoreState {
     }
 
     async fn kv_get(&mut self, key: String) -> wasmtime::Result<Option<String>> {
-        Ok(self.host.kv_get(&self.plugin_id, &key))
+        if let Some(hit) = self.host.kv_try_get_cached(&self.plugin_id, &key) {
+            return Ok(hit);
+        }
+        let host = Arc::clone(&self.host);
+        let plugin_id = self.plugin_id.clone();
+        let loaded = tokio::task::spawn_blocking(move || host.kv_get(&plugin_id, &key))
+            .await
+            .unwrap_or(None);
+        Ok(loaded)
     }
 
     async fn kv_set(&mut self, key: String, value: String) -> wasmtime::Result<Result<(), String>> {
-        Ok(self.host.kv_set(&self.plugin_id, &key, &value))
+        let host = Arc::clone(&self.host);
+        let plugin_id = self.plugin_id.clone();
+        let result = tokio::task::spawn_blocking(move || host.kv_set(&plugin_id, &key, &value))
+            .await
+            .map_err(|err| format!("kv blocking task failed: {err}"))
+            .and_then(|res| res);
+        Ok(result)
     }
 
     async fn log(&mut self, level: String, message: String) -> wasmtime::Result<()> {

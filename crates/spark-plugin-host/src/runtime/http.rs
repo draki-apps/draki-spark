@@ -1,7 +1,54 @@
 use std::error::Error as StdError;
-use std::time::Duration;
+use std::future::Future;
+use std::time::{Duration, Instant};
+
+use tokio_util::sync::CancellationToken;
+use url::Url;
 
 use super::{MAX_HTTP_BODY, StoreState, draki};
+
+pub(super) const MAX_HTTP_REDIRECTS: usize = 5;
+const MAX_HTTP_TIMEOUT_MS: u32 = 4_000;
+
+pub(super) struct HopSpec {
+    pub method: reqwest::Method,
+    pub url: Url,
+    pub is_loopback: bool,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
+    pub remaining: Duration,
+}
+
+pub(super) trait HttpStream {
+    fn status_u16(&self) -> u16;
+    fn headers(&self) -> &reqwest::header::HeaderMap;
+    fn declared_len(&self) -> Option<u64>;
+    fn next_chunk(&mut self) -> impl Future<Output = Result<Option<Vec<u8>>, String>> + Send;
+}
+
+struct ReqwestStream(reqwest::Response);
+
+impl HttpStream for ReqwestStream {
+    fn status_u16(&self) -> u16 {
+        self.0.status().as_u16()
+    }
+
+    fn headers(&self) -> &reqwest::header::HeaderMap {
+        self.0.headers()
+    }
+
+    fn declared_len(&self) -> Option<u64> {
+        self.0.content_length()
+    }
+
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, String> {
+        self.0
+            .chunk()
+            .await
+            .map(|opt| opt.map(|bytes| bytes.to_vec()))
+            .map_err(|err| sanitize_http_error(&err))
+    }
+}
 
 impl wasmtime_wasi::WasiView for StoreState {
     fn ctx(&mut self) -> wasmtime_wasi::WasiCtxView<'_> {
@@ -17,52 +64,170 @@ impl StoreState {
         &mut self,
         req: draki::spark_plugin::types::HttpRequest,
     ) -> Result<draki::spark_plugin::types::HttpResponse, String> {
+        let http = self.http.clone();
+        let http_loopback = self.http_loopback.clone();
+        self.perform_http_with(req, move |hop| {
+            let client = if hop.is_loopback {
+                http_loopback.clone()
+            } else {
+                http.clone()
+            };
+            async move {
+                let mut builder = client.request(hop.method, hop.url).timeout(hop.remaining);
+                for (name, value) in &hop.headers {
+                    builder = builder.header(name.as_str(), value.as_str());
+                }
+                if let Some(payload) = hop.body {
+                    builder = builder.body(payload);
+                }
+                builder
+                    .send()
+                    .await
+                    .map(ReqwestStream)
+                    .map_err(|err| sanitize_http_error(&err))
+            }
+        })
+        .await
+    }
+
+    pub(super) async fn perform_http_with<F, Fut, S>(
+        &mut self,
+        req: draki::spark_plugin::types::HttpRequest,
+        mut send_hop: F,
+    ) -> Result<draki::spark_plugin::types::HttpResponse, String>
+    where
+        F: FnMut(HopSpec) -> Fut,
+        Fut: Future<Output = Result<S, String>>,
+        S: HttpStream,
+    {
         if self.cancel.is_cancelled() || self.scope_cancel.is_cancelled() {
             return Err("canceled".to_string());
         }
-        let url = self
+        let mut checked = self
             .guard
-            .check_http_url(&req.url)
+            .check_http_target(&req.url)
             .map_err(|err| err.to_string())?;
-        let method = reqwest::Method::from_bytes(req.method.as_bytes())
+        let mut method = reqwest::Method::from_bytes(req.method.as_bytes())
             .map_err(|_| format!("unsupported method `{}`", req.method))?;
         if !allowed_method(&method) {
             return Err(format!("method `{}` is not allowed", req.method));
         }
-        let timeout_ms = req.timeout_ms.unwrap_or(4_000).clamp(1, 4_000);
-        let mut builder = self
-            .http
-            .request(method, url)
-            .timeout(Duration::from_millis(u64::from(timeout_ms)));
-        for header in req.headers.into_iter().take(40) {
-            if usable_header(&header.name, &header.value) {
-                builder = builder.header(header.name, header.value);
-            }
-        }
-        if let Some(body) = req.body {
-            if body.len() > MAX_HTTP_BODY {
+        let mut body = match req.body {
+            Some(bytes) if bytes.len() > MAX_HTTP_BODY => {
                 return Err("request body exceeds 1 MiB".to_string());
             }
-            builder = builder.body(body);
-        }
+            other => other,
+        };
+        let mut headers: Vec<(String, String)> = req
+            .headers
+            .into_iter()
+            .take(40)
+            .filter(|header| usable_header(&header.name, &header.value))
+            .map(|header| (header.name, header.value))
+            .collect();
+
+        let timeout_ms = req
+            .timeout_ms
+            .unwrap_or(MAX_HTTP_TIMEOUT_MS)
+            .clamp(1, MAX_HTTP_TIMEOUT_MS);
+        let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms));
         let cancel = self.cancel.clone();
         let scope_cancel = self.scope_cancel.clone();
-        let response = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err("canceled".to_string()),
-            _ = scope_cancel.cancelled() => return Err("canceled".to_string()),
-            response = builder.send() => response,
-        };
-        let response = response.map_err(|err| sanitize_http_error(&err))?;
-        let status = response.status().as_u16();
-        let headers = response_headers(response.headers());
-        let body = read_body(response).await?;
-        Ok(draki::spark_plugin::types::HttpResponse {
-            status,
-            headers,
-            body,
-        })
+
+        for hop in 0..=MAX_HTTP_REDIRECTS {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("http error: request timed out".to_string());
+            }
+            let spec = HopSpec {
+                method: method.clone(),
+                url: checked.url.clone(),
+                is_loopback: checked.is_loopback,
+                headers: headers.clone(),
+                body: body.clone(),
+                remaining,
+            };
+            let response = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err("canceled".to_string()),
+                _ = scope_cancel.cancelled() => return Err("canceled".to_string()),
+                _ = tokio::time::sleep(remaining) => {
+                    return Err("http error: request timed out".to_string());
+                }
+                response = send_hop(spec) => response,
+            }?;
+            let status = response.status_u16();
+            if is_redirect_status(status) {
+                if hop >= MAX_HTTP_REDIRECTS {
+                    return Err("http error: too many redirects".to_string());
+                }
+                let next_url = resolve_redirect_url(&checked.url, response.headers())?;
+                let next_checked = self
+                    .guard
+                    .check_http_target(next_url.as_str())
+                    .map_err(|err| err.to_string())?;
+                if !same_origin(&checked.url, &next_checked.url) {
+                    strip_cross_origin_headers(&mut headers);
+                }
+                if status == 303
+                    || ((status == 301 || status == 302) && method == reqwest::Method::POST)
+                {
+                    if method != reqwest::Method::HEAD {
+                        method = reqwest::Method::GET;
+                    }
+                    body = None;
+                    headers.retain(|(name, _)| !name.eq_ignore_ascii_case("content-type"));
+                }
+                checked = next_checked;
+                continue;
+            }
+            let out_headers = response_headers(response.headers());
+            let out_body = read_body(response, deadline, &cancel, &scope_cancel).await?;
+            return Ok(draki::spark_plugin::types::HttpResponse {
+                status,
+                headers: out_headers,
+                body: out_body,
+            });
+        }
+        Err("http error: too many redirects".to_string())
     }
+}
+
+fn is_redirect_status(status: u16) -> bool {
+    matches!(status, 301 | 302 | 303 | 307 | 308)
+}
+
+fn resolve_redirect_url(
+    current: &Url,
+    headers: &reqwest::header::HeaderMap,
+) -> Result<Url, String> {
+    let raw = headers
+        .get(reqwest::header::LOCATION)
+        .ok_or_else(|| "http error: redirect missing location".to_string())?
+        .to_str()
+        .map_err(|_| "http error: invalid redirect location".to_string())?
+        .trim();
+    if raw.is_empty() || raw.chars().any(char::is_control) {
+        return Err("http error: invalid redirect location".to_string());
+    }
+    current
+        .join(raw)
+        .map_err(|_| "http error: invalid redirect location".to_string())
+}
+
+fn same_origin(left: &Url, right: &Url) -> bool {
+    left.scheme() == right.scheme()
+        && left.host_str() == right.host_str()
+        && left.port_or_known_default() == right.port_or_known_default()
+}
+
+fn strip_cross_origin_headers(headers: &mut Vec<(String, String)>) {
+    headers.retain(|(name, _)| {
+        !matches!(
+            name.to_ascii_lowercase().as_str(),
+            "authorization" | "cookie" | "cookie2" | "x-api-key"
+        )
+    });
 }
 
 pub(super) fn sanitize_http_error(err: &reqwest::Error) -> String {
@@ -73,7 +238,7 @@ pub(super) fn sanitize_http_error(err: &reqwest::Error) -> String {
         return "http error: request timed out".to_string();
     }
     if err.is_redirect() {
-        return "http error: redirects are not allowed".to_string();
+        return "http error: too many redirects".to_string();
     }
     if err.is_connect() {
         return "http error: connection failed".to_string();
@@ -98,7 +263,7 @@ fn error_chain_mentions_ssrf(err: &(dyn StdError + 'static)) -> bool {
     false
 }
 
-fn allowed_method(method: &reqwest::Method) -> bool {
+pub(super) fn allowed_method(method: &reqwest::Method) -> bool {
     method == reqwest::Method::GET
         || method == reqwest::Method::HEAD
         || method == reqwest::Method::POST
@@ -107,7 +272,7 @@ fn allowed_method(method: &reqwest::Method) -> bool {
         || method == reqwest::Method::DELETE
 }
 
-fn usable_header(name: &str, value: &str) -> bool {
+pub(super) fn usable_header(name: &str, value: &str) -> bool {
     !name.is_empty()
         && name.len() <= 128
         && value.len() <= 8 * 1024
@@ -152,26 +317,39 @@ fn response_headers(
         .collect()
 }
 
-async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, String> {
-    if response
-        .content_length()
-        .is_some_and(|len| len > MAX_HTTP_BODY as u64)
-    {
+async fn read_body<S: HttpStream>(
+    mut response: S,
+    deadline: Instant,
+    cancel: &CancellationToken,
+    scope_cancel: &CancellationToken,
+) -> Result<Vec<u8>, String> {
+    let declared_len = response.declared_len();
+    if declared_len.is_some_and(|len| len > MAX_HTTP_BODY as u64) {
         return Err("response body exceeds 1 MiB".to_string());
     }
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|err| sanitize_http_error(&err))?
-    {
-        if body.len() >= MAX_HTTP_BODY {
-            break;
+    let initial_cap = declared_len
+        .and_then(|len| usize::try_from(len).ok())
+        .map_or(0, |len| len.min(64 * 1024));
+    let mut body = Vec::with_capacity(initial_cap);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("http error: request timed out".to_string());
         }
-        let room = MAX_HTTP_BODY - body.len();
-        if chunk.len() > room {
-            body.extend_from_slice(&chunk[..room]);
+        let next_chunk = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err("canceled".to_string()),
+            _ = scope_cancel.cancelled() => return Err("canceled".to_string()),
+            _ = tokio::time::sleep(remaining) => {
+                return Err("http error: request timed out".to_string());
+            }
+            chunk = response.next_chunk() => chunk,
+        };
+        let Some(chunk) = next_chunk? else {
             break;
+        };
+        if body.len().saturating_add(chunk.len()) > MAX_HTTP_BODY {
+            return Err("response body exceeds 1 MiB".to_string());
         }
         body.extend_from_slice(&chunk);
     }
@@ -179,44 +357,5 @@ async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{allowed_method, sanitize_http_error, usable_header};
-    use crate::runtime::setup::build_http;
-
-    #[test]
-    fn header_and_method_guards_block_smuggling_and_crlf() {
-        assert!(usable_header("Accept", "application/json"));
-        assert!(!usable_header("Host", "evil.example"));
-        assert!(!usable_header("host", "evil.example"));
-        assert!(!usable_header("Transfer-Encoding", "chunked"));
-        assert!(!usable_header("Proxy-Authorization", "Basic abc"));
-        assert!(!usable_header("X-Bad", "ok\r\nInjected: 1"));
-        assert!(!usable_header("Bad:Name", "val"));
-        assert!(!usable_header("", "val"));
-
-        assert!(allowed_method(&reqwest::Method::GET));
-        assert!(allowed_method(&reqwest::Method::POST));
-        assert!(!allowed_method(&reqwest::Method::CONNECT));
-        assert!(!allowed_method(&reqwest::Method::TRACE));
-    }
-
-    #[tokio::test]
-    async fn sanitize_http_error_strips_urls_tokens_and_flags_ssrf_dns() {
-        let client = build_http().unwrap();
-        let secret_url = format!("{}://localhost:9/path?api_key=super_secret_token", "https");
-        let err = client.get(&secret_url).send().await.unwrap_err();
-        let sanitized = sanitize_http_error(&err);
-        assert_eq!(sanitized, "http error: blocked ssrf target");
-        assert!(!sanitized.contains("localhost"));
-        assert!(!sanitized.contains("super_secret_token"));
-
-        let closed_ip = format!("{}://127.0.0.1:1/secret-endpoint?token=abc", "http");
-        let raw_client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let conn_err = raw_client.get(&closed_ip).send().await.unwrap_err();
-        let conn_msg = sanitize_http_error(&conn_err);
-        assert!(!conn_msg.contains("127.0.0.1"));
-        assert!(!conn_msg.contains("secret-endpoint"));
-        assert!(!conn_msg.contains("token=abc"));
-        assert!(conn_msg.starts_with("http error:"));
-    }
-}
+#[path = "http_tests.rs"]
+mod tests;

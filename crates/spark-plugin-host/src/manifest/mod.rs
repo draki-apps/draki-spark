@@ -6,6 +6,7 @@ mod global_match;
 mod os_permissions;
 mod resolve;
 mod surface;
+pub(crate) mod validate;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,12 +16,14 @@ use serde::Deserialize;
 use crate::permissions::{PermissionGuard, PluginPermissions};
 
 pub use context_provider::ContextProviderCapabilityManifest;
+pub(crate) use global_match::{CompiledGlobalMatch, PreparedQuery};
 pub use global_match::{GlobalMatchManifest, MatchEnv};
 pub use surface::{ContextActionManifest, ContextManifest, ViewModeManifest, ViewsManifest};
 
 use resolve::resolve_wasm_path;
 
 const MANIFEST_FILE: &str = "spark-plugin.toml";
+const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 
 fn default_debounce_ms() -> u64 {
     180
@@ -116,7 +119,7 @@ impl PluginManifest {
         spark_core::PluginTriggerMeta {
             plugin_id: self.id.clone(),
             name: self.name.clone(),
-            trigger: self.trigger.clone(),
+            trigger: self.trigger.trim().to_string(),
             icon_key: self.icon_key.clone(),
             accent_hex: self.accent_hex.clone(),
             placeholder: self.placeholder.clone(),
@@ -126,9 +129,13 @@ impl PluginManifest {
 
     pub fn to_trigger_metas(&self) -> Vec<spark_core::PluginTriggerMeta> {
         let mut metas = vec![self.to_trigger_meta()];
-        for alias in &self.aliases {
+        for alias in self.aliases.iter().take(validate::MAX_ALIASES) {
             let trimmed = alias.trim();
             if trimmed.is_empty()
+                || trimmed.len() > validate::MAX_TRIGGER_LEN
+                || trimmed
+                    .chars()
+                    .any(|ch| ch.is_whitespace() || ch.is_control())
                 || metas
                     .iter()
                     .any(|meta| meta.trigger.eq_ignore_ascii_case(trimmed))
@@ -215,18 +222,19 @@ fn push_unique(out: &mut Vec<PluginRecord>, record: PluginRecord) {
 }
 
 fn load_manifest_file(path: &Path) -> Result<PluginRecord, String> {
-    let text = fs::read_to_string(path).map_err(|err| format!("read {}: {err}", path.display()))?;
-    let manifest: PluginManifest =
-        toml::from_str(&text).map_err(|err| format!("parse {}: {err}", path.display()))?;
-    if manifest.id.trim().is_empty()
-        || manifest.trigger.trim().is_empty()
-        || manifest.entry.trim().is_empty()
-    {
+    let meta = fs::metadata(path).map_err(|err| format!("stat {}: {err}", path.display()))?;
+    if !meta.is_file() || meta.len() > MAX_MANIFEST_BYTES {
         return Err(format!(
-            "{} is missing id, trigger, or entry",
+            "{} is not a regular manifest within size limits",
             path.display()
         ));
     }
+    let text = fs::read_to_string(path).map_err(|err| format!("read {}: {err}", path.display()))?;
+    let manifest: PluginManifest =
+        toml::from_str(&text).map_err(|err| format!("parse {}: {err}", path.display()))?;
+    manifest
+        .validate()
+        .map_err(|err| format!("validate {}: {err}", path.display()))?;
     let wasm_path = resolve_wasm_path(path, manifest.entry.trim());
     Ok(PluginRecord {
         manifest,

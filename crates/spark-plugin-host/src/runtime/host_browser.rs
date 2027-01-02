@@ -59,8 +59,8 @@ impl StoreState {
     }
 
     fn enabled_browsers(&self) -> EnabledBrowsers {
-        let config = lock(&self.host.config_dir);
-        BrowserSourceStore::new(&*config).snapshot()
+        let config = lock(&self.host.config_dir).clone();
+        BrowserSourceStore::new(&config).snapshot()
     }
 }
 

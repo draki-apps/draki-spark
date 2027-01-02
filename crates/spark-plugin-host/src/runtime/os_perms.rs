@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::setup::{current_os, lock, trigger_matches};
+use super::setup::{current_os, lock};
 use super::{PluginEntry, WasmPluginHost, entry_enabled};
 
 impl WasmPluginHost {
@@ -25,8 +25,7 @@ impl WasmPluginHost {
             plugins
                 .iter()
                 .filter(|entry| {
-                    entry_enabled(entry, &overrides, os)
-                        && trigger_matches(&entry.record.manifest, Some(trigger))
+                    entry_enabled(entry, &overrides, os) && entry.matches_explicit_trigger(trigger)
                 })
                 .cloned()
                 .collect()

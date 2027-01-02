@@ -15,6 +15,7 @@ use spark_core::{ActiveContext, FrontmostAppRef};
 use tokio_util::sync::CancellationToken;
 
 use super::draki::spark_plugin::types::{FrontmostApp, ProvidedContext};
+use super::epoch::CancelOnDrop;
 use super::setup::{current_os, lock, wt};
 use super::store::open_store;
 use super::{HostInner, PluginEntry, WasmPluginHost, entry_enabled};
@@ -55,16 +56,18 @@ impl WasmPluginHost {
         first_valid_context(candidates, app, |entry| {
             let inner = Arc::clone(&inner);
             let wit_app = wit_app.clone();
-            let cancel = cancel.child_token();
+            let call_cancel = cancel.child_token();
             async move {
+                let _guard = CancelOnDrop(call_cancel.clone());
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
                     anyhow::bail!("context budget exhausted");
                 }
-                let call = inner.invoke_context(&entry, &wit_app, &cancel);
-                let outcome = tokio::time::timeout(remaining, call).await;
-                cancel.cancel();
-                outcome.unwrap_or_else(|_| Err(anyhow::anyhow!("context provider timed out")))
+                let call = inner.invoke_context(&entry, &wit_app, &call_cancel);
+                match tokio::time::timeout(remaining, call).await {
+                    Ok(result) => result,
+                    Err(_) => Err(anyhow::anyhow!("context provider timed out")),
+                }
             }
         })
         .await
@@ -84,7 +87,7 @@ impl WasmPluginHost {
                 tokio::select! {
                     biased;
                     _ = shutdown.cancelled() => {}
-                    loaded = inner.load_compiled(&entry.record.wasm_path) => {
+                    loaded = inner.load_compiled_entry(&entry) => {
                         if let Err(err) = loaded {
                             eprintln!("spark-plugin-host: warm context provider failed: {err:#}");
                         }
@@ -141,7 +144,7 @@ impl HostInner {
         app: &FrontmostApp,
         cancel: &CancellationToken,
     ) -> anyhow::Result<Option<ProvidedContext>> {
-        let compiled = self.load_compiled(&entry.record.wasm_path).await?;
+        let compiled = self.load_compiled_entry(entry).await?;
         let mut store = open_store(self, entry, cancel);
         let instance = wt(compiled.pre.instantiate_async(&mut store).await)?;
         let (output,) = wt(instance

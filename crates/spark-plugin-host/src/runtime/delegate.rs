@@ -10,12 +10,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Context;
 use spark_cap_media::ocr::{OcrProvider, OcrProviderMeta};
 use spark_plugin_sdk::util::host_os;
 use spark_preview::{FilePreview, PreviewPlatform, PreviewProvider, PreviewProviderMeta};
 use tokio_util::sync::CancellationToken;
 
 use super::cache::CompiledPlugin;
+use super::epoch::CancelOnDrop;
 use super::mapping::preview_from_wit;
 use super::setup::{lock, wt};
 use super::store::{CallContext, open_store_with};
@@ -32,7 +34,9 @@ impl HostInner {
         page: u32,
         cancel: CancellationToken,
     ) -> anyhow::Result<Option<FilePreview>> {
-        let call = self.invoke_preview_call(plugin_id, path, page, cancel);
+        let call_cancel = cancel.child_token();
+        let _guard = CancelOnDrop(call_cancel.clone());
+        let call = self.invoke_preview_call(plugin_id, path, page, call_cancel);
         match tokio::time::timeout(PREVIEW_TIMEOUT, call).await {
             Ok(result) => result,
             Err(_) => anyhow::bail!("preview timed out"),
@@ -45,7 +49,9 @@ impl HostInner {
         path: &Path,
         cancel: CancellationToken,
     ) -> anyhow::Result<Option<String>> {
-        let call = self.invoke_ocr_call(plugin_id, path, cancel);
+        let call_cancel = cancel.child_token();
+        let _guard = CancelOnDrop(call_cancel.clone());
+        let call = self.invoke_ocr_call(plugin_id, path, call_cancel);
         match tokio::time::timeout(OCR_TIMEOUT, call).await {
             Ok(result) => result,
             Err(_) => anyhow::bail!("ocr timed out"),
@@ -96,7 +102,7 @@ impl HostInner {
         let entry = self
             .find_entry(plugin_id)
             .ok_or_else(|| anyhow::anyhow!("unknown plugin `{plugin_id}`"))?;
-        let compiled = self.load_compiled(&entry.record.wasm_path).await?;
+        let compiled = self.load_compiled_entry(&entry).await?;
         Ok((entry, compiled))
     }
 
@@ -182,27 +188,27 @@ fn delegated_context(path: &Path) -> CallContext {
     }
 }
 
-pub(super) fn drive_blocking<F>(host: &HostInner, future: F) -> F::Output
+pub(super) fn drive_blocking<F>(host: &HostInner, future: F) -> anyhow::Result<F::Output>
 where
     F: Future + Send,
     F::Output: Send,
 {
-    if let Some(handle) = lock(&host.runtime_handle).clone() {
-        return handle.block_on(future);
-    }
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+    if let Ok(current) = tokio::runtime::Handle::try_current() {
         return std::thread::scope(|scope| {
-            let worker = scope.spawn(|| handle.block_on(future));
-            worker
+            scope
+                .spawn(|| current.block_on(future))
                 .join()
-                .unwrap_or_else(|err| std::panic::resume_unwind(err))
+                .map_err(|_| anyhow::anyhow!("blocking plugin provider task panicked"))
         });
+    }
+    if let Some(handle) = lock(&host.runtime_handle).clone() {
+        return Ok(handle.block_on(future));
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .expect("create plugin provider runtime");
-    runtime.block_on(future)
+        .context("create plugin provider runtime")?;
+    Ok(runtime.block_on(future))
 }
 
 pub(super) struct WasmPreviewProvider {
@@ -226,8 +232,8 @@ impl PreviewProvider for WasmPreviewProvider {
                 .await
         };
         match drive_blocking(&self.host, future) {
-            Ok(preview) => preview,
-            Err(err) => {
+            Ok(Ok(preview)) => preview,
+            Ok(Err(err)) | Err(err) => {
                 eprintln!("spark-plugin-host: preview provider failed: {err:#}");
                 None
             }
@@ -254,7 +260,7 @@ impl OcrProvider for WasmOcrProvider {
             let cancel = host.scope_token.child_token();
             host.invoke_ocr_delegated(&plugin_id, &path, cancel).await
         };
-        let text = drive_blocking(&self.host, future)?;
+        let text = drive_blocking(&self.host, future)??;
         text.ok_or_else(|| anyhow::anyhow!("ocr provider returned none"))
     }
 }

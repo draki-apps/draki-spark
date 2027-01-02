@@ -1,7 +1,8 @@
 //! Default-deny capability policy for data-only plugins.
 //!
-//! HTTPS is required unless a test explicitly opts into loopback HTTP. Allowlisted domains never
-//! override the SSRF blocklist.
+//! Remote requests strictly require HTTPS and enforce the SSRF/cloud-metadata blocklist.
+//! Loopback (`localhost`, `127.0.0.1`, `[::1]`) is permitted only when explicitly declared in the
+//! plugin's `allowed_domains` (never via wildcard `*`).
 
 mod matchhost;
 
@@ -11,10 +12,13 @@ use serde::Deserialize;
 use thiserror::Error;
 use url::Url;
 
-pub(crate) use matchhost::is_blocked_ip;
-#[cfg(test)]
-use matchhost::is_loopback;
-use matchhost::{display_host, is_ssrf, normalized_host, pattern_matches};
+use matchhost::{
+    display_host, is_canonical_loopback, is_explicit_loopback_pattern, is_ssrf, normalized_host,
+    pattern_matches,
+};
+pub(crate) use matchhost::{is_blocked_ip, is_localhost_domain};
+
+const MAX_HTTP_URL_LEN: usize = 8_192;
 
 fn default_memory_mb() -> u64 {
     64
@@ -70,15 +74,19 @@ pub enum PermissionError {
     SsrfBlocked { host: String },
 }
 
-/// Manifest allowlist plus the hard SSRF blocklist.
+#[derive(Debug, Clone)]
+pub(crate) struct CheckedHttpUrl {
+    pub url: Url,
+    pub is_loopback: bool,
+}
+
+/// Manifest allowlist plus the hard SSRF and cloud-metadata blocklist.
 #[derive(Debug, Clone)]
 pub struct PermissionGuard {
     capabilities: Vec<String>,
     allowed_domains: Vec<String>,
     allowed_commands: Vec<String>,
     allowed_paths: Vec<String>,
-    #[cfg(test)]
-    allow_insecure_loopback: bool,
 }
 
 impl PermissionGuard {
@@ -90,8 +98,6 @@ impl PermissionGuard {
             allowed_domains: allowed_domains.into_iter().map(Into::into).collect(),
             allowed_commands: Vec::new(),
             allowed_paths: Vec::new(),
-            #[cfg(test)]
-            allow_insecure_loopback: false,
         }
     }
 
@@ -108,29 +114,42 @@ impl PermissionGuard {
             allowed_domains: permissions.allowed_domains.clone(),
             allowed_commands: permissions.allowed_commands.clone(),
             allowed_paths: permissions.allowed_paths.clone(),
-            #[cfg(test)]
-            allow_insecure_loopback: false,
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn allow_insecure_loopback_for_test(&mut self) {
-        self.allow_insecure_loopback = true;
-    }
-
     pub fn require_capability(&self, cap: &str) -> Result<(), PermissionError> {
-        let cap = cap.trim().to_ascii_lowercase();
-        if self.capabilities.iter().any(|granted| granted == &cap) {
+        let cap = cap.trim();
+        if self
+            .capabilities
+            .iter()
+            .any(|granted| granted.eq_ignore_ascii_case(cap))
+        {
             Ok(())
         } else {
             Err(PermissionError::CapabilityDenied {
-                capability: cap.to_string(),
+                capability: cap.to_ascii_lowercase(),
             })
         }
     }
 
     pub fn check_http_url(&self, raw_url: &str) -> Result<Url, PermissionError> {
+        self.check_http_target(raw_url).map(|checked| checked.url)
+    }
+
+    pub(crate) fn check_http_target(
+        &self,
+        raw_url: &str,
+    ) -> Result<CheckedHttpUrl, PermissionError> {
+        if raw_url.is_empty()
+            || raw_url.len() > MAX_HTTP_URL_LEN
+            || raw_url.chars().any(char::is_control)
+        {
+            return Err(PermissionError::InvalidUrl);
+        }
         let url = Url::parse(raw_url).map_err(|_| PermissionError::InvalidUrl)?;
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(PermissionError::InvalidUrl);
+        }
         let scheme = url.scheme();
         if scheme != "http" && scheme != "https" {
             return Err(PermissionError::SchemeDenied {
@@ -138,33 +157,28 @@ impl PermissionGuard {
             });
         }
         let host = normalized_host(&url).ok_or(PermissionError::MissingHost)?;
-        let insecure_ok = {
-            #[cfg(test)]
-            {
-                self.allow_insecure_loopback && is_loopback(&host) && scheme == "http"
-            }
-            #[cfg(not(test))]
-            {
-                false
-            }
-        };
-        if scheme != "https" && !insecure_ok {
+        let loopback_ok =
+            is_canonical_loopback(raw_url, &host) && self.explicit_loopback_allowed(&host);
+        if scheme != "https" && !loopback_ok {
             return Err(PermissionError::SchemeDenied {
                 scheme: scheme.to_string(),
             });
         }
-        if is_ssrf(&host) && !insecure_ok {
+        if is_ssrf(&host) && !loopback_ok {
             return Err(PermissionError::SsrfBlocked {
                 host: display_host(&host),
             });
         }
         self.require_capability("http")?;
-        if !self.host_allowed(&host) {
+        if !loopback_ok && !self.host_allowed(&host) {
             return Err(PermissionError::DomainDenied {
                 host: display_host(&host),
             });
         }
-        Ok(url)
+        Ok(CheckedHttpUrl {
+            url,
+            is_loopback: loopback_ok,
+        })
     }
 
     pub fn build_fs_scope(
@@ -196,6 +210,12 @@ impl PermissionGuard {
         self.allowed_domains
             .iter()
             .any(|pattern| pattern_matches(pattern, host))
+    }
+
+    fn explicit_loopback_allowed(&self, host: &matchhost::TargetHost) -> bool {
+        self.allowed_domains
+            .iter()
+            .any(|pattern| is_explicit_loopback_pattern(pattern) && pattern_matches(pattern, host))
     }
 }
 

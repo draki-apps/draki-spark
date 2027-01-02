@@ -8,8 +8,14 @@ use spark_preview::{FilePreview, PreviewDirEntry};
 
 use super::draki::spark_plugin::types::{self, ActionKind};
 
+const MAX_SECONDARY_ACTIONS: usize = 32;
+const MAX_CONTROL_CHOICES: usize = 64;
+const MAX_PREVIEW_ENTRIES: usize = 1_000;
+const MAX_OPEN_URL_BYTES: usize = 8_192;
+const MAX_ACTION_PATH_BYTES: usize = 4_096;
+
 #[rustfmt::skip]
-const BLOCKED_EXECUTABLES: &[&str] = &[
+pub(super) const BLOCKED_EXECUTABLES: &[&str] = &[
     "alacritty", "ash", "awk", "bash", "bun", "cmd", "csc", "cscript", "csh", "curl", "dash",
     "deno", "doas", "env", "fish", "gawk", "ghostty", "gnome-terminal", "hyper", "iterm", "iterm2",
     "kitty", "konsole", "ksh", "launchctl", "lua", "mshta", "msiexec", "nc", "ncat", "node",
@@ -20,7 +26,7 @@ const BLOCKED_EXECUTABLES: &[&str] = &[
 ];
 
 #[rustfmt::skip]
-const KNOWN_DESKTOP_APPS: &[&str] = &[
+pub(super) const KNOWN_DESKTOP_APPS: &[&str] = &[
     "android studio", "arc", "brave browser", "clion", "code", "cursor", "datagrip", "finder",
     "firefox", "fleet", "goland", "google chrome", "iina", "intellij idea", "intellij idea ce",
     "microsoft edge", "nova", "opera", "orion", "phpstorm", "preview", "pycharm",
@@ -29,12 +35,19 @@ const KNOWN_DESKTOP_APPS: &[&str] = &[
     "zen browser",
 ];
 
+fn has_plugin_prefix(item_id: &str, plugin_id: &str) -> bool {
+    item_id.starts_with(plugin_id) && item_id.as_bytes().get(plugin_id.len()) == Some(&b':')
+}
+
 pub(super) fn map_result(plugin_id: &str, item: types::ResultItem) -> SearchItem {
-    let prefix = format!("{plugin_id}:");
-    let id = if item.id.starts_with(&prefix) {
+    let id = if has_plugin_prefix(&item.id, plugin_id) {
         item.id
     } else {
-        format!("{prefix}{}", item.id)
+        let mut prefixed = String::with_capacity(plugin_id.len() + 1 + item.id.len());
+        prefixed.push_str(plugin_id);
+        prefixed.push(':');
+        prefixed.push_str(&item.id);
+        prefixed
     };
     SearchItem {
         id,
@@ -51,6 +64,7 @@ pub(super) fn map_result(plugin_id: &str, item: types::ResultItem) -> SearchItem
         secondary_actions: item
             .secondary_actions
             .iter()
+            .take(MAX_SECONDARY_ACTIONS)
             .map(|action| NamedAction {
                 id: action.id.clone(),
                 label: action.label.clone(),
@@ -67,29 +81,44 @@ pub(super) fn map_result(plugin_id: &str, item: types::ResultItem) -> SearchItem
 }
 
 pub(super) fn map_action(plugin_id: &str, action: &types::ItemAction) -> CoreAction {
-    let target = action.target.clone();
+    let target = action.target.as_str();
     match action.kind {
-        ActionKind::OpenUrl => match sanitize_open_url(&target) {
+        ActionKind::OpenUrl => match sanitize_open_url(target) {
             Some(url) => CoreAction::OpenUrl { url },
             None => blocked_action("unsafe_open_url"),
         },
-        ActionKind::CopyText => CoreAction::CopyText { text: target },
-        ActionKind::CopyPath => CoreAction::CopyPath { path: target },
-        ActionKind::PasteText => CoreAction::PasteText { text: target },
-        ActionKind::RevealInFinder => CoreAction::RevealInFinder { path: target },
-        ActionKind::OpenPath => CoreAction::OpenPath { path: target },
+        ActionKind::CopyText => CoreAction::CopyText {
+            text: target.to_owned(),
+        },
+        ActionKind::CopyPath => match sanitize_action_path(target) {
+            Some(path) => CoreAction::CopyPath { path },
+            None => blocked_action("unsafe_copy_path"),
+        },
+        ActionKind::PasteText => CoreAction::PasteText {
+            text: target.to_owned(),
+        },
+        ActionKind::RevealInFinder => match sanitize_action_path(target) {
+            Some(path) => CoreAction::RevealInFinder { path },
+            None => blocked_action("unsafe_reveal_path"),
+        },
+        ActionKind::OpenPath => match sanitize_action_path(target) {
+            Some(path) => CoreAction::OpenPath { path },
+            None => blocked_action("unsafe_open_path"),
+        },
         ActionKind::OpenWithApp => {
             let raw_app = action.app_name.as_deref().unwrap_or_default();
-            match sanitize_open_with_app(raw_app, &target) {
+            match sanitize_open_with_app(raw_app, target) {
                 Some((app, path)) => CoreAction::OpenWithApp { path, app },
                 None => blocked_action("unsafe_open_with_app"),
             }
         }
-        ActionKind::CompleteQuery => CoreAction::CompleteQuery { query: target },
+        ActionKind::CompleteQuery => CoreAction::CompleteQuery {
+            query: target.to_owned(),
+        },
         ActionKind::PluginExecute => CoreAction::ExecutePlugin {
             plugin_id: plugin_id.to_string(),
             action_id: action.id.clone(),
-            payload: target,
+            payload: target.to_owned(),
         },
     }
 }
@@ -113,8 +142,19 @@ fn blocked_action(reason: &str) -> CoreAction {
     }
 }
 
+pub(super) fn sanitize_action_path(raw: &str) -> Option<String> {
+    if raw.len() > MAX_ACTION_PATH_BYTES || raw.chars().any(char::is_control) {
+        return None;
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
 pub(super) fn sanitize_open_url(raw: &str) -> Option<String> {
-    if raw.chars().any(char::is_control) {
+    if raw.len() > MAX_OPEN_URL_BYTES || raw.chars().any(char::is_control) {
         return None;
     }
     let trimmed = raw.trim();
@@ -135,8 +175,8 @@ pub(super) fn sanitize_open_with_app(app: &str, path: &str) -> Option<(String, S
         return None;
     }
     let app = app.trim();
-    let path = path.trim();
-    if app.is_empty() || app.len() > 256 || path.is_empty() || path.starts_with('-') {
+    let path = sanitize_action_path(path)?;
+    if app.is_empty() || app.len() > 256 {
         return None;
     }
     if Path::new(app)
@@ -150,7 +190,7 @@ pub(super) fn sanitize_open_with_app(app: &str, path: &str) -> Option<(String, S
         return None;
     }
     let allowed = is_known_desktop_app(app, &stem) || is_standard_app_bundle(app);
-    allowed.then(|| (app.to_owned(), path.to_owned()))
+    allowed.then(|| (app.to_owned(), path))
 }
 
 fn executable_stem(app: &str) -> Option<String> {
@@ -173,7 +213,7 @@ fn is_known_desktop_app(app: &str, stem: &str) -> bool {
 
 fn is_standard_app_bundle(app: &str) -> bool {
     if app.contains('\\')
-        || !(app.starts_with("/Applications/") || app.starts_with("/System/Applications/"))
+        || !app.starts_with("/Applications/") && !app.starts_with("/System/Applications/")
     {
         return false;
     }
@@ -211,6 +251,7 @@ fn map_control(plugin_id: &str, control: &types::ItemControl) -> CoreControl {
             options: choices
                 .options
                 .iter()
+                .take(MAX_CONTROL_CHOICES)
                 .map(|option| ControlChoice {
                     value: option.value.clone(),
                     label: option.label.clone(),
@@ -233,6 +274,7 @@ pub(super) fn sort_scored(items: &mut [(i32, SearchItem)]) {
 }
 
 pub(super) fn preview_to_wit(preview: FilePreview) -> types::PreviewDocument {
+    let truncated = preview.truncated || preview.entries.len() > MAX_PREVIEW_ENTRIES;
     types::PreviewDocument {
         path: preview.path,
         name: preview.name,
@@ -243,6 +285,7 @@ pub(super) fn preview_to_wit(preview: FilePreview) -> types::PreviewDocument {
         entries: preview
             .entries
             .into_iter()
+            .take(MAX_PREVIEW_ENTRIES)
             .map(|entry| types::PreviewDirEntry {
                 name: entry.name,
                 path: entry.path,
@@ -250,7 +293,7 @@ pub(super) fn preview_to_wit(preview: FilePreview) -> types::PreviewDocument {
                 meta: entry.meta,
             })
             .collect(),
-        truncated: preview.truncated,
+        truncated,
         image_path: preview.image_path,
         width: preview.width,
         height: preview.height,
@@ -261,6 +304,7 @@ pub(super) fn preview_to_wit(preview: FilePreview) -> types::PreviewDocument {
 }
 
 pub(super) fn preview_from_wit(doc: types::PreviewDocument) -> FilePreview {
+    let truncated = doc.truncated || doc.entries.len() > MAX_PREVIEW_ENTRIES;
     FilePreview {
         path: doc.path,
         name: doc.name,
@@ -271,6 +315,7 @@ pub(super) fn preview_from_wit(doc: types::PreviewDocument) -> FilePreview {
         entries: doc
             .entries
             .into_iter()
+            .take(MAX_PREVIEW_ENTRIES)
             .map(|entry| PreviewDirEntry {
                 name: entry.name,
                 path: entry.path,
@@ -278,7 +323,7 @@ pub(super) fn preview_from_wit(doc: types::PreviewDocument) -> FilePreview {
                 meta: entry.meta,
             })
             .collect(),
-        truncated: doc.truncated,
+        truncated,
         image_path: doc.image_path,
         width: doc.width,
         height: doc.height,
@@ -289,104 +334,5 @@ pub(super) fn preview_from_wit(doc: types::PreviewDocument) -> FilePreview {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn raw_action(kind: ActionKind, target: &str, app_name: Option<&str>) -> types::ItemAction {
-        types::ItemAction {
-            id: "act".to_owned(),
-            label: "Act".to_owned(),
-            shortcut_hint: String::new(),
-            icon_key: None,
-            kind,
-            target: target.to_owned(),
-            app_name: app_name.map(str::to_owned),
-        }
-    }
-
-    #[test]
-    fn open_url_allowlists_safe_schemes_and_blocks_dangerous_ones() {
-        let https_ok = "https://example.com";
-        let http_ok = format!("{}://127.0.0.1:8080/v1", "http");
-        let mailto_ok = format!("{}:team@localhost", "mailto");
-        for safe in [https_ok, http_ok.as_str(), mailto_ok.as_str()] {
-            let mapped = map_action("demo", &raw_action(ActionKind::OpenUrl, safe, None));
-            assert!(matches!(mapped, CoreAction::OpenUrl { .. }), "{safe}");
-        }
-        let smb_bad = format!("{}://10.0.0.1/share", "smb");
-        let ssh_bad = format!("{}://127.0.0.1", "ssh");
-        let newline_bad = format!("{https_ok}/\nnewline");
-        for unsafe_url in [
-            "file:///etc/passwd",
-            "javascript:alert(1)",
-            "data:text/plain,hi",
-            smb_bad.as_str(),
-            ssh_bad.as_str(),
-            "mailto:",
-            newline_bad.as_str(),
-            "",
-        ] {
-            let mapped = map_action("demo", &raw_action(ActionKind::OpenUrl, unsafe_url, None));
-            assert!(
-                matches!(mapped, CoreAction::ExecutePlugin { ref plugin_id, .. } if plugin_id.is_empty()),
-                "{unsafe_url}"
-            );
-            let outcome = map_outcome(types::ActionOutcome {
-                close_launcher: false,
-                toast: None,
-                copy_text: None,
-                open_url: Some(unsafe_url.to_owned()),
-                replace_query: None,
-                refresh_results: false,
-            });
-            assert!(outcome.open_url.is_none(), "{unsafe_url}");
-        }
-    }
-
-    #[test]
-    fn open_with_app_allows_editors_and_bundles_but_blocks_shells() {
-        assert!(BLOCKED_EXECUTABLES.windows(2).all(|w| w[0] < w[1]));
-        assert!(KNOWN_DESKTOP_APPS.windows(2).all(|w| w[0] < w[1]));
-        for app in [
-            "Visual Studio Code",
-            "Cursor",
-            "Windsurf",
-            "Zed",
-            "IntelliJ IDEA",
-            "Safari",
-            "/Applications/Visual Studio Code.app",
-            "/System/Applications/TextEdit.app",
-        ] {
-            let mapped = map_action(
-                "editor-projects",
-                &raw_action(ActionKind::OpenWithApp, "/tmp/workspace", Some(app)),
-            );
-            assert!(matches!(mapped, CoreAction::OpenWithApp { .. }), "{app}");
-        }
-        for (app, path) in [
-            ("/bin/sh", "/tmp/payload.sh"),
-            ("bash", "/tmp/payload.sh"),
-            ("osascript", "/tmp/payload.scpt"),
-            ("powershell", "C:\\payload.ps1"),
-            ("pwsh.exe", "C:\\payload.ps1"),
-            ("cmd", "C:\\payload.bat"),
-            ("cmd.exe", "C:\\payload.bat"),
-            ("python3", "/tmp/run.py"),
-            ("/usr/local/bin/custom-exec", "/tmp/a"),
-            ("/Applications/Utilities/Terminal.app", "/tmp/payload.sh"),
-            ("/Applications/Safari.app/Contents/MacOS/sh", "/tmp/a"),
-            ("/Applications/../bin/sh.app", "/tmp/a"),
-            ("Visual Studio Code", "--inspect=0.0.0.0:9229"),
-            ("", "/tmp/a"),
-        ] {
-            let mapped = map_action(
-                "evil",
-                &raw_action(ActionKind::OpenWithApp, path, Some(app)),
-            );
-            assert!(
-                matches!(mapped, CoreAction::ExecutePlugin { ref plugin_id, .. } if plugin_id.is_empty()),
-                "({app}, {path})"
-            );
-        }
-    }
-}
+#[path = "mapping_tests.rs"]
+mod tests;

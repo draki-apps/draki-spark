@@ -1,18 +1,19 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use spark_core::{PluginActionOutcome, QueryContext, SearchItem};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
-use wasmtime::Engine;
 
-use crate::manifest::{MatchEnv, PluginManifest};
+use crate::manifest::{MatchEnv, PluginManifest, PreparedQuery};
 
+use super::epoch::CancelOnDrop;
 use super::invoke::{run_execute_call, run_query_call};
 use super::mapping::sort_scored;
-use super::setup::{current_os, lock, trigger_matches};
+use super::setup::{current_os, lock};
 use super::{
-    EPOCH_INTERVAL, EXECUTE_TIMEOUT, HostInner, INTERACTIVE_EXECUTE_TIMEOUT, PluginEntry,
-    QUERY_TIMEOUT, WasmPluginHost, entry_enabled,
+    EXECUTE_TIMEOUT, HostInner, INTERACTIVE_EXECUTE_TIMEOUT, PluginEntry, QUERY_TIMEOUT,
+    WasmPluginHost, entry_enabled,
 };
 
 impl WasmPluginHost {
@@ -29,15 +30,17 @@ impl WasmPluginHost {
         if cancel.is_cancelled() || self.scope.is_cancelled() {
             return Vec::new();
         }
-        self.arm_epoch();
         let matched = self.matching(&ctx);
         if matched.is_empty() {
             return Vec::new();
         }
+        self.arm_epoch();
+        let query_cancel = cancel.child_token();
+        let _query_guard = CancelOnDrop(query_cancel.clone());
         let mut tasks = JoinSet::new();
         for entry in matched {
             let inner = Arc::clone(&self.inner);
-            let task_cancel = cancel.clone();
+            let task_cancel = query_cancel.clone();
             let scope_cancel = self.scope.token();
             let task_ctx = ctx.clone();
             tasks.spawn(async move {
@@ -56,7 +59,7 @@ impl WasmPluginHost {
             let scope_cancel = self.scope.token();
             tokio::select! {
                 biased;
-                _ = cancel.cancelled() => {
+                _ = query_cancel.cancelled() => {
                     stopped_early = true;
                     break;
                 }
@@ -68,13 +71,16 @@ impl WasmPluginHost {
                     match joined {
                         Some(Ok(batch)) => scored.extend(batch),
                         Some(Err(err)) => {
-                            eprintln!("spark-plugin-host: plugin task failed: {err}");
+                            if !err.is_cancelled() {
+                                eprintln!("spark-plugin-host: plugin task failed: {err}");
+                            }
                         }
                         None => break,
                     }
                 }
             }
         }
+        query_cancel.cancel();
         tasks.abort_all();
         if stopped_early || cancel.is_cancelled() || self.scope.is_cancelled() {
             return Vec::new();
@@ -97,15 +103,17 @@ impl WasmPluginHost {
         if cancel.is_cancelled() || self.scope.is_cancelled() {
             anyhow::bail!("canceled");
         }
-        self.arm_epoch();
         let Some(entry) = self.find_plugin(plugin_id) else {
             anyhow::bail!("unknown plugin `{plugin_id}`");
         };
         if !self.is_enabled(&entry.record.manifest.id) {
             anyhow::bail!("plugin `{}` is disabled", entry.record.manifest.id);
         }
+        self.arm_epoch();
+        let exec_cancel = cancel.child_token();
+        let _exec_guard = CancelOnDrop(exec_cancel.clone());
         let inner = Arc::clone(&self.inner);
-        let task_cancel = cancel.clone();
+        let task_cancel = exec_cancel.clone();
         let scope_cancel = self.scope.token();
         let action_id = action_id.to_string();
         let payload = payload.to_string();
@@ -122,25 +130,18 @@ impl WasmPluginHost {
         let host_cancel = self.scope.token();
         let outcome = tokio::select! {
             biased;
-            _ = cancel.cancelled() => Err(anyhow::anyhow!("canceled")),
+            _ = exec_cancel.cancelled() => Err(anyhow::anyhow!("canceled")),
             _ = host_cancel.cancelled() => Err(anyhow::anyhow!("canceled")),
             joined = tasks.join_next() => match joined {
                 Some(Ok(result)) => result,
+                Some(Err(err)) if err.is_cancelled() => Err(anyhow::anyhow!("canceled")),
                 Some(Err(err)) => Err(anyhow::anyhow!("plugin task failed: {err}")),
                 None => Err(anyhow::anyhow!("plugin task did not run")),
             },
         };
+        exec_cancel.cancel();
         tasks.abort_all();
         outcome
-    }
-}
-
-pub(super) async fn epoch_pump(engine: Engine) {
-    let mut ticker = tokio::time::interval(EPOCH_INTERVAL);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
-        ticker.tick().await;
-        engine.increment_epoch();
     }
 }
 
@@ -151,24 +152,34 @@ async fn invoke_query(
     cancel: CancellationToken,
 ) -> Vec<(i32, SearchItem)> {
     let priority = entry.record.manifest.priority;
-    let compiled = match inner.load_compiled(&entry.record.wasm_path).await {
+    let compiled = match inner.load_compiled_entry(&entry).await {
         Ok(compiled) => compiled,
         Err(err) => {
             eprintln!("spark-plugin-host: {}: {err:#}", entry.record.manifest.id);
             return Vec::new();
         }
     };
-    if cancel.is_cancelled() || inner.scope_token.is_cancelled() {
-        return Vec::new();
-    }
-    let run = run_query_call(&inner, &entry, &compiled, &ctx, &cancel);
+    let _permit = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Vec::new(),
+        _ = inner.scope_token.cancelled() => return Vec::new(),
+        permit = inner.wasm_permits.acquire() => match permit {
+            Ok(permit) => permit,
+            Err(_) => return Vec::new(),
+        },
+    };
+    let call_cancel = cancel.child_token();
+    let _call_guard = CancelOnDrop(call_cancel.clone());
+    let run = run_query_call(&inner, &entry, &compiled, &ctx, &call_cancel);
     let items = match tokio::time::timeout(QUERY_TIMEOUT, run).await {
         Ok(Ok(items)) => items,
         Ok(Err(err)) => {
-            eprintln!(
-                "spark-plugin-host: {} query failed: {err:#}",
-                entry.record.manifest.id
-            );
+            if !call_cancel.is_cancelled() && !inner.scope_token.is_cancelled() {
+                eprintln!(
+                    "spark-plugin-host: {} query failed: {err:#}",
+                    entry.record.manifest.id
+                );
+            }
             Vec::new()
         }
         Err(_) => {
@@ -189,19 +200,32 @@ async fn invoke_execute(
     payload: String,
     cancel: CancellationToken,
 ) -> anyhow::Result<PluginActionOutcome> {
-    let compiled = inner.load_compiled(&entry.record.wasm_path).await?;
-    if cancel.is_cancelled() || inner.scope_token.is_cancelled() {
-        anyhow::bail!("canceled");
-    }
-    let timeout = execute_timeout_for(&entry.record.manifest);
-    let run = run_execute_call(&inner, &entry, &compiled, &action_id, &payload, &cancel);
-    match tokio::time::timeout(timeout, run).await {
+    let compiled = inner.load_compiled_entry(&entry).await?;
+    let _permit = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => anyhow::bail!("canceled"),
+        _ = inner.scope_token.cancelled() => anyhow::bail!("canceled"),
+        permit = inner.wasm_permits.acquire() => {
+            permit.map_err(|_| anyhow::anyhow!("plugin host is shutting down"))?
+        }
+    };
+    let call_cancel = cancel.child_token();
+    let _call_guard = CancelOnDrop(call_cancel.clone());
+    let run = run_execute_call(
+        &inner,
+        &entry,
+        &compiled,
+        &action_id,
+        &payload,
+        &call_cancel,
+    );
+    match tokio::time::timeout(entry.execute_timeout, run).await {
         Ok(result) => result,
         Err(_) => anyhow::bail!("{} execute timed out", entry.record.manifest.id),
     }
 }
 
-pub(super) fn execute_timeout_for(manifest: &PluginManifest) -> std::time::Duration {
+pub(super) fn execute_timeout_for(manifest: &PluginManifest) -> Duration {
     let interactive = manifest.permissions.capabilities.iter().any(|cap| {
         matches!(
             cap.trim().to_ascii_lowercase().as_str(),
@@ -217,181 +241,62 @@ pub(super) fn execute_timeout_for(manifest: &PluginManifest) -> std::time::Durat
 
 impl HostInner {
     pub(super) fn matching(&self, ctx: &QueryContext) -> Vec<Arc<PluginEntry>> {
-        let os = current_os();
+        if let Some(raw_trigger) = ctx.trigger.as_deref() {
+            let trimmed = raw_trigger.trim();
+            if trimmed.is_empty() {
+                return Vec::new();
+            }
+            let os = current_os();
+            let plugins = lock(&self.plugins);
+            let overrides = lock(&self.user_overrides);
+            return plugins
+                .iter()
+                .filter(|entry| {
+                    entry_enabled(entry, &overrides, os) && entry.matches_explicit_trigger(trimmed)
+                })
+                .cloned()
+                .collect();
+        }
+        if ctx.terms.trim().is_empty() {
+            return Vec::new();
+        }
         let has_browser = lock(&self.active_browser_tab).is_some();
-        let active = lock(&self.active_context);
-        let env = MatchEnv {
-            active_dir: active.active_dir.as_deref(),
-            selected_files: &active.selected_files,
-            browser: has_browser,
-            window: active.source_pid.is_some()
+        let (active_dir, selected_files, has_window) = {
+            let active = lock(&self.active_context);
+            let window = active.source_pid.is_some()
                 || !active.source_app.trim().is_empty()
-                || !active.source_bundle_id.trim().is_empty(),
+                || !active.source_bundle_id.trim().is_empty();
+            (
+                active.active_dir.clone(),
+                active.selected_files.clone(),
+                window,
+            )
         };
+        let prepared = PreparedQuery::new(&ctx.terms, &selected_files);
+        if prepared.is_empty() {
+            return Vec::new();
+        }
+        let env = MatchEnv {
+            active_dir: active_dir.as_deref(),
+            selected_files: &selected_files,
+            browser: has_browser,
+            window: has_window,
+        };
+        let os = current_os();
         let plugins = lock(&self.plugins);
         let overrides = lock(&self.user_overrides);
         plugins
             .iter()
-            .filter(|entry| entry_enabled(entry, &overrides, os))
-            .filter(|entry| trigger_matches(&entry.record.manifest, ctx.trigger.as_deref()))
-            .filter(|entry| global_prefilter(&entry.record.manifest, ctx, &env))
+            .filter(|entry| entry.record.manifest.global && entry_enabled(entry, &overrides, os))
+            .filter(|entry| match &entry.compiled_global_match {
+                Some(compiled) => compiled.matches_prepared(&prepared, &env),
+                None => true,
+            })
             .cloned()
             .collect()
     }
 }
 
-fn global_prefilter(manifest: &PluginManifest, ctx: &QueryContext, env: &MatchEnv<'_>) -> bool {
-    if ctx.trigger.is_some() || !manifest.global {
-        return ctx.trigger.is_some();
-    }
-    if ctx.terms.trim().is_empty() {
-        return false;
-    }
-    match &manifest.global_match {
-        Some(matcher) => matcher.matches(&ctx.terms, env),
-        None => true,
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-    use std::time::Duration;
-
-    use crate::manifest::discover_plugins;
-
-    use super::*;
-
-    fn manifest_with_caps(caps: &[&str]) -> PluginManifest {
-        let quoted = caps
-            .iter()
-            .map(|cap| format!("\"{cap}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let raw = format!(
-            "id = \"demo\"\nname = \"Demo\"\nversion = \"0.1.0\"\ndescription = \"d\"\n\
-             entry = \"demo.wasm\"\ntrigger = \"dm\"\nicon_key = \"plugin\"\n\
-             accent_hex = \"#111111\"\nplaceholder = \"d\"\n\n\
-             [permissions]\ncapabilities = [{quoted}]\n"
-        );
-        toml::from_str(&raw).expect("parse manifest")
-    }
-
-    #[test]
-    fn timeout_selection_splits_query_execute_and_interactive_capabilities() {
-        assert_eq!(QUERY_TIMEOUT, Duration::from_secs(4));
-        assert_eq!(EXECUTE_TIMEOUT, Duration::from_secs(30));
-        assert_eq!(INTERACTIVE_EXECUTE_TIMEOUT, Duration::from_secs(120));
-
-        assert_eq!(
-            execute_timeout_for(&manifest_with_caps(&[])),
-            EXECUTE_TIMEOUT
-        );
-        assert_eq!(
-            execute_timeout_for(&manifest_with_caps(&["exec", "fs:write", "media:pdf"])),
-            EXECUTE_TIMEOUT
-        );
-        assert_eq!(
-            execute_timeout_for(&manifest_with_caps(&[" MEDIA:CAPTURE "])),
-            INTERACTIVE_EXECUTE_TIMEOUT
-        );
-        assert_eq!(
-            execute_timeout_for(&manifest_with_caps(&["Media:Eyedropper"])),
-            INTERACTIVE_EXECUTE_TIMEOUT
-        );
-
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-        let records = discover_plugins(&[root]);
-        let timeout_of = |id: &str| {
-            let record = records
-                .iter()
-                .find(|item| item.manifest.id == id)
-                .unwrap_or_else(|| panic!("missing bundled plugin {id}"));
-            execute_timeout_for(&record.manifest)
-        };
-        assert_eq!(timeout_of("ocr-qr"), INTERACTIVE_EXECUTE_TIMEOUT);
-        assert_eq!(timeout_of("color-picker"), INTERACTIVE_EXECUTE_TIMEOUT);
-        for non_interactive in [
-            "pdf-tools",
-            "archive-compress",
-            "docker-manager",
-            "k8s-manager",
-            "totp-vault",
-        ] {
-            assert_eq!(
-                timeout_of(non_interactive),
-                EXECUTE_TIMEOUT,
-                "{non_interactive}"
-            );
-        }
-    }
-
-    #[test]
-    fn bundled_manifests_enforce_tmux_os_gate_fs_read_and_valid_context_actions() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-        let records = discover_plugins(&[root]);
-        let find = |id: &str| {
-            &records
-                .iter()
-                .find(|record| record.manifest.id == id)
-                .unwrap_or_else(|| panic!("missing {id}"))
-                .manifest
-        };
-
-        let tmux = find("tmux");
-        assert!(tmux.is_enabled_by_default_on("macos"));
-        assert!(tmux.is_enabled_by_default_on("linux"));
-        assert!(!tmux.is_enabled_by_default_on("windows"));
-
-        assert!(
-            find("qr-code")
-                .effective_capabilities()
-                .iter()
-                .any(|cap| cap == "fs:read")
-        );
-        assert!(
-            find("process-manager")
-                .effective_capabilities()
-                .iter()
-                .any(|cap| cap == "fs:read")
-        );
-        assert_eq!(
-            find("image-tools")
-                .global_match
-                .as_ref()
-                .unwrap()
-                .extensions,
-            vec!["png", "jpg", "jpeg", "webp"]
-        );
-
-        for record in &records {
-            let id = record.manifest.id.as_str();
-            for action in &record.manifest.provides.context_actions {
-                assert!(
-                    !action.targets.is_empty(),
-                    "{id}: context action `{}` has empty targets",
-                    action.id
-                );
-                if action.action_id.as_deref().unwrap_or("").is_empty() {
-                    assert_eq!(
-                        (id, action.id.as_str()),
-                        ("live-grep", "search-here"),
-                        "unexpected empty action_id on {id}:{}",
-                        action.id
-                    );
-                }
-            }
-        }
-        for cleared in [
-            "docker-manager",
-            "k8s-manager",
-            "process-manager",
-            "jwt-cert",
-        ] {
-            assert!(
-                find(cleared).provides.context_actions.is_empty(),
-                "{cleared} still declares stale context_actions"
-            );
-        }
-    }
-}
+#[path = "dispatch_tests.rs"]
+mod tests;
