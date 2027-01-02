@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import signal
@@ -144,28 +145,81 @@ def spawn_spark_process(
     return proc, log_handle
 
 
-def terminate_process(proc: subprocess.Popen[bytes] | None) -> None:
-    """Gracefully terminate `proc` (SIGTERM -> wait 5s -> SIGKILL -> wait 3s)."""
-    if proc is None or proc.poll() is not None:
-        return
+def _signal_posix_pgid(pgid: int, sig: int) -> bool:
+    """Send `sig` to POSIX process group `pgid`, returning True when at least one member existed."""
+    if pgid <= 1:
+        return False
     try:
-        if sys.platform == "win32":
-            proc.terminate()
-        else:
-            os.killpg(proc.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
+        os.killpg(pgid, sig)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+def _wait_posix_pgid_gone(pgid: int, *, timeout: float) -> bool:
+    """Return True once every member of POSIX process group `pgid` has exited."""
+    if pgid <= 1:
+        return True
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         try:
-            if sys.platform == "win32":
-                proc.kill()
-            else:
-                os.killpg(proc.pid, signal.SIGKILL)
+            os.killpg(pgid, 0)
         except ProcessLookupError:
-            return
-        proc.wait(timeout=3)
+            return True
+        except PermissionError:
+            return False
+        time.sleep(0.05)
+    return False
+
+
+def terminate_process(
+    proc: subprocess.Popen[bytes] | None,
+    *,
+    term_timeout: float = 5.0,
+    kill_timeout: float = 3.0,
+) -> None:
+    """Terminate `proc` and its entire process group/tree (SIGTERM -> wait -> SIGKILL)."""
+    if proc is None:
+        return
+    if sys.platform == "win32":
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=term_timeout)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=False,
+                        timeout=5.0,
+                    )
+                proc.kill()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=kill_timeout)
+        return
+
+    pgid = proc.pid
+    if proc.poll() is None:
+        if not _signal_posix_pgid(pgid, signal.SIGTERM):
+            with contextlib.suppress(ProcessLookupError):
+                proc.terminate()
+        try:
+            proc.wait(timeout=term_timeout)
+        except subprocess.TimeoutExpired:
+            if not _signal_posix_pgid(pgid, signal.SIGKILL):
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=kill_timeout)
+    else:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=0.2)
+
+    if _signal_posix_pgid(pgid, signal.SIGTERM) and not _wait_posix_pgid_gone(pgid, timeout=1.0):
+        _signal_posix_pgid(pgid, signal.SIGKILL)
+        _wait_posix_pgid_gone(pgid, timeout=1.0)
 
 
 def wait_for_devtools_health(
@@ -199,11 +253,14 @@ def export_devtools_recording(
     video_path: Path,
     trace_path: Path,
     fallback_video: Path | None = None,
+    export_timeout: float | None = None,
 ) -> RecordingMetrics:
     """Stop DevTools recording and export `.draki-trace.json` and `.mp4`."""
     metrics = RecordingMetrics()
+    eff_export_timeout = config.EXPORT_TIMEOUT if export_timeout is None else export_timeout
     if client is not None and is_running:
         time.sleep(0.35)
+        rpc_alive = True
         try:
             snapshot = client.command({"type": "record_stop"})
             recorder = snapshot.get("recorder", {})
@@ -213,19 +270,34 @@ def export_devtools_recording(
             metrics.duration_ms = int(recorder.get("duration_ms", 0))
         except Exception as exc:
             print(f"[spark-bdd] record_stop warning: {exc}")
-        trace_path.parent.mkdir(parents=True, exist_ok=True)
-        resolved_trace = trace_path.parent.resolve() / trace_path.name
-        try:
-            client.export_recording(fmt="trace", path=resolved_trace, draw_cursor=True)
-            if resolved_trace.is_file() and resolved_trace.stat().st_size > 0:
-                metrics.trace_path = trace_path
-        except Exception as exc:
-            print(f"[spark-bdd] trace export warning: {exc}")
-        if metrics.frame_count > 0:
+            if "Timed out" in str(exc) or isinstance(exc.__cause__, TimeoutError):
+                rpc_alive = False
+        if rpc_alive:
+            trace_path.parent.mkdir(parents=True, exist_ok=True)
+            resolved_trace = trace_path.parent.resolve() / trace_path.name
+            try:
+                client.export_recording(
+                    fmt="trace",
+                    path=resolved_trace,
+                    draw_cursor=True,
+                    timeout=eff_export_timeout,
+                )
+                if resolved_trace.is_file() and resolved_trace.stat().st_size > 0:
+                    metrics.trace_path = trace_path
+            except Exception as exc:
+                print(f"[spark-bdd] trace export warning: {exc}")
+                if "Timed out" in str(exc) or isinstance(exc.__cause__, TimeoutError):
+                    rpc_alive = False
+        if rpc_alive and metrics.frame_count > 0:
             video_path.parent.mkdir(parents=True, exist_ok=True)
             resolved_video = video_path.parent.resolve() / video_path.name
             try:
-                client.export_recording(fmt="mp4", path=resolved_video, draw_cursor=True)
+                client.export_recording(
+                    fmt="mp4",
+                    path=resolved_video,
+                    draw_cursor=True,
+                    timeout=eff_export_timeout,
+                )
                 if resolved_video.is_file() and resolved_video.stat().st_size > 0:
                     metrics.video_path = video_path
             except Exception as exc:
@@ -277,26 +349,30 @@ class X11FallbackRecorder:
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            start_new_session=True,
         )
         self._path = path
 
     def finish(self, *, discard: bool = False) -> Path | None:
-        proc = self._proc
-        path = self._path
-        self._proc = None
-        self._path = None
-        if proc is not None and proc.poll() is None:
-            if proc.stdin is not None:
+        proc, path = self._proc, self._path
+        self._proc = self._path = None
+        if proc is not None:
+            if proc.poll() is None and proc.stdin is not None:
                 try:
                     proc.stdin.write(b"q")
-                    proc.stdin.close()
+                    proc.stdin.flush()
                 except Exception:
-                    proc.send_signal(signal.SIGINT)
+                    with contextlib.suppress(ProcessLookupError):
+                        proc.send_signal(signal.SIGINT)
+            if proc.stdin is not None:
+                with contextlib.suppress(Exception):
+                    proc.stdin.close()
             try:
-                proc.wait(timeout=8)
+                proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=3)
+                terminate_process(proc, term_timeout=2.0, kill_timeout=2.0)
+            else:
+                terminate_process(proc, term_timeout=1.0, kill_timeout=1.0)
         if discard and path is not None and path.exists():
             path.unlink()
             return None

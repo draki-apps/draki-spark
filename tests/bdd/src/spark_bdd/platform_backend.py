@@ -305,11 +305,23 @@ class DevToolsBackend(PlatformBackend):
     def clipboard_write(self, text: str) -> None:
         self._clipboard_fallback = text
         if self.platform_name == "macos" and shutil.which("pbcopy"):
-            subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=True, timeout=3.0)
+            subprocess.run(
+                ["pbcopy"],
+                input=text.encode("utf-8"),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+                timeout=3.0,
+            )
         elif self.platform_name == "linux" and shutil.which("xclip"):
+            # `xclip -i` forks a persistent background X11 selection owner without closing
+            # stdout/stderr; detach stdio + session so it never holds CI step pipes open.
             subprocess.run(
                 ["xclip", "-i", "-selection", "clipboard"],
                 input=text.encode("utf-8"),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
                 check=True,
                 timeout=3.0,
             )

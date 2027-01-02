@@ -16,6 +16,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from spark_bdd import config  # noqa: E402
+from spark_bdd.drivers._process import terminate_process  # noqa: E402
 
 
 def _missing_wasm_plugins() -> list[str]:
@@ -73,6 +74,41 @@ def behave_command(shard: str | None, extra: list[str]) -> list[str]:
     return command
 
 
+def suite_timeout_seconds(shard: str | None) -> float:
+    raw = os.environ.get("SPARK_BDD_SUITE_TIMEOUT", "").strip()
+    if raw:
+        return float(raw)
+    return config.SHARD_SUITE_TIMEOUT if shard else config.FULL_SUITE_TIMEOUT
+
+
+def run_bounded_suite(
+    command: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    timeout_s: float,
+) -> int:
+    """Run `command` in an isolated process group and sweep all descendants on exit or timeout."""
+    popen_kwargs: dict[str, object] = {"cwd": cwd, "env": env}
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen(command, **popen_kwargs)  # type: ignore[arg-type]
+    try:
+        return int(proc.wait(timeout=timeout_s))
+    except subprocess.TimeoutExpired:
+        print(
+            f"[spark-bdd] ERROR: BDD suite timed out after {timeout_s:.1f}s; terminating process group",
+            file=sys.stderr,
+            flush=True,
+        )
+        terminate_process(proc)
+        return 124
+    finally:
+        terminate_process(proc)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the Draki Spark recorded E2E Behave suite")
     parser.add_argument("--shard", choices=config.SHARDS)
@@ -80,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-codegen", action="store_true")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--artifacts-dir")
+    parser.add_argument("--suite-timeout", type=float, default=None)
     args, extra = parser.parse_known_args(argv)
     del args.native
 
@@ -101,9 +138,9 @@ def main(argv: list[str] | None = None) -> int:
     command = behave_command(args.shard, extra)
     if needs_xvfb():
         command = ["bash", str(BDD_ROOT / "docker" / "xvfb-run-bdd.sh"), *command]
-    print(f"[spark-bdd] {' '.join(command)}", flush=True)
-    completed = subprocess.run(command, cwd=BDD_ROOT, env=env, check=False)
-    return int(completed.returncode)
+    timeout_s = args.suite_timeout if args.suite_timeout is not None else suite_timeout_seconds(args.shard)
+    print(f"[spark-bdd] {' '.join(command)} (timeout={timeout_s:.0f}s)", flush=True)
+    return run_bounded_suite(command, cwd=BDD_ROOT, env=env, timeout_s=timeout_s)
 
 
 if __name__ == "__main__":

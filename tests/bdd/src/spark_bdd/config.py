@@ -31,6 +31,9 @@ RECORD_FPS = max(1, min(60, int(_env_first("SPARK_BDD_FPS", "DRAKI_BDD_FPS", def
 UI_TIMEOUT = float(_env_first("SPARK_BDD_TIMEOUT", "DRAKI_BDD_TIMEOUT", default="25"))
 POLL_INTERVAL = float(os.environ.get("SPARK_BDD_POLL_INTERVAL", "0.08"))
 COMMAND_TIMEOUT = float(os.environ.get("SPARK_BDD_COMMAND_TIMEOUT", "180"))
+EXPORT_TIMEOUT = float(_env_first("SPARK_BDD_EXPORT_TIMEOUT", "DRAKI_BDD_EXPORT_TIMEOUT", default="30"))
+SHARD_SUITE_TIMEOUT = float(os.environ.get("SPARK_BDD_SHARD_TIMEOUT", "600"))
+FULL_SUITE_TIMEOUT = float(os.environ.get("SPARK_BDD_SUITE_TIMEOUT", "2100"))
 
 
 def current_platform() -> str:

@@ -247,21 +247,33 @@ class SparkAppDriver:
         with _ACTIVE_LOCK:
             if self in _ACTIVE_APPS:
                 _ACTIVE_APPS.remove(self)
-        self._x11_recorder.finish(discard=True)
-        if self.client is not None:
-            try:
-                self.client.close()
-            except Exception:
-                pass
-            self.client = None
-        terminate_process(self._proc)
+        proc = self._proc
         self._proc = None
-        if self._log_handle is not None:
-            self._log_handle.close()
-            self._log_handle = None
-        if self.endpoint.startswith("ipc://"):
-            sock_path = Path(self.endpoint[len("ipc://") :])
-            sock_path.unlink(missing_ok=True)
+        log_handle = self._log_handle
+        self._log_handle = None
+        client = self.client
+        self.client = None
+        endpoint = self.endpoint
         self.endpoint = ""
         self.port = 0
         self.window = None
+        try:
+            self._x11_recorder.finish(discard=True)
+        except Exception:
+            pass
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+        try:
+            terminate_process(proc)
+        finally:
+            if log_handle is not None:
+                try:
+                    log_handle.close()
+                except Exception:
+                    pass
+            if endpoint.startswith("ipc://"):
+                sock_path = Path(endpoint[len("ipc://") :])
+                sock_path.unlink(missing_ok=True)

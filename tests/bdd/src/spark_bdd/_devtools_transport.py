@@ -170,7 +170,11 @@ class JsonRpcTransport:
                 line = bytes(self._rx_buf[:nl])
                 del self._rx_buf[: nl + 1]
                 return line
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"Timed out waiting for DevTools response on {self.endpoint}")
             if self._sock is not None:
+                self._sock.settimeout(remaining)
                 chunk = self._sock.recv(65536)
             elif self._pipe_fd is not None:
                 chunk = self._read_pipe_chunk(deadline)
@@ -206,7 +210,7 @@ class JsonRpcTransport:
                     break
                 except (OSError, EOFError) as exc:
                     self._reset()
-                    if attempt == 1:
+                    if attempt == 1 or isinstance(exc, TimeoutError):
                         raise DevToolsError(
                             f"DevTools RPC `{method}` transport error on {self.endpoint}: {exc}"
                         ) from exc

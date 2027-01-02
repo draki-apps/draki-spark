@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
 import json
 import os
+import socket
+import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -13,7 +19,7 @@ import requests
 
 from _fake_devtools import TINY_PNG, FakeDevToolsHarness
 from spark_bdd.artifacts import ScenarioArtifacts
-from spark_bdd.devtools_client import DevToolsClient
+from spark_bdd.devtools_client import DevToolsClient, DevToolsError
 from spark_bdd.drivers import RecordingMetrics, SparkAppDriver
 from spark_bdd.drivers import _process as process_mod
 from spark_bdd.drivers.pages import spark_app as spark_app_mod
@@ -187,6 +193,142 @@ class ScenarioWorldTests(unittest.TestCase):
                 self.assertEqual(process_mod.x11_screen_size(), "1440x960")
             with patch.dict(os.environ, {"DRAKI_BDD_SCREEN": "invalid"}, clear=False):
                 self.assertEqual(process_mod.x11_screen_size(), "1360x900")
+
+    def test_linux_clipboard_write_detaches_xclip_stdio_and_session(self) -> None:
+        backend = DevToolsBackend(platform_name="linux")
+        with (
+            patch("spark_bdd.platform_backend.shutil.which", return_value="/usr/bin/xclip"),
+            patch("spark_bdd.platform_backend.subprocess.run") as mock_run,
+        ):
+            backend.clipboard_write("hello spark")
+        mock_run.assert_called_once()
+        args, kwargs = mock_run.call_args
+        self.assertEqual(args[0], ["xclip", "-i", "-selection", "clipboard"])
+        self.assertEqual(kwargs.get("input"), b"hello spark")
+        self.assertIs(kwargs.get("stdout"), subprocess.DEVNULL)
+        self.assertIs(kwargs.get("stderr"), subprocess.DEVNULL)
+        self.assertIs(kwargs.get("start_new_session"), True)
+        self.assertIs(kwargs.get("check"), True)
+
+    @unittest.skipIf(os.name == "nt", "POSIX process-group sweep test")
+    def test_terminate_process_sweeps_surviving_grandchildren_after_leader_exits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = Path(tmp) / "grandchild.pid"
+            leader = subprocess.Popen(
+                ["sh", "-c", 'sleep 60 & printf "%s\\n" "$!" > "$1"', "_", str(pid_file)],
+                start_new_session=True,
+            )
+            grandchild_pid: int | None = None
+            try:
+                leader.wait(timeout=5.0)
+                grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
+                os.kill(grandchild_pid, 0)
+                process_mod.terminate_process(leader, term_timeout=1.0, kill_timeout=1.0)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(grandchild_pid, 0)
+            finally:
+                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                    os.killpg(leader.pid, 9)
+                if grandchild_pid is not None:
+                    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                        os.kill(grandchild_pid, 9)
+
+    def test_devtools_transport_does_not_retry_timeouts_and_bounds_trickle_reads(self) -> None:
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.bind(("127.0.0.1", 0))
+        server.listen(4)
+        port = server.getsockname()[1]
+        accepted = 0
+        accepted_lock = threading.Lock()
+        stop_trickle = threading.Event()
+        handlers: list[threading.Thread] = []
+
+        def _trickle(conn: socket.socket) -> None:
+            try:
+                conn.recv(4096)
+                deadline = time.monotonic() + 3.0
+                while not stop_trickle.wait(0.04) and time.monotonic() < deadline:
+                    conn.sendall(b" ")
+            except OSError:
+                pass
+            finally:
+                conn.close()
+
+        def _serve() -> None:
+            nonlocal accepted
+            while True:
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                with accepted_lock:
+                    accepted += 1
+                t = threading.Thread(target=_trickle, args=(conn,), daemon=True)
+                handlers.append(t)
+                t.start()
+
+        worker = threading.Thread(target=_serve, daemon=True)
+        worker.start()
+        try:
+            with DevToolsClient(f"tcp://127.0.0.1:{port}", timeout=0.15) as client:
+                started = time.monotonic()
+                with self.assertRaisesRegex(DevToolsError, r"(?i)timed out") as ctx:
+                    client.health()
+                elapsed = time.monotonic() - started
+            self.assertIsInstance(ctx.exception.__cause__, TimeoutError)
+            with accepted_lock:
+                self.assertEqual(accepted, 1)
+            self.assertLess(elapsed, 1.5)
+        finally:
+            stop_trickle.set()
+            server.close()
+            worker.join(timeout=1.0)
+            for t in handlers:
+                t.join(timeout=1.0)
+
+    @unittest.skipIf(os.name == "nt", "POSIX process-group suite timeout test")
+    def test_run_bdd_bounded_suite_kills_hung_process_group_on_timeout(self) -> None:
+        run_bdd_path = process_mod.config.BDD_ROOT / "scripts" / "run_bdd.py"
+        spec = importlib.util.spec_from_file_location("run_bdd_mod", run_bdd_path)
+        assert spec is not None and spec.loader is not None
+        run_bdd_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(run_bdd_mod)
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = Path(tmp) / "child.pid"
+            child_pid: int | None = None
+            try:
+                rc = run_bdd_mod.run_bounded_suite(
+                    ["sh", "-c", 'sleep 60 & printf "%s\\n" "$!" > "$1"; wait', "_", str(pid_file)],
+                    cwd=Path(tmp),
+                    env=dict(os.environ),
+                    timeout_s=0.6,
+                )
+                self.assertEqual(rc, 124)
+                child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(child_pid, 0)
+            finally:
+                if child_pid is not None:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(child_pid, 9)
+
+            normal_pid_file = Path(tmp) / "normal_child.pid"
+            normal_child_pid: int | None = None
+            try:
+                rc = run_bdd_mod.run_bounded_suite(
+                    ["sh", "-c", 'sleep 60 & printf "%s\\n" "$!" > "$1"', "_", str(normal_pid_file)],
+                    cwd=Path(tmp),
+                    env=dict(os.environ),
+                    timeout_s=5.0,
+                )
+                self.assertEqual(rc, 0)
+                normal_child_pid = int(normal_pid_file.read_text(encoding="utf-8").strip())
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(normal_child_pid, 0)
+            finally:
+                if normal_child_pid is not None:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(normal_child_pid, 9)
 
 
 if __name__ == "__main__":
