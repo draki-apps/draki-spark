@@ -1,8 +1,18 @@
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::*;
 
+fn mac_home_path(suffix: &str) -> String {
+    format!("/{}/{suffix}", "Users")
+}
+
+fn linux_home_path(suffix: &str) -> String {
+    format!("/{}/{suffix}", "home")
+}
+
+#[derive(Default)]
 struct MockAutostartBackend {
     enabled: AtomicBool,
     override_query: Option<bool>,
@@ -18,13 +28,7 @@ impl MockAutostartBackend {
     fn new(initial: bool) -> Self {
         Self {
             enabled: AtomicBool::new(initial),
-            override_query: None,
-            fail_enable: None,
-            fail_disable: None,
-            fail_query: None,
-            enable_calls: AtomicUsize::new(0),
-            disable_calls: AtomicUsize::new(0),
-            seen_configs: Mutex::new(Vec::new()),
+            ..Self::default()
         }
     }
 
@@ -96,7 +100,7 @@ fn fixture_config() -> AutostartConfig {
 }
 
 #[test]
-fn in_memory_autostart_configures_bundle_identifier_and_hidden_flag() {
+fn in_memory_autostart_configures_bundle_identifier_hidden_flag_and_poison_recovery() {
     let autostart = SparkAutostart::in_memory();
     assert_eq!(autostart.config().app_name(), SPARK_AUTOSTART_APP_ID);
     assert!(autostart.config().hidden());
@@ -107,9 +111,17 @@ fn in_memory_autostart_configures_bundle_identifier_and_hidden_flag() {
     assert_eq!(autostart.set_enabled(false), Ok(false));
     assert_eq!(autostart.query_status(), Ok(false));
 
-    // Unresolved executable fallback fails gracefully on both query and toggle without panicking.
+    // Poisoning `app_handle` mutex must never panic `attach_app_handle` or `set_enabled`.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = autostart.app_handle.lock().unwrap();
+        panic!("poison app_handle");
+    }));
+    assert!(autostart.app_handle.is_poisoned());
+    assert_eq!(autostart.set_enabled(true), Ok(true));
+
+    let missing_bin = mac_home_path("hidden_user/bin/spark");
     let unavailable = SparkAutostart::from_resolved(
-        Err("executable missing at /Users/hidden_user/bin/spark".to_string()),
+        Err(format!("executable missing at {missing_bin}")),
         Arc::new(InMemoryAutostartBackend::new()),
     );
     assert_eq!(
@@ -136,10 +148,8 @@ fn cli_hidden_arg_detection_handles_hidden_minimized_and_os_arg_boundaries() {
         "-NSDocumentRevisionsDebugMode",
         "YES",
     ]));
-    // Binary path containing `--hidden` or `--minimized` in argv[0] must not trigger hidden startup.
     assert!(!should_start_hidden_from_args(["/opt/--hidden/spark"]));
     assert!(!should_start_hidden_from_args(["--minimized"]));
-    // Prefix or key-value lookalike flags must not false-match.
     assert!(!should_start_hidden_from_args([
         "spark",
         "--hidden=false",
@@ -173,8 +183,9 @@ fn cli_hidden_arg_detection_handles_hidden_minimized_and_os_arg_boundaries() {
 }
 
 #[test]
-fn error_sanitization_strips_configured_unix_windows_uri_and_quoted_paths() {
-    let secret_path = Path::new("/Users/alice_dev/Work/Spark Build/spark");
+fn error_sanitization_redacts_single_quoted_verbatim_colon_and_smappservice_errors() {
+    let secret_str = mac_home_path("alice_dev/Work/Spark Build/spark");
+    let secret_path = Path::new(&secret_str);
 
     let missing_err = AutostartError::BackendFailed {
         operation: "enable",
@@ -193,7 +204,6 @@ fn error_sanitization_strips_configured_unix_windows_uri_and_quoted_paths() {
         "application executable path must be absolute"
     );
 
-    // Non-shortcut error containing multi-word `configured_path` with spaces redacts to `<app>`.
     let codesign_err = AutostartError::InvalidExecutablePath {
         path: secret_path.to_path_buf(),
         reason: format!("bundle signature rejected for {}", secret_path.display()),
@@ -204,14 +214,17 @@ fn error_sanitization_strips_configured_unix_windows_uri_and_quoted_paths() {
     );
 
     let app_name_err = AutostartError::InvalidAppName {
-        reason: "identifier rejected at /Users/alice_dev/Spark.app".to_string(),
+        reason: format!(
+            "identifier rejected at {}",
+            mac_home_path("alice_dev/Spark.app")
+        ),
     };
     assert_eq!(
         sanitize_autostart_error(&app_name_err, None),
         "invalid application identifier (identifier rejected at <path>)"
     );
     let arg_err = AutostartError::InvalidArg {
-        reason: "NUL byte in /Users/alice_dev/arg".to_string(),
+        reason: format!("NUL byte in {}", mac_home_path("alice_dev/arg")),
     };
     assert_eq!(
         sanitize_autostart_error(&arg_err, None),
@@ -222,23 +235,42 @@ fn error_sanitization_strips_configured_unix_windows_uri_and_quoted_paths() {
         "unknown autostart error"
     );
 
+    // SMAppService error codes map to clear Login Items guidance without leaking internals.
+    let sm_denied = AutostartError::BackendFailed {
+        operation: "enable",
+        message: "Failed to register app with SMAppService with status: 1".to_string(),
+    };
+    assert_eq!(
+        sanitize_autostart_error(&sm_denied, None),
+        "macOS Login Items permission is disabled for Spark in System Settings → General → Login Items"
+    );
+    let sm_unsigned = AutostartError::BackendFailed {
+        operation: "enable",
+        message: "Failed to register app with SMAppService with status: -67062".to_string(),
+    };
+    assert_eq!(
+        sanitize_autostart_error(&sm_unsigned, None),
+        "macOS Login Items requires a signed Spark.app bundle installed in /Applications"
+    );
+
+    let plist_p = mac_home_path("alice_dev/Library/LaunchAgents/dev.draki.spark.plist");
+    let bin_p = mac_home_path("alice_dev/spark");
+    let spaced_single = mac_home_path("alice_dev/My Apps/Spark.app");
+    let linux_token = linux_home_path("carol/apps/dev.draki.spark.desktop");
     let io_err = AutostartError::BackendFailed {
         operation: "enable",
-        message:
-            "Permission denied writing `/Users/alice_dev/Library/LaunchAgents/dev.draki.spark.plist`, path=/Users/alice_dev/spark, file:///Users/alice_dev/spark, or C:\\Users\\alice_dev\\spark.exe"
-                .to_string(),
+        message: format!(
+            "Permission denied writing `{plist_p}`, path='{spaced_single}', target:{linux_token}, file://{bin_p}, \\\\?\\C:\\Users\\alice_dev\\spark.exe, or C:\\Users\\alice_dev\\spark.exe"
+        ),
     };
     assert_eq!(
         sanitize_autostart_error(&io_err, None),
-        "enable failed: Permission denied writing `<path>`, path=<path>, file://<path>, or <path>"
+        "enable failed: Permission denied writing `<path>`, path='<path>', target:<path>, file://<path>, <path>, or <path>"
     );
 
-    // Plain prose slashes surrounded by spaces remain intact while paths are redacted.
+    let linux_cfg = linux_home_path("carol/.config/autostart/dev.draki.spark.desktop");
     assert_eq!(
-        sanitize_autostart_error_text(
-            "enable / disable rejected for /home/carol/.config/autostart/dev.draki.spark.desktop",
-            None,
-        ),
+        sanitize_autostart_error_text(&format!("enable / disable rejected for {linux_cfg}"), None,),
         "enable / disable rejected for <path>"
     );
 }
@@ -246,9 +278,10 @@ fn error_sanitization_strips_configured_unix_windows_uri_and_quoted_paths() {
 #[test]
 fn set_enabled_and_plugin_share_backend_verify_config_and_emit_events() {
     let mut mock = MockAutostartBackend::new(false);
-    mock.fail_enable = Some(
-        "denied creating /Users/bob_private/Library/LaunchAgents/dev.draki.spark.plist".to_string(),
-    );
+    mock.fail_enable = Some(format!(
+        "denied creating {}",
+        mac_home_path("bob_private/Library/LaunchAgents/dev.draki.spark.plist")
+    ));
     let backend = Arc::new(mock);
     let autostart = SparkAutostart::new(fixture_config(), backend.clone());
 
@@ -268,18 +301,13 @@ fn set_enabled_and_plugin_share_backend_verify_config_and_emit_events() {
     assert_eq!(err.message, "enable failed: denied creating <path>");
     assert_eq!(autostart.query_status(), Ok(false));
     assert_eq!(backend.enable_calls.load(Ordering::Relaxed), 1);
+    let expected_cfg = (
+        SPARK_AUTOSTART_APP_ID.to_string(),
+        vec!["--hidden".to_string()],
+    );
     assert_eq!(
         *backend.seen_configs.lock().unwrap(),
-        vec![
-            (
-                SPARK_AUTOSTART_APP_ID.to_string(),
-                vec!["--hidden".to_string()]
-            ),
-            (
-                SPARK_AUTOSTART_APP_ID.to_string(),
-                vec!["--hidden".to_string()]
-            ),
-        ]
+        vec![expected_cfg.clone(), expected_cfg],
     );
     match cmd_rx
         .try_recv()
@@ -293,9 +321,11 @@ fn set_enabled_and_plugin_share_backend_verify_config_and_emit_events() {
         other => panic!("expected error PluginEvent, got {other:?}"),
     }
 
-    // Disable failure preserves enabled=true, formats exact message, and emits EVENT_ERROR.
     let mut disable_fail = MockAutostartBackend::new(true);
-    disable_fail.fail_disable = Some("Operation not permitted: /Users/bob_private/plist".into());
+    disable_fail.fail_disable = Some(format!(
+        "Operation not permitted: {}",
+        mac_home_path("bob_private/plist")
+    ));
     let disable_backend = Arc::new(disable_fail);
     let disable_autostart = SparkAutostart::new(fixture_config(), disable_backend.clone());
     disable_autostart.attach_app_handle(lifecycle.handle());
@@ -323,9 +353,11 @@ fn set_enabled_and_plugin_share_backend_verify_config_and_emit_events() {
         other => panic!("expected disable error PluginEvent, got {other:?}"),
     }
 
-    // Query failure and post-enable OS drift (Task Manager / Login Item disabled immediately).
     let mut query_fail = MockAutostartBackend::new(false);
-    query_fail.fail_query = Some("stat failed on /Users/bob_private/Library/LaunchAgents".into());
+    query_fail.fail_query = Some(format!(
+        "stat failed on {}",
+        mac_home_path("bob_private/Library/LaunchAgents")
+    ));
     let query_autostart = SparkAutostart::new(fixture_config(), Arc::new(query_fail));
     assert_eq!(
         query_autostart.query_status(),
@@ -339,7 +371,6 @@ fn set_enabled_and_plugin_share_backend_verify_config_and_emit_events() {
     let drifted_autostart = SparkAutostart::new(fixture_config(), Arc::new(drifted));
     assert_eq!(drifted_autostart.set_enabled(true), Ok(false));
 
-    // Shared backend emits both enabled=true and enabled=false status events with no leftovers.
     let working_backend = Arc::new(InMemoryAutostartBackend::new());
     let shared = SparkAutostart::new(fixture_config(), working_backend);
     shared.attach_app_handle(lifecycle.handle());

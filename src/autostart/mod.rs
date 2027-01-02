@@ -1,18 +1,38 @@
 //! Host facade over [`draki_plugin_autostart`] for Spark launch-at-login.
 
+mod appimage;
+mod backend;
+mod platforms;
+mod redact;
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_appimage;
+#[cfg(test)]
+mod tests_platforms;
+
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use draki_plugin_autostart::{
     AutostartBackend, AutostartConfig, AutostartError, AutostartPlugin, AutostartStatus,
-    EVENT_ERROR, EVENT_STATUS, InMemoryAutostartBackend, PLUGIN_NAME, SystemAutostartBackend,
+    EVENT_ERROR, EVENT_STATUS, InMemoryAutostartBackend, PLUGIN_NAME,
 };
 use draki_runtime::AppHandle;
 use thiserror::Error;
 
+pub use redact::{sanitize_autostart_error, sanitize_autostart_error_text};
+
 /// Bundle identifier registered as the OS LaunchAgent / XDG / Registry entry name.
 pub const SPARK_AUTOSTART_APP_ID: &str = "dev.draki.spark";
+
+fn lock_poison_safe<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// Sanitized autostart operation error safe to display in Settings UI.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -93,7 +113,7 @@ impl SparkAutostart {
     pub fn system() -> Self {
         Self::from_resolved(
             resolve_spark_autostart_config(),
-            Arc::new(SystemAutostartBackend),
+            Arc::new(backend::SparkDesktopAutostartBackend),
         )
     }
 
@@ -127,11 +147,7 @@ impl SparkAutostart {
     }
 
     pub fn attach_app_handle(&self, handle: AppHandle) {
-        let mut guard = self
-            .app_handle
-            .lock()
-            .expect("spark autostart app_handle mutex poisoned");
-        *guard = Some(handle);
+        *lock_poison_safe(&self.app_handle) = Some(handle);
     }
 
     pub fn query_status(&self) -> Result<bool, AutostartSyncError> {
@@ -165,11 +181,7 @@ impl SparkAutostart {
     }
 
     fn current_handle(&self) -> Option<AppHandle> {
-        let guard = self
-            .app_handle
-            .lock()
-            .expect("spark autostart app_handle mutex poisoned");
-        guard.clone()
+        lock_poison_safe(&self.app_handle).clone()
     }
 
     fn emit_status(&self, enabled: bool) {
@@ -219,6 +231,11 @@ fn resolve_spark_autostart_config() -> Result<AutostartConfig, String> {
         std::env::current_exe().map_err(|_| "unable to resolve current executable path"),
         std::env::current_dir().map_err(|_| "unable to resolve absolute executable path"),
     )?;
+    #[cfg(windows)]
+    let abs_exe = {
+        let raw = abs_exe.to_string_lossy();
+        PathBuf::from(platforms::normalize_windows_exe_path(&raw)?)
+    };
     let config = AutostartConfig::new(SPARK_AUTOSTART_APP_ID, &abs_exe)
         .map_err(|err| sanitize_autostart_error(&err, Some(&abs_exe)))?;
     Ok(config.with_hidden(true))
@@ -230,145 +247,8 @@ fn fallback_autostart_config() -> AutostartConfig {
     #[cfg(not(windows))]
     let placeholder = PathBuf::from("/Applications/Spark.app/Contents/MacOS/spark");
 
-    AutostartConfig::new(SPARK_AUTOSTART_APP_ID, placeholder)
-        .expect("static fallback autostart config must be valid")
-        .with_hidden(true)
+    let Ok(config) = AutostartConfig::new(SPARK_AUTOSTART_APP_ID, placeholder) else {
+        unreachable!("static fallback autostart config is valid");
+    };
+    config.with_hidden(true)
 }
-
-/// Converts an [`AutostartError`] into a clear UI message with zero absolute-path leaks.
-pub fn sanitize_autostart_error(err: &AutostartError, configured_path: Option<&Path>) -> String {
-    match err {
-        AutostartError::InvalidAppName { reason } => {
-            format!(
-                "invalid application identifier ({})",
-                sanitize_autostart_error_text(reason, configured_path)
-            )
-        }
-        AutostartError::InvalidExecutablePath { reason, .. } => {
-            sanitize_autostart_error_text(reason, configured_path)
-        }
-        AutostartError::InvalidArg { reason } => {
-            format!(
-                "invalid launch argument ({})",
-                sanitize_autostart_error_text(reason, configured_path)
-            )
-        }
-        AutostartError::BackendFailed { operation, message } => {
-            let cleaned = sanitize_autostart_error_text(message, configured_path);
-            if cleaned.starts_with("application executable") {
-                cleaned
-            } else {
-                format!("{operation} failed: {cleaned}")
-            }
-        }
-    }
-}
-
-/// Redacts filesystem paths (including configured app path, home directory, and OS path tokens)
-/// from raw backend or event error strings before surfacing them in the UI.
-pub fn sanitize_autostart_error_text(raw: &str, configured_path: Option<&Path>) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return "unknown autostart error".to_string();
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("app path doesn't exist") || lower.contains("executable path does not exist")
-    {
-        return "application executable was not found (run Spark from an installed app bundle)"
-            .to_string();
-    }
-    if lower.contains("app path is not absolute")
-        || lower.contains("executable path must be absolute")
-    {
-        return "application executable path must be absolute".to_string();
-    }
-
-    let mut sanitized = trimmed.to_string();
-    if let Some(path) = configured_path {
-        let lossy = path.to_string_lossy();
-        if lossy.len() > 1 {
-            sanitized = sanitized.replace(lossy.as_ref(), "<app>");
-        }
-    }
-    if let Some(home) = dirs::home_dir() {
-        let home_str = home.to_string_lossy();
-        if home_str.len() > 1 {
-            sanitized = sanitized.replace(home_str.as_ref(), "<path>");
-        }
-    }
-    redact_quoted_and_token_paths(&sanitized)
-}
-
-fn redact_quoted_and_token_paths(input: &str) -> String {
-    let unquoted = redact_delimited_paths(&redact_delimited_paths(input, '`'), '"');
-    unquoted
-        .split_whitespace()
-        .map(redact_path_token)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn redact_delimited_paths(input: &str, quote: char) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(start) = rest.find(quote) {
-        out.push_str(&rest[..start]);
-        let after_open = &rest[start + quote.len_utf8()..];
-        let Some(end) = after_open.find(quote) else {
-            out.push_str(&rest[start..]);
-            return out;
-        };
-        let inner = &after_open[..end];
-        out.push(quote);
-        if looks_like_absolute_path(inner) {
-            out.push_str("<path>");
-        } else {
-            out.push_str(inner);
-        }
-        out.push(quote);
-        rest = &after_open[end + quote.len_utf8()..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn redact_path_token(token: &str) -> String {
-    let trimmed = token.trim_matches(|ch: char| {
-        matches!(ch, '\'' | '"' | '`' | '(' | ')' | '[' | ']' | ',' | ';')
-    });
-    if looks_like_absolute_path(trimmed) {
-        return token.replacen(trimmed, "<path>", 1);
-    }
-    if let Some(after_scheme) = trimmed.strip_prefix("file://")
-        && looks_like_absolute_path(after_scheme)
-    {
-        return token.replacen(after_scheme, "<path>", 1);
-    }
-    if let Some((_, rhs)) = trimmed.split_once('=')
-        && looks_like_absolute_path(rhs)
-    {
-        return token.replacen(rhs, "<path>", 1);
-    }
-    token.to_string()
-}
-
-fn looks_like_absolute_path(candidate: &str) -> bool {
-    if let Some(rest) = candidate.strip_prefix('/') {
-        return rest
-            .chars()
-            .next()
-            .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_'));
-    }
-    let bytes = candidate.as_bytes();
-    bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/')
-}
-
-mod appimage;
-
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod tests_appimage;

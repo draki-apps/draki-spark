@@ -1,6 +1,7 @@
 //! macOS `CGEventTap` preemptor for conflicting global shortcuts.
 
 use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
@@ -8,6 +9,7 @@ use std::thread::JoinHandle;
 use draki_plugin_global_hotkey::{HotkeyPressState, RawHotkeyEvent, Shortcut};
 
 use super::keycodes::match_preempted_shortcut;
+use super::lock_poison_safe;
 
 const K_CG_SESSION_EVENT_TAP: u32 = 1;
 const K_CG_HEAD_INSERT_EVENT_TAP: u32 = 0;
@@ -70,56 +72,58 @@ unsafe extern "C" fn tap_callback(
     event: *mut c_void,
     user_info: *mut c_void,
 ) -> *mut c_void {
-    if user_info.is_null() || event.is_null() {
-        return event;
-    }
-    // SAFETY: `user_info` points to the Box allocated for this tap thread and stays valid
-    // until `CFRunLoopRun` exits and the tap is released.
-    let state = unsafe { &*(user_info as *const TapCallbackState) };
-    if event_type == K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT
-        || event_type == K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT
-    {
-        let tap = state.tap.load(Ordering::Acquire);
-        if !tap.is_null() {
-            // SAFETY: `tap` is the live CFMachPort owned by this run loop.
-            unsafe { CGEventTapEnable(tap, true) };
+    catch_unwind(AssertUnwindSafe(|| {
+        if user_info.is_null() || event.is_null() {
+            return event;
         }
-        return event;
-    }
-    if event_type != K_CG_EVENT_KEY_DOWN {
-        return event;
-    }
-    // SAFETY: `event` is a valid key-down CGEventRef passed by CoreGraphics.
-    let (keycode, flags, autorepeat) = unsafe {
-        (
-            CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE),
-            CGEventGetFlags(event),
-            CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_AUTOREPEAT) != 0,
-        )
-    };
-    let Ok(keycode) = u16::try_from(keycode) else {
-        return event;
-    };
-    let matched = state
-        .preempted
-        .lock()
-        .ok()
-        .and_then(|entries| match_preempted_shortcut(&entries, keycode, flags));
-    let Some(native_id) = matched else {
-        return event;
-    };
-    if !autorepeat {
-        let _ = state.tx.try_send(RawHotkeyEvent {
-            native_id,
-            state: HotkeyPressState::Pressed,
-        });
-    }
-    if state.listen_only {
-        event
-    } else {
-        // Returning NULL swallows the keystroke so macOS / the conflicting app never sees it.
-        std::ptr::null_mut()
-    }
+        // SAFETY: `user_info` points to the Box allocated for this tap thread and stays valid
+        // until `CFRunLoopRun` exits and the tap is released.
+        let state = unsafe { &*(user_info as *const TapCallbackState) };
+        if event_type == K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT
+            || event_type == K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT
+        {
+            let tap = state.tap.load(Ordering::Acquire);
+            if !tap.is_null() {
+                // SAFETY: `tap` is the live CFMachPort owned by this run loop.
+                unsafe { CGEventTapEnable(tap, true) };
+            }
+            return event;
+        }
+        if event_type != K_CG_EVENT_KEY_DOWN {
+            return event;
+        }
+        // SAFETY: `event` is a valid key-down CGEventRef passed by CoreGraphics.
+        let (keycode, flags, autorepeat) = unsafe {
+            (
+                CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE),
+                CGEventGetFlags(event),
+                CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_AUTOREPEAT) != 0,
+            )
+        };
+        let Ok(keycode) = u16::try_from(keycode) else {
+            return event;
+        };
+        let matched = {
+            let entries = lock_poison_safe(&state.preempted);
+            match_preempted_shortcut(&entries, keycode, flags)
+        };
+        let Some(native_id) = matched else {
+            return event;
+        };
+        if !autorepeat {
+            let _ = state.tx.try_send(RawHotkeyEvent {
+                native_id,
+                state: HotkeyPressState::Pressed,
+            });
+        }
+        if state.listen_only {
+            event
+        } else {
+            // Returning NULL swallows the keystroke so macOS / the conflicting app never sees it.
+            std::ptr::null_mut()
+        }
+    }))
+    .unwrap_or(event)
 }
 
 struct SendPtr(*mut c_void);

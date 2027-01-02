@@ -1,20 +1,22 @@
 //! OS-aware global hotkey backend with macOS preemption, non-macOS failure
-//! reporting, and live runtime re-registration.
+//! reporting, poison-safe registries, and serialized live runtime re-registration.
 
 mod keycodes;
 mod live;
 #[cfg(target_os = "macos")]
 mod macos;
+mod source;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_rebind;
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use draki_plugin_global_hotkey::{
-    HotkeyBackend, HotkeyError, HotkeyEvent, HotkeyEventSource, HotkeyListener,
-    MockIoHotkeyBackend, NativeHotkeyBackend, RawHotkeyEvent, Shortcut,
+    HotkeyBackend, HotkeyError, HotkeyEventSource, HotkeyListener, MockIoHotkeyBackend,
+    NativeHotkeyBackend, RawHotkeyEvent, Shortcut,
 };
 use draki_runtime::{EngineKind, TargetPlatform};
 
@@ -25,7 +27,13 @@ pub use live::{
 };
 
 const SYNTHETIC_ID_BASE: u32 = 0x8000_0000;
-const CHANNEL_CAPACITY: usize = 64;
+pub(super) const CHANNEL_CAPACITY: usize = 64;
+
+pub(super) fn lock_poison_safe<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 pub(super) struct Slot {
     pub(super) id: String,
@@ -50,6 +58,7 @@ pub struct PreemptingHotkeyBackend {
     preempt_rx: flume::Receiver<RawHotkeyEvent>,
     preempted: Arc<Mutex<Vec<(u32, Shortcut)>>>,
     pub(super) registry: Arc<Mutex<LiveRegistry>>,
+    pub(super) rebind_lock: Mutex<()>,
     #[cfg(target_os = "macos")]
     tap: Mutex<Option<macos::EventTapGuard>>,
     #[cfg(target_os = "macos")]
@@ -90,6 +99,7 @@ impl PreemptingHotkeyBackend {
             preempt_rx,
             preempted: Arc::new(Mutex::new(Vec::new())),
             registry: Arc::new(Mutex::new(LiveRegistry::default())),
+            rebind_lock: Mutex::new(()),
             #[cfg(target_os = "macos")]
             tap: Mutex::new(None),
             #[cfg(target_os = "macos")]
@@ -97,41 +107,95 @@ impl PreemptingHotkeyBackend {
         }
     }
 
+    fn alloc_synthetic_id(&self) -> u32 {
+        let mut current = self.next_synth.load(Ordering::Relaxed);
+        loop {
+            let base = current.max(SYNTHETIC_ID_BASE + 1);
+            let next = if base == u32::MAX {
+                SYNTHETIC_ID_BASE + 1
+            } else {
+                base + 1
+            };
+            match self.next_synth.compare_exchange_weak(
+                current,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return base,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
     pub fn sync_bindings(&self, desired: &[(String, String)]) -> Vec<(String, String)> {
-        let mut parsed = Vec::with_capacity(desired.len());
-        let mut failures = Vec::new();
+        let _rebind_guard = lock_poison_safe(&self.rebind_lock);
+
+        let mut deduped: Vec<(String, String)> = Vec::with_capacity(desired.len());
         for (id, raw) in desired {
+            let trimmed_id = id.trim();
+            if trimmed_id.is_empty() {
+                continue;
+            }
+            if let Some(existing) = deduped.iter_mut().find(|(cur_id, _)| cur_id == trimmed_id) {
+                existing.1.clone_from(raw);
+            } else {
+                deduped.push((trimmed_id.to_string(), raw.clone()));
+            }
+        }
+
+        let mut parsed = Vec::with_capacity(deduped.len());
+        let mut failures = Vec::new();
+        for (id, raw) in &deduped {
             match parse_shortcut_compat(raw) {
                 Ok(sc) => parsed.push((id.clone(), raw.clone(), sc)),
                 Err(e) => failures.push((id.clone(), note_err(raw, &e))),
             }
         }
+
         let mut stale = Vec::new();
-        for s in &mut self.registry.lock().expect("reg").slots {
-            if !parsed.iter().any(|(i, _, c)| i == &s.id && *c == s.sc)
-                && let Some(old) = s.cur.take()
-            {
-                stale.push(old);
+        {
+            let mut reg = lock_poison_safe(&self.registry);
+            for s in &mut reg.slots {
+                if !parsed.iter().any(|(i, _, c)| i == &s.id && *c == s.sc)
+                    && let Some(old) = s.cur.take()
+                {
+                    stale.push(old);
+                }
             }
+            reg.slots.retain(|s| {
+                s.boot.is_some()
+                    || s.cur.is_some()
+                    || deduped.iter().any(|(want_id, _)| want_id == &s.id)
+            });
         }
         for old in stale {
             let _ = self.unregister_raw(old);
         }
+
         for (id, raw, sc) in parsed {
-            let (mut on, mut dup) = (false, None);
-            for s in &self.registry.lock().expect("reg").slots {
-                if s.cur.is_some() && s.sc == sc {
-                    if s.id == id {
-                        on = true;
-                    } else {
-                        dup = Some(s.id.clone());
+            let (mut already_on, mut dup_owner) = (false, None);
+            {
+                let reg = lock_poison_safe(&self.registry);
+                for s in &reg.slots {
+                    if s.cur.is_some() && s.sc == sc {
+                        if s.id == id {
+                            already_on = true;
+                        } else {
+                            dup_owner = Some(s.id.clone());
+                        }
                     }
                 }
             }
-            if on {
+            if already_on {
                 continue;
             }
-            if let Some(owner) = dup {
+            if let Some(owner) = dup_owner {
+                let mut reg = lock_poison_safe(&self.registry);
+                if let Some(slot) = reg.slots.iter_mut().find(|s| s.id == id) {
+                    slot.sc = sc;
+                    slot.cur = None;
+                }
                 failures.push((id, note_err(&raw, &format!("already bound to {owner}"))));
                 continue;
             }
@@ -142,7 +206,7 @@ impl PreemptingHotkeyBackend {
                     None
                 }
             };
-            let mut reg = self.registry.lock().expect("reg");
+            let mut reg = lock_poison_safe(&self.registry);
             if let Some(slot) = reg.slots.iter_mut().find(|s| s.id == id) {
                 slot.sc = sc;
                 slot.cur = cur;
@@ -155,35 +219,59 @@ impl PreemptingHotkeyBackend {
                 });
             }
         }
-        self.registry
-            .lock()
-            .expect("reg")
+
+        lock_poison_safe(&self.registry)
             .failures
             .clone_from(&failures);
+        let _ = NativeHotkeyBackend::drain_deferred_unregisters();
         failures
+    }
+
+    pub(super) fn unregister_all(&self) {
+        let _rebind_guard = lock_poison_safe(&self.rebind_lock);
+        let mut ids = Vec::new();
+        {
+            let mut reg = lock_poison_safe(&self.registry);
+            for slot in &mut reg.slots {
+                if let Some(id) = slot.cur.take() {
+                    ids.push(id);
+                }
+            }
+        }
+        for id in ids {
+            let _ = self.unregister_raw(id);
+        }
+        let _ = NativeHotkeyBackend::drain_deferred_unregisters();
     }
 
     fn register_raw(&self, sc: &Shortcut) -> Result<u32, HotkeyError> {
         match self.inner.register(sc) {
             Ok(id) => Ok(id),
             Err(err) if !self.allow_preempt => Err(err),
-            Err(_) => {
-                let synth = self.next_synth.fetch_add(1, Ordering::Relaxed);
+            #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+            Err(err) => {
+                let synth = self.alloc_synthetic_id();
                 {
-                    let mut list = self.preempted.lock().expect("preempted");
+                    let mut list = lock_poison_safe(&self.preempted);
                     list.retain(|(_, cur)| cur != sc);
                     list.push((synth, *sc));
                 }
                 #[cfg(target_os = "macos")]
                 if self.install_tap {
-                    let mut guard = self.tap.lock().expect("tap");
-                    let shared = Arc::clone(&self.preempted);
-                    if guard.is_none()
-                        && let Some(t) =
-                            macos::EventTapGuard::start(shared, self.preempt_tx.clone())
-                    {
-                        eprintln!("spark: preempted `{sc}` via {} tap", t.mode_label());
-                        *guard = Some(t);
+                    let mut guard = lock_poison_safe(&self.tap);
+                    if guard.is_none() {
+                        let shared = Arc::clone(&self.preempted);
+                        match macos::EventTapGuard::start(shared, self.preempt_tx.clone()) {
+                            Some(t) => {
+                                eprintln!("spark: preempted `{sc}` via {} tap", t.mode_label());
+                                *guard = Some(t);
+                            }
+                            None => {
+                                lock_poison_safe(&self.preempted)
+                                    .retain(|(cur_id, _)| *cur_id != synth);
+                                return Err(err);
+                            }
+                        }
                     }
                 }
                 Ok(synth)
@@ -193,7 +281,7 @@ impl PreemptingHotkeyBackend {
 
     pub(super) fn unregister_raw(&self, id: u32) -> Result<(), HotkeyError> {
         let (was_preempted, is_empty) = {
-            let mut list = self.preempted.lock().expect("preempted");
+            let mut list = lock_poison_safe(&self.preempted);
             let before = list.len();
             list.retain(|(cur, _)| *cur != id);
             (list.len() != before, list.is_empty())
@@ -201,7 +289,7 @@ impl PreemptingHotkeyBackend {
         if was_preempted {
             #[cfg(target_os = "macos")]
             if is_empty {
-                *self.tap.lock().expect("tap") = None;
+                *lock_poison_safe(&self.tap) = None;
             }
             #[cfg(not(target_os = "macos"))]
             let _ = is_empty;
@@ -215,7 +303,7 @@ impl HotkeyBackend for PreemptingHotkeyBackend {
     fn register(&self, sc: &Shortcut) -> Result<u32, HotkeyError> {
         let res = self.register_raw(sc);
         let nid = res.as_ref().ok().copied();
-        let mut reg = self.registry.lock().expect("reg");
+        let mut reg = lock_poison_safe(&self.registry);
         if let Some(s) = reg
             .slots
             .iter_mut()
@@ -237,13 +325,17 @@ impl HotkeyBackend for PreemptingHotkeyBackend {
     }
 
     fn unregister(&self, id: u32) -> Result<(), HotkeyError> {
-        let mut mapped = None;
-        for s in &mut self.registry.lock().expect("reg").slots {
-            if s.boot == Some(id) || s.cur == Some(id) {
-                mapped = Some(s.cur.take());
-                break;
+        let mapped = {
+            let mut reg = lock_poison_safe(&self.registry);
+            if let Some(slot) = reg.slots.iter_mut().find(|s| s.cur == Some(id)) {
+                Some(slot.cur.take())
+            } else {
+                reg.slots
+                    .iter_mut()
+                    .find(|s| s.boot == Some(id))
+                    .map(|slot| slot.cur.take())
             }
-        }
+        };
         match mapped {
             Some(Some(active)) => self.unregister_raw(active),
             Some(None) => Ok(()),
@@ -252,82 +344,19 @@ impl HotkeyBackend for PreemptingHotkeyBackend {
     }
 
     fn event_source(&self) -> Box<dyn HotkeyEventSource> {
-        let (tx, inner_rx) = flume::bounded(CHANNEL_CAPACITY);
-        let (stop_tx, stop_rx) = flume::bounded(1);
-        let src = self.inner.event_source();
-        let bridge = std::thread::spawn(move || {
-            while let Some(ev) = src.wait_event(&stop_rx) {
-                if tx.send(ev).is_err() {
-                    break;
-                }
-            }
-        });
-        Box::new(MergedSource {
-            inner_rx,
-            preempt_rx: self.preempt_rx.clone(),
-            registry: Arc::clone(&self.registry),
-            listener: Arc::clone(&self.listener),
-            stop_tx: Some(stop_tx),
-            bridge: Some(bridge),
-        })
+        Box::new(source::MergedSource::spawn(
+            self.inner.event_source(),
+            self.preempt_rx.clone(),
+            Arc::clone(&self.registry),
+            Arc::clone(&self.listener),
+        ))
     }
 
     fn supported_targets(&self) -> &'static [TargetPlatform] {
         self.inner.supported_targets()
     }
+
     fn supported_engines(&self) -> &'static [EngineKind] {
         self.inner.supported_engines()
-    }
-}
-
-struct MergedSource {
-    inner_rx: flume::Receiver<RawHotkeyEvent>,
-    preempt_rx: flume::Receiver<RawHotkeyEvent>,
-    registry: Arc<Mutex<LiveRegistry>>,
-    listener: Arc<dyn HotkeyListener>,
-    stop_tx: Option<flume::Sender<()>>,
-    bridge: Option<JoinHandle<()>>,
-}
-
-impl HotkeyEventSource for MergedSource {
-    fn wait_event(&self, stop_rx: &flume::Receiver<()>) -> Option<RawHotkeyEvent> {
-        loop {
-            if !matches!(stop_rx.try_recv(), Err(flume::TryRecvError::Empty)) {
-                return None;
-            }
-            let sel = flume::Selector::new().recv(stop_rx, |_| None);
-            let raw = sel
-                .recv(&self.preempt_rx, |r| r.ok())
-                .recv(&self.inner_rx, |r| r.ok())
-                .wait()?;
-            let found = {
-                let reg = self.registry.lock().expect("reg");
-                reg.slots.iter().find_map(|s| {
-                    (s.cur == Some(raw.native_id) && s.boot != Some(raw.native_id)).then(|| {
-                        HotkeyEvent {
-                            id: s.id.clone(),
-                            shortcut: s.sc,
-                            state: raw.state,
-                        }
-                    })
-                })
-            };
-            if let Some(ev) = found {
-                self.listener.on_hotkey(&ev);
-                continue;
-            }
-            return Some(raw);
-        }
-    }
-}
-
-impl Drop for MergedSource {
-    fn drop(&mut self) {
-        if let Some(tx) = self.stop_tx.take() {
-            let _ = tx.try_send(());
-        }
-        if let Some(h) = self.bridge.take() {
-            let _ = h.join();
-        }
     }
 }
