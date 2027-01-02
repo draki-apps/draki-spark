@@ -22,15 +22,20 @@ impl DesktopAllocator {
     /// Configures mimalloc's default arena purge delay before worker threads spawn.
     pub(crate) fn configure() {
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-        if std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
-            // SAFETY: Single-threaded process startup before worker threads spawn;
-            // `MI_OPTION_PURGE_DELAY` matches mimalloc v3's `mi_option_purge_delay`.
-            unsafe {
-                libmimalloc_sys::mi_option_set(
-                    MI_OPTION_PURGE_DELAY,
-                    std::ffi::c_long::from(DEFAULT_PURGE_DELAY_MS),
-                );
-            }
+        {
+            static INIT: std::sync::Once = std::sync::Once::new();
+            INIT.call_once(|| {
+                if std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
+                    // SAFETY: Called once via `Once` during startup before worker threads spawn;
+                    // `MI_OPTION_PURGE_DELAY` matches mimalloc v3's `mi_option_purge_delay`.
+                    unsafe {
+                        libmimalloc_sys::mi_option_set(
+                            MI_OPTION_PURGE_DELAY,
+                            std::ffi::c_long::from(DEFAULT_PURGE_DELAY_MS),
+                        );
+                    }
+                }
+            });
         }
     }
 

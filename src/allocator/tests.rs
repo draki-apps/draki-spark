@@ -155,6 +155,13 @@ mod desktop {
         );
         drop(runtime);
     }
+
+    #[test]
+    fn configure_is_idempotent_and_default_purge_delay_is_positive() {
+        const { assert!(DEFAULT_PURGE_DELAY_MS > 0) };
+        DesktopAllocator::configure();
+        DesktopAllocator::configure();
+    }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]

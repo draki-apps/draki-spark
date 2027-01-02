@@ -55,3 +55,34 @@ impl TaskScope {
 pub trait AsyncClose {
     fn close(&self) -> impl Future<Output = ()> + Send;
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::TaskScope;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn child_cancellation_propagates_and_close_drains_tasks() {
+        let parent = TaskScope::new();
+        let child_a = parent.child();
+        let child_b = parent.child();
+
+        child_a.cancel();
+        assert!(child_a.is_cancelled());
+        assert!(!child_b.is_cancelled());
+        assert!(!parent.is_cancelled());
+
+        let finished = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&finished);
+        parent.spawn(async move {
+            tokio::task::yield_now().await;
+            flag.store(true, Ordering::Release);
+        });
+        parent.close().await;
+        assert!(parent.is_cancelled());
+        assert!(child_b.is_cancelled());
+        assert!(finished.load(Ordering::Acquire));
+    }
+}

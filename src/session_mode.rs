@@ -21,10 +21,8 @@ pub const DEVTOOLS_PORT_ENV: &str = "DRAKI_DEVTOOLS_PORT";
 
 /// Returns `true` when an environment toggle string is explicitly truthy (`1`, `true`, `yes`).
 pub fn is_truthy_env(value: &str) -> bool {
-    matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "1" | "true" | "yes"
-    )
+    let trimmed = value.trim();
+    trimmed == "1" || trimmed.eq_ignore_ascii_case("true") || trimmed.eq_ignore_ascii_case("yes")
 }
 
 /// Resolved runtime integration policy derived from compile-time test configuration and env flags.
@@ -162,5 +160,21 @@ mod tests {
         assert!(unit_policy.use_in_memory_autostart);
         assert!(!unit_policy.keep_launcher_open_with_settings);
         assert!(!unit_policy.lock_system_locale_to_english);
+    }
+
+    #[test]
+    fn invalid_utf8_cjk_and_whitespace_port_fall_back_safely() {
+        for invalid in ["是", "\0true", "tru\u{00E9}", "yes!", "11", "  0  "] {
+            assert!(!is_truthy_env(invalid), "expected falsy: {invalid:?}");
+        }
+        for valid in ["  \t1\r\n", "tRuE", "yEs"] {
+            assert!(is_truthy_env(valid), "expected truthy: {valid:?}");
+        }
+        let policy = policy_with(
+            false,
+            &[(HEADLESS_TEST_ENV, "maybe"), (DEVTOOLS_PORT_ENV, "   \t ")],
+        );
+        assert!(!policy.headless_test && !policy.devtools_requested);
+        assert!(!policy.disable_os_integrations);
     }
 }

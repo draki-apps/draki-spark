@@ -10,6 +10,9 @@ use tokio_util::sync::CancellationToken;
 /// Minimum debounce floor applied ONLY to async / remote / subprocess queries.
 pub const BASE_INPUT_DEBOUNCE: Duration = Duration::from_millis(90);
 
+/// Upper clamp protecting `tokio::time::sleep` against corrupt manifest `debounce_ms` values.
+const MAX_INPUT_DEBOUNCE: Duration = Duration::from_secs(5);
+
 pub(super) struct DebouncePermit {
     pub(super) generation: u64,
     pub(super) cancel: CancellationToken,
@@ -49,11 +52,11 @@ pub(super) fn supersede_debounce(
     generation: u64,
 ) -> DebouncePermit {
     let cancel = parent.child_token();
-    if let Some(previous) = slot
+    let previous = slot
         .lock()
-        .expect("search debounce cancel mutex poisoned")
-        .replace(cancel.clone())
-    {
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .replace(cancel.clone());
+    if let Some(previous) = previous {
         previous.cancel();
     }
     DebouncePermit { generation, cancel }
@@ -88,7 +91,7 @@ fn delay_for_trigger(rest: &str, debounce_ms: u64) -> Duration {
     if rest.is_empty() || debounce_ms == 0 {
         Duration::ZERO
     } else {
-        Duration::from_millis(debounce_ms).max(BASE_INPUT_DEBOUNCE)
+        Duration::from_millis(debounce_ms).clamp(BASE_INPUT_DEBOUNCE, MAX_INPUT_DEBOUNCE)
     }
 }
 
@@ -174,51 +177,12 @@ mod tests {
         let triggers = sample_triggers();
         let base = BASE_INPUT_DEBOUNCE.as_millis();
         assert_eq!(base, 90);
-        for instant in [
-            "",
-            "   ",
-            "cb",
-            "cb ",
-            "  CB   ",
-            "gh",
-            "gh ",
-            "GH  ",
-            "gpt",
-            "gpt ",
-            "ai ",
-            "gg",
-            "gg ",
-            "n",
-            "no",
-            "notes",
-            "wc",
-            "wx",
-            "airpods",
-            "=2+2",
-            "= 10 km to miles",
-            "2+2",
-            "sqrt(144)",
-            "sleep",
-            "spark settings",
-            "spark help",
-            "mk",
-            "mk a",
-            "'",
-            "'a",
-            "~/",
-            "~/Desktop",
-            "/tmp/spark",
-            "C:/Windows",
-            "cb secret",
-            "buf",
-            "buf report",
-            "GG rust async",
-            "gpt hello",
-            "ai hello",
-            "claude hello",
-            "dev tools",
-            "em smile",
-        ] {
+        const INSTANT: &str = "|\
+            |   |cb|cb |  CB   |gh|gh |GH  |gpt|gpt |ai |gg|gg |n|no|notes|wc|wx|airpods|\
+            =2+2|= 10 km to miles|2+2|sqrt(144)|sleep|spark settings|spark help|mk|mk a|\
+            '|'a|~/|~/Desktop|/tmp/spark|C:/Windows|cb secret|buf|buf report|\
+            GG rust async|gpt hello|ai hello|claude hello|dev tools|em smile";
+        for instant in INSTANT.split('|') {
             assert_eq!(delay_ms(instant), 0, "local query `{instant}` must be 0ms");
         }
         assert_eq!(
@@ -379,5 +343,26 @@ mod tests {
             .expect("scope cancel must abort")
             .expect("debounce task");
         assert!(out2.is_none() && !executed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn poison_recovery_and_extreme_debounce_clamp() {
+        let slot = Arc::new(Mutex::new(Some(CancellationToken::new())));
+        let slot_bg = Arc::clone(&slot);
+        let _ = std::thread::spawn(move || {
+            let _guard = slot_bg.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+        assert!(slot.is_poisoned());
+        let parent = CancellationToken::new();
+        let p1 = supersede_debounce(&slot, &parent, u64::MAX - 1);
+        let p2 = supersede_debounce(&slot, &parent, u64::MAX);
+        assert!(p1.cancel.is_cancelled() && !p2.cancel.is_cancelled());
+        assert!(permit_is_live(&p2, u64::MAX) && !permit_is_live(&p2, u64::MAX - 1));
+        assert_eq!(
+            debounce_delay_for_query("huge q", &[trigger("huge", u64::MAX)]),
+            MAX_INPUT_DEBOUNCE
+        );
     }
 }
