@@ -3,6 +3,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::builtin;
+use crate::engine::{
+    PreviewCacheKey, lookup_cached_preview, mix_preview_hash, preview_cache_dir_fingerprint,
+    store_cached_preview, verify_preview_target,
+};
 use crate::model::FilePreview;
 use crate::provider::{
     PreviewPlatform, PreviewProvider, PreviewProviderMeta, PreviewProviderStatus,
@@ -93,11 +97,39 @@ impl PreviewRegistry {
         page: u32,
         platform: PreviewPlatform,
     ) -> FilePreview {
-        if let Err(err) = std::fs::metadata(path) {
-            return unavailable(path, format!("Unable to read path: {err}"));
-        }
-        for provider in self.ordered_matches(path, platform) {
+        let verified = match verify_preview_target(path) {
+            Ok(target) => target,
+            Err(reason) => return unavailable(path, reason),
+        };
+        let matched = self.ordered_matches(path, platform);
+        let cache_key = if verified.metadata.is_file()
+            && !matched.is_empty()
+            && matched
+                .iter()
+                .all(|provider| provider.meta().id.starts_with("builtin:"))
+        {
+            let config_hash = builtin_chain_hash(&matched);
+            let key = PreviewCacheKey::from_metadata(
+                path.to_string_lossy().into_owned(),
+                verified.resolved_path,
+                &verified.metadata,
+                page,
+                platform,
+                config_hash,
+            );
+            if let Some(cached) = lookup_cached_preview(&key) {
+                return cached;
+            }
+            Some(key)
+        } else {
+            None
+        };
+
+        for provider in matched {
             if let Some(preview) = provider.render(path, page) {
+                if let Some(key) = cache_key {
+                    store_cached_preview(key, &preview);
+                }
                 return preview;
             }
         }
@@ -119,6 +151,16 @@ impl PreviewRegistry {
         matched.sort_by_key(|provider| std::cmp::Reverse(provider.meta().priority));
         matched
     }
+}
+
+fn builtin_chain_hash(matched: &[Arc<dyn PreviewProvider>]) -> u64 {
+    let mut hash = preview_cache_dir_fingerprint();
+    for provider in matched {
+        let meta = provider.meta();
+        mix_preview_hash(&mut hash, meta.id.as_bytes());
+        mix_preview_hash(&mut hash, &meta.priority.to_le_bytes());
+    }
+    hash
 }
 
 fn claims_path(meta: &PreviewProviderMeta, path: &Path) -> bool {

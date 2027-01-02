@@ -1,24 +1,9 @@
 #![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::fs::File;
-
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-
 use std::path::{Path, PathBuf};
-
-#[cfg(not(target_os = "macos"))]
-use std::process::{Command, Stdio};
-
-#[cfg(not(target_os = "macos"))]
-use std::time::Instant;
-
 use std::time::{Duration, UNIX_EPOCH};
 
-use ab_glyph::{Font, ScaleFont};
-
-use crate::model::{FilePreview, PreviewDirEntry};
-
-#[allow(unused_imports)]
 use super::*;
 
 #[cfg(test)]
@@ -84,15 +69,24 @@ pub(super) fn preview_cache_dir() -> PathBuf {
         .join("previews")
 }
 
+pub(crate) fn preview_cache_dir_fingerprint() -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    let dir = preview_cache_dir();
+    mix_preview_hash(&mut hash, dir.as_os_str().as_encoded_bytes());
+    hash
+}
+
 pub(super) fn cache_path(source: &Path, page: u32) -> std::io::Result<PathBuf> {
-    let meta = std::fs::metadata(source)?;
+    let verified = verify_preview_target(source)
+        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))?;
+    let meta = verified.metadata;
     let modified = meta
         .modified()
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
     let secs = modified.map(|time| time.as_secs()).unwrap_or(0);
     let nanos = modified.map(|time| time.subsec_nanos()).unwrap_or(0);
-    let identity = std::fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
+    let identity = std::fs::canonicalize(&verified.resolved_path).unwrap_or(verified.resolved_path);
     let mut hash = 0xcbf29ce484222325u64;
     mix_hash(&mut hash, identity.as_os_str().as_encoded_bytes());
     mix_hash(&mut hash, &secs.to_le_bytes());
@@ -100,6 +94,10 @@ pub(super) fn cache_path(source: &Path, page: u32) -> std::io::Result<PathBuf> {
     mix_hash(&mut hash, &meta.len().to_le_bytes());
     mix_hash(&mut hash, &page.to_le_bytes());
     Ok(cache_dir().join(format!("{hash:016x}.png")))
+}
+
+pub(crate) fn mix_preview_hash(hash: &mut u64, bytes: &[u8]) {
+    mix_hash(hash, bytes);
 }
 
 pub(super) fn mix_hash(hash: &mut u64, bytes: &[u8]) {
@@ -110,10 +108,32 @@ pub(super) fn mix_hash(hash: &mut u64, bytes: &[u8]) {
     *hash ^= 0xff;
 }
 
+pub(super) fn cache_hit_regular_file(dest: &Path) -> bool {
+    std::fs::symlink_metadata(dest)
+        .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file() && meta.len() > 0)
+}
+
 pub(super) fn atomic_write(final_path: &Path, bytes: &[u8]) -> bool {
-    let _ = std::fs::create_dir_all(final_path.parent().unwrap_or_else(|| Path::new(".")));
+    if bytes.is_empty() || bytes.len() as u64 > MAX_DIRECT_IMAGE_BYTES {
+        return false;
+    }
+    let parent = final_path.parent().unwrap_or_else(|| Path::new("."));
+    let _ = std::fs::create_dir_all(parent);
+    if std::fs::symlink_metadata(parent).is_ok_and(|m| m.file_type().is_symlink()) {
+        return false;
+    }
+    if std::fs::symlink_metadata(final_path).is_ok_and(|m| m.file_type().is_symlink()) {
+        let _ = std::fs::remove_file(final_path);
+    }
     let part = part_path(final_path);
-    let mut file = match File::create(&part) {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = match opts.open(&part) {
         Ok(file) => file,
         Err(_) => return false,
     };
@@ -147,11 +167,11 @@ pub(super) fn cached_render(
     render: impl FnOnce() -> Option<Vec<u8>>,
 ) -> Option<PathBuf> {
     let dest = cache_path(path, page).ok()?;
-    if std::fs::metadata(&dest).is_ok() {
+    if cache_hit_regular_file(&dest) {
         return Some(dest);
     }
     let bytes = render()?;
-    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.len() as u64 > MAX_DIRECT_IMAGE_BYTES {
         return None;
     }
     if atomic_write(&dest, &bytes) {

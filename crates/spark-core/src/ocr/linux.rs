@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
-use super::command_util;
+use super::command_util::{self, safe_cli_path_arg};
+use super::guard::{MAX_OCR_IMAGE_BYTES, MAX_OCR_STDERR_BYTES, validate_clipboard_png_bytes};
 use super::linux_child::{ChildEnd, run_child};
 use super::portal::{
     GJS_PORTAL_SCREENSHOT, PORTAL_CAPTURE_TIMEOUT, PORTAL_UNAVAILABLE_EXIT, PY_PORTAL_SCREENSHOT,
@@ -130,12 +131,17 @@ fn read_xclip() -> Option<(Vec<u8>, u32, u32)> {
 }
 
 fn read_png_command(command: &mut std::process::Command) -> Option<(Vec<u8>, u32, u32)> {
-    let output = command_util::output_with_timeout(command, Duration::from_millis(1500)).ok()?;
-    if !output.status.success() {
+    let output = command_util::output_with_timeout_bounded(
+        command,
+        Duration::from_millis(1500),
+        MAX_OCR_IMAGE_BYTES as usize,
+        MAX_OCR_STDERR_BYTES,
+    )
+    .ok()?;
+    if !output.status.success() || output.stdout_truncated {
         return None;
     }
-    let (width, height) = super::png_dimensions(&output.stdout)?;
-    Some((output.stdout, width, height))
+    validate_clipboard_png_bytes(output.stdout)
 }
 
 async fn run_shot(
@@ -146,27 +152,30 @@ async fn run_shot(
     if !shot_available(shot) {
         return Ok(CaptureResult::Unavailable);
     }
+    let safe_out = safe_cli_path_arg(out_path);
     match shot {
         Shot::Portal => capture_portal(out_path, cancel).await,
         Shot::Grim => capture_grim(out_path, cancel).await,
         Shot::Spectacle => {
             let mut command = tokio::process::Command::new("spectacle");
-            command.args(["-r", "-b", "-n", "-o"]).arg(out_path);
+            command
+                .args(["-r", "-b", "-n", "-o"])
+                .arg(safe_out.as_ref());
             run_interactive(command, out_path, cancel, "spectacle").await
         }
         Shot::Gnome => {
             let mut command = tokio::process::Command::new("gnome-screenshot");
-            command.args(["-a", "-f"]).arg(out_path);
+            command.args(["-a", "-f"]).arg(safe_out.as_ref());
             run_interactive(command, out_path, cancel, "gnome-screenshot").await
         }
         Shot::Xfce => {
             let mut command = tokio::process::Command::new("xfce4-screenshooter");
-            command.args(["-r", "-s"]).arg(out_path);
+            command.args(["-r", "-s"]).arg(safe_out.as_ref());
             run_interactive(command, out_path, cancel, "xfce4-screenshooter").await
         }
         Shot::Import => {
             let mut command = tokio::process::Command::new("import");
-            command.arg(out_path);
+            command.arg(safe_out.as_ref());
             run_interactive(command, out_path, cancel, "import").await
         }
     }
@@ -285,8 +294,9 @@ async fn capture_grim(
         && !geometry.starts_with('-')
         && !geometry.contains('\0')
     {
+        let safe_out = safe_cli_path_arg(out_path);
         let mut grim = tokio::process::Command::new("grim");
-        grim.arg("-g").arg(geometry).arg(out_path);
+        grim.arg("-g").arg(geometry).arg(safe_out.as_ref());
         let ended = run_child(&mut grim, cancel, CAPTURE_CHILD_TIMEOUT).await?;
         return match ended {
             ChildEnd::Cancelled(_) => {

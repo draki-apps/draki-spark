@@ -1,24 +1,5 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::fs::File;
+use std::path::Path;
 
-use std::io::{Read, Seek, SeekFrom, Write};
-
-use std::path::{Path, PathBuf};
-
-#[cfg(not(target_os = "macos"))]
-use std::process::{Command, Stdio};
-
-#[cfg(not(target_os = "macos"))]
-use std::time::Instant;
-
-use std::time::{Duration, UNIX_EPOCH};
-
-use ab_glyph::{Font, ScaleFont};
-
-use crate::model::{FilePreview, PreviewDirEntry};
-
-#[allow(unused_imports)]
 use super::*;
 
 pub(super) fn docx_markdown(
@@ -29,10 +10,15 @@ pub(super) fn docx_markdown(
     let bytes = read_named_record(path, records, "word/document.xml", budget)?;
     let xml = xml_lossy(&bytes);
     let mut blocks = Vec::new();
+    let mut accumulated = 0usize;
     for (_local, inner) in element_inners(&xml, &["p"]) {
         let text = element_text(inner);
         if !text.is_empty() {
+            accumulated = accumulated.saturating_add(text.len() + 2);
             blocks.push(text);
+            if accumulated > MAX_OFFICE_MARKDOWN + 64 {
+                break;
+            }
         }
     }
     if blocks.is_empty() {
@@ -53,15 +39,21 @@ pub(super) fn odt_markdown(
     let bytes = read_named_record(path, records, "content.xml", budget)?;
     let xml = xml_lossy(&bytes);
     let mut blocks = Vec::new();
+    let mut accumulated = 0usize;
     for (local, inner) in element_inners(&xml, &["p", "h"]) {
         let text = element_text(inner);
         if text.is_empty() {
             continue;
         }
-        if local == "h" {
-            blocks.push(format!("## {text}"));
+        let formatted = if local == "h" {
+            format!("## {text}")
         } else {
-            blocks.push(text);
+            text
+        };
+        accumulated = accumulated.saturating_add(formatted.len() + 2);
+        blocks.push(formatted);
+        if accumulated > MAX_OFFICE_MARKDOWN + 64 {
+            break;
         }
     }
     if blocks.is_empty() {
@@ -112,7 +104,7 @@ pub(super) fn pptx_markdown(
             out.push_str("\n\n");
             out.push_str(&lines.join("\n"));
         }
-        if out.len() >= MAX_OFFICE_MARKDOWN {
+        if out.len() > MAX_OFFICE_MARKDOWN {
             break;
         }
     }
@@ -177,6 +169,7 @@ pub(super) fn epub_markdown(
         return Err(OfficeFault::Invalid);
     }
     let mut blocks = Vec::new();
+    let mut accumulated = 0usize;
     for record in chosen {
         let bytes = read_zip_record(path, record, budget)?;
         let xml = xml_lossy(&bytes);
@@ -200,9 +193,11 @@ pub(super) fn epub_markdown(
             }
         }
         if !paragraphs.is_empty() {
-            blocks.push(paragraphs.join("\n\n"));
+            let joined = paragraphs.join("\n\n");
+            accumulated = accumulated.saturating_add(joined.len() + 2);
+            blocks.push(joined);
         }
-        if blocks.join("\n\n").len() >= MAX_OFFICE_MARKDOWN {
+        if accumulated > MAX_OFFICE_MARKDOWN + 64 {
             break;
         }
     }

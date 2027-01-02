@@ -1,34 +1,24 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::fs::File;
+use super::text::truncate_utf8_cluster_safe;
 
-use std::io::{Read, Seek, SeekFrom, Write};
+pub(crate) const MAX_XML_NESTING_DEPTH: i32 = 64;
+pub(crate) const MAX_OFFICE_ELEMENTS: usize = 512;
 
-use std::path::{Path, PathBuf};
-
-#[cfg(not(target_os = "macos"))]
-use std::process::{Command, Stdio};
-
-#[cfg(not(target_os = "macos"))]
-use std::time::Instant;
-
-use std::time::{Duration, UNIX_EPOCH};
-
-use ab_glyph::{Font, ScaleFont};
-
-use crate::model::{FilePreview, PreviewDirEntry};
-
-#[allow(unused_imports)]
-use super::*;
+enum CloseScan {
+    Closed(usize),
+    UnclosedToEof,
+    DepthExceeded,
+}
 
 pub(super) fn element_inners<'a>(xml: &'a str, locals: &[&str]) -> Vec<(&'a str, &'a str)> {
     let bytes = xml.as_bytes();
     let mut found = Vec::new();
+    let mut unclosed_locals: Vec<&str> = Vec::new();
     let mut index = 0usize;
-    while index < bytes.len() {
+    while index < bytes.len() && found.len() < MAX_OFFICE_ELEMENTS {
         if bytes[index] == b'<'
             && let Some((local, _)) = tag_local_name(xml, index)
             && locals.contains(&local)
+            && !unclosed_locals.contains(&local)
             && let Some(relative) = xml[index..].find('>')
         {
             let tag_end = index + relative;
@@ -38,10 +28,22 @@ pub(super) fn element_inners<'a>(xml: &'a str, locals: &[&str]) -> Vec<(&'a str,
                 index = tag_end + 1;
                 continue;
             }
-            if let Some(close_at) = find_matching_close(xml, tag_end + 1, local) {
-                found.push((local, &xml[tag_end + 1..close_at]));
-                index = skip_close_tag(xml, close_at);
-                continue;
+            match find_matching_close(xml, tag_end + 1, local) {
+                CloseScan::Closed(close_at) => {
+                    found.push((local, &xml[tag_end + 1..close_at]));
+                    index = skip_close_tag(xml, close_at);
+                    continue;
+                }
+                CloseScan::UnclosedToEof => {
+                    // No matching closing tag exists anywhere in the remaining suffix;
+                    // memoize so malformed `<p><p><p>...` inputs stay strictly O(N).
+                    unclosed_locals.push(local);
+                    index = tag_end + 1;
+                    continue;
+                }
+                CloseScan::DepthExceeded => {
+                    break;
+                }
             }
         }
         index += 1;
@@ -99,7 +101,7 @@ pub(super) fn is_close_tag(xml: &str, index: usize, local: &str) -> bool {
     got == local && matches!(bytes.get(cursor), Some(b'>' | b' ' | b'\t' | b'\n' | b'\r'))
 }
 
-pub(super) fn find_matching_close(xml: &str, from: usize, local: &str) -> Option<usize> {
+fn find_matching_close(xml: &str, from: usize, local: &str) -> CloseScan {
     let bytes = xml.as_bytes();
     let mut depth = 1i32;
     let mut index = from;
@@ -113,6 +115,9 @@ pub(super) fn find_matching_close(xml: &str, from: usize, local: &str) -> Option
                     let self_closing = tag_end > index && bytes[tag_end - 1] == b'/';
                     if !self_closing {
                         depth += 1;
+                        if depth > MAX_XML_NESTING_DEPTH {
+                            return CloseScan::DepthExceeded;
+                        }
                     }
                     index = tag_end + 1;
                     continue;
@@ -120,13 +125,13 @@ pub(super) fn find_matching_close(xml: &str, from: usize, local: &str) -> Option
             } else if is_close_tag(xml, index, local) {
                 depth -= 1;
                 if depth == 0 {
-                    return Some(index);
+                    return CloseScan::Closed(index);
                 }
             }
         }
         index += 1;
     }
-    None
+    CloseScan::UnclosedToEof
 }
 
 pub(super) fn skip_close_tag(xml: &str, index: usize) -> usize {
@@ -232,12 +237,6 @@ pub(super) fn collapse_whitespace(text: &str) -> String {
 }
 
 pub(super) fn bound_text(text: &str, max: usize) -> (String, bool) {
-    if text.len() <= max {
-        return (text.to_string(), false);
-    }
-    let mut end = max;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    (text[..end].to_string(), true)
+    let (sliced, truncated) = truncate_utf8_cluster_safe(text, max);
+    (sliced.to_string(), truncated)
 }

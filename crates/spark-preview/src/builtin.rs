@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::engine::{
     os_linux_extensions, os_macos_extensions, os_windows_extensions, portable_extensions,
@@ -38,53 +38,58 @@ impl PreviewProvider for BuiltinProvider {
 }
 
 pub(crate) fn providers() -> Vec<Arc<dyn PreviewProvider>> {
-    vec![
-        Arc::new(builtin(
-            "builtin:os-macos",
-            "macOS Quick Look",
-            vec![PreviewPlatform::Macos],
-            vec![PreviewPlatform::Macos],
-            os_macos_extensions(),
-            80,
-            BuiltinRoute::OsMacos,
-        )),
-        Arc::new(builtin(
-            "builtin:os-linux",
-            "Linux GNOME Thumbnails",
-            vec![PreviewPlatform::Linux],
-            vec![PreviewPlatform::Linux],
-            os_linux_extensions(),
-            80,
-            BuiltinRoute::OsLinux,
-        )),
-        Arc::new(builtin(
-            "builtin:os-windows",
-            "Windows Shell Thumbnails",
-            vec![PreviewPlatform::Windows],
-            vec![PreviewPlatform::Windows],
-            os_windows_extensions(),
-            80,
-            BuiltinRoute::OsWindows,
-        )),
-        Arc::new(builtin(
-            "builtin:portable-docs",
-            "Portable documents",
-            all_platforms(),
-            vec![PreviewPlatform::Linux, PreviewPlatform::Windows],
-            portable_extensions(),
-            40,
-            BuiltinRoute::Portable,
-        )),
-        Arc::new(builtin(
-            "builtin:core",
-            "Core preview",
-            all_platforms(),
-            all_platforms(),
-            &[],
-            10,
-            BuiltinRoute::Core,
-        )),
-    ]
+    static BUILTINS: OnceLock<Vec<Arc<dyn PreviewProvider>>> = OnceLock::new();
+    BUILTINS
+        .get_or_init(|| {
+            vec![
+                Arc::new(builtin(
+                    "builtin:os-macos",
+                    "macOS Quick Look",
+                    vec![PreviewPlatform::Macos],
+                    vec![PreviewPlatform::Macos],
+                    os_macos_extensions(),
+                    80,
+                    BuiltinRoute::OsMacos,
+                )),
+                Arc::new(builtin(
+                    "builtin:os-linux",
+                    "Linux GNOME Thumbnails",
+                    vec![PreviewPlatform::Linux],
+                    vec![PreviewPlatform::Linux],
+                    os_linux_extensions(),
+                    80,
+                    BuiltinRoute::OsLinux,
+                )),
+                Arc::new(builtin(
+                    "builtin:os-windows",
+                    "Windows Shell Thumbnails",
+                    vec![PreviewPlatform::Windows],
+                    vec![PreviewPlatform::Windows],
+                    os_windows_extensions(),
+                    80,
+                    BuiltinRoute::OsWindows,
+                )),
+                Arc::new(builtin(
+                    "builtin:portable-docs",
+                    "Portable documents",
+                    all_platforms(),
+                    vec![PreviewPlatform::Linux, PreviewPlatform::Windows],
+                    portable_extensions(),
+                    40,
+                    BuiltinRoute::Portable,
+                )),
+                Arc::new(builtin(
+                    "builtin:core",
+                    "Core preview",
+                    all_platforms(),
+                    all_platforms(),
+                    &[],
+                    10,
+                    BuiltinRoute::Core,
+                )),
+            ]
+        })
+        .clone()
 }
 
 fn builtin(

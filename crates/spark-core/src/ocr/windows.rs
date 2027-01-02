@@ -1,14 +1,20 @@
 #![allow(unused_imports)]
 use std::ffi::OsStr;
+use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::Context;
 use tokio_util::sync::CancellationToken;
 
 use super::command_util;
+use super::guard::{
+    MAX_OCR_IMAGE_BYTES, MAX_OCR_STDERR_BYTES, MAX_OCR_STDOUT_BYTES, is_special_file_type,
+    validate_clipboard_png_bytes,
+};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -129,7 +135,7 @@ impl Drop for RemoveFile {
 }
 
 pub(crate) fn read_clipboard_png() -> Option<(Vec<u8>, u32, u32)> {
-    let path = super::unique_png("spark-clip");
+    let path = super::unique_png("spark-clip").ok()?;
     let _remove = RemoveFile(path.clone());
     let output = powershell(
         CLIPBOARD_SCRIPT,
@@ -140,9 +146,21 @@ pub(crate) fn read_clipboard_png() -> Option<(Vec<u8>, u32, u32)> {
     if !output.status.success() {
         return None;
     }
-    let bytes = std::fs::read(&path).ok()?;
-    let (width, height) = super::png_dimensions(&bytes)?;
-    Some((bytes, width, height))
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink()
+        || is_special_file_type(&meta.file_type())
+        || !meta.is_file()
+        || meta.len() == 0
+        || meta.len() > MAX_OCR_IMAGE_BYTES
+    {
+        return None;
+    }
+    let file = std::fs::File::open(&path).ok()?;
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MAX_OCR_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    validate_clipboard_png_bytes(bytes)
 }
 
 pub(crate) fn recognize(path: &Path) -> anyhow::Result<String> {
@@ -161,7 +179,7 @@ pub(crate) fn recognize(path: &Path) -> anyhow::Result<String> {
 }
 
 pub(crate) fn ocr_backend_available() -> bool {
-    static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static CACHED: OnceLock<bool> = OnceLock::new();
     if command_util::command_on_path("tesseract") {
         return true;
     }
@@ -180,7 +198,7 @@ pub(super) async fn capture(
         !inline.contains('"'),
         "powershell script must not contain double quotes"
     );
-    let mut waiter = tokio::process::Command::new("powershell");
+    let mut waiter = tokio::process::Command::new(powershell_binary());
     waiter
         .args(["-NoProfile", "-NonInteractive", "-STA", "-Command"])
         .arg(&inline)
@@ -198,6 +216,7 @@ pub(super) async fn capture(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
         .spawn()
     {
         Ok(child) => child,
@@ -284,17 +303,30 @@ fn probe_winrt_ocr() -> bool {
         .is_some_and(|output| output.status.success())
 }
 
+fn powershell_binary() -> &'static str {
+    static BIN: OnceLock<&'static str> = OnceLock::new();
+    BIN.get_or_init(|| {
+        if command_util::command_on_path("powershell") {
+            "powershell"
+        } else if command_util::command_on_path("pwsh") {
+            "pwsh"
+        } else {
+            "powershell"
+        }
+    })
+}
+
 fn powershell(
     script: &str,
     env: &[(&str, &OsStr)],
     timeout: Duration,
-) -> std::io::Result<std::process::Output> {
+) -> std::io::Result<command_util::BoundedOutput> {
     let inline = inline_powershell(script);
     debug_assert!(
         !inline.contains('"'),
         "powershell script must not contain double quotes"
     );
-    let mut command = std::process::Command::new("powershell");
+    let mut command = std::process::Command::new(powershell_binary());
     command
         .args(["-NoProfile", "-NonInteractive", "-STA", "-Command"])
         .arg(&inline)
@@ -303,7 +335,12 @@ fn powershell(
         command.env(key, value);
     }
     command.creation_flags(CREATE_NO_WINDOW);
-    command_util::output_with_timeout(&mut command, timeout)
+    command_util::output_with_timeout_bounded(
+        &mut command,
+        timeout,
+        MAX_OCR_STDOUT_BYTES,
+        MAX_OCR_STDERR_BYTES,
+    )
 }
 
 fn inline_powershell(script: &str) -> String {

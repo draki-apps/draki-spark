@@ -1,25 +1,13 @@
 #![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::fs::File;
-
-use std::io::{Read, Seek, SeekFrom, Write};
-
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 #[cfg(not(target_os = "macos"))]
-use std::process::{Command, Stdio};
+use super::fs_guard::{open_regular_file, safe_cli_path_arg};
+use super::*;
 
 #[cfg(not(target_os = "macos"))]
-use std::time::Instant;
-
-use std::time::{Duration, UNIX_EPOCH};
-
-use ab_glyph::{Font, ScaleFont};
-
-use crate::model::{FilePreview, PreviewDirEntry};
-
-#[allow(unused_imports)]
-use super::*;
+const MAX_PDF_SCAN_BYTES: u64 = 16 * 1024 * 1024;
 
 pub(super) fn pdf_oversize_preview(
     display_path: String,
@@ -105,8 +93,8 @@ pub(super) fn pdf_page_count(path: &Path) -> Option<u32> {
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn pdfinfo_page_count(path: &Path) -> Option<u32> {
-    let path = path.to_string_lossy();
-    let output = run_command("pdfinfo", &[path.as_ref()], PROBE_TIMEOUT)?;
+    let path_arg = safe_cli_path_arg(path);
+    let output = run_command("pdfinfo", &[path_arg.as_ref()], PROBE_TIMEOUT)?;
     if !output.status.success() {
         return None;
     }
@@ -121,32 +109,30 @@ pub(super) fn pdfinfo_page_count(path: &Path) -> Option<u32> {
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn scan_pdf_pages(path: &Path) -> Option<u32> {
-    let mut file = File::open(path).ok()?;
-    let mut carry = [0u8; 32];
+    let (file, _) = open_regular_file(path).ok()?;
+    let mut reader = file.take(MAX_PDF_SCAN_BYTES);
+    let mut window = [0u8; 32 + 32 * 1024];
     let mut carry_len = 0usize;
-    let mut buffer = [0u8; 64 * 1024];
     let mut total = 0u32;
     loop {
-        let read = file.read(&mut buffer).ok()?;
+        let read = reader.read(&mut window[carry_len..]).ok()?;
         if read == 0 {
-            total = total.saturating_add(count_pdf_page_objects(&carry[..carry_len]));
+            total = total.saturating_add(count_pdf_page_objects(&window[..carry_len]));
             break;
         }
-        let mut window = Vec::with_capacity(carry_len + read);
-        window.extend_from_slice(&carry[..carry_len]);
-        window.extend_from_slice(&buffer[..read]);
-        let last = read < buffer.len();
+        let filled = carry_len + read;
+        let last = filled < window.len();
         let limit = if last {
-            window.len()
+            filled
         } else {
-            window.len().saturating_sub(carry.len())
+            filled.saturating_sub(32)
         };
         total = total.saturating_add(count_pdf_page_objects(&window[..limit]));
         if last {
             break;
         }
-        carry_len = window.len() - limit;
-        carry[..carry_len].copy_from_slice(&window[limit..]);
+        carry_len = filled - limit;
+        window.copy_within(limit..filled, 0);
     }
     Some(total).filter(|count| *count > 0)
 }
@@ -185,8 +171,8 @@ pub(super) fn pdftoppm_page(path: &Path, page: u32) -> Option<Vec<u8>> {
     let dest = temp_preview_path("png");
     let prefix = dest.with_extension("");
     let page = page.to_string();
-    let prefix_text = prefix.to_string_lossy();
-    let path_text = path.to_string_lossy();
+    let prefix_text = safe_cli_path_arg(&prefix);
+    let path_text = safe_cli_path_arg(path);
     let output = run_command(
         "pdftoppm",
         &[
@@ -198,6 +184,7 @@ pub(super) fn pdftoppm_page(path: &Path, page: u32) -> Option<Vec<u8>> {
             "-l",
             page.as_str(),
             "-singlefile",
+            "--",
             path_text.as_ref(),
             prefix_text.as_ref(),
         ],
@@ -206,14 +193,15 @@ pub(super) fn pdftoppm_page(path: &Path, page: u32) -> Option<Vec<u8>> {
     let png_path = prefix.with_extension("png");
     let bytes = read_png_file(&png_path);
     let _ = std::fs::remove_file(&png_path);
+    let _ = std::fs::remove_file(&dest);
     if output.status.success() { bytes } else { None }
 }
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn mutool_page(path: &Path, page: u32) -> Option<Vec<u8>> {
     let dest = temp_preview_path("png");
-    let dest_text = dest.to_string_lossy();
-    let path_text = path.to_string_lossy();
+    let dest_text = safe_cli_path_arg(&dest);
+    let path_text = safe_cli_path_arg(path);
     let page = page.to_string();
     let output = run_command(
         "mutool",
@@ -238,7 +226,7 @@ pub(super) fn mutool_page(path: &Path, page: u32) -> Option<Vec<u8>> {
 #[cfg(not(target_os = "macos"))]
 pub(super) fn pdftotext_page(path: &Path, page: u32) -> Option<String> {
     let page = page.to_string();
-    let path_text = path.to_string_lossy();
+    let path_text = safe_cli_path_arg(path);
     let output = run_command(
         "pdftotext",
         &[
@@ -246,6 +234,7 @@ pub(super) fn pdftotext_page(path: &Path, page: u32) -> Option<String> {
             page.as_str(),
             "-l",
             page.as_str(),
+            "--",
             path_text.as_ref(),
             "-",
         ],
@@ -260,7 +249,17 @@ pub(super) fn pdftotext_page(path: &Path, page: u32) -> Option<String> {
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn read_png_file(path: &Path) -> Option<Vec<u8>> {
-    let bytes = std::fs::read(path).ok()?;
+    let (file, meta) = open_regular_file(path).ok()?;
+    if meta.len() < 24 || meta.len() > MAX_DIRECT_IMAGE_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MAX_DIRECT_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_DIRECT_IMAGE_BYTES {
+        return None;
+    }
     bytes.starts_with(b"\x89PNG\r\n\x1a\n").then_some(bytes)
 }
 
@@ -269,5 +268,5 @@ pub(super) fn temp_preview_path(ext: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(1);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("spark-preview-{}-{seq}.{ext}", std::process::id()))
+    cache_dir().join(format!("tmp-render-{}-{seq}.{ext}", std::process::id()))
 }

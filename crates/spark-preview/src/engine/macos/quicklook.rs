@@ -9,6 +9,15 @@ pub(super) fn quicklook_now(path: &Path) -> Option<Vec<u8>> {
     }
     let _pool = AutoreleasePool::new()?;
     let url = file_url(path)?;
+    if let Some(png) = quicklook_xpc_png(url) {
+        return Some(png);
+    }
+    // Fallback to in-process AppKit NSImage vector/bitmap decoding (SVG, ICNS, PSD, TIFF)
+    // when QuickLookThumbnailing's XPC agent is unavailable or sandbox-restricted.
+    unsafe { nsimage_url_png(url) }
+}
+
+fn quicklook_xpc_png(url: *mut c_void) -> Option<Vec<u8>> {
     let request = unsafe {
         let request = msg_ql_init(
             msg0(class(c"QLThumbnailGenerationRequest")?, sel(c"alloc")),
@@ -77,7 +86,35 @@ pub(super) fn quicklook_now(path: &Path) -> Option<Vec<u8>> {
         return None;
     }
     let png = std::mem::take(&mut *slot.png.lock().unwrap_or_else(|err| err.into_inner()));
-    png.starts_with(b"\x89PNG\r\n\x1a\n").then_some(png)
+    (png.len() as u64 <= super::super::MAX_DIRECT_IMAGE_BYTES
+        && png.starts_with(b"\x89PNG\r\n\x1a\n"))
+    .then_some(png)
+}
+
+unsafe fn nsimage_url_png(url: *mut c_void) -> Option<Vec<u8>> {
+    unsafe {
+        let image = msg1(
+            msg0(class(c"NSImage")?, sel(c"alloc")),
+            sel(c"initWithContentsOfURL:"),
+            url,
+        );
+        if image.is_null() {
+            return None;
+        }
+        let image = Retained(image);
+        let size = msg_size(image.0, sel(c"size"));
+        if !size.width.is_finite()
+            || !size.height.is_finite()
+            || size.width <= 0.0
+            || size.height <= 0.0
+        {
+            return None;
+        }
+        let png = nsimage_png(image.0)?;
+        (png.len() as u64 <= super::super::MAX_DIRECT_IMAGE_BYTES
+            && png.starts_with(b"\x89PNG\r\n\x1a\n"))
+        .then_some(png)
+    }
 }
 
 pub(super) fn media_info_now(path: &Path) -> Option<(u64, u32, u32)> {
@@ -222,7 +259,7 @@ pub(super) unsafe fn cgimage_png(image: *mut c_void) -> Option<Vec<u8>> {
         }
         let ptr = CFDataGetBytePtr(data);
         let len = CFDataGetLength(data);
-        if ptr.is_null() || len <= 0 {
+        if ptr.is_null() || len <= 0 || (len as u64) > super::super::MAX_DIRECT_IMAGE_BYTES {
             return None;
         }
         Some(std::slice::from_raw_parts(ptr, len as usize).to_vec())
@@ -257,7 +294,7 @@ pub(super) unsafe fn data_bytes(data: *mut c_void) -> Option<Vec<u8>> {
             return None;
         }
         let len = msg_usize(data, sel(c"length"));
-        if len == 0 {
+        if len == 0 || (len as u64) > super::super::MAX_DIRECT_IMAGE_BYTES {
             return None;
         }
         let bytes = msg0(data, sel(c"bytes")) as *const u8;

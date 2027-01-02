@@ -1,24 +1,13 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
+use std::collections::HashMap;
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 
-use std::io::{Read, Seek, SeekFrom, Write};
-
-use std::path::{Path, PathBuf};
-
-#[cfg(not(target_os = "macos"))]
-use std::process::{Command, Stdio};
-
-#[cfg(not(target_os = "macos"))]
-use std::time::Instant;
-
-use std::time::{Duration, UNIX_EPOCH};
-
-use ab_glyph::{Font, ScaleFont};
-
-use crate::model::{FilePreview, PreviewDirEntry};
-
-#[allow(unused_imports)]
+use super::fs_guard::open_regular_file;
+pub(super) use super::zip_item::{
+    MAX_ZIP_NAME_BYTES, ZipEntryKind, ZipItem, add_parents, decode_zip_name, u16_at, u32_at,
+    upsert_item, zip_has_traversal, zip_is_symlink, zip_item, zip64_sizes,
+};
 use super::*;
 
 pub(super) struct ZipListing {
@@ -26,14 +15,6 @@ pub(super) struct ZipListing {
     pub(super) uncompressed: u64,
     pub(super) compressed: u64,
     pub(super) entry_count_capped: bool,
-}
-
-pub(super) struct ZipItem {
-    pub(super) name: String,
-    pub(super) path: String,
-    pub(super) is_dir: bool,
-    pub(super) size: u64,
-    pub(super) compressed: u64,
 }
 
 pub(super) struct CentralDirectory {
@@ -47,8 +28,8 @@ pub(super) fn read_zip_listing(path: &Path) -> Result<ZipListing, ()> {
 }
 
 pub(super) fn read_central_directory(path: &Path) -> Result<CentralDirectory, ()> {
-    let mut file = File::open(path).map_err(|_| ())?;
-    let file_len = file.metadata().map_err(|_| ())?.len();
+    let (mut file, meta) = open_regular_file(path).map_err(|_| ())?;
+    let file_len = meta.len();
     if file_len < 22 {
         return Err(());
     }
@@ -133,6 +114,7 @@ pub(super) fn read_zip64(file: &mut File, eocd_abs: u64) -> Result<Option<(u64, 
 pub(super) fn parse_central_directory(central: &[u8], expected: u64) -> Result<ZipListing, ()> {
     let mut cursor = 0usize;
     let mut items: Vec<ZipItem> = Vec::new();
+    let mut path_index: HashMap<String, usize> = HashMap::new();
     let mut parsed = 0u64;
     let mut entry_count_capped = false;
     while cursor + 46 <= central.len() {
@@ -153,8 +135,8 @@ pub(super) fn parse_central_directory(central: &[u8], expected: u64) -> Result<Z
         let local_offset = u32_at(central, cursor + 42);
         let total = 46usize
             .checked_add(name_len)
-            .and_then(|value| value.checked_add(extra_len))
-            .and_then(|value| value.checked_add(comment_len))
+            .and_then(|v| v.checked_add(extra_len))
+            .and_then(|v| v.checked_add(comment_len))
             .ok_or(())?;
         let next = cursor.checked_add(total).ok_or(())?;
         if next > central.len() {
@@ -164,10 +146,27 @@ pub(super) fn parse_central_directory(central: &[u8], expected: u64) -> Result<Z
         let extra = &central[cursor + 46 + name_len..cursor + 46 + name_len + extra_len];
         let (size, compressed_size, _) =
             zip64_sizes(extra, uncompressed, compressed, local_offset)?;
-        let raw_name = decode_zip_name(name_bytes, flags);
-        if let Some(item) = zip_item(&raw_name, method_host, external, size, compressed_size) {
-            add_parents(&mut items, &item.path);
-            upsert_item(&mut items, item);
+        let raw_name = decode_zip_name(
+            &name_bytes[..name_bytes.len().min(MAX_ZIP_NAME_BYTES)],
+            flags,
+        );
+        if let Some(item) = zip_item(
+            &raw_name,
+            name_bytes.len() > MAX_ZIP_NAME_BYTES,
+            method_host,
+            external,
+            size,
+            compressed_size,
+        ) {
+            if matches!(item.kind, ZipEntryKind::File | ZipEntryKind::Directory) {
+                add_parents(
+                    &mut items,
+                    &mut path_index,
+                    &item.path,
+                    &mut entry_count_capped,
+                );
+            }
+            upsert_item(&mut items, &mut path_index, item, &mut entry_count_capped);
         }
         parsed += 1;
         cursor = next;
@@ -184,7 +183,9 @@ pub(super) fn parse_central_directory(central: &[u8], expected: u64) -> Result<Z
         return Err(());
     }
     items.sort_by(|left, right| {
-        right.is_dir.cmp(&left.is_dir).then_with(|| {
+        let left_dir = left.kind == ZipEntryKind::Directory;
+        let right_dir = right.kind == ZipEntryKind::Directory;
+        right_dir.cmp(&left_dir).then_with(|| {
             left.name
                 .to_lowercase()
                 .cmp(&right.name.to_lowercase())
@@ -194,7 +195,7 @@ pub(super) fn parse_central_directory(central: &[u8], expected: u64) -> Result<Z
     let mut uncompressed_total = 0u64;
     let mut compressed_total = 0u64;
     for item in &items {
-        if item.is_dir {
+        if item.kind == ZipEntryKind::Directory {
             continue;
         }
         uncompressed_total = uncompressed_total.saturating_add(item.size);
@@ -202,15 +203,20 @@ pub(super) fn parse_central_directory(central: &[u8], expected: u64) -> Result<Z
     }
     let entries = items
         .into_iter()
-        .map(|item| PreviewDirEntry {
-            name: item.name,
-            path: item.path,
-            is_dir: item.is_dir,
-            meta: if item.is_dir {
-                "Folder".to_string()
-            } else {
-                format_byte_size(item.size)
-            },
+        .map(|item| {
+            let is_dir = item.kind == ZipEntryKind::Directory;
+            let meta = match item.kind {
+                ZipEntryKind::Directory => "Folder".to_string(),
+                ZipEntryKind::Symlink => "Symlink".to_string(),
+                ZipEntryKind::UnsafePath => "Unsafe path".to_string(),
+                ZipEntryKind::File => format_byte_size(item.size),
+            };
+            PreviewDirEntry {
+                name: item.name,
+                path: item.path,
+                is_dir,
+                meta,
+            }
         })
         .collect();
     Ok(ZipListing {
@@ -219,150 +225,4 @@ pub(super) fn parse_central_directory(central: &[u8], expected: u64) -> Result<Z
         compressed: compressed_total,
         entry_count_capped,
     })
-}
-
-pub(super) fn zip_item(
-    raw_name: &str,
-    version_made: u16,
-    external: u32,
-    size: u64,
-    compressed: u64,
-) -> Option<ZipItem> {
-    let is_dir = zip_is_dir(raw_name, version_made, external);
-    let path = raw_name.trim_end_matches(['/', '\\']).to_string();
-    if path.is_empty() || path.contains('\0') {
-        return None;
-    }
-    let name = path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path.as_str())
-        .to_string();
-    Some(ZipItem {
-        name,
-        path,
-        is_dir,
-        size: if is_dir { 0 } else { size },
-        compressed: if is_dir { 0 } else { compressed },
-    })
-}
-
-pub(super) fn zip_is_dir(name: &str, version_made: u16, external: u32) -> bool {
-    if name.ends_with('/') || name.ends_with('\\') {
-        return true;
-    }
-    let host = version_made >> 8;
-    if host == 3 {
-        let mode = external >> 16;
-        return mode & 0o170000 == 0o040000;
-    }
-    external & 0x10 != 0
-}
-
-pub(super) fn add_parents(items: &mut Vec<ZipItem>, path: &str) {
-    let mut rest = path;
-    while let Some((parent, _)) = rest.rsplit_once('/') {
-        if parent.is_empty() {
-            break;
-        }
-        if let Some(item) = zip_item(&format!("{parent}/"), 0, 0x10, 0, 0) {
-            upsert_item(items, item);
-        }
-        rest = parent;
-    }
-}
-
-pub(super) fn upsert_item(items: &mut Vec<ZipItem>, item: ZipItem) {
-    if let Some(existing) = items.iter_mut().find(|entry| entry.path == item.path) {
-        if item.is_dir {
-            existing.is_dir = true;
-            existing.size = 0;
-            existing.compressed = 0;
-            existing.name = item.name;
-        } else if !existing.is_dir {
-            existing.size = item.size;
-            existing.compressed = item.compressed;
-        }
-        return;
-    }
-    items.push(item);
-}
-
-pub(super) fn zip64_sizes(
-    extra: &[u8],
-    uncompressed: u32,
-    compressed: u32,
-    offset: u32,
-) -> Result<(u64, u64, u64), ()> {
-    if uncompressed != u32::MAX && compressed != u32::MAX && offset != u32::MAX {
-        return Ok((
-            u64::from(uncompressed),
-            u64::from(compressed),
-            u64::from(offset),
-        ));
-    }
-    let mut index = 0usize;
-    while index + 4 <= extra.len() {
-        let id = u16_at(extra, index);
-        let size = usize::from(u16_at(extra, index + 2));
-        index += 4;
-        if index + size > extra.len() {
-            return Err(());
-        }
-        let data = &extra[index..index + size];
-        index += size;
-        if id != 0x0001 {
-            continue;
-        }
-        let mut cursor = 0usize;
-        let mut expanded_uncompressed = u64::from(uncompressed);
-        let mut expanded_compressed = u64::from(compressed);
-        let mut expanded_offset = u64::from(offset);
-        if uncompressed == u32::MAX {
-            if data.len() < cursor + 8 {
-                return Err(());
-            }
-            expanded_uncompressed =
-                u64::from_le_bytes(data[cursor..cursor + 8].try_into().map_err(|_| ())?);
-            cursor += 8;
-        }
-        if compressed == u32::MAX {
-            if data.len() < cursor + 8 {
-                return Err(());
-            }
-            expanded_compressed =
-                u64::from_le_bytes(data[cursor..cursor + 8].try_into().map_err(|_| ())?);
-            cursor += 8;
-        }
-        if offset == u32::MAX {
-            if data.len() < cursor + 8 {
-                return Err(());
-            }
-            expanded_offset =
-                u64::from_le_bytes(data[cursor..cursor + 8].try_into().map_err(|_| ())?);
-        }
-        return Ok((expanded_uncompressed, expanded_compressed, expanded_offset));
-    }
-    Err(())
-}
-
-pub(super) fn decode_zip_name(bytes: &[u8], flags: u16) -> String {
-    if flags & 0x800 != 0 || std::str::from_utf8(bytes).is_ok() {
-        String::from_utf8_lossy(bytes).into_owned()
-    } else {
-        bytes.iter().map(|byte| char::from(*byte)).collect()
-    }
-}
-
-pub(super) fn u16_at(bytes: &[u8], index: usize) -> u16 {
-    u16::from_le_bytes([bytes[index], bytes[index + 1]])
-}
-
-pub(super) fn u32_at(bytes: &[u8], index: usize) -> u32 {
-    u32::from_le_bytes([
-        bytes[index],
-        bytes[index + 1],
-        bytes[index + 2],
-        bytes[index + 3],
-    ])
 }

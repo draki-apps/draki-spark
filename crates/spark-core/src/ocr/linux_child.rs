@@ -4,7 +4,11 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::Context;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::sync::CancellationToken;
+
+const MAX_CHILD_PIPE_BYTES: usize = 64 * 1024;
+const MAX_CHILD_DISCARD_BYTES: usize = 1024 * 1024;
 
 pub(super) struct Collected {
     pub(super) status: std::process::ExitStatus,
@@ -40,20 +44,14 @@ pub(super) async fn run_child(
     let started = std::time::Instant::now();
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
-    let stdout_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stdout_pipe {
-            let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut buf).await;
-        }
-        buf
-    });
-    let stderr_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stderr_pipe {
-            let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut buf).await;
-        }
-        buf
-    });
+    let stdout_task =
+        tokio::spawn(
+            async move { read_async_pipe_bounded(stdout_pipe, MAX_CHILD_PIPE_BYTES).await },
+        );
+    let stderr_task =
+        tokio::spawn(
+            async move { read_async_pipe_bounded(stderr_pipe, MAX_CHILD_PIPE_BYTES).await },
+        );
     let status = tokio::select! {
         biased;
         _ = cancel.cancelled() => {
@@ -83,4 +81,28 @@ pub(super) async fn run_child(
         stderr,
         elapsed: started.elapsed(),
     }))
+}
+
+async fn read_async_pipe_bounded<R: AsyncRead + Unpin>(pipe: Option<R>, cap: usize) -> Vec<u8> {
+    let mut buf = Vec::new();
+    let Some(mut pipe) = pipe else {
+        return buf;
+    };
+    let _ = (&mut pipe)
+        .take(cap.saturating_add(1) as u64)
+        .read_to_end(&mut buf)
+        .await;
+    if buf.len() <= cap {
+        return buf;
+    }
+    buf.truncate(cap);
+    let mut scratch = [0u8; 8 * 1024];
+    let mut discarded = 0usize;
+    while discarded < MAX_CHILD_DISCARD_BYTES {
+        match pipe.read(&mut scratch).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => discarded = discarded.saturating_add(n),
+        }
+    }
+    buf
 }

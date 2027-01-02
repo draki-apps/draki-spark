@@ -6,13 +6,14 @@
 //! `tesseract`. Region capture invokes the platform tool directly, with no shell.
 
 #![allow(unused_imports)]
-#[allow(unused_imports)]
 use std::path::{Path, PathBuf};
 
 use tokio_util::sync::CancellationToken;
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod cache;
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 mod command_util;
+mod guard;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -26,14 +27,19 @@ mod render;
 #[cfg(test)]
 mod tests_1;
 #[cfg(test)]
+mod tests_hardening;
+#[cfg(test)]
 mod tests_support;
 #[cfg(target_os = "windows")]
 mod windows;
 
+use cache::{lookup_cached_ocr, private_ocr_temp_dir, store_cached_ocr};
+use guard::{MAX_OCR_IMAGE_BYTES, dimensions_within_ocr_bounds, validate_ocr_image_path};
+
 /// Reads a PNG image from the system clipboard.
 ///
-/// Returns `None` when the clipboard has no image, the bytes are not a PNG, or this platform
-/// has no supported reader.
+/// Returns `None` when the clipboard has no image, the bytes are not a valid bounded PNG,
+/// or this platform has no supported reader.
 pub fn read_clipboard_png() -> Option<(Vec<u8>, u32, u32)> {
     #[cfg(target_os = "macos")]
     {
@@ -116,35 +122,85 @@ pub fn ocr_backend_available() -> bool {
     }
 }
 
+/// Returns actionable user-facing remediation guidance when no offline OCR backend is available,
+/// or `None` when an OCR backend is ready.
+pub fn ocr_backend_diagnostic() -> Option<&'static str> {
+    if ocr_backend_available() {
+        return None;
+    }
+    Some(missing_backend_hint_for_os(current_os_tag()))
+}
+
+pub(crate) const fn current_os_tag() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "macos"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        "linux"
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "windows"
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        "other"
+    }
+}
+
+pub(crate) fn missing_backend_hint_for_os(os_tag: &str) -> &'static str {
+    match os_tag {
+        "macos" => "Apple Vision framework is unavailable on this macOS installation.",
+        "linux" => {
+            "No offline OCR backend is installed on Linux; install `tesseract-ocr` (plus `tesseract-ocr-chi-sim` for Chinese text)."
+        }
+        "windows" => {
+            "No offline OCR backend is available on Windows; install a Windows OCR language pack in Settings > Time & language > Language & region, or install `tesseract`."
+        }
+        _ => "Offline OCR is not supported on this operating system.",
+    }
+}
+
 /// Recognizes text in an image file.
 ///
 /// macOS uses the on-device Vision framework. Windows tries `Windows.Media.Ocr` and then
-/// `tesseract`. Linux uses `tesseract`. A missing file is an error on every platform. When no
-/// OCR backend is installed on Linux or Windows, this returns an empty string.
+/// `tesseract`. Linux uses `tesseract`. Missing, non-regular, special-device, oversized, or
+/// pixel-bomb files return an error on every platform. When no OCR backend is installed on
+/// Linux or Windows, this returns an empty string.
 pub fn recognize_text_from_image(path: &Path) -> anyhow::Result<String> {
     if let Some(fixture) = crate::bdd_fixture::active()
         && let Some(text) = fixture.ocr_text()
     {
         return Ok(text);
     }
-    if !path.is_file() {
-        let display = path.display();
-        anyhow::bail!("image file does not exist: {display}");
+    let cache_key = validate_ocr_image_path(path)?;
+    if let Some(cached) = lookup_cached_ocr(&cache_key) {
+        return Ok(cached);
     }
+    let resolved = &cache_key.resolved_path;
+    let recognized = recognize_platform_file(resolved)?;
+    store_cached_ocr(cache_key, &recognized);
+    Ok(recognized)
+}
+
+fn recognize_platform_file(resolved: &Path) -> anyhow::Result<String> {
     #[cfg(target_os = "macos")]
     {
-        macos::recognize(path)
+        macos::recognize(resolved)
     }
     #[cfg(target_os = "windows")]
     {
-        windows::recognize(path)
+        windows::recognize(resolved)
     }
     #[cfg(target_os = "linux")]
     {
-        linux::recognize(path)
+        linux::recognize(resolved)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
+        let _ = resolved;
         Ok(String::new())
     }
 }
@@ -196,21 +252,21 @@ pub async fn capture_screen_region_png(
     if let Some(fixture) = crate::bdd_fixture::active()
         && fixture.ocr_text().is_some()
     {
-        let out_path = unique_png("spark-bdd-capture");
+        let out_path = unique_png("spark-bdd-capture")?;
         std::fs::write(&out_path, MINIMAL_1X1_PNG)?;
         return Ok(Some(out_path));
     }
     #[cfg(target_os = "macos")]
     {
-        capture_macos(unique_png("spark-capture"), cancel).await
+        capture_macos(unique_png("spark-capture")?, cancel).await
     }
     #[cfg(target_os = "linux")]
     {
-        linux::capture(unique_png("spark-capture"), cancel).await
+        linux::capture(unique_png("spark-capture")?, cancel).await
     }
     #[cfg(target_os = "windows")]
     {
-        windows::capture(unique_png("spark-capture"), cancel).await
+        windows::capture(unique_png("spark-capture")?, cancel).await
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
@@ -226,7 +282,7 @@ const MINIMAL_1X1_PNG: &[u8] = &[
     0x42, 0x60, 0x82,
 ];
 
-fn unique_png(prefix: &str) -> PathBuf {
+pub(crate) fn unique_png(prefix: &str) -> std::io::Result<PathBuf> {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -235,21 +291,37 @@ fn unique_png(prefix: &str) -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!(
+    let base = private_ocr_temp_dir()?;
+    Ok(base.join(format!(
         "{prefix}-{}-{nanos}-{sequence}.png",
         std::process::id()
-    ))
+    )))
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn captured_png(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink()
+        || !meta.is_file()
+        || meta.len() < 33
+        || meta.len() > MAX_OCR_IMAGE_BYTES
+    {
+        let _ = std::fs::remove_file(path);
+        return false;
+    }
     let Ok(mut file) = std::fs::File::open(path) else {
+        let _ = std::fs::remove_file(path);
         return false;
     };
     let mut header = [0_u8; 33];
     let readable = std::io::Read::read_exact(&mut file, &mut header).is_ok();
     drop(file);
-    if readable && png_dimensions(&header).is_some() {
+    if readable
+        && let Some((w, h)) = png_dimensions(&header)
+        && dimensions_within_ocr_bounds(w, h)
+    {
         return true;
     }
     let _ = std::fs::remove_file(path);

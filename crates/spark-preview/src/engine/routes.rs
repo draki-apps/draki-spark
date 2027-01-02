@@ -118,8 +118,6 @@ fn render_os_linux_native(path: &Path, page: u32) -> Option<FilePreview> {
         RichKind::QlImage => preview_quicklook(path, display_path, name, total_bytes, true),
         RichKind::QlOther => preview_quicklook(path, display_path, name, total_bytes, false),
         RichKind::Office => {
-            // Prefer Freedesktop thumbnail cache when GNOME/LibreOffice already rendered a page;
-            // otherwise return None so `builtin:portable-docs` extracts structured Markdown text.
             let cached = cached_render(path, 0, || linux::freedesktop_cached_thumbnail(path))?;
             let (width, height) = png_file_dimensions(&cached).unwrap_or((0, 0));
             let ext = extension(path);
@@ -224,7 +222,8 @@ pub(crate) fn render_core(path: &Path, page: u32) -> Option<FilePreview> {
 }
 
 fn preview_parts(path: &Path) -> Option<(String, String, u64, bool)> {
-    let metadata = std::fs::metadata(path).ok()?;
+    let verified = verify_preview_target(path).ok()?;
+    let metadata = verified.metadata;
     let display_path = path.to_string_lossy().into_owned();
     let name = path
         .file_name()

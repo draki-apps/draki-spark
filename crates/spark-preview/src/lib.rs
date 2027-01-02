@@ -14,7 +14,13 @@ pub use provider::{PreviewPlatform, PreviewProvider, PreviewProviderMeta, Previe
 pub use registry::PreviewRegistry;
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use tokio_util::sync::CancellationToken;
+
+fn builtin_default_registry() -> &'static PreviewRegistry {
+    static DEFAULT_REGISTRY: OnceLock<PreviewRegistry> = OnceLock::new();
+    DEFAULT_REGISTRY.get_or_init(PreviewRegistry::with_builtin_defaults)
+}
 
 /// Computes a bounded preview for `path` using the built-in provider defaults.
 ///
@@ -27,7 +33,7 @@ pub fn preview_path(path: &Path) -> FilePreview {
 ///
 /// Non-PDF files ignore `page`. Values outside `1..=page_count` are clamped by the renderer.
 pub fn preview_path_page(path: &Path, page: u32) -> FilePreview {
-    PreviewRegistry::with_builtin_defaults().render(path, page)
+    builtin_default_registry().render(path, page)
 }
 
 /// [`preview_path`] against an explicit registry.
@@ -58,13 +64,7 @@ pub async fn preview_path_page_async(
     page: u32,
     cancel: CancellationToken,
 ) -> Option<FilePreview> {
-    preview_path_page_with_registry_async(
-        &PreviewRegistry::with_builtin_defaults(),
-        path,
-        page,
-        cancel,
-    )
-    .await
+    preview_path_page_with_registry_async(builtin_default_registry(), path, page, cancel).await
 }
 
 /// Async [`preview_path`] against an explicit registry.

@@ -3,8 +3,12 @@
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use super::guard::{MAX_OCR_IMAGE_BYTES, is_special_file_type};
 
 pub(crate) const PORTAL_CAPTURE_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) const PORTAL_UNAVAILABLE_EXIT: i32 = 127;
@@ -299,17 +303,67 @@ fn bytes_to_path_buf(bytes: &[u8]) -> Option<PathBuf> {
     }
 }
 
-/// Copies the portal's temporary screenshot into `out_path` and removes `portal_path` unconditionally.
+/// Copies the portal's temporary screenshot into `out_path` after verifying it is a regular,
+/// size-bounded file (`<= 32 MiB`), and removes regular `portal_path` files unconditionally.
 pub(crate) fn relocate_and_cleanup_portal_file(
     portal_path: &Path,
     out_path: &Path,
-) -> std::io::Result<()> {
+) -> io::Result<()> {
     if portal_path == out_path {
         return Ok(());
     }
-    let copy_res = std::fs::copy(portal_path, out_path).map(|_| ());
+    let meta = std::fs::symlink_metadata(portal_path)?;
+    let ft = meta.file_type();
+    if ft.is_symlink() || is_special_file_type(&ft) || !meta.is_file() {
+        if ft.is_symlink() {
+            let _ = std::fs::remove_file(portal_path);
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "portal screenshot URI does not point to a regular file",
+        ));
+    }
+    if meta.len() == 0 || meta.len() > MAX_OCR_IMAGE_BYTES {
+        let _ = std::fs::remove_file(portal_path);
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "portal screenshot exceeds 32 MiB OCR safety cap or is empty",
+        ));
+    }
+    let copy_res = copy_bounded_regular_file(portal_path, out_path, MAX_OCR_IMAGE_BYTES);
     let _ = std::fs::remove_file(portal_path);
     copy_res
+}
+
+fn copy_bounded_regular_file(src: &Path, dst: &Path, cap: u64) -> io::Result<()> {
+    let src_file = File::open(src)?;
+    let opened = src_file.metadata()?;
+    if is_special_file_type(&opened.file_type()) || !opened.is_file() || opened.len() > cap {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "opened portal screenshot failed regular-file bounds check",
+        ));
+    }
+    if std::fs::symlink_metadata(dst).is_ok_and(|m| m.file_type().is_symlink()) {
+        let _ = std::fs::remove_file(dst);
+    }
+    let mut bytes = Vec::with_capacity(opened.len() as usize);
+    src_file.take(cap + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > cap {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "portal screenshot grew past safety limit",
+        ));
+    }
+    let mut opts = OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut dst_file = opts.open(dst)?;
+    dst_file.write_all(&bytes)
 }
 
 pub(crate) fn cleanup_portal_stdout_file(stdout: &[u8]) {
@@ -319,6 +373,8 @@ pub(crate) fn cleanup_portal_stdout_file(stdout: &[u8]) {
     let text = String::from_utf8_lossy(stdout);
     if let PortalScreenshotOutcome::SavedUri(uri) = parse_portal_screenshot_response(&text)
         && let Some(path) = parse_file_uri_to_path(&uri)
+        && std::fs::symlink_metadata(&path)
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
     {
         let _ = std::fs::remove_file(path);
     }

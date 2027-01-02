@@ -1,24 +1,7 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::fs::File;
+use std::io::BufReader;
+use std::path::Path;
 
-use std::io::{Read, Seek, SeekFrom, Write};
-
-use std::path::{Path, PathBuf};
-
-#[cfg(not(target_os = "macos"))]
-use std::process::{Command, Stdio};
-
-#[cfg(not(target_os = "macos"))]
-use std::time::Instant;
-
-use std::time::{Duration, UNIX_EPOCH};
-
-use ab_glyph::{Font, ScaleFont};
-
-use crate::model::{FilePreview, PreviewDirEntry};
-
-#[allow(unused_imports)]
+use super::fs_guard::open_regular_file;
 use super::*;
 
 pub(super) fn image_is_inline_safe(total_bytes: u64, width: u32, height: u32) -> bool {
@@ -27,6 +10,9 @@ pub(super) fn image_is_inline_safe(total_bytes: u64, width: u32, height: u32) ->
     }
     if width == 0 || height == 0 {
         return true;
+    }
+    if width > MAX_IMAGE_EDGE || height > MAX_IMAGE_EDGE {
+        return false;
     }
     match u64::from(width).checked_mul(u64::from(height)) {
         Some(pixels) => pixels <= MAX_IMAGE_PIXELS,
@@ -106,7 +92,24 @@ pub(super) fn preview_decoded_image(
 }
 
 pub(super) fn decode_image_png(path: &Path) -> Option<Vec<u8>> {
-    let decoded = image::open(path).ok()?;
+    let (file, meta) = open_regular_file(path).ok()?;
+    if meta.len() == 0 || meta.len() > MAX_DIRECT_IMAGE_BYTES {
+        return None;
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_EDGE);
+    limits.max_image_height = Some(MAX_IMAGE_EDGE);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+
+    let mut reader = if let Ok(fmt) = image::ImageFormat::from_path(path) {
+        image::ImageReader::with_format(BufReader::new(file), fmt)
+    } else {
+        image::ImageReader::new(BufReader::new(file))
+            .with_guessed_format()
+            .ok()?
+    };
+    reader.limits(limits);
+    let decoded = reader.decode().ok()?;
     let fitted = fit_preview_edge(decoded);
     encode_png(&fitted)
 }
@@ -162,9 +165,10 @@ pub(super) fn preview_svg(
     name: String,
     total_bytes: u64,
 ) -> Option<FilePreview> {
-    let prefix = read_prefix(path, SVG_PREFIX).unwrap_or_default();
-    svg_tag_body(std::str::from_utf8(&prefix).ok()?)?;
-    let (width, height) = svg_dimensions(&prefix).unwrap_or((0, 0));
+    let prefix = read_prefix(path, SVG_PREFIX)?;
+    let prefix_text = super::text::decode_preview_utf8(&prefix, prefix.len() == SVG_PREFIX);
+    svg_tag_body(prefix_text.as_ref())?;
+    let (width, height) = svg_dimensions(prefix_text.as_bytes()).unwrap_or((0, 0));
     if !image_is_inline_safe(total_bytes, width, height) {
         return Some(image_too_large(
             path,

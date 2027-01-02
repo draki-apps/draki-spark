@@ -1,4 +1,9 @@
 #![allow(unused_imports)]
+use crate::ocr::guard::{
+    MAX_OCR_IMAGE_BYTES, MAX_RAW_PASTEBOARD_BYTES, dimensions_within_ocr_bounds,
+    validate_clipboard_png_bytes,
+};
+
 #[allow(unused_imports)]
 use super::*;
 
@@ -92,12 +97,21 @@ pub(super) unsafe fn read_pasteboard_png() -> Option<(Vec<u8>, u32, u32)> {
         } else {
             None
         };
+        let raw_len = msg_usize_ret(data, sel(c"length"));
+        if raw_len == 0 || raw_len > MAX_RAW_PASTEBOARD_BYTES {
+            return None;
+        }
         let rep = msg1(
             class(c"NSBitmapImageRep").ok()?,
             sel(c"imageRepWithData:"),
             data,
         );
         if rep.is_null() {
+            return None;
+        }
+        let width = dimension(msg_isize_ret(rep, sel(c"pixelsWide")));
+        let height = dimension(msg_isize_ret(rep, sel(c"pixelsHigh")));
+        if !dimensions_within_ocr_bounds(width, height) {
             return None;
         }
         let properties = msg0(class(c"NSDictionary").ok()?, sel(c"dictionary"));
@@ -107,12 +121,10 @@ pub(super) unsafe fn read_pasteboard_png() -> Option<(Vec<u8>, u32, u32)> {
             4,
             properties,
         );
-        let bytes = data_to_vec(if encoded.is_null() { data } else { encoded })?;
-        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            return None;
-        }
-        let width = dimension(msg_isize_ret(rep, sel(c"pixelsWide")));
-        let height = dimension(msg_isize_ret(rep, sel(c"pixelsHigh")));
-        Some((bytes, width, height))
+        let bytes = data_to_vec_bounded(
+            if encoded.is_null() { data } else { encoded },
+            MAX_OCR_IMAGE_BYTES as usize,
+        )?;
+        validate_clipboard_png_bytes(bytes)
     }
 }

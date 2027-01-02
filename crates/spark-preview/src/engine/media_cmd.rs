@@ -1,24 +1,14 @@
 #![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::fs::File;
-
-use std::io::{Read, Seek, SeekFrom, Write};
-
+use std::io::Read;
 use std::path::{Path, PathBuf};
-
 #[cfg(not(target_os = "macos"))]
-use std::process::{Command, Stdio};
-
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 #[cfg(not(target_os = "macos"))]
 use std::time::Instant;
 
-use std::time::{Duration, UNIX_EPOCH};
-
-use ab_glyph::{Font, ScaleFont};
-
-use crate::model::{FilePreview, PreviewDirEntry};
-
-#[allow(unused_imports)]
+#[cfg(not(target_os = "macos"))]
+use super::fs_guard::safe_cli_path_arg;
 use super::*;
 
 pub(super) fn cached_media_image(path: &Path, video: bool) -> Option<PathBuf> {
@@ -40,7 +30,7 @@ pub(super) fn cached_media_image(path: &Path, video: bool) -> Option<PathBuf> {
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn ffprobe_media(path: &Path) -> Option<(u64, u32, u32)> {
-    let path_text = path.to_string_lossy();
+    let path_text = safe_cli_path_arg(path);
     let output = run_command(
         "ffprobe",
         &[
@@ -50,6 +40,7 @@ pub(super) fn ffprobe_media(path: &Path) -> Option<(u64, u32, u32)> {
             "format=duration:stream=width,height",
             "-of",
             "default=noprint_wrappers=1",
+            "-i",
             path_text.as_ref(),
         ],
         PROBE_TIMEOUT,
@@ -98,8 +89,8 @@ pub(super) fn ffmpeg_poster(path: &Path) -> Option<Vec<u8>> {
 #[cfg(not(target_os = "macos"))]
 pub(super) fn ffmpeg_frame(path: &Path, seek: &str) -> Option<Vec<u8>> {
     let dest = temp_preview_path("png");
-    let dest_text = dest.to_string_lossy();
-    let path_text = path.to_string_lossy();
+    let dest_text = safe_cli_path_arg(&dest);
+    let path_text = safe_cli_path_arg(path);
     let output = run_command(
         "ffmpeg",
         &[
@@ -115,10 +106,37 @@ pub(super) fn ffmpeg_frame(path: &Path, seek: &str) -> Option<Vec<u8>> {
             dest_text.as_ref(),
         ],
         RENDER_TIMEOUT,
-    )?;
+    );
     let bytes = read_png_file(&dest);
     let _ = std::fs::remove_file(&dest);
-    if output.status.success() { bytes } else { None }
+    output
+        .is_some_and(|out| out.status.success())
+        .then_some(bytes)
+        .flatten()
+}
+
+#[cfg(not(target_os = "macos"))]
+struct KillOnDrop {
+    child: Child,
+    armed: bool,
+}
+
+#[cfg(not(target_os = "macos"))]
+impl KillOnDrop {
+    fn new(child: Child) -> Self {
+        Self { child, armed: true }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if !(self.armed) {
+            return;
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -127,40 +145,50 @@ pub(super) fn run_command(
     args: &[&str],
     timeout: Duration,
 ) -> Option<std::process::Output> {
-    let mut child = Command::new(program)
-        .args(args)
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    finish_command(&mut child, stdout, stderr, timeout)
+        .stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let child = cmd.spawn().ok()?;
+    let mut guard = KillOnDrop::new(child);
+    let stdout = guard.child.stdout.take();
+    let stderr = guard.child.stderr.take();
+    finish_command(&mut guard, stdout, stderr, timeout)
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn finish_command(
-    child: &mut std::process::Child,
+fn finish_command(
+    guard: &mut KillOnDrop,
     stdout: Option<std::process::ChildStdout>,
     stderr: Option<std::process::ChildStderr>,
     timeout: Duration,
 ) -> Option<std::process::Output> {
-    let stdout_handle = std::thread::spawn(move || read_capped_pipe(stdout, 8 * 1024 * 1024));
-    let stderr_handle = std::thread::spawn(move || read_capped_pipe(stderr, 1024 * 1024));
+    let stdout_handle = std::thread::spawn(move || read_capped_pipe(stdout, 4 * 1024 * 1024));
+    let stderr_handle = std::thread::spawn(move || read_capped_pipe(stderr, 256 * 1024));
     let started = Instant::now();
     let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+        match guard.child.try_wait() {
+            Ok(Some(status)) => {
+                guard.armed = false;
+                break Some(status);
+            }
             Ok(None) if started.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
+                let _ = guard.child.kill();
+                let _ = guard.child.wait();
+                guard.armed = false;
                 break None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                let _ = guard.child.kill();
+                let _ = guard.child.wait();
+                guard.armed = false;
                 break None;
             }
         }
@@ -175,10 +203,21 @@ pub(super) fn finish_command(
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn read_capped_pipe<R: Read>(pipe: Option<R>, cap: u64) -> Vec<u8> {
+pub(super) fn read_capped_pipe<R: Read>(pipe: Option<R>, cap: usize) -> Vec<u8> {
     let mut buffer = Vec::new();
-    if let Some(pipe) = pipe {
-        let _ = pipe.take(cap).read_to_end(&mut buffer);
+    let Some(mut pipe) = pipe else {
+        return buffer;
+    };
+    let _ = (&mut pipe).take(cap as u64).read_to_end(&mut buffer);
+    // Drain up to 4 MiB of residual bytes into a small scratch slice so the child cannot
+    // deadlock on a full pipe buffer before exiting.
+    let mut discard = [0u8; 8 * 1024];
+    let mut drained = 0usize;
+    while drained < 4 * 1024 * 1024 {
+        match pipe.read(&mut discard) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => drained = drained.saturating_add(n),
+        }
     }
     buffer
 }

@@ -68,13 +68,14 @@ pub(super) unsafe fn recognize_in_pool(path: &Path) -> anyhow::Result<String> {
 
 pub(super) unsafe fn recognition_languages() -> *mut c_void {
     unsafe {
-        let hans = ns_string(c"zh-Hans");
-        let hant = ns_string(c"zh-Hant");
-        let english = ns_string(c"en-US");
-        if hans.is_none() || hant.is_none() || english.is_none() {
+        let (Some(hans), Some(hant), Some(english)) = (
+            ns_string(c"zh-Hans"),
+            ns_string(c"zh-Hant"),
+            ns_string(c"en-US"),
+        ) else {
             return std::ptr::null_mut();
-        }
-        ns_array(&[hans.unwrap(), hant.unwrap(), english.unwrap()]).unwrap_or(std::ptr::null_mut())
+        };
+        ns_array(&[hans, hant, english]).unwrap_or(std::ptr::null_mut())
     }
 }
 
@@ -83,8 +84,10 @@ pub(super) unsafe fn observation_text(results: *mut c_void) -> String {
         if results.is_null() {
             return String::new();
         }
-        let count = msg_usize_ret(results, sel(c"count"));
+        let count = msg_usize_ret(results, sel(c"count")).min(16_384);
         let mut lines = Vec::new();
+        let mut total_bytes = 0usize;
+        const MAX_VISION_TEXT_BYTES: usize = 4 * 1024 * 1024;
         for index in 0..count {
             let observation = msg_index(results, sel(c"objectAtIndex:"), index);
             if observation.is_null() {
@@ -98,7 +101,11 @@ pub(super) unsafe fn observation_text(results: *mut c_void) -> String {
             let text = ns_to_string(msg0(best, sel(c"string")));
             let trimmed = text.trim();
             if !trimmed.is_empty() {
+                total_bytes = total_bytes.saturating_add(trimmed.len() + 1);
                 lines.push(trimmed.to_string());
+                if total_bytes >= MAX_VISION_TEXT_BYTES {
+                    break;
+                }
             }
         }
         lines.join("\n")
@@ -138,13 +145,13 @@ pub(super) fn dimension(value: isize) -> u32 {
     u32::try_from(value).unwrap_or(0)
 }
 
-pub(super) unsafe fn data_to_vec(data: *mut c_void) -> Option<Vec<u8>> {
+pub(super) unsafe fn data_to_vec_bounded(data: *mut c_void, max_bytes: usize) -> Option<Vec<u8>> {
     unsafe {
         if data.is_null() {
             return None;
         }
         let len = msg_usize_ret(data, sel(c"length"));
-        if len == 0 {
+        if len == 0 || len > max_bytes {
             return None;
         }
         let bytes = msg0(data, sel(c"bytes")) as *const u8;

@@ -1,24 +1,8 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 
-use std::io::{Read, Seek, SeekFrom, Write};
-
-use std::path::{Path, PathBuf};
-
-#[cfg(not(target_os = "macos"))]
-use std::process::{Command, Stdio};
-
-#[cfg(not(target_os = "macos"))]
-use std::time::Instant;
-
-use std::time::{Duration, UNIX_EPOCH};
-
-use ab_glyph::{Font, ScaleFont};
-
-use crate::model::{FilePreview, PreviewDirEntry};
-
-#[allow(unused_imports)]
+use super::fs_guard::open_regular_file;
+use super::zip_list::{zip_has_traversal, zip_is_symlink};
 use super::*;
 
 pub(super) fn preview_office(
@@ -109,10 +93,8 @@ pub(super) fn extract_office_markdown(
     path: &Path,
     ext: &str,
 ) -> Result<(String, bool), OfficeFault> {
-    let file_len = std::fs::metadata(path)
-        .map_err(|_| OfficeFault::Invalid)?
-        .len();
-    if file_len > MAX_OFFICE_ARCHIVE_BYTES {
+    let (_, meta) = open_regular_file(path).map_err(|_| OfficeFault::Invalid)?;
+    if meta.len() > MAX_OFFICE_ARCHIVE_BYTES {
         return Err(OfficeFault::Unsafe);
     }
     let central = read_central_directory(path).map_err(|_| OfficeFault::Invalid)?;
@@ -131,6 +113,8 @@ pub(super) fn extract_office_markdown(
 
 pub(super) struct ZipRecord {
     pub(super) name: String,
+    pub(super) version_made: u16,
+    pub(super) external: u32,
     pub(super) method: u16,
     pub(super) flags: u16,
     pub(super) compressed: u64,
@@ -148,6 +132,7 @@ pub(super) fn scan_zip_records(
         if central[cursor..cursor + 4] != [0x50, 0x4b, 0x01, 0x02] {
             break;
         }
+        let version_made = u16_at(central, cursor + 4);
         let flags = u16_at(central, cursor + 8);
         let method = u16_at(central, cursor + 10);
         let compressed = u32_at(central, cursor + 20);
@@ -155,6 +140,7 @@ pub(super) fn scan_zip_records(
         let name_len = usize::from(u16_at(central, cursor + 28));
         let extra_len = usize::from(u16_at(central, cursor + 30));
         let comment_len = usize::from(u16_at(central, cursor + 32));
+        let external = u32_at(central, cursor + 38);
         let local_offset = u32_at(central, cursor + 42);
         let total = 46usize
             .checked_add(name_len)
@@ -165,6 +151,9 @@ pub(super) fn scan_zip_records(
         if next > central.len() {
             return Err(OfficeFault::Invalid);
         }
+        if name_len > MAX_ZIP_NAME_BYTES {
+            return Err(OfficeFault::Unsafe);
+        }
         let name_bytes = &central[cursor + 46..cursor + 46 + name_len];
         let extra = &central[cursor + 46 + name_len..cursor + 46 + name_len + extra_len];
         let (uncompressed, compressed, local_offset) =
@@ -172,6 +161,8 @@ pub(super) fn scan_zip_records(
                 .map_err(|_| OfficeFault::Invalid)?;
         records.push(ZipRecord {
             name: decode_zip_name(name_bytes, flags),
+            version_made,
+            external,
             method,
             flags,
             compressed,
@@ -223,13 +214,16 @@ pub(super) fn read_zip_record(
     record: &ZipRecord,
     budget: &mut u64,
 ) -> Result<Vec<u8>, OfficeFault> {
+    if zip_is_symlink(record.version_made, record.external) || zip_has_traversal(&record.name) {
+        return Err(OfficeFault::Unsafe);
+    }
     if record.flags & 1 != 0 || (record.method != 0 && record.method != 8) {
         return Err(OfficeFault::Invalid);
     }
     if declared_office_bomb(record.uncompressed, record.compressed) {
         return Err(OfficeFault::Unsafe);
     }
-    let mut file = File::open(path).map_err(|_| OfficeFault::Invalid)?;
+    let (mut file, _) = open_regular_file(path).map_err(|_| OfficeFault::Invalid)?;
     file.seek(SeekFrom::Start(record.local_offset))
         .map_err(|_| OfficeFault::Invalid)?;
     let mut header = [0u8; 30];

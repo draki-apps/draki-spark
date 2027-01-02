@@ -1,24 +1,9 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::fs::File;
-
-use std::io::{Read, Seek, SeekFrom, Write};
-
-use std::path::{Path, PathBuf};
-
-#[cfg(not(target_os = "macos"))]
-use std::process::{Command, Stdio};
-
-#[cfg(not(target_os = "macos"))]
-use std::time::Instant;
-
-use std::time::{Duration, UNIX_EPOCH};
+use std::io::Read;
+use std::path::Path;
 
 use ab_glyph::{Font, ScaleFont};
 
-use crate::model::{FilePreview, PreviewDirEntry};
-
-#[allow(unused_imports)]
+use super::fs_guard::open_regular_file;
 use super::*;
 
 pub(super) struct FontMeta {
@@ -38,23 +23,27 @@ pub(super) fn preview_font(
 ) -> Option<FilePreview> {
     let ext = extension(path);
     if total_bytes > MAX_FONT_BYTES {
-        return Some(FilePreview {
-            path: display_path,
-            name,
-            kind: "binary".to_string(),
-            language: ext,
-            summary: format!(
-                "TrueType/OpenType Font · too large for inline preview · {}",
-                format_byte_size(total_bytes)
-            ),
-            ..FilePreview::default()
-        });
+        return Some(oversize_font_preview(display_path, name, ext, total_bytes));
     }
-    let bytes = std::fs::read(path).ok()?;
+    let (file, meta) = open_regular_file(path).ok()?;
+    let actual_len = meta.len().max(total_bytes);
+    if actual_len > MAX_FONT_BYTES {
+        return Some(oversize_font_preview(display_path, name, ext, actual_len));
+    }
+    let mut bytes = Vec::with_capacity(meta.len().min(MAX_FONT_BYTES) as usize);
+    file.take(MAX_FONT_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_FONT_BYTES {
+        return Some(oversize_font_preview(
+            display_path,
+            name,
+            ext,
+            bytes.len() as u64,
+        ));
+    }
     let face = ttf_parser::Face::parse(&bytes, 0).ok()?;
     let meta = font_meta(&face, path, &ext);
-    let summary = font_summary(&meta, total_bytes);
-    let markdown = font_markdown(&meta, total_bytes);
+    let summary = font_summary(&meta, actual_len);
+    let markdown = font_markdown(&meta, actual_len);
     let Some(image) = cached_render(path, 0, || render_font_card(&bytes, &meta)) else {
         return Some(FilePreview {
             path: display_path,
@@ -80,6 +69,25 @@ pub(super) fn preview_font(
         height,
         ..FilePreview::default()
     })
+}
+
+fn oversize_font_preview(
+    display_path: String,
+    name: String,
+    ext: String,
+    total_bytes: u64,
+) -> FilePreview {
+    FilePreview {
+        path: display_path,
+        name,
+        kind: "binary".to_string(),
+        language: ext,
+        summary: format!(
+            "TrueType/OpenType Font · too large for inline preview · {}",
+            format_byte_size(total_bytes)
+        ),
+        ..FilePreview::default()
+    }
 }
 
 pub(super) fn font_meta(face: &ttf_parser::Face<'_>, path: &Path, ext: &str) -> FontMeta {

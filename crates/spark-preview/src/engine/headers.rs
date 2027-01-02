@@ -1,25 +1,11 @@
 #![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::fs::File;
+use std::io::Read;
+use std::path::Path;
 
-use std::io::{Read, Seek, SeekFrom, Write};
-
-use std::path::{Path, PathBuf};
-
-#[cfg(not(target_os = "macos"))]
-use std::process::{Command, Stdio};
-
-#[cfg(not(target_os = "macos"))]
-use std::time::Instant;
-
-use std::time::{Duration, UNIX_EPOCH};
-
-use ab_glyph::{Font, ScaleFont};
-
-use crate::model::{FilePreview, PreviewDirEntry};
-
-#[allow(unused_imports)]
+use super::fs_guard::open_regular_file;
 use super::*;
+
+const MAX_HEADER_PROBE_BYTES: usize = 256 * 1024;
 
 pub(super) fn image_pixel_size(path: &Path) -> Option<(u32, u32)> {
     #[cfg(target_os = "macos")]
@@ -36,15 +22,15 @@ pub(super) fn image_pixel_size(path: &Path) -> Option<(u32, u32)> {
     {
         return Some(size);
     }
-    let bytes = read_prefix(path, 1024 * 1024)?;
+    let bytes = read_prefix(path, MAX_HEADER_PROBE_BYTES)?;
     header_dimensions(&bytes)
 }
 
 pub(super) fn read_prefix(path: &Path, max: usize) -> Option<Vec<u8>> {
-    let mut file = File::open(path).ok()?;
-    let mut buffer = vec![0_u8; max];
-    let read = file.read(&mut buffer).ok()?;
-    buffer.truncate(read);
+    let (file, meta) = open_regular_file(path).ok()?;
+    let cap = meta.len().min(max as u64) as usize;
+    let mut buffer = Vec::with_capacity(cap);
+    file.take(max as u64).read_to_end(&mut buffer).ok()?;
     Some(buffer)
 }
 
@@ -205,7 +191,7 @@ pub(super) fn positive_size(width: u32, height: u32) -> Option<(u32, u32)> {
 }
 
 pub(super) fn png_file_dimensions(path: &Path) -> Option<(u32, u32)> {
-    let mut file = File::open(path).ok()?;
+    let (mut file, _) = open_regular_file(path).ok()?;
     let mut header = [0_u8; 24];
     file.read_exact(&mut header).ok()?;
     png_dimensions(&header)
