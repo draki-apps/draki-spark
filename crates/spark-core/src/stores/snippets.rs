@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
+use super::cache::StoreSnapshotCache;
 use super::io::{
     MAX_STORE_FILE_BYTES, StoreFileRead, backup_corrupt_file, lock_poison_tolerant,
     read_store_file, write_atomic,
@@ -13,6 +14,7 @@ use super::io::{
 use super::vscode_import::import_vscode_into;
 
 const FILE_NAME: &str = "snippets.json";
+static SNIPPET_CACHE: StoreSnapshotCache<SnippetEntry> = StoreSnapshotCache::new();
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct SnippetFile {
@@ -85,17 +87,32 @@ pub(super) fn stored_file_path(config_dir: &Path) -> PathBuf {
 }
 
 pub(super) fn load_for_mutation(path: &Path) -> anyhow::Result<Vec<SnippetEntry>> {
+    if let Some(hit) = SNIPPET_CACHE.lookup_mature(path) {
+        return Ok(hit);
+    }
     match read_store_file(path, MAX_STORE_FILE_BYTES) {
         StoreFileRead::Missing => Ok(default_snippets()),
         StoreFileRead::Bytes(bytes) => {
+            if let Some(hit) = SNIPPET_CACHE.lookup_by_bytes(path, &bytes) {
+                return Ok(hit);
+            }
             if let Some(snippets) = decode_snippets(&bytes) {
+                SNIPPET_CACHE.put(path, &bytes, &snippets);
                 Ok(snippets)
             } else {
+                SNIPPET_CACHE.invalidate(path);
                 backup_corrupt_file(path, Some(&bytes));
                 Ok(default_snippets())
             }
         }
-        StoreFileRead::CorruptOrOversized => Ok(default_snippets()),
+        StoreFileRead::CorruptOrOversized => {
+            SNIPPET_CACHE.invalidate(path);
+            Ok(default_snippets())
+        }
+        StoreFileRead::Symlink => {
+            SNIPPET_CACHE.invalidate(path);
+            anyhow::bail!("refusing to modify symlink `{}`", path.display())
+        }
         StoreFileRead::IoError => anyhow::bail!("failed to read `{}`", path.display()),
     }
 }
@@ -105,7 +122,9 @@ pub(super) fn write_entries(path: &Path, snippets: &[SnippetEntry]) -> anyhow::R
         snippets: snippets.to_vec(),
     })
     .context("encode snippets")?;
-    write_atomic(path, &bytes)
+    write_atomic(path, &bytes)?;
+    SNIPPET_CACHE.put(path, &bytes, snippets);
+    Ok(())
 }
 
 pub(super) fn normalize_keywords(keywords: Vec<String>) -> Vec<String> {
@@ -113,6 +132,7 @@ pub(super) fn normalize_keywords(keywords: Vec<String>) -> Vec<String> {
     for keyword in keywords {
         let keyword = keyword.trim().to_owned();
         if keyword.is_empty()
+            || keyword.chars().any(char::is_control)
             || normalized
                 .iter()
                 .any(|existing: &String| existing.eq_ignore_ascii_case(&keyword))
@@ -125,17 +145,35 @@ pub(super) fn normalize_keywords(keywords: Vec<String>) -> Vec<String> {
 }
 
 fn load_or_recover_snippets(path: &Path, persist_seed: bool) -> Vec<SnippetEntry> {
+    if let Some(hit) = SNIPPET_CACHE.lookup_mature(path) {
+        return hit;
+    }
     match read_store_file(path, MAX_STORE_FILE_BYTES) {
-        StoreFileRead::Missing => seed_defaults(path, persist_seed),
+        StoreFileRead::Missing => {
+            SNIPPET_CACHE.invalidate(path);
+            seed_defaults(path, persist_seed)
+        }
         StoreFileRead::Bytes(bytes) => {
+            if let Some(hit) = SNIPPET_CACHE.lookup_by_bytes(path, &bytes) {
+                return hit;
+            }
             if let Some(snippets) = decode_snippets(&bytes) {
+                SNIPPET_CACHE.put(path, &bytes, &snippets);
                 snippets
             } else {
+                SNIPPET_CACHE.invalidate(path);
                 backup_corrupt_file(path, Some(&bytes));
                 seed_defaults(path, persist_seed)
             }
         }
-        StoreFileRead::CorruptOrOversized => seed_defaults(path, persist_seed),
+        StoreFileRead::CorruptOrOversized => {
+            SNIPPET_CACHE.invalidate(path);
+            seed_defaults(path, persist_seed)
+        }
+        StoreFileRead::Symlink => {
+            SNIPPET_CACHE.invalidate(path);
+            default_snippets()
+        }
         StoreFileRead::IoError => Vec::new(),
     }
 }

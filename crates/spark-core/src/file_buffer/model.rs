@@ -108,52 +108,46 @@ impl FileBuffer {
     /// Inserts `path` when its normalized form is new and the queue has room.
     #[must_use]
     pub fn add(&self, path: PathBuf) -> BufferChange {
-        let Some(normalized) = lexical_absolute(&path) else {
+        let Some(probe) = PathProbe::new(&path) else {
             return BufferChange::AlreadyPresent(self.len());
         };
         let mut entries = self.lock();
-        if entries
-            .iter()
-            .any(|existing| paths_equivalent(existing, &normalized))
-        {
+        if entries.iter().any(|existing| probe.matches(existing)) {
             return BufferChange::AlreadyPresent(entries.len());
         }
         if entries.len() >= MAX_BUFFERED_FILES {
             return BufferChange::Full(entries.len());
         }
-        entries.push(normalized);
+        entries.push(probe.normalized);
         BufferChange::Added(entries.len())
     }
 
     /// Removes the normalized path. Returns whether anything was removed.
     pub fn remove(&self, path: &Path) -> bool {
-        let Some(normalized) = lexical_absolute(path) else {
+        let Some(probe) = PathProbe::new(path) else {
             return false;
         };
         let mut entries = self.lock();
         let before = entries.len();
-        entries.retain(|existing| !paths_equivalent(existing, &normalized));
+        entries.retain(|existing| !probe.matches(existing));
         entries.len() != before
     }
 
     /// Removes `path` when it is queued; otherwise inserts it.
     #[must_use]
     pub fn toggle(&self, path: PathBuf) -> BufferToggle {
-        let Some(normalized) = lexical_absolute(&path) else {
+        let Some(probe) = PathProbe::new(&path) else {
             return BufferToggle::Full(self.len());
         };
         let mut entries = self.lock();
-        if let Some(index) = entries
-            .iter()
-            .position(|existing| paths_equivalent(existing, &normalized))
-        {
+        if let Some(index) = entries.iter().position(|existing| probe.matches(existing)) {
             entries.remove(index);
             return BufferToggle::Removed(entries.len());
         }
         if entries.len() >= MAX_BUFFERED_FILES {
             return BufferToggle::Full(entries.len());
         }
-        entries.push(normalized);
+        entries.push(probe.normalized);
         BufferToggle::Added(entries.len())
     }
 
@@ -168,12 +162,10 @@ impl FileBuffer {
     /// Returns whether the normalized path is queued.
     #[must_use]
     pub fn contains(&self, path: &Path) -> bool {
-        let Some(normalized) = lexical_absolute(path) else {
+        let Some(probe) = PathProbe::new(path) else {
             return false;
         };
-        self.lock()
-            .iter()
-            .any(|existing| paths_equivalent(existing, &normalized))
+        self.lock().iter().any(|existing| probe.matches(existing))
     }
 
     /// Returns the number of queued paths.

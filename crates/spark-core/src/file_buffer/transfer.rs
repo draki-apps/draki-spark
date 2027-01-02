@@ -1,7 +1,6 @@
-use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "macos")]
 use std::ffi::CString;
@@ -334,61 +333,4 @@ pub(super) fn path_occupied(path: &Path) -> bool {
 
 pub(super) fn is_cross_device(err: &io::Error) -> bool {
     err.kind() == ErrorKind::CrossesDevices || err.raw_os_error() == Some(18)
-}
-
-pub(super) fn lexical_absolute(path: &Path) -> Option<PathBuf> {
-    if path.as_os_str().is_empty() {
-        return None;
-    }
-    let expanded = expand_home(path);
-    let absolute = if expanded.is_absolute() {
-        expanded
-    } else {
-        env::current_dir()
-            .map(|cwd| cwd.join(&expanded))
-            .unwrap_or(expanded)
-    };
-    let normalized = normalize_lexical(&absolute);
-    (!normalized.as_os_str().is_empty()).then_some(normalized)
-}
-
-pub(super) fn expand_home(path: &Path) -> PathBuf {
-    let Some(raw) = path.to_str() else {
-        return path.to_path_buf();
-    };
-    if raw == "~" {
-        return dirs::home_dir().unwrap_or_else(|| path.to_path_buf());
-    }
-    if let Some(rest) = raw.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir()
-    {
-        return home.join(rest);
-    }
-    path.to_path_buf()
-}
-
-pub(super) fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => match normalized.components().next_back() {
-                Some(Component::Normal(_)) => {
-                    normalized.pop();
-                }
-                Some(Component::ParentDir) | None => normalized.push(".."),
-                Some(Component::RootDir | Component::CurDir | Component::Prefix(_)) => {}
-            },
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
-}
-
-pub(super) fn paths_equivalent(left: &Path, right: &Path) -> bool {
-    left == right
-        || matches!(
-            (fs::canonicalize(left), fs::canonicalize(right)),
-            (Ok(a), Ok(b)) if a == b
-        )
 }

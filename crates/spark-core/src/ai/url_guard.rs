@@ -9,8 +9,13 @@ const BLOCKED_METADATA_HOSTS: &[&str] = &[
     "metadata",
     "metadata.goog",
     "metadata.google.internal",
+    "metadata.azure.internal",
+    "metadata.packet.net",
     "instance-data",
     "instance-data.ec2.internal",
+    "kubernetes.default",
+    "kubernetes.default.svc",
+    "kubernetes.default.svc.cluster.local",
 ];
 
 /// Validates a provider base URL against Spark's HTTPS and SSRF rules.
@@ -19,7 +24,8 @@ const BLOCKED_METADATA_HOSTS: &[&str] = &[
 /// require `https://`. `Ollama` and `OpenAiCompatible` also permit `http://`
 /// exclusively on loopback hosts (`localhost`, `127.0.0.1`, `[::1]`). Cloud
 /// metadata and link-local addresses (`169.254.0.0/16`, `fe80::/10`,
-/// `100.100.100.200`, `fd00:ec2::254`, `0.0.0.0`, `::`) are always rejected.
+/// `100.100.100.200`, `192.0.0.192`, `fd00:ec2::254`, `0.0.0.0/8`, `::`,
+/// NAT64/IPv4-mapped metadata addresses) are always rejected.
 pub fn validate_base_url(provider: AiProviderKind, raw_url: &str) -> Result<Url, AiError> {
     let trimmed = raw_url.trim();
     if trimmed.is_empty() {
@@ -31,9 +37,9 @@ pub fn validate_base_url(provider: AiProviderKind, raw_url: &str) -> Result<Url,
     if trimmed.chars().any(|ch| ch.is_control() || ch == '\\') {
         return Err(unsafe_url("base URL contains illegal characters"));
     }
-    if raw_url_has_dot_segment(trimmed) {
+    if raw_url_has_unsafe_path_segment(trimmed) {
         return Err(unsafe_url(
-            "base URL must not contain '.' or '..' path segments",
+            "base URL must not contain '.', '..', or encoded path-separator segments",
         ));
     }
 
@@ -48,6 +54,9 @@ pub fn validate_base_url(provider: AiProviderKind, raw_url: &str) -> Result<Url,
         return Err(unsafe_url(
             "credentials must never be embedded in the base URL",
         ));
+    }
+    if url.port() == Some(0) {
+        return Err(unsafe_url("base URL port 0 is not permitted"));
     }
     if url.query().is_some() || url.fragment().is_some() {
         return Err(unsafe_url(
@@ -153,7 +162,11 @@ fn check_blocked_host(host: &Host<&str>) -> Result<(), AiError> {
     match host {
         Host::Domain(domain) => {
             let lower = domain.trim_end_matches('.').to_ascii_lowercase();
-            if BLOCKED_METADATA_HOSTS.contains(&lower.as_str()) {
+            if BLOCKED_METADATA_HOSTS.contains(&lower.as_str())
+                || lower.ends_with(".metadata.google.internal")
+                || lower.ends_with(".ec2.internal")
+                || lower.ends_with(".azure.internal")
+            {
                 return Err(unsafe_url(format!(
                     "cloud metadata host `{domain}` is blocked"
                 )));
@@ -177,12 +190,18 @@ fn check_blocked_ip(ip: IpAddr) -> Result<(), AiError> {
 
 fn check_blocked_ipv4(ipv4: Ipv4Addr) -> Result<(), AiError> {
     let octets = ipv4.octets();
+    let is_this_network = octets[0] == 0;
+    let is_reserved_class_e = octets[0] >= 240;
     let is_alibaba_metadata = octets == [100, 100, 100, 200];
+    let is_oracle_metadata = octets == [192, 0, 0, 192];
     if ipv4.is_link_local()
         || ipv4.is_unspecified()
         || ipv4.is_broadcast()
         || ipv4.is_multicast()
+        || is_this_network
+        || is_reserved_class_e
         || is_alibaba_metadata
+        || is_oracle_metadata
     {
         return Err(unsafe_url(format!(
             "link-local, metadata, or special IPv4 address `{ipv4}` is blocked"
@@ -194,6 +213,15 @@ fn check_blocked_ipv4(ipv4: Ipv4Addr) -> Result<(), AiError> {
 fn check_blocked_ipv6(ipv6: Ipv6Addr) -> Result<(), AiError> {
     if let Some(mapped) = ipv6.to_ipv4_mapped() {
         return check_blocked_ipv4(mapped);
+    }
+    let segs = ipv6.segments();
+    if segs[0..6] == [0x0064, 0xff9b, 0, 0, 0, 0] {
+        let embedded = Ipv4Addr::from(((u32::from(segs[6])) << 16) | u32::from(segs[7]));
+        return check_blocked_ipv4(embedded);
+    }
+    if segs[0..6] == [0, 0, 0, 0, 0, 0] && ipv6 != Ipv6Addr::LOCALHOST && !ipv6.is_unspecified() {
+        let embedded = Ipv4Addr::from(((u32::from(segs[6])) << 16) | u32::from(segs[7]));
+        return check_blocked_ipv4(embedded);
     }
     let aws_imds_v6 = Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254);
     if ipv6.is_unspecified()
@@ -208,7 +236,7 @@ fn check_blocked_ipv6(ipv6: Ipv6Addr) -> Result<(), AiError> {
     Ok(())
 }
 
-fn raw_url_has_dot_segment(raw: &str) -> bool {
+fn raw_url_has_unsafe_path_segment(raw: &str) -> bool {
     let Some((_, after_scheme)) = raw.split_once("://") else {
         return false;
     };
@@ -219,8 +247,34 @@ fn raw_url_has_dot_segment(raw: &str) -> bool {
     let Some((_, path)) = without_tail.split_once('/') else {
         return false;
     };
-    path.split('/')
-        .any(|segment| segment == "." || segment == "..")
+    let lower_path = path.to_ascii_lowercase();
+    if lower_path.contains("%2f") || lower_path.contains("%5c") || lower_path.contains("%00") {
+        return true;
+    }
+    path.split('/').any(|segment| {
+        let decoded = decode_ascii_dots(segment);
+        decoded == "." || decoded == ".."
+    })
+}
+
+fn decode_ascii_dots(segment: &str) -> String {
+    let bytes = segment.as_bytes();
+    let mut out = String::with_capacity(segment.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 2 < bytes.len()
+            && bytes[i] == b'%'
+            && bytes[i + 1] == b'2'
+            && matches!(bytes[i + 2], b'e' | b'E')
+        {
+            out.push('.');
+            i += 3;
+        } else {
+            out.push(char::from(bytes[i]));
+            i += 1;
+        }
+    }
+    out
 }
 
 fn unsafe_url(reason: impl Into<String>) -> AiError {

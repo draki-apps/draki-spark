@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -147,7 +148,6 @@ fn locale_files_have_matching_icu_interpolation_placeholders_across_all_locales(
         }
     }
 
-    // Spot-check parameterized keys and escaped literal braces.
     assert_eq!(
         extract_placeholders(&en_map["shell.resultsCount"]).unwrap(),
         BTreeSet::from(["count".to_string()])
@@ -164,7 +164,6 @@ fn locale_files_have_matching_icu_interpolation_placeholders_across_all_locales(
         extract_placeholders(&en_map["errors.autostartUpdate"]).unwrap(),
         BTreeSet::from(["detail".to_string()])
     );
-    // Escaped `{{query}}` and `{{date}}` must parse as zero placeholders and render single braces.
     assert!(
         extract_placeholders(&en_map["help.summaries.quicklinks"])
             .unwrap()
@@ -183,7 +182,6 @@ fn runtime_lookup_switching_interpolation_and_fallback_work_end_to_end() {
     assert_eq!(i18n.default_locale().as_str(), "en");
     assert_eq!(i18n.current_locale().as_str(), "en");
 
-    // English lookup + interpolation + escaped braces.
     assert_eq!(i18n.t("settings.general.appearanceTitle"), "Appearance");
     assert_eq!(i18n.t("shell.footer.actions"), "Actions");
     assert_eq!(
@@ -207,7 +205,6 @@ fn runtime_lookup_switching_interpolation_and_fallback_work_end_to_end() {
             .contains("{query} substitution")
     );
 
-    // Live switch to zh-CN.
     i18n.set_locale("zh-CN").expect("switch to zh-CN");
     assert_eq!(i18n.current_locale().as_str(), "zh-CN");
     assert_eq!(i18n.t("settings.general.appearanceTitle"), "外观");
@@ -230,22 +227,18 @@ fn runtime_lookup_switching_interpolation_and_fallback_work_end_to_end() {
             .contains("{query} 占位符")
     );
 
-    // Fallback behavior: unsupported locale (`fr-FR`) falls back to default `en`.
     assert_eq!(
         i18n.format_for("fr-FR", "settings.general.appearanceTitle", &[])
             .unwrap(),
         "Appearance"
     );
 
-    // Partial locale fallback: override one key in `ja`, verify overridden key resolves in `ja`
-    // while unoverridden keys cleanly fall back to `en`.
     i18n.load_catalog_json("ja", r#"{"shell":{"footer":{"actions":"アクション"}}}"#)
         .expect("load partial ja catalog");
     i18n.set_locale("ja-JP").expect("switch to ja-JP");
     assert_eq!(i18n.t("shell.footer.actions"), "アクション");
     assert_eq!(i18n.t("settings.general.appearanceTitle"), "Appearance");
 
-    // Missing key fallback policy returns key by default and supports custom placeholders.
     assert_eq!(i18n.t("missing.nonexistent.key"), "missing.nonexistent.key");
     i18n.set_missing_key_policy(MissingKeyPolicy::CustomPlaceholder("[!{key}!]".to_string()));
     assert_eq!(
@@ -253,7 +246,6 @@ fn runtime_lookup_switching_interpolation_and_fallback_work_end_to_end() {
         "[!missing.nonexistent.key!]"
     );
 
-    // Disk file loader (`load_catalog_file`) loads external `locales/*.json` directly within allowed roots.
     let disk_engine = I18nEngine::new("en").unwrap();
     disk_engine.set_allowed_roots(vec![locales_dir()]);
     let en_count = disk_engine
@@ -265,4 +257,76 @@ fn runtime_lookup_switching_interpolation_and_fallback_work_end_to_end() {
     assert_eq!(en_count, zh_count);
     assert_eq!(t_for("zh_CN", "help.indexTitle"), "帮助文档");
     assert_eq!(t_for("en-US", "help.indexTitle"), "Help & Guides");
+}
+
+#[test]
+fn hardened_bcp47_fallback_lists_malformed_templates_and_bad_keys_never_panic() {
+    // Fast-path standard tags borrow static slices with zero allocation.
+    assert!(matches!(resolve_bcp47_locale("en"), Cow::Borrowed("en")));
+    assert!(matches!(
+        resolve_bcp47_locale("zh-CN"),
+        Cow::Borrowed("zh-CN")
+    ));
+    assert!(matches!(
+        resolve_bcp47_locale("zh_CN"),
+        Cow::Borrowed("zh-CN")
+    ));
+    assert!(matches!(resolve_bcp47_locale("POSIX"), Cow::Borrowed("en")));
+    assert!(matches!(
+        resolve_bcp47_locale("C.UTF-8"),
+        Cow::Borrowed("en")
+    ));
+
+    // GNU LANGUAGE colon lists, Accept-Language headers, Mandarin ISO 639-3, and corrupt tags.
+    assert_eq!(t_for("fr_CA:zh_CN.UTF-8:en", "help.indexTitle"), "帮助文档");
+    assert_eq!(
+        t_for("de-DE, zh-Hans;q=0.9, en;q=0.8", "help.indexTitle"),
+        "帮助文档"
+    );
+    assert_eq!(t_for("C:cmn-Hans-CN", "help.indexTitle"), "帮助文档");
+    assert_eq!(t_for("!!!invalid!!!", "help.indexTitle"), "Help & Guides");
+    assert_eq!(t_for(&"x".repeat(4096), "help.indexTitle"), "Help & Guides");
+
+    // Parameterized key with zero args preserves requested `zh-CN` locale instead of active `en`.
+    assert_eq!(t_for("zh-CN", "shell.resultsCount"), "{count} 个结果");
+
+    // Empty, whitespace-only, control-char, and padded keys handle gracefully.
+    assert_eq!(t(""), "");
+    assert_eq!(t("   \t "), "");
+    assert_eq!(t("bad\x07key"), "");
+    assert_eq!(t_for("zh-CN", "  shell.footer.actions  "), "操作");
+
+    // Malformed runtime override in zh-CN falls back cleanly to valid `en` catalog entry.
+    let custom = new_engine().expect("engine");
+    custom
+        .set_override("zh-CN", "shell.resultsCount", "损坏模板 {unclosed")
+        .expect("override zh-CN");
+    assert_eq!(
+        format_in_engine(
+            &custom,
+            Some("zh-CN"),
+            "shell.resultsCount",
+            &[("count", FormatValue::from(7))]
+        ),
+        "7 results"
+    );
+
+    // When `en` itself has a malformed template, tolerant single-pass interpolation substitutes
+    // valid `{count}` placeholders, unescapes `{{`/`}}`, and preserves unclosed braces safely.
+    custom
+        .set_override(
+            "en",
+            "custom.malformed",
+            "Broken {unclosed: {count} items {{ok}} and {missing}",
+        )
+        .expect("override en");
+    assert_eq!(
+        format_in_engine(
+            &custom,
+            Some("en"),
+            "custom.malformed",
+            &[("count", FormatValue::from(42))]
+        ),
+        "Broken {unclosed: 42 items {ok} and {missing}"
+    );
 }

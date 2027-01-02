@@ -1,6 +1,3 @@
-use std::borrow::Cow;
-use std::collections::HashSet;
-
 use super::SummonContext;
 use super::rank::sort_ranked_items;
 use crate::model::{ItemAction, ItemKind, PluginTriggerMeta, SearchItem};
@@ -87,15 +84,25 @@ const ROW_FILES: BuiltinDrill = BuiltinDrill {
 };
 
 #[inline]
-fn ascii_lower_cow(text: &str) -> Cow<'_, str> {
-    if text.bytes().any(|b| b.is_ascii_uppercase()) {
-        Cow::Owned(text.to_ascii_lowercase())
+fn ascii_case_fold_eq(left: &str, right: &str) -> bool {
+    left == right || left.eq_ignore_ascii_case(right)
+}
+
+#[inline]
+fn insert_unique_ci<'a>(seen: &mut Vec<&'a str>, token: &'a str) -> bool {
+    if seen
+        .iter()
+        .any(|&existing| ascii_case_fold_eq(existing, token))
+    {
+        false
     } else {
-        Cow::Borrowed(text)
+        seen.push(token);
+        true
     }
 }
 
-/// Lightweight drill-down rows for an empty query. Performs no I/O.
+/// Lightweight drill-down rows for an empty query. Performs no I/O and avoids
+/// per-summon `HashSet` and intermediate lowercase `String` allocations.
 pub fn build_lazy_empty_state_items(
     ctx: &SummonContext,
     enabled_triggers: &[PluginTriggerMeta],
@@ -105,16 +112,15 @@ pub fn build_lazy_empty_state_items(
     frecency_items: &[SearchItem],
 ) -> Vec<SearchItem> {
     let cap = 7 + frecency_items.len().min(MAX_FRECENCY_ITEMS) + enabled_triggers.len();
-    let mut items = Vec::with_capacity(cap);
-    let mut seen: HashSet<Cow<'_, str>> = HashSet::with_capacity(cap);
-    let mut seen_ids: HashSet<Cow<'_, str>> = HashSet::with_capacity(cap);
+    let mut items: Vec<SearchItem> = Vec::with_capacity(cap);
+    let mut seen_triggers: Vec<&str> = Vec::with_capacity(cap);
     let paste_priority = ctx.focused_in_text_input && clipboard_enabled;
 
     if paste_priority {
-        push_builtin(&mut items, &mut seen, &mut seen_ids, ROW_CB_FOCUSED);
+        push_builtin(&mut items, &mut seen_triggers, ROW_CB_FOCUSED);
     }
     if ctx.focused_in_text_input && snippets_enabled {
-        push_builtin(&mut items, &mut seen, &mut seen_ids, ROW_SNIP_FOCUSED);
+        push_builtin(&mut items, &mut seen_triggers, ROW_SNIP_FOCUSED);
     }
 
     let mut frecency_count = 0_usize;
@@ -122,7 +128,7 @@ pub fn build_lazy_empty_state_items(
         if frecency_count >= MAX_FRECENCY_ITEMS {
             break;
         }
-        if candidate.id.is_empty() || !seen_ids.insert(Cow::Borrowed(candidate.id.as_str())) {
+        if candidate.id.is_empty() || items.iter().any(|existing| existing.id == candidate.id) {
             continue;
         }
         let mut item = candidate.clone();
@@ -132,23 +138,22 @@ pub fn build_lazy_empty_state_items(
         frecency_count += 1;
     }
 
-    push_builtin(&mut items, &mut seen, &mut seen_ids, ROW_AI);
-    push_builtin(&mut items, &mut seen, &mut seen_ids, ROW_WEB);
+    push_builtin(&mut items, &mut seen_triggers, ROW_AI);
+    push_builtin(&mut items, &mut seen_triggers, ROW_WEB);
     if files_enabled {
-        push_builtin(&mut items, &mut seen, &mut seen_ids, ROW_FILES);
+        push_builtin(&mut items, &mut seen_triggers, ROW_FILES);
     }
     if clipboard_enabled && !paste_priority {
-        push_builtin(&mut items, &mut seen, &mut seen_ids, ROW_CB_DEFAULT);
+        push_builtin(&mut items, &mut seen_triggers, ROW_CB_DEFAULT);
     }
     if snippets_enabled && !ctx.focused_in_text_input {
-        push_builtin(&mut items, &mut seen, &mut seen_ids, ROW_SNIP_DEFAULT);
+        push_builtin(&mut items, &mut seen_triggers, ROW_SNIP_DEFAULT);
     }
 
-    let mut seen_plugins: HashSet<Cow<'_, str>> =
-        HashSet::with_capacity(enabled_triggers.len() + 2);
-    seen_plugins.insert(Cow::Borrowed("ai"));
+    let mut seen_plugins: Vec<&str> = Vec::with_capacity(enabled_triggers.len() + 2);
+    seen_plugins.push("ai");
     if snippets_enabled {
-        seen_plugins.insert(Cow::Borrowed("snippets"));
+        seen_plugins.push("snippets");
     }
 
     let mut plugin_score = SCORE_PLUGIN_BASE;
@@ -158,21 +163,25 @@ pub fn build_lazy_empty_state_items(
             continue;
         }
         let raw_plugin_id = meta.plugin_id.trim();
-        let plugin_key = ascii_lower_cow(raw_plugin_id);
-        if !plugin_key.is_empty() && !seen_plugins.insert(plugin_key) {
+        if !raw_plugin_id.is_empty() && !insert_unique_ci(&mut seen_plugins, raw_plugin_id) {
             continue;
         }
-        let key = ascii_lower_cow(trigger);
-        if key.is_empty() || !seen.insert(key.clone()) {
+        if !insert_unique_ci(&mut seen_triggers, trigger) {
             continue;
         }
+        let lower_trigger;
         let id_suffix = if raw_plugin_id.is_empty() {
-            key.as_ref()
+            if trigger.bytes().any(|b| b.is_ascii_uppercase()) {
+                lower_trigger = trigger.to_ascii_lowercase();
+                lower_trigger.as_str()
+            } else {
+                trigger
+            }
         } else {
             raw_plugin_id
         };
         let row_id = format!("empty:plugin:{id_suffix}");
-        if !seen_ids.insert(Cow::Owned(row_id.clone())) {
+        if items.iter().any(|existing| existing.id == row_id) {
             continue;
         }
         let query = format!("{trigger} ");
@@ -222,14 +231,12 @@ struct BuiltinDrill {
     completion: &'static str,
 }
 
-fn push_builtin<'a>(
-    items: &mut Vec<SearchItem>,
-    seen: &mut HashSet<Cow<'a, str>>,
-    seen_ids: &mut HashSet<Cow<'a, str>>,
-    row: BuiltinDrill,
-) {
-    let key = ascii_lower_cow(row.trigger.trim());
-    if key.is_empty() || !seen.insert(key) || !seen_ids.insert(Cow::Borrowed(row.id)) {
+fn push_builtin(items: &mut Vec<SearchItem>, seen_triggers: &mut Vec<&str>, row: BuiltinDrill) {
+    let trigger = row.trigger.trim();
+    if trigger.is_empty()
+        || !insert_unique_ci(seen_triggers, trigger)
+        || items.iter().any(|existing| existing.id == row.id)
+    {
         return;
     }
     let query = row.completion.to_string();

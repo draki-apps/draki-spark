@@ -3,6 +3,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::stores::io::{
+    MAX_STORE_FILE_BYTES, StoreFileRead, backup_corrupt_file, read_store_file, write_atomic,
+};
+
 const HOTKEY_FILE: &str = "plugin_hotkeys.json";
 
 /// Dedicated global hotkey that jumps straight into a plugin trigger.
@@ -23,19 +27,36 @@ pub struct PluginHotkeyStore {
 }
 
 impl PluginHotkeyStore {
-    /// Loads bindings from disk, or seeds clipboard / snippets / AI presets.
+    /// Loads bindings from disk with bounded size and symlink rejection, or seeds
+    /// clipboard / snippets / AI presets.
     ///
     /// Clipboard is enabled (`Alt+Cmd+V` on macOS, `Ctrl+Shift+V` on Windows & Linux).
     /// Snippets (`Alt+Cmd+S` on macOS, `Ctrl+Alt+S` elsewhere) and AI (`Alt+Cmd+G` on
     /// macOS, `Ctrl+Alt+G` elsewhere) are seeded disabled.
     pub fn load_or_default(config_dir: &Path) -> Self {
         let path = config_dir.join(HOTKEY_FILE);
-        let bindings = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<Vec<PluginHotkeyBinding>>(&raw).ok())
-            .map(sanitize_bindings)
-            .filter(|bindings| !bindings.is_empty())
-            .unwrap_or_else(|| default_bindings_for(cfg!(target_os = "macos")));
+        let bindings = match read_store_file(&path, MAX_STORE_FILE_BYTES) {
+            StoreFileRead::Bytes(bytes) => {
+                match serde_json::from_slice::<Vec<PluginHotkeyBinding>>(&bytes) {
+                    Ok(raw_bindings) => {
+                        let sanitized = sanitize_bindings(raw_bindings);
+                        if sanitized.is_empty() {
+                            default_bindings_for(cfg!(target_os = "macos"))
+                        } else {
+                            sanitized
+                        }
+                    }
+                    Err(_) => {
+                        backup_corrupt_file(&path, Some(&bytes));
+                        default_bindings_for(cfg!(target_os = "macos"))
+                    }
+                }
+            }
+            StoreFileRead::Missing
+            | StoreFileRead::CorruptOrOversized
+            | StoreFileRead::Symlink
+            | StoreFileRead::IoError => default_bindings_for(cfg!(target_os = "macos")),
+        };
         Self { path, bindings }
     }
 
@@ -60,11 +81,11 @@ impl PluginHotkeyStore {
     ) -> anyhow::Result<()> {
         let plugin_id = plugin_id.trim();
         let shortcut = shortcut.trim();
-        if plugin_id.is_empty() {
-            bail!("plugin_id must not be empty");
+        if plugin_id.is_empty() || plugin_id.chars().any(char::is_control) {
+            bail!("plugin_id must not be empty or contain control characters");
         }
-        if shortcut.is_empty() {
-            bail!("shortcut must not be empty");
+        if shortcut.is_empty() || shortcut.chars().any(char::is_control) {
+            bail!("shortcut must not be empty or contain control characters");
         }
 
         let mut updated = self.clone();
@@ -102,23 +123,11 @@ impl PluginHotkeyStore {
     }
 
     fn persist(&self) -> anyhow::Result<()> {
-        if let Some(parent) = self.path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).with_context(|| {
-                format!(
-                    "failed to create plugin hotkey directory {}",
-                    parent.display()
-                )
-            })?;
-        }
         let mut payload = serde_json::to_string_pretty(&self.bindings)
             .context("failed to serialize plugin hotkeys")?;
         payload.push('\n');
-        std::fs::write(&self.path, payload.as_bytes()).with_context(|| {
-            format!("failed to write plugin hotkeys to {}", self.path.display())
-        })?;
-        Ok(())
+        write_atomic(&self.path, payload.as_bytes())
+            .with_context(|| format!("failed to write plugin hotkeys to {}", self.path.display()))
     }
 }
 
@@ -168,7 +177,7 @@ fn sanitize_bindings(bindings: Vec<PluginHotkeyBinding>) -> Vec<PluginHotkeyBind
     let mut kept: Vec<PluginHotkeyBinding> = Vec::with_capacity(bindings.len());
     for binding in bindings {
         let plugin_id = binding.plugin_id.trim().to_string();
-        if plugin_id.is_empty() {
+        if plugin_id.is_empty() || plugin_id.chars().any(char::is_control) {
             continue;
         }
         let normalized = normalize_binding(binding, &plugin_id);
@@ -317,7 +326,7 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_or_empty_file_falls_back_and_sanitizes_duplicates() {
+    fn corrupt_or_empty_file_falls_back_sanitizes_duplicates_and_rejects_symlinks() {
         let dir = tempfile::tempdir().expect("tempdir");
         for payload in [
             "{not json",
@@ -329,6 +338,7 @@ mod tests {
             assert_eq!(store.bindings().len(), 3);
             assert_eq!(store.trigger_for_hotkey_id("plugin:clipboard"), Some("cb "));
         }
+        assert!(dir.path().join("plugin_hotkeys.json.corrupt").exists());
 
         let dirty = r#"[
             {"plugin_id":"  ","label":"","trigger":"","shortcut":"Alt+1","enabled":true},
@@ -344,5 +354,21 @@ mod tests {
         assert_eq!(row.trigger, "ct ");
         assert_eq!(row.shortcut, "Ctrl+Alt+C");
         assert!(row.enabled);
+
+        #[cfg(unix)]
+        {
+            let outside = dir.path().join("outside_hotkeys.json");
+            std::fs::write(&outside, b"keep-intact").expect("outside");
+            let sym_dir = dir.path().join("sym_cfg");
+            std::fs::create_dir_all(&sym_dir).expect("sym_cfg");
+            std::os::unix::fs::symlink(&outside, sym_dir.join(HOTKEY_FILE)).expect("symlink");
+            let mut sym_store = PluginHotkeyStore::load_or_default(&sym_dir);
+            let err = sym_store
+                .set_binding("clipboard", "Ctrl+Alt+V", true)
+                .unwrap_err();
+            let full_err = format!("{err:#}");
+            assert!(full_err.contains("symlink"), "{full_err}");
+            assert_eq!(std::fs::read(&outside).expect("outside"), b"keep-intact");
+        }
     }
 }

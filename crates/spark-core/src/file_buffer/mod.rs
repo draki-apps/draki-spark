@@ -28,6 +28,7 @@ use crate::model::{ItemAction, ItemKind, SearchItem};
 mod archive;
 mod batch;
 mod model;
+mod path_norm;
 mod platform;
 mod platform_cmd;
 #[cfg(test)]
@@ -38,6 +39,8 @@ mod tests_2;
 mod tests_3;
 #[cfg(test)]
 mod tests_4;
+#[cfg(test)]
+mod tests_hardening;
 #[cfg(test)]
 mod tests_support;
 mod transfer;
@@ -56,6 +59,7 @@ use archive::*;
 use batch::*;
 #[allow(unused_imports)]
 use model::*;
+use path_norm::*;
 use platform::*;
 use platform_cmd::*;
 use transfer::*;

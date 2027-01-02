@@ -70,65 +70,72 @@ pub fn execute_batch_action(paths: &[PathBuf], action: BatchAction) -> Result<Ba
         BatchAction::CopyAbsolutePaths => Ok(copy_outcome(paths, false)),
         BatchAction::CopyShortPaths => Ok(copy_outcome(paths, true)),
         BatchAction::OpenAll => {
-            ensure_nonempty(paths)?;
-            open_paths(paths)?;
+            let unique = dedup_batch_paths(paths)?;
+            ensure_nonempty(&unique)?;
+            open_paths(&unique)?;
             Ok(toast_outcome(format!(
                 "Opened {}",
-                counted(paths.len(), "file", "files")
+                counted(unique.len(), "file", "files")
             )))
         }
         BatchAction::OpenAllInApp { app } => {
-            ensure_nonempty(paths)?;
+            let unique = dedup_batch_paths(paths)?;
+            ensure_nonempty(&unique)?;
             let app = app.trim();
-            if app.is_empty() {
-                bail!("application name is empty");
+            if app.is_empty() || app.chars().any(char::is_control) {
+                bail!("application name is empty or invalid");
             }
-            open_paths_in_app(app, paths)?;
+            open_paths_in_app(app, &unique)?;
             Ok(toast_outcome(format!(
                 "Opened {} in {app}",
-                counted(paths.len(), "file", "files")
+                counted(unique.len(), "file", "files")
             )))
         }
         BatchAction::RevealAllInFinder => {
-            ensure_nonempty(paths)?;
-            reveal_paths(paths)?;
+            let unique = dedup_batch_paths(paths)?;
+            ensure_nonempty(&unique)?;
+            reveal_paths(&unique)?;
             Ok(toast_outcome(format!(
                 "Revealed {} in Finder",
-                counted(paths.len(), "file", "files")
+                counted(unique.len(), "file", "files")
             )))
         }
         BatchAction::ArchiveZip {
             destination_dir,
             archive_name,
         } => {
-            let created = archive_paths(paths, &destination_dir, archive_name.as_deref())?;
+            let unique = dedup_batch_paths(paths)?;
+            let created = archive_paths(&unique, &destination_dir, archive_name.as_deref())?;
             let name = display_name(&created);
             Ok(BatchOutcome {
                 toast: Some(format!(
                     "Compressed {} into {name}",
-                    counted(paths.len(), "file", "files")
+                    counted(unique.len(), "file", "files")
                 )),
                 created_path: Some(created),
                 ..BatchOutcome::default()
             })
         }
         BatchAction::CopyToDir { destination_dir } => {
-            ensure_nonempty(paths)?;
-            let report = transfer_paths(paths, &destination_dir, TransferOp::Copy)?;
+            let unique = dedup_batch_paths(paths)?;
+            ensure_nonempty(&unique)?;
+            let report = transfer_paths(&unique, &destination_dir, TransferOp::Copy)?;
             Ok(toast_outcome(report.toast(TransferOp::Copy)))
         }
         BatchAction::MoveToDir { destination_dir } => {
-            ensure_nonempty(paths)?;
-            let report = transfer_paths(paths, &destination_dir, TransferOp::Move)?;
+            let unique = dedup_batch_paths(paths)?;
+            ensure_nonempty(&unique)?;
+            let report = transfer_paths(&unique, &destination_dir, TransferOp::Move)?;
             Ok(toast_outcome(report.toast(TransferOp::Move)))
         }
         BatchAction::MoveToTrash => {
-            ensure_nonempty(paths)?;
-            trash_paths(paths)?;
+            let unique = dedup_batch_paths(paths)?;
+            ensure_nonempty(&unique)?;
+            trash_paths(&unique)?;
             Ok(BatchOutcome {
                 toast: Some(format!(
                     "Moved {} to Trash",
-                    counted(paths.len(), "file", "files")
+                    counted(unique.len(), "file", "files")
                 )),
                 should_clear_buffer: true,
                 ..BatchOutcome::default()

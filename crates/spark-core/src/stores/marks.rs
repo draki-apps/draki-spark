@@ -70,11 +70,12 @@ impl MarkStore {
         ch.is_ascii_alphabetic()
     }
 
-    /// Loads `<config_dir>/marks.json` with bounded file size.
+    /// Loads `<config_dir>/marks.json` with bounded file size and symlink rejection.
     ///
     /// Missing files yield an empty store (or normalized BDD `marks_seed` when
     /// active). Corrupt or oversized JSON files are backed up to
-    /// `marks.json.corrupt` and yield a clean empty fallback store.
+    /// `marks.json.corrupt` and yield a clean empty fallback store. Symlinks are
+    /// never followed or modified.
     pub fn load(config_dir: &Path) -> Self {
         let path = Self::file_path(config_dir);
         match read_store_file(&path, MAX_STORE_FILE_BYTES) {
@@ -95,7 +96,9 @@ impl MarkStore {
                     Self::default()
                 }
             }
-            StoreFileRead::CorruptOrOversized | StoreFileRead::IoError => Self::default(),
+            StoreFileRead::CorruptOrOversized | StoreFileRead::Symlink | StoreFileRead::IoError => {
+                Self::default()
+            }
         }
     }
 
@@ -184,8 +187,8 @@ fn normalize_entry(entry: MarkEntry) -> anyhow::Result<MarkEntry> {
         anyhow::bail!("mark slot `{}` must be an ASCII letter a-z", entry.slot);
     };
     let target = entry.target.trim().to_owned();
-    if target.is_empty() {
-        anyhow::bail!("mark target cannot be empty");
+    if target.is_empty() || target.chars().any(char::is_control) {
+        anyhow::bail!("mark target cannot be empty or contain control characters");
     }
     Ok(MarkEntry {
         slot,

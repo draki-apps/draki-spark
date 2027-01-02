@@ -1,10 +1,12 @@
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::config::{AiConfig, AiProviderKind};
+use super::config::AiProviderKind;
 use super::error::{AiError, redact_secret};
 
-const MAX_STREAM_LINE_BYTES: usize = 1024 * 1024;
-const MAX_ERROR_PREVIEW_CHARS: usize = 320;
+pub(crate) const MAX_STREAM_LINE_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_STREAM_TOTAL_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_IGNORED_STREAM_LINES: usize = 16_384;
+const UTF8_BOM: &[u8; 3] = b"\xEF\xBB\xBF";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StreamEvent {
@@ -13,10 +15,12 @@ pub(crate) enum StreamEvent {
     Done,
 }
 
-/// Byte-accurate newline framer that preserves UTF-8 codepoints split across TCP chunks.
+/// Byte-accurate newline framer that preserves UTF-8 codepoints split across TCP chunks
+/// while bounding per-line memory without rejecting valid multi-line chunks.
 #[derive(Debug, Default)]
 pub(crate) struct LineFramer {
     pending: Vec<u8>,
+    saw_first_line: bool,
 }
 
 impl LineFramer {
@@ -25,25 +29,50 @@ impl LineFramer {
         provider: AiProviderKind,
         chunk: &[u8],
     ) -> Result<Vec<String>, AiError> {
-        if self.pending.len().saturating_add(chunk.len()) > MAX_STREAM_LINE_BYTES {
-            return Err(AiError::Protocol {
-                provider,
-                message: format!("stream line exceeded {MAX_STREAM_LINE_BYTES} bytes"),
-            });
-        }
-        self.pending.extend_from_slice(chunk);
-
         let mut lines = Vec::new();
-        let mut cursor = 0;
-        while let Some(offset) = self.pending[cursor..].iter().position(|&b| b == b'\n') {
-            let line_end = cursor + offset;
-            let raw_slice = strip_cr(&self.pending[cursor..line_end]);
-            lines.push(decode_utf8_line(provider, raw_slice)?);
-            cursor = line_end + 1;
+        let mut rest = chunk;
+
+        while let Some(nl_pos) = rest.iter().position(|&b| b == b'\n') {
+            let segment = &rest[..nl_pos];
+            rest = &rest[nl_pos + 1..];
+
+            if self.pending.len().saturating_add(segment.len()) > MAX_STREAM_LINE_BYTES {
+                self.pending.clear();
+                return Err(line_too_long_error(provider));
+            }
+
+            let decoded = if self.pending.is_empty() {
+                let raw = self.clean_line_bytes(segment);
+                decode_utf8_line(provider, raw)?
+            } else {
+                self.pending.extend_from_slice(segment);
+                let out = {
+                    let raw = strip_cr(&self.pending);
+                    let raw = if !self.saw_first_line {
+                        raw.strip_prefix(UTF8_BOM).unwrap_or(raw)
+                    } else {
+                        raw
+                    };
+                    decode_utf8_line(provider, raw)?
+                };
+                self.saw_first_line = true;
+                self.pending.clear();
+                if self.pending.capacity() > 64 * 1024 {
+                    self.pending.shrink_to(16 * 1024);
+                }
+                out
+            };
+            lines.push(decoded);
         }
-        if cursor > 0 {
-            self.pending.drain(..cursor);
+
+        if !rest.is_empty() {
+            if self.pending.len().saturating_add(rest.len()) > MAX_STREAM_LINE_BYTES {
+                self.pending.clear();
+                return Err(line_too_long_error(provider));
+            }
+            self.pending.extend_from_slice(rest);
         }
+
         Ok(lines)
     }
 
@@ -51,97 +80,46 @@ impl LineFramer {
         if self.pending.is_empty() {
             return Ok(None);
         }
-        let raw_slice = strip_cr(&self.pending);
-        let decoded = decode_utf8_line(provider, raw_slice)?;
+        let raw = strip_cr(&self.pending);
+        let raw = if !self.saw_first_line {
+            raw.strip_prefix(UTF8_BOM).unwrap_or(raw)
+        } else {
+            raw
+        };
+        let decoded = decode_utf8_line(provider, raw)?;
+        self.saw_first_line = true;
         self.pending.clear();
         Ok(Some(decoded))
     }
-}
 
-pub(crate) fn build_request_body(
-    config: &AiConfig,
-    prompt: &str,
-    system_prompt: Option<&str>,
-) -> Value {
-    let model = config.effective_model();
-    let temperature = config.clamped_temperature();
-    let max_tokens = config.clamped_max_tokens();
-    let system = system_prompt.map(str::trim).filter(|text| !text.is_empty());
-
-    match config.provider {
-        AiProviderKind::OpenAi | AiProviderKind::OpenRouter | AiProviderKind::OpenAiCompatible => {
-            let mut messages = Vec::with_capacity(2);
-            if let Some(sys) = system {
-                messages.push(json!({ "role": "system", "content": sys }));
-            }
-            messages.push(json!({ "role": "user", "content": prompt }));
-            json!({
-                "model": model,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "stream": true,
-            })
-        }
-        AiProviderKind::Anthropic => {
-            let mut body = json!({
-                "model": model,
-                "max_tokens": max_tokens,
-                "temperature": temperature,
-                "messages": [{ "role": "user", "content": prompt }],
-                "stream": true,
-            });
-            if let Some(sys) = system {
-                body["system"] = Value::String(sys.to_string());
-            }
-            body
-        }
-        AiProviderKind::Gemini => {
-            let mut body = json!({
-                "contents": [{
-                    "role": "user",
-                    "parts": [{ "text": prompt }],
-                }],
-                "generationConfig": {
-                    "temperature": temperature,
-                    "maxOutputTokens": max_tokens,
-                },
-            });
-            if let Some(sys) = system {
-                body["systemInstruction"] = json!({
-                    "parts": [{ "text": sys }],
-                });
-            }
-            body
-        }
-        AiProviderKind::Ollama => {
-            let mut messages = Vec::with_capacity(2);
-            if let Some(sys) = system {
-                messages.push(json!({ "role": "system", "content": sys }));
-            }
-            messages.push(json!({ "role": "user", "content": prompt }));
-            json!({
-                "model": model,
-                "messages": messages,
-                "stream": true,
-                "options": {
-                    "temperature": temperature,
-                    "num_predict": max_tokens,
-                },
-            })
+    fn clean_line_bytes<'a>(&mut self, segment: &'a [u8]) -> &'a [u8] {
+        let trimmed = strip_cr(segment);
+        if !self.saw_first_line {
+            self.saw_first_line = true;
+            trimmed.strip_prefix(UTF8_BOM).unwrap_or(trimmed)
+        } else {
+            trimmed
         }
     }
 }
 
-pub(crate) fn parse_stream_line(
+fn line_too_long_error(provider: AiProviderKind) -> AiError {
+    AiError::Protocol {
+        provider,
+        message: format!("stream line exceeded {MAX_STREAM_LINE_BYTES} bytes"),
+    }
+}
+
+pub(crate) fn parse_stream_line_redacted(
     provider: AiProviderKind,
     line: &str,
+    api_key: Option<&str>,
 ) -> Result<StreamEvent, AiError> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return Ok(StreamEvent::Ignore);
     }
-    match provider {
+    let result = match provider {
         AiProviderKind::Ollama => parse_ollama_ndjson(provider, trimmed),
         AiProviderKind::OpenAi | AiProviderKind::OpenRouter | AiProviderKind::OpenAiCompatible => {
             parse_sse_data(trimmed, |payload| parse_openai_sse_json(provider, payload))
@@ -152,44 +130,14 @@ pub(crate) fn parse_stream_line(
         AiProviderKind::Gemini => {
             parse_sse_data(trimmed, |payload| parse_gemini_sse_json(provider, payload))
         }
-    }
-}
-
-pub(crate) fn extract_http_error_message(
-    status: u16,
-    body: &[u8],
-    api_key: Option<&str>,
-) -> String {
-    let raw_text = String::from_utf8_lossy(body);
-    let parsed_msg = serde_json::from_str::<Value>(&raw_text)
-        .ok()
-        .and_then(|val| {
-            val.get("error")
-                .and_then(|err| {
-                    err.as_str().map(str::to_owned).or_else(|| {
-                        err.get("message")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                    })
-                })
-                .or_else(|| {
-                    val.get("message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-        });
-
-    let candidate = parsed_msg.unwrap_or_else(|| {
-        let collapsed = raw_text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if collapsed.is_empty() {
-            format!("HTTP status {status}")
-        } else {
-            collapsed
-        }
-    });
-
-    let truncated: String = candidate.chars().take(MAX_ERROR_PREVIEW_CHARS).collect();
-    redact_secret(truncated, api_key)
+    };
+    result.map_err(|err| match err {
+        AiError::Protocol { provider, message } => AiError::Protocol {
+            provider,
+            message: redact_secret(message, api_key),
+        },
+        other => other,
+    })
 }
 
 fn parse_sse_data<F>(line: &str, parse_json: F) -> Result<StreamEvent, AiError>

@@ -7,10 +7,8 @@ pub(super) struct ClockParts {
     pub(super) datetime: String,
 }
 
+/// Computes current UTC date/time in pure Rust with zero child-process spawns.
 pub(super) fn current_clock() -> ClockParts {
-    if let Some(parts) = date_command_parts() {
-        return parts;
-    }
     let unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| i64::try_from(duration.as_secs()).unwrap_or(i64::MAX))
@@ -21,29 +19,6 @@ pub(super) fn current_clock() -> ClockParts {
         time,
         datetime,
     }
-}
-
-fn date_command_parts() -> Option<ClockParts> {
-    let output = std::process::Command::new("date")
-        .args(["-u", "+%Y-%m-%d %H:%M:%S"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    let mut pieces = text.split_whitespace();
-    let date = pieces.next()?.to_owned();
-    let time = pieces.next()?.to_owned();
-    if date.len() != 10 || time.len() != 8 {
-        return None;
-    }
-    let datetime = format!("{date} {time}");
-    Some(ClockParts {
-        date,
-        time,
-        datetime,
-    })
 }
 
 pub(super) fn unix_to_utc_datetime(unix: i64) -> (String, String, String) {
@@ -143,6 +118,10 @@ mod tests {
                 "2023-11-14 22:13:20".to_owned(),
             )
         );
+        let live = current_clock();
+        assert_eq!(live.date.len(), 10);
+        assert_eq!(live.time.len(), 8);
+        assert_eq!(live.datetime, format!("{} {}", live.date, live.time));
         let uuid = uuid_v4();
         assert_eq!(uuid.len(), 36);
         assert_eq!(uuid.as_bytes()[14], b'4');

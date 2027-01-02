@@ -6,12 +6,14 @@ use std::sync::Mutex;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
+use super::cache::StoreSnapshotCache;
 use super::io::{
     MAX_STORE_FILE_BYTES, StoreFileRead, backup_corrupt_file, lock_poison_tolerant,
     read_store_file, write_atomic,
 };
 
 const FILE_NAME: &str = "quicklinks.json";
+static QUICKLINK_CACHE: StoreSnapshotCache<QuicklinkEntry> = StoreSnapshotCache::new();
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct QuicklinkFile {
@@ -68,17 +70,35 @@ impl QuicklinkStore {
 }
 
 fn load_or_recover_quicklinks(path: &Path, persist_seed: bool) -> Vec<QuicklinkEntry> {
+    if let Some(hit) = QUICKLINK_CACHE.lookup_mature(path) {
+        return hit;
+    }
     match read_store_file(path, MAX_STORE_FILE_BYTES) {
-        StoreFileRead::Missing => seed_defaults(path, persist_seed),
+        StoreFileRead::Missing => {
+            QUICKLINK_CACHE.invalidate(path);
+            seed_defaults(path, persist_seed)
+        }
         StoreFileRead::Bytes(bytes) => {
+            if let Some(hit) = QUICKLINK_CACHE.lookup_by_bytes(path, &bytes) {
+                return hit;
+            }
             if let Some(entries) = decode_entries(&bytes) {
+                QUICKLINK_CACHE.put(path, &bytes, &entries);
                 entries
             } else {
+                QUICKLINK_CACHE.invalidate(path);
                 backup_corrupt_file(path, Some(&bytes));
                 seed_defaults(path, persist_seed)
             }
         }
-        StoreFileRead::CorruptOrOversized => seed_defaults(path, persist_seed),
+        StoreFileRead::CorruptOrOversized => {
+            QUICKLINK_CACHE.invalidate(path);
+            seed_defaults(path, persist_seed)
+        }
+        StoreFileRead::Symlink => {
+            QUICKLINK_CACHE.invalidate(path);
+            default_entries()
+        }
         StoreFileRead::IoError => Vec::new(),
     }
 }
@@ -197,20 +217,33 @@ fn delete_at(path: &Path, id: &str) -> anyhow::Result<Vec<QuicklinkEntry>> {
 }
 
 fn load_for_mutation(path: &Path) -> anyhow::Result<Vec<QuicklinkEntry>> {
+    if let Some(hit) = QUICKLINK_CACHE.lookup_mature(path) {
+        return Ok(hit);
+    }
     match read_store_file(path, MAX_STORE_FILE_BYTES) {
         StoreFileRead::Missing => Ok(default_entries()),
         StoreFileRead::Bytes(bytes) => {
+            if let Some(hit) = QUICKLINK_CACHE.lookup_by_bytes(path, &bytes) {
+                return Ok(hit);
+            }
             if let Some(entries) = decode_entries(&bytes) {
+                QUICKLINK_CACHE.put(path, &bytes, &entries);
                 Ok(entries)
             } else {
+                QUICKLINK_CACHE.invalidate(path);
                 backup_corrupt_file(path, Some(&bytes));
                 Ok(default_entries())
             }
         }
-        StoreFileRead::CorruptOrOversized => Ok(default_entries()),
-        StoreFileRead::IoError => {
-            anyhow::bail!("failed to read `{}`", path.display())
+        StoreFileRead::CorruptOrOversized => {
+            QUICKLINK_CACHE.invalidate(path);
+            Ok(default_entries())
         }
+        StoreFileRead::Symlink => {
+            QUICKLINK_CACHE.invalidate(path);
+            anyhow::bail!("refusing to modify symlink `{}`", path.display())
+        }
+        StoreFileRead::IoError => anyhow::bail!("failed to read `{}`", path.display()),
     }
 }
 
@@ -219,7 +252,9 @@ fn write_entries(path: &Path, entries: &[QuicklinkEntry]) -> anyhow::Result<()> 
         quicklinks: entries.to_vec(),
     })
     .context("encode quicklinks")?;
-    write_atomic(path, &bytes)
+    write_atomic(path, &bytes)?;
+    QUICKLINK_CACHE.put(path, &bytes, entries);
+    Ok(())
 }
 
 fn normalize_keyword(keyword: &str) -> anyhow::Result<String> {
@@ -299,11 +334,7 @@ fn scheme_prefix(value: &str) -> Option<&str> {
             break;
         }
     }
-    if bytes.get(end) == Some(&b':') {
-        Some(&value[..end])
-    } else {
-        None
-    }
+    (bytes.get(end) == Some(&b':')).then(|| &value[..end])
 }
 
 fn is_local_path(value: &str) -> bool {

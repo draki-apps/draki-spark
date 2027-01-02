@@ -6,9 +6,13 @@ use std::sync::atomic::{Ordering, compiler_fence};
 use anyhow::bail;
 
 use super::config::AiProviderKind;
+use crate::stores::io::lock_poison_tolerant;
 
 /// Keychain service namespace for Spark's built-in Quick AI providers.
 pub const AI_SECRET_SERVICE: &str = "dev.draki.spark.ai";
+
+/// Maximum credential size accepted by [`SecretStore`] helpers (16 KiB, matching `spark-cap-secrets`).
+const MAX_SECRET_BYTES: usize = 16 * 1024;
 
 /// Returns `(service, account)` = `("dev.draki.spark.ai", "<provider>")`.
 pub const fn secret_slot(provider: AiProviderKind) -> (&'static str, &'static str) {
@@ -51,7 +55,7 @@ impl SecretStore for UnsupportedSecretStore {
     }
 }
 
-/// Zeroizing in-memory [`SecretStore`] for deterministic unit tests and sandboxes.
+/// Poison-tolerant, zeroizing in-memory [`SecretStore`] for deterministic unit tests and sandboxes.
 #[derive(Default)]
 pub struct InMemorySecretStore {
     slots: Mutex<BTreeMap<String, Vec<u8>>>,
@@ -65,13 +69,11 @@ impl InMemorySecretStore {
     /// Checks whether an exact `<service>:<account>` key (such as
     /// `"dev.draki.spark.ai:openai"`) is stored.
     pub fn contains_slot_key(&self, slot_key: &str) -> bool {
-        let guard = self.slots.lock().expect("secret store mutex poisoned");
-        guard.contains_key(slot_key)
+        lock_poison_tolerant(&self.slots).contains_key(slot_key)
     }
 
     pub fn len(&self) -> usize {
-        let guard = self.slots.lock().expect("secret store mutex poisoned");
-        guard.len()
+        lock_poison_tolerant(&self.slots).len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -91,9 +93,9 @@ impl fmt::Debug for InMemorySecretStore {
 
 impl Drop for InMemorySecretStore {
     fn drop(&mut self) {
-        let mut guard = self.slots.lock().expect("secret store mutex poisoned");
+        let mut guard = lock_poison_tolerant(&self.slots);
         for bytes in guard.values_mut() {
-            zeroize_bytes(bytes);
+            zeroize_vec(bytes);
         }
         guard.clear();
     }
@@ -102,14 +104,14 @@ impl Drop for InMemorySecretStore {
 impl SecretStore for InMemorySecretStore {
     fn has_secret(&self, service: &str, account: &str) -> anyhow::Result<bool> {
         let key = format_slot_key(service, account)?;
-        let guard = self.slots.lock().expect("secret store mutex poisoned");
+        let guard = lock_poison_tolerant(&self.slots);
         Ok(guard.contains_key(&key))
     }
 
     fn get_secret(&self, service: &str, account: &str) -> anyhow::Result<Option<String>> {
         let key = format_slot_key(service, account)?;
         let raw = {
-            let guard = self.slots.lock().expect("secret store mutex poisoned");
+            let guard = lock_poison_tolerant(&self.slots);
             guard.get(&key).cloned()
         };
         let Some(mut bytes) = raw else {
@@ -118,7 +120,7 @@ impl SecretStore for InMemorySecretStore {
         let decoded = std::str::from_utf8(&bytes)
             .map(str::to_owned)
             .map_err(|_| anyhow::anyhow!("stored secret is not valid UTF-8"));
-        zeroize_bytes(&mut bytes);
+        zeroize_vec(&mut bytes);
         decoded.map(Some)
     }
 
@@ -126,11 +128,11 @@ impl SecretStore for InMemorySecretStore {
         let key = format_slot_key(service, account)?;
         validate_secret_value(secret)?;
         let previous = {
-            let mut guard = self.slots.lock().expect("secret store mutex poisoned");
+            let mut guard = lock_poison_tolerant(&self.slots);
             guard.insert(key, secret.as_bytes().to_vec())
         };
         if let Some(mut old) = previous {
-            zeroize_bytes(&mut old);
+            zeroize_vec(&mut old);
         }
         Ok(())
     }
@@ -138,11 +140,11 @@ impl SecretStore for InMemorySecretStore {
     fn delete_secret(&self, service: &str, account: &str) -> anyhow::Result<()> {
         let key = format_slot_key(service, account)?;
         let removed = {
-            let mut guard = self.slots.lock().expect("secret store mutex poisoned");
+            let mut guard = lock_poison_tolerant(&self.slots);
             guard.remove(&key)
         };
         if let Some(mut old) = removed {
-            zeroize_bytes(&mut old);
+            zeroize_vec(&mut old);
         }
         Ok(())
     }
@@ -221,16 +223,24 @@ fn validate_secret_value(secret: &str) -> anyhow::Result<()> {
     if secret.is_empty() {
         bail!("API key must not be empty");
     }
+    if secret.len() > MAX_SECRET_BYTES {
+        bail!("API key exceeds {MAX_SECRET_BYTES} bytes");
+    }
     if secret.chars().any(char::is_control) {
         bail!("API key must not contain control characters");
     }
     Ok(())
 }
 
-fn zeroize_bytes(bytes: &mut [u8]) {
-    for slot in bytes {
+fn zeroize_vec(bytes: &mut Vec<u8>) {
+    let cap = bytes.capacity();
+    if bytes.len() < cap {
+        bytes.resize(cap, 0);
+    }
+    for slot in bytes.as_mut_slice() {
         // SAFETY: `slot` is a valid, aligned, mutable reference to an initialized `u8`.
         unsafe { std::ptr::write_volatile(slot, 0) };
     }
     compiler_fence(Ordering::SeqCst);
+    bytes.clear();
 }

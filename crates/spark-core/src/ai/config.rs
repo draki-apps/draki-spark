@@ -1,17 +1,17 @@
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::path::Path;
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use super::error::AiError;
 use super::url_guard::validate_base_url;
+use crate::stores::io::{StoreFileRead, backup_corrupt_file, read_store_file, write_atomic};
 
 /// File inside Spark's configuration directory holding non-secret AI settings.
 pub const AI_CONFIG_FILE: &str = "ai.json";
 
+const MAX_AI_CONFIG_BYTES: u64 = 1024 * 1024;
 const DEFAULT_TEMPERATURE: f32 = 0.3;
 const DEFAULT_MAX_TOKENS: u32 = 2048;
 const MAX_ALLOWED_TOKENS: u32 = 131_072;
@@ -216,15 +216,32 @@ impl AiConfig {
         validate_model_name(self.effective_model())
     }
 
-    /// Loads `<config_dir>/ai.json`, returning [`Default`] when missing or unreadable.
+    /// Loads `<config_dir>/ai.json` with symlink rejection and a 1 MiB cap,
+    /// backing up corrupt JSON to `ai.json.corrupt` and returning [`Default`].
     pub fn load_or_default(config_dir: &Path) -> Self {
-        let Ok(raw) = fs::read_to_string(config_dir.join(AI_CONFIG_FILE)) else {
-            return Self::default();
-        };
-        serde_json::from_str(&raw).unwrap_or_default()
+        let path = config_dir.join(AI_CONFIG_FILE);
+        match read_store_file(&path, MAX_AI_CONFIG_BYTES) {
+            StoreFileRead::Bytes(bytes) => {
+                if bytes.iter().all(u8::is_ascii_whitespace) {
+                    backup_corrupt_file(&path, Some(&bytes));
+                    return Self::default();
+                }
+                match serde_json::from_slice::<Self>(&bytes) {
+                    Ok(cfg) => cfg,
+                    Err(_) => {
+                        backup_corrupt_file(&path, Some(&bytes));
+                        Self::default()
+                    }
+                }
+            }
+            StoreFileRead::Missing
+            | StoreFileRead::CorruptOrOversized
+            | StoreFileRead::Symlink
+            | StoreFileRead::IoError => Self::default(),
+        }
     }
 
-    /// Validates URL safety and atomically persists `<config_dir>/ai.json`.
+    /// Validates URL safety and atomically persists `<config_dir>/ai.json` (`0o600`, symlink-safe).
     pub fn save(&self, config_dir: &Path) -> anyhow::Result<()> {
         self.validate().context("invalid AI configuration")?;
         let mut normalized = self.clone();
@@ -237,7 +254,7 @@ impl AiConfig {
         if !json.ends_with('\n') {
             json.push('\n');
         }
-        atomic_write_config(&config_dir.join(AI_CONFIG_FILE), json.as_bytes())
+        write_atomic(&config_dir.join(AI_CONFIG_FILE), json.as_bytes())
     }
 }
 
@@ -253,57 +270,13 @@ pub(crate) fn validate_model_name(model: &str) -> Result<(), AiError> {
             reason: "model name exceeds 256 characters".to_string(),
         });
     }
-    if trimmed
-        .chars()
-        .any(|ch| ch.is_control() || matches!(ch, '?' | '#' | '\\'))
-        || trimmed.contains("..")
+    if trimmed.chars().any(|ch| {
+        ch.is_control() || ch.is_whitespace() || matches!(ch, '?' | '#' | '\\' | '%' | '@')
+    }) || trimmed.contains("..")
     {
         return Err(AiError::InvalidModel {
             reason: format!("model name `{trimmed}` contains unsafe characters"),
         });
-    }
-    Ok(())
-}
-
-fn atomic_write_config(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("create directory {}", parent.display()))?;
-    }
-    let Some(file_name) = path.file_name() else {
-        bail!("config path {} has no file name", path.display());
-    };
-    let mut tmp_name = file_name.to_os_string();
-    tmp_name.push(".tmp");
-    let tmp_path = path.with_file_name(tmp_name);
-
-    let write_result = (|| -> anyhow::Result<()> {
-        let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options
-            .open(&tmp_path)
-            .with_context(|| format!("open {}", tmp_path.display()))?;
-        file.write_all(bytes)
-            .with_context(|| format!("write {}", tmp_path.display()))?;
-        file.sync_all()
-            .with_context(|| format!("sync {}", tmp_path.display()))?;
-        Ok(())
-    })();
-
-    if let Err(err) = write_result {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
-    }
-    if let Err(err) = fs::rename(&tmp_path, path) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err).with_context(|| format!("replace {}", path.display()));
     }
     Ok(())
 }

@@ -9,6 +9,7 @@ mod commands;
 mod config;
 mod error;
 mod protocol;
+mod request;
 mod secrets;
 mod url_guard;
 

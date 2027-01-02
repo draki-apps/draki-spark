@@ -3,38 +3,66 @@ use std::collections::HashMap;
 
 use crate::model::SearchItem;
 
-const LATCH_BOOST: i64 = 5_000;
-const EXACT_TITLE_BOOST: i64 = 3_200;
-const PREFIX_TITLE_BOOST: i64 = 1_800;
-const USAGE_BOOST_CAP: i64 = 1_200;
+pub(super) const LATCH_BOOST: i64 = 5_000;
+pub(super) const EXACT_TITLE_BOOST: i64 = 3_200;
+pub(super) const PREFIX_TITLE_BOOST: i64 = 1_800;
+pub(super) const USAGE_BOOST_CAP: i64 = 1_200;
 const USAGE_CAP_COUNT_THRESHOLD: u32 = 121;
-const STACK_SORT_CAP: usize = 64;
+const STACK_SORT_CAP: usize = 256;
+const STACK_FOLDED_QUERY_CAP: usize = 64;
 
-/// Re-scores `items` in place and sorts them deterministically.
-///
-/// Boosts stack on the provider score:
-/// - keyword latch (`latched_id`) adds `+5_000`
-/// - exact title match adds `+3_200`; a prefix match adds `+1_800` (not both)
-/// - usage adds `((count + 1).ln() * 250)` capped at `+1_200`
-///
-/// The cap keeps history from outranking an exact or prefix title hit on equal base scores,
-/// and the latch boost stays above exact-plus-max-usage. Ties break by score descending,
-/// then shorter title (in Unicode scalar values), then title lexicographically, then original
-/// input position (strictly stable without merge-sort scratch allocations).
+#[derive(Clone, Copy)]
+struct RankSlot {
+    score: i64,
+    index: usize,
+}
+
+enum PreparedQuery<'a> {
+    Empty,
+    Ascii(&'a [u8]),
+    UnicodeSlice(&'a [char]),
+    UnicodeLong(&'a str),
+}
+
+impl<'a> PreparedQuery<'a> {
+    #[inline]
+    fn prepare(raw_query: &'a str, scratch: &'a mut [char; STACK_FOLDED_QUERY_CAP]) -> Self {
+        let trimmed = raw_query.trim();
+        if trimmed.is_empty() {
+            return Self::Empty;
+        }
+        if trimmed.is_ascii() {
+            return Self::Ascii(trimmed.as_bytes());
+        }
+        let mut len = 0usize;
+        for ch in trimmed.chars().flat_map(char::to_lowercase) {
+            if len >= STACK_FOLDED_QUERY_CAP {
+                return Self::UnicodeLong(trimmed);
+            }
+            scratch[len] = ch;
+            len += 1;
+        }
+        Self::UnicodeSlice(&scratch[..len])
+    }
+}
+
+/// Re-scores `items` in place and sorts them deterministically with zero heap allocations
+/// for up to 256 items and pre-folded Unicode query buffers.
 pub fn rank_items_smart(
     items: &mut [SearchItem],
     query: &str,
     latched_id: Option<&str>,
     usage_counts: &HashMap<String, u32>,
 ) {
-    let trimmed_query = query.trim();
+    let mut query_scratch = ['\0'; STACK_FOLDED_QUERY_CAP];
+    let prepared = PreparedQuery::prepare(query, &mut query_scratch);
     let has_usage = !usage_counts.is_empty();
     for item in items.iter_mut() {
-        let mut boost = title_boost(&item.title, trimmed_query);
+        let mut boost = title_boost_prepared(&item.title, &prepared);
         if latched_id == Some(item.id.as_str()) {
             boost = boost.saturating_add(LATCH_BOOST);
         }
-        if has_usage && let Some(&count) = usage_counts.get(&item.id) {
+        if has_usage && let Some(&count) = usage_counts.get(item.id.as_str()) {
             boost = boost.saturating_add(bounded_usage_boost(count));
         }
         item.score = item.score.saturating_add(boost);
@@ -52,21 +80,35 @@ fn title_char_len(title: &str) -> usize {
 }
 
 #[inline]
+fn cmp_slots(items: &[SearchItem], left: RankSlot, right: RankSlot) -> Ordering {
+    right
+        .score
+        .cmp(&left.score)
+        .then_with(|| cmp_item_tiebreak(items, left.index, right.index))
+}
+
+#[inline]
 fn cmp_item_indices(items: &[SearchItem], li: usize, ri: usize) -> Ordering {
     items[ri]
         .score
         .cmp(&items[li].score)
-        .then_with(|| title_char_len(&items[li].title).cmp(&title_char_len(&items[ri].title)))
+        .then_with(|| cmp_item_tiebreak(items, li, ri))
+}
+
+#[inline]
+fn cmp_item_tiebreak(items: &[SearchItem], li: usize, ri: usize) -> Ordering {
+    title_char_len(&items[li].title)
+        .cmp(&title_char_len(&items[ri].title))
         .then_with(|| items[li].title.cmp(&items[ri].title))
         .then_with(|| li.cmp(&ri))
 }
 
-fn apply_index_permutation(items: &mut [SearchItem], order: &mut [usize]) {
+fn apply_slot_permutation(items: &mut [SearchItem], slots: &mut [RankSlot]) {
     for start in 0..items.len() {
         let mut dst = start;
         loop {
-            let src = order[dst];
-            order[dst] = dst;
+            let src = slots[dst].index;
+            slots[dst].index = dst;
             if src == start {
                 break;
             }
@@ -82,54 +124,105 @@ pub(super) fn sort_ranked_items(items: &mut [SearchItem]) {
         return;
     }
     if len <= STACK_SORT_CAP {
-        let mut stack_order = [0_usize; STACK_SORT_CAP];
-        for (slot, idx) in stack_order[..len].iter_mut().zip(0..len) {
-            *slot = idx;
+        let mut stack_slots = [RankSlot { score: 0, index: 0 }; STACK_SORT_CAP];
+        for (idx, slot) in stack_slots[..len].iter_mut().enumerate() {
+            *slot = RankSlot {
+                score: items[idx].score,
+                index: idx,
+            };
         }
-        stack_order[..len].sort_unstable_by(|&li, &ri| cmp_item_indices(items, li, ri));
-        apply_index_permutation(items, &mut stack_order[..len]);
+        stack_slots[..len].sort_unstable_by(|&l, &r| cmp_slots(items, l, r));
+        apply_slot_permutation(items, &mut stack_slots[..len]);
     } else {
-        let mut heap_order: Vec<usize> = (0..len).collect();
-        heap_order.sort_unstable_by(|&li, &ri| cmp_item_indices(items, li, ri));
-        apply_index_permutation(items, &mut heap_order);
+        let mut heap_slots: Vec<RankSlot> = items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| RankSlot {
+                score: item.score,
+                index,
+            })
+            .collect();
+        heap_slots.sort_unstable_by(|&l, &r| cmp_slots(items, l, r));
+        apply_slot_permutation(items, &mut heap_slots);
     }
 }
 
-fn title_boost(title: &str, query: &str) -> i64 {
-    if query.is_empty() {
+#[cfg(test)]
+pub(super) fn title_boost(title: &str, query: &str) -> i64 {
+    let mut scratch = ['\0'; STACK_FOLDED_QUERY_CAP];
+    let prepared = PreparedQuery::prepare(query, &mut scratch);
+    title_boost_prepared(title, &prepared)
+}
+
+#[inline]
+fn title_boost_prepared(raw_title: &str, query: &PreparedQuery<'_>) -> i64 {
+    if matches!(query, PreparedQuery::Empty) {
         return 0;
     }
-    let title = title.trim();
+    let title = raw_title.trim();
     if title.is_empty() {
         return 0;
     }
-    if title.is_ascii() && query.is_ascii() {
-        if title.len() < query.len() {
-            return 0;
+    match query {
+        PreparedQuery::Empty => 0,
+        PreparedQuery::Ascii(q_bytes) => {
+            if title.is_ascii() {
+                if title.len() < q_bytes.len() {
+                    return 0;
+                }
+                if title.as_bytes().eq_ignore_ascii_case(q_bytes) {
+                    return EXACT_TITLE_BOOST;
+                }
+                if title.as_bytes()[..q_bytes.len()].eq_ignore_ascii_case(q_bytes) {
+                    return PREFIX_TITLE_BOOST;
+                }
+                0
+            } else {
+                unicode_title_boost_iter(
+                    title,
+                    q_bytes.iter().map(|&b| char::from(b.to_ascii_lowercase())),
+                )
+            }
         }
-        if title.eq_ignore_ascii_case(query) {
-            return EXACT_TITLE_BOOST;
+        PreparedQuery::UnicodeSlice(folded) => unicode_title_boost_slice(title, folded),
+        PreparedQuery::UnicodeLong(q_str) => {
+            unicode_title_boost_iter(title, q_str.chars().flat_map(char::to_lowercase))
         }
-        if title.as_bytes()[..query.len()].eq_ignore_ascii_case(query.as_bytes()) {
-            return PREFIX_TITLE_BOOST;
-        }
-        return 0;
     }
-    unicode_title_boost(title, query)
 }
 
-/// Zero-allocation Unicode case-folding exact & char-boundary prefix matcher.
-fn unicode_title_boost(title: &str, query: &str) -> i64 {
-    let mut query_lower = query.chars().flat_map(char::to_lowercase);
-    let mut title_chars = title.chars();
-    loop {
-        let Some(t_ch) = title_chars.next() else {
-            return if query_lower.next().is_none() {
-                EXACT_TITLE_BOOST
-            } else {
-                0
-            };
+/// Zero-allocation pre-folded Unicode case-folding exact & char-boundary prefix matcher.
+#[inline]
+fn unicode_title_boost_slice(title: &str, query_folded: &[char]) -> i64 {
+    let mut q_pos = 0usize;
+    let q_len = query_folded.len();
+    for t_ch in title.chars() {
+        let mut t_lower = t_ch.to_lowercase();
+        let Some(first_t) = t_lower.next() else {
+            continue;
         };
+        if q_pos == q_len {
+            return PREFIX_TITLE_BOOST;
+        }
+        if first_t != query_folded[q_pos] {
+            return 0;
+        }
+        q_pos += 1;
+        for rest_t in t_lower {
+            if query_folded.get(q_pos) != Some(&rest_t) {
+                return 0;
+            }
+            q_pos += 1;
+        }
+    }
+    if q_pos == q_len { EXACT_TITLE_BOOST } else { 0 }
+}
+
+fn unicode_title_boost_iter<I>(title: &str, mut query_lower: I) -> i64
+where
+    I: Iterator<Item = char>,
+{
+    for t_ch in title.chars() {
         let mut t_lower = t_ch.to_lowercase();
         let Some(first_t) = t_lower.next() else {
             continue;
@@ -146,9 +239,14 @@ fn unicode_title_boost(title: &str, query: &str) -> i64 {
             }
         }
     }
+    if query_lower.next().is_none() {
+        EXACT_TITLE_BOOST
+    } else {
+        0
+    }
 }
 
-fn bounded_usage_boost(count: u32) -> i64 {
+pub(super) fn bounded_usage_boost(count: u32) -> i64 {
     if count == 0 {
         return 0;
     }
@@ -160,153 +258,5 @@ fn bounded_usage_boost(count: u32) -> i64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::HashMap;
-
-    use super::{
-        EXACT_TITLE_BOOST, LATCH_BOOST, PREFIX_TITLE_BOOST, USAGE_BOOST_CAP, bounded_usage_boost,
-        rank_items_smart, title_boost,
-    };
-    use crate::model::{ItemAction, ItemKind, SearchItem};
-
-    fn ranked_item(id: &str, title: &str, score: i64) -> SearchItem {
-        SearchItem {
-            id: id.to_string(),
-            title: title.to_string(),
-            subtitle: String::new(),
-            kind: ItemKind::SystemCommand,
-            icon_key: "test".to_string(),
-            path: None,
-            preview_text: None,
-            badge: None,
-            autocomplete: None,
-            score,
-            primary_action: ItemAction::CompleteQuery {
-                query: String::new(),
-            },
-            secondary_actions: Vec::new(),
-            control: None,
-        }
-    }
-
-    #[test]
-    fn smart_rank_caps_usage_and_prefers_latch_then_exact_title() {
-        let mut counts = HashMap::new();
-        counts.insert("popular-prefix".to_string(), u32::MAX);
-        counts.insert("popular-exact".to_string(), 10);
-        counts.insert("zero-count".to_string(), 0);
-
-        let mut items = vec![
-            ranked_item("popular-prefix", "Calendar Export", 50),
-            ranked_item("popular-exact", "Notes", 50),
-            ranked_item("exact", "Calendar", 50),
-            ranked_item("latched", "zzzz latched", 50),
-            ranked_item("zero-count", "Other", 50),
-        ];
-        rank_items_smart(&mut items, " calendar ", Some("latched"), &counts);
-
-        assert_eq!(items[0].id, "latched");
-        assert_eq!(items[0].score, 50 + LATCH_BOOST);
-        assert_eq!(items[1].id, "exact");
-        assert_eq!(items[1].score, 50 + EXACT_TITLE_BOOST);
-        assert_eq!(items[2].id, "popular-prefix");
-        let prefix_usage = items[2].score - 50 - PREFIX_TITLE_BOOST;
-        assert_eq!(prefix_usage, USAGE_BOOST_CAP);
-        let expected_ten = ((f64::from(10) + 1.0).ln() * 250.0) as i64;
-        assert!(expected_ten < USAGE_BOOST_CAP);
-        assert_eq!(
-            items
-                .iter()
-                .find(|item| item.id == "popular-exact")
-                .expect("popular-exact")
-                .score,
-            50 + expected_ten
-        );
-        assert_eq!(
-            items
-                .iter()
-                .find(|item| item.id == "zero-count")
-                .expect("zero-count")
-                .score,
-            50
-        );
-        assert_eq!(bounded_usage_boost(0), 0);
-        assert!(bounded_usage_boost(120) < USAGE_BOOST_CAP);
-        assert_eq!(bounded_usage_boost(121), USAGE_BOOST_CAP);
-    }
-
-    #[test]
-    fn smart_rank_prefix_beats_history_and_ties_break_stably_across_stack_and_heap_paths() {
-        let mut counts = HashMap::new();
-        counts.insert("old".to_string(), 100_000);
-        let mut items = vec![
-            ranked_item("old", "Something Else", 0),
-            ranked_item("prefix", "Spark Notes", 0),
-        ];
-        rank_items_smart(&mut items, "spark", None, &counts);
-        assert_eq!(items[0].id, "prefix");
-        assert_eq!(items[0].score, PREFIX_TITLE_BOOST);
-        assert_eq!(items[1].score, USAGE_BOOST_CAP);
-
-        let mut tied = vec![
-            ranked_item("1", "bb", 5),
-            ranked_item("2", "aa", 5),
-            ranked_item("3", "c", 5),
-            ranked_item("4", "ddd", 5),
-            ranked_item("5", "aa", 5),
-        ];
-        rank_items_smart(&mut tied, "", None, &HashMap::new());
-        let order: Vec<_> = tied.iter().map(|item| item.id.as_str()).collect();
-        assert_eq!(order, vec!["3", "2", "5", "1", "4"]);
-
-        let mut large: Vec<SearchItem> = (0..80)
-            .map(|idx| ranked_item(&format!("row-{idx}"), "重复标题", (idx % 3) as i64))
-            .collect();
-        rank_items_smart(&mut large, "", None, &HashMap::new());
-        let top_band: Vec<_> = large
-            .iter()
-            .filter(|it| it.score == 2)
-            .map(|it| it.id.as_str())
-            .collect();
-        assert_eq!(top_band[0], "row-2");
-        assert_eq!(top_band[1], "row-5");
-    }
-
-    #[test]
-    fn title_boost_handles_empty_cjk_unicode_case_folding_urls_and_extreme_scores() {
-        assert_eq!(title_boost("", ""), 0);
-        assert_eq!(title_boost("   ", "spark"), 0);
-        assert_eq!(title_boost("日历", ""), 0);
-        assert_eq!(title_boost("日历", "ab"), 0);
-        assert_eq!(title_boost("日历", "日历导出"), 0);
-        assert_eq!(title_boost("日历导出", "日历"), PREFIX_TITLE_BOOST);
-        assert_eq!(title_boost("  日历  ", "日历"), EXACT_TITLE_BOOST);
-        assert_eq!(title_boost("Éditeur Texte", "éditeur"), PREFIX_TITLE_BOOST);
-        assert_eq!(title_boost("Éditeur", "éditeur"), EXACT_TITLE_BOOST);
-        assert_eq!(title_boost("STRAẞE", "straße"), EXACT_TITLE_BOOST);
-        assert_eq!(title_boost("Москва", "моск"), PREFIX_TITLE_BOOST);
-        assert_eq!(title_boost("İzmir", "i\u{0307}zmir"), EXACT_TITLE_BOOST);
-        assert_eq!(title_boost("İzmir", "i"), 0);
-        assert_eq!(
-            title_boost("file:///var/tmp/spark/readme", "FILE:///VAR/TMP"),
-            PREFIX_TITLE_BOOST
-        );
-        assert_eq!(
-            title_boost("/var/tmp/项目 文档/说明.md", "/var/tmp/项目 文档"),
-            PREFIX_TITLE_BOOST
-        );
-
-        let mut extreme = vec![
-            ranked_item("min", "", i64::MIN),
-            ranked_item("max", "日", i64::MAX - 10),
-            ranked_item("ascii2", "aa", 10),
-            ranked_item("cjk1", "日", 10),
-        ];
-        rank_items_smart(&mut extreme, "日", Some("max"), &HashMap::new());
-        assert_eq!(extreme[0].id, "max");
-        assert_eq!(extreme[0].score, i64::MAX);
-        assert_eq!(extreme[1].id, "cjk1");
-        assert_eq!(extreme[2].id, "ascii2");
-        assert_eq!(extreme[3].id, "min");
-    }
-}
+#[path = "rank_tests.rs"]
+mod tests;
