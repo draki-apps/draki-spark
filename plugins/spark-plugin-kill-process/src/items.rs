@@ -200,6 +200,9 @@ fn score_field(term: &mut TermQuery, field: &str) -> i64 {
     if field.is_empty() {
         return 0;
     }
+    if field.is_ascii() && term.lower.is_ascii() {
+        return score_field_ascii(term, field);
+    }
     let lower = field.to_lowercase();
     if lower == term.lower {
         return 1_000;
@@ -224,6 +227,37 @@ fn score_field(term: &mut TermQuery, field: &str) -> i64 {
     }
     if lower.contains(&term.lower) {
         return 450;
+    }
+    term.scorer
+        .score(&[field])
+        .map_or(0, |s| 100 + s.clamp(0, 300))
+}
+
+fn score_field_ascii(term: &mut TermQuery, field: &str) -> i64 {
+    let fb = field.as_bytes();
+    let tb = term.lower.as_bytes();
+    if tb.len() <= fb.len() {
+        if fb.len() == tb.len() && fb.eq_ignore_ascii_case(tb) {
+            return 1_000;
+        }
+        if fb[..tb.len()].eq_ignore_ascii_case(tb) {
+            return 820;
+        }
+        let mut found_any = false;
+        for (idx, window) in fb.windows(tb.len()).enumerate() {
+            if window.eq_ignore_ascii_case(tb) {
+                if idx == 0 {
+                    return 820;
+                }
+                if !fb[idx - 1].is_ascii_alphanumeric() {
+                    return 700;
+                }
+                found_any = true;
+            }
+        }
+        if found_any {
+            return 450;
+        }
     }
     term.scorer
         .score(&[field])

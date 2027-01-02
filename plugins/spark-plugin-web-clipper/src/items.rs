@@ -303,9 +303,15 @@ fn scheme_token(text: &str) -> Option<&str> {
     let token = text
         .trim()
         .trim_matches(|ch| matches!(ch, '<' | '>' | '"' | '\''));
-    let lower = token.to_ascii_lowercase();
-    (lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("www."))
-        .then_some(token)
+    (starts_with_ascii_ci(token, "http://")
+        || starts_with_ascii_ci(token, "https://")
+        || starts_with_ascii_ci(token, "www."))
+    .then_some(token)
+}
+
+fn starts_with_ascii_ci(text: &str, prefix: &str) -> bool {
+    text.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 fn url_candidate(text: &str) -> Option<&str> {

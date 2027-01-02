@@ -70,10 +70,13 @@ fn scored(entries: &[QuicklinkEntry], query: &str, home: Option<&str>) -> Vec<Re
 }
 
 fn item(entry: &QuicklinkEntry, target: super::store::Resolved, score: i64) -> ResultItem {
+    let is_safe_url = !target.is_path && !is_dangerous_url_scheme(&target.value);
     let primary = if target.is_path {
         action_open_path(&entry.id, target.value.clone())
-    } else {
+    } else if is_safe_url {
         action_open_url(&entry.id, target.value.clone())
+    } else {
+        action_copy(&entry.id, target.value.clone())
     };
     ResultItem {
         id: format!("ql:{}", entry.id),
@@ -101,6 +104,26 @@ fn item(entry: &QuicklinkEntry, target: super::store::Resolved, score: i64) -> R
     }
 }
 
+fn is_dangerous_url_scheme(url: &str) -> bool {
+    let Some(colon) = url.find(':') else {
+        return false;
+    };
+    // Strip ASCII whitespace/control bytes inside the scheme prefix without allocating.
+    let mut buf = [0_u8; 16];
+    let mut len = 0_usize;
+    for ch in url[..colon].chars() {
+        if ch.is_control() || ch.is_whitespace() {
+            continue;
+        }
+        if !ch.is_ascii() || len >= buf.len() {
+            return false;
+        }
+        buf[len] = (ch as u8).to_ascii_lowercase();
+        len += 1;
+    }
+    matches!(&buf[..len], b"javascript" | b"vbscript" | b"data" | b"blob")
+}
+
 fn split_keyword(input: &str) -> Option<(&str, &str)> {
     let (keyword, arg) = input.split_once(char::is_whitespace)?;
     if keyword.is_empty() {
@@ -108,9 +131,4 @@ fn split_keyword(input: &str) -> Option<(&str, &str)> {
     } else {
         Some((keyword, arg.trim()))
     }
-}
-
-#[allow(dead_code)]
-fn _copy(text: String) -> spark_plugin_guest::ItemAction {
-    action_copy("copy", text)
 }

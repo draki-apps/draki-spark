@@ -158,16 +158,31 @@ fn token_score(emoji: &Emoji, base_no_vs: &str, token: &str) -> i64 {
     if emoji.glyph == token || (!tok_no_vs.is_empty() && base_no_vs == tok_no_vs) {
         return 500;
     }
-    let name = emoji.name.to_ascii_lowercase();
-    let mut best = match_text(&name, token, 400, 250, 120);
+    let mut best = match_text_ci(emoji.name, token, 400, 250, 120);
     for keyword in emoji.keywords {
-        let lowered = keyword.to_ascii_lowercase();
-        best = best.max(match_text(&lowered, token, 360, 220, 100));
+        best = best.max(match_text_ci(keyword, token, 360, 220, 100));
     }
     best
 }
 
-fn match_text(haystack: &str, token: &str, exact: i64, prefix: i64, contains: i64) -> i64 {
+fn match_text_ci(haystack: &str, token: &str, exact: i64, prefix: i64, contains: i64) -> i64 {
+    if haystack.is_ascii() && token.is_ascii() {
+        let hb = haystack.as_bytes();
+        let tb = token.as_bytes();
+        if tb.len() > hb.len() {
+            return 0;
+        }
+        if hb.len() == tb.len() && hb.eq_ignore_ascii_case(tb) {
+            return exact;
+        }
+        if hb[..tb.len()].eq_ignore_ascii_case(tb) {
+            return prefix;
+        }
+        if hb.windows(tb.len()).any(|w| w.eq_ignore_ascii_case(tb)) {
+            return contains;
+        }
+        return 0;
+    }
     if haystack == token {
         exact
     } else if haystack.starts_with(token) {

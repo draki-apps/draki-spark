@@ -180,8 +180,11 @@ pub fn process_basename(command: &str) -> String {
             return leaf.to_owned();
         }
     }
-    let lower = trimmed.to_ascii_lowercase();
-    if let Some(exe_pos) = lower.find(".exe") {
+    if let Some(exe_pos) = trimmed
+        .as_bytes()
+        .windows(4)
+        .position(|w| w.eq_ignore_ascii_case(b".exe"))
+    {
         let end = exe_pos + 4;
         let next_ok = trimmed
             .get(end..)

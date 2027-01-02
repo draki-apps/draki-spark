@@ -53,9 +53,10 @@ pub(crate) fn score_menu_command(
     let mut leaf_matched = false;
 
     for term in terms {
+        let needle: Vec<char> = term.chars().flat_map(char::to_lowercase).collect();
         let mut best_seg: Option<(usize, i64)> = None;
         for (idx, seg) in segments.iter().enumerate() {
-            if let Some(mut seg_score) = score_segment(term, seg) {
+            if let Some(mut seg_score) = score_segment(term, &needle, seg) {
                 if idx == leaf_idx {
                     seg_score += 550;
                 }
@@ -89,24 +90,25 @@ pub(crate) fn score_menu_command(
     if leaf_matched {
         total += 300;
     }
-    if let Some(leaf) = segments.last()
-        && let Some(whole_leaf) = score_segment(raw_query.trim(), leaf)
-    {
-        total = total.max(whole_leaf + 900);
+    if let Some(leaf) = segments.last() {
+        let trimmed = raw_query.trim();
+        let q_needle: Vec<char> = trimmed.chars().flat_map(char::to_lowercase).collect();
+        if let Some(whole_leaf) = score_segment(trimmed, &q_needle, leaf) {
+            total = total.max(whole_leaf + 900);
+        }
     }
     // Prefer shallower menu paths when scores are otherwise close.
     total -= (segments.len().min(6) as i64) * 5;
     Some(total)
 }
 
-fn score_segment(term: &str, segment: &str) -> Option<i64> {
+fn score_segment(term: &str, needle: &[char], segment: &str) -> Option<i64> {
     let seg = segment.trim().trim_end_matches(['…', '.']);
     let seg = if seg.is_empty() { segment.trim() } else { seg };
-    if seg.is_empty() || term.is_empty() {
+    if seg.is_empty() || needle.is_empty() {
         return None;
     }
 
-    let needle: Vec<char> = term.chars().flat_map(char::to_lowercase).collect();
     let raw_chars: Vec<char> = seg.chars().collect();
     let hay: Vec<char> = raw_chars
         .iter()
@@ -117,7 +119,7 @@ fn score_segment(term: &str, segment: &str) -> Option<i64> {
     if hay == needle {
         return Some(3_000);
     }
-    if hay.starts_with(&needle) {
+    if hay.starts_with(needle) {
         return Some(2_400 - (hay.len().saturating_sub(needle.len()).min(80) as i64) * 2);
     }
     if needle.len() <= hay.len() {
@@ -144,7 +146,7 @@ fn score_segment(term: &str, segment: &str) -> Option<i64> {
             .enumerate()
             .filter_map(|(i, &c)| (boundaries[i] && !c.is_whitespace()).then_some(c))
             .collect();
-        if initials.starts_with(&needle) {
+        if initials.starts_with(needle) {
             return Some(1_750);
         }
     }

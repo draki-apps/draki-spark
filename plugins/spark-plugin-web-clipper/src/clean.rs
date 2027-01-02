@@ -107,8 +107,22 @@ pub fn clean_url(raw: &str) -> Option<CleanUrlResult> {
 }
 
 fn is_tracking_param(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower.starts_with("utm_") || TRACKING.binary_search(&lower.as_str()).is_ok()
+    if name.len() >= 4 && name.as_bytes()[..4].eq_ignore_ascii_case(b"utm_") {
+        return true;
+    }
+    TRACKING
+        .binary_search_by(|entry| cmp_ascii_ci(entry, name))
+        .is_ok()
+}
+
+fn cmp_ascii_ci(a: &str, b: &str) -> std::cmp::Ordering {
+    for (ab, bb) in a.bytes().zip(b.bytes()) {
+        let ord = ab.to_ascii_lowercase().cmp(&bb.to_ascii_lowercase());
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    a.len().cmp(&b.len())
 }
 
 pub fn fetch_host_allowed(raw: &str) -> bool {

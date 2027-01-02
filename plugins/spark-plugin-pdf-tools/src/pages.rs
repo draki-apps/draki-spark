@@ -93,7 +93,10 @@ pub fn page_spec_from_text(text: &str) -> Result<Option<String>, PageRangeError>
     let mut specs = Vec::new();
     for token in text.split_whitespace() {
         let token = token.trim_matches(|ch: char| matches!(ch, ',' | ';' | ':'));
-        if token.is_empty() || token.to_ascii_lowercase().ends_with(".pdf") {
+        if token.is_empty()
+            || (token.len() >= 4
+                && token.as_bytes()[token.len() - 4..].eq_ignore_ascii_case(b".pdf"))
+        {
             continue;
         }
         let is_range_chars = token

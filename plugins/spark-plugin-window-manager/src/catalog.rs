@@ -65,13 +65,20 @@ fn score_preset(
 }
 
 fn normalize_query(query: &str) -> String {
-    query
-        .trim()
-        .replace(['-', '_'], " ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    let mut out = String::with_capacity(query.len());
+    let mut pending_space = false;
+    for ch in query.trim().chars() {
+        if ch.is_whitespace() || matches!(ch, '-' | '_') {
+            pending_space = true;
+            continue;
+        }
+        if pending_space && !out.is_empty() {
+            out.push(' ');
+        }
+        pending_space = false;
+        out.extend(ch.to_lowercase());
+    }
+    out
 }
 
 pub(crate) fn resolve<'a>(action_id: &'a str, payload: &'a str) -> Option<&'static Preset> {
@@ -92,7 +99,11 @@ fn find(raw: &str) -> Option<&'static Preset> {
 }
 
 fn fields(preset: &Preset) -> Vec<&str> {
-    let mut fields = vec![preset.title, preset.title_zh, preset.subtitle, preset.id];
+    let mut fields = Vec::with_capacity(4 + preset.aliases.len());
+    fields.push(preset.title);
+    fields.push(preset.title_zh);
+    fields.push(preset.subtitle);
+    fields.push(preset.id);
     fields.extend_from_slice(preset.aliases);
     fields
 }
@@ -111,14 +122,16 @@ fn alias_or_title_prefix(normalized_query: &str, preset: &Preset) -> bool {
     if normalized_query.is_empty() {
         return false;
     }
-    preset
-        .title
-        .to_ascii_lowercase()
-        .starts_with(normalized_query)
+    starts_with_ascii_ci(preset.title, normalized_query)
         || preset
             .aliases
             .iter()
-            .any(|alias| alias.to_ascii_lowercase().starts_with(normalized_query))
+            .any(|alias| starts_with_ascii_ci(alias, normalized_query))
+}
+
+fn starts_with_ascii_ci(text: &str, prefix: &str) -> bool {
+    text.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 fn item(preset: &Preset, score: i64) -> ResultItem {

@@ -82,25 +82,26 @@ pub fn route_payload(raw_payload: &str) -> ActionOutcome {
 
 pub fn is_otpauth(payload: &str) -> bool {
     let trimmed = payload.trim();
-    trimmed.to_ascii_lowercase().starts_with("otpauth://")
+    starts_with_ascii_ci(trimmed, "otpauth://")
         && !trimmed
             .chars()
             .any(|ch| ch.is_control() || ch.is_whitespace())
 }
 
 pub fn is_javascript(payload: &str) -> bool {
-    payload
-        .trim()
-        .to_ascii_lowercase()
-        .starts_with("javascript:")
+    starts_with_ascii_ci(payload.trim(), "javascript:")
 }
 
 fn is_script_scheme(payload: &str) -> bool {
-    if is_javascript(payload) {
-        return true;
-    }
-    let lower = payload.trim().to_ascii_lowercase();
-    lower.starts_with("vbscript:") || lower.starts_with("data:")
+    let trimmed = payload.trim();
+    starts_with_ascii_ci(trimmed, "javascript:")
+        || starts_with_ascii_ci(trimmed, "vbscript:")
+        || starts_with_ascii_ci(trimmed, "data:")
+}
+
+fn starts_with_ascii_ci(text: &str, prefix: &str) -> bool {
+    text.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 pub fn classify_openable_url(payload: &str) -> Option<OpenableScheme> {

@@ -247,19 +247,22 @@ fn copied_ocr_outcome(text: &str) -> ActionOutcome {
 }
 
 fn is_ocr_image(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
     [
         ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tiff", ".tif", ".heic",
     ]
     .iter()
-    .any(|ext| lower.ends_with(ext))
+    .any(|ext| ends_with_ascii_ci(path, ext))
 }
 
 fn is_qr_image(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
     [".png", ".jpg", ".jpeg", ".webp", ".bmp"]
         .iter()
-        .any(|ext| lower.ends_with(ext))
+        .any(|ext| ends_with_ascii_ci(path, ext))
+}
+
+fn ends_with_ascii_ci(text: &str, suffix: &str) -> bool {
+    text.len() >= suffix.len()
+        && text.as_bytes()[text.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
 }
 
 impl SparkGuestPlugin for OcrQr {

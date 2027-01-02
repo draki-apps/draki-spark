@@ -116,7 +116,7 @@ fn earliest_placeholder(text: &str) -> Option<(usize, &'static str)> {
 
 fn encode_query_component(input: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut encoded = String::new();
+    let mut encoded = String::with_capacity(input.len());
     for byte in input.as_bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {

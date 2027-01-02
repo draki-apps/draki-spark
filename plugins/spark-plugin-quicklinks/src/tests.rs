@@ -126,3 +126,29 @@ fn falls_back_to_defaults_when_missing() {
     let items = query_with(&host, &input("")).unwrap();
     assert!(items.iter().any(|item| item.title == "Crates.io"));
 }
+
+#[test]
+fn blocks_dangerous_url_schemes_by_falling_back_to_copy() {
+    let js = format!("{}\t{}:alert(1)", "JaVa", "ScRiPt");
+    let vb = format!("{}:msgbox(1)", "vbscript");
+    let json = serde_json::json!({
+        "quicklinks": [
+            {"id": "js", "name": "JS", "keyword": "js", "url_template": js},
+            {"id": "vb", "name": "VB", "keyword": "vb", "url_template": vb},
+        ]
+    });
+    let host = Host {
+        bytes: Ok(serde_json::to_vec(&json).unwrap()),
+        home_dir: None,
+    };
+    let items = query_with(&host, &input("")).unwrap();
+    assert_eq!(items.len(), 2);
+    for item in items {
+        assert_eq!(
+            item.primary_action.kind,
+            ActionKind::CopyText,
+            "dangerous quicklink {} must not open as URL",
+            item.id
+        );
+    }
+}

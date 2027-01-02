@@ -36,21 +36,13 @@ pub(crate) fn styles(words: &[String]) -> Vec<Style> {
             key: "scream",
             subtitle: "SCREAMING_SNAKE_CASE",
             badge: "scream",
-            text: parts
-                .iter()
-                .map(|word| word.to_uppercase())
-                .collect::<Vec<_>>()
-                .join("_"),
+            text: join_upper(&parts, '_'),
         },
         Style {
             key: "title",
             subtitle: "Title Case",
             badge: "title",
-            text: parts
-                .iter()
-                .map(|word| capitalize(word))
-                .collect::<Vec<_>>()
-                .join(" "),
+            text: join_title(&parts, ' '),
         },
         Style {
             key: "dot",
@@ -68,34 +60,60 @@ pub(crate) fn styles(words: &[String]) -> Vec<Style> {
             key: "upper",
             subtitle: "UPPERCASE",
             badge: "upper",
-            text: parts
-                .iter()
-                .map(|word| word.to_uppercase())
-                .collect::<Vec<_>>()
-                .join(" "),
+            text: join_upper(&parts, ' '),
         },
     ]
 }
 
 fn camel(words: &[&str]) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(words.iter().map(|w| w.len()).sum());
     for (index, word) in words.iter().enumerate() {
         if index == 0 {
-            out.push_str(&word.to_lowercase());
+            out.extend(word.chars().flat_map(char::to_lowercase));
         } else {
-            out.push_str(&capitalize(word));
+            push_capitalized(&mut out, word);
         }
     }
     out
 }
 
+fn join_upper(words: &[&str], sep: char) -> String {
+    let mut out = String::with_capacity(
+        words.iter().map(|w| w.len()).sum::<usize>() + words.len().saturating_sub(1),
+    );
+    for (index, word) in words.iter().enumerate() {
+        if index > 0 {
+            out.push(sep);
+        }
+        out.extend(word.chars().flat_map(char::to_uppercase));
+    }
+    out
+}
+
+fn join_title(words: &[&str], sep: char) -> String {
+    let mut out = String::with_capacity(
+        words.iter().map(|w| w.len()).sum::<usize>() + words.len().saturating_sub(1),
+    );
+    for (index, word) in words.iter().enumerate() {
+        if index > 0 {
+            out.push(sep);
+        }
+        push_capitalized(&mut out, word);
+    }
+    out
+}
+
 fn capitalize(word: &str) -> String {
+    let mut out = String::with_capacity(word.len());
+    push_capitalized(&mut out, word);
+    out
+}
+
+fn push_capitalized(out: &mut String, word: &str) {
     let mut chars = word.chars();
     let Some(first) = chars.next() else {
-        return String::new();
+        return;
     };
-    let mut out = String::new();
     out.extend(first.to_uppercase());
     out.extend(chars.flat_map(char::to_lowercase));
-    out
 }

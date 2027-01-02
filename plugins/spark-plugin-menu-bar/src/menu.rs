@@ -84,15 +84,7 @@ pub(crate) fn results(
         let path_json = serde_json::to_string(&command.path).unwrap_or_else(|_| "[]".into());
         let payload = serde_json::json!({ "pid": pid, "path": path_json }).to_string();
         items.push(ResultItem {
-            id: format!(
-                "menu-bar:{pid}:{}",
-                command
-                    .path
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(".")
-            ),
+            id: format_menu_id(pid, &command.path),
             title: truncate_utf8_chars(&command.breadcrumb, MAX_BREADCRUMB_CHARS),
             subtitle: subtitle.clone(),
             icon_key: "command".into(),
@@ -116,6 +108,19 @@ pub(crate) fn results(
         items.truncate(usize::try_from(limit).unwrap_or(items.len()));
     }
     Ok(items)
+}
+
+fn format_menu_id(pid: u32, path: &[usize]) -> String {
+    use std::fmt::Write;
+    let mut id = String::with_capacity(20 + path.len() * 2);
+    let _ = write!(id, "menu-bar:{pid}:");
+    for (idx, seg) in path.iter().enumerate() {
+        if idx > 0 {
+            id.push('.');
+        }
+        let _ = write!(id, "{seg}");
+    }
+    id
 }
 
 pub(crate) fn decode(payload: &str) -> Option<(u32, String)> {
@@ -149,15 +154,17 @@ pub(crate) fn hint(id: &str, title: &str, subtitle: &str) -> ResultItem {
 fn flatten(root: &Value) -> Vec<Command> {
     let mut out = Vec::new();
     let mut budget = Budget { nodes: 0 };
-    walk(root, 0, &[], &[], &mut budget, &mut out);
+    let mut path = Vec::with_capacity(MAX_DEPTH + 1);
+    let mut names = Vec::with_capacity(MAX_DEPTH + 1);
+    walk(root, 0, &mut path, &mut names, &mut budget, &mut out);
     out
 }
 
 fn walk(
     node: &Value,
     depth: usize,
-    path: &[usize],
-    names: &[String],
+    path: &mut Vec<usize>,
+    names: &mut Vec<String>,
     budget: &mut Budget,
     out: &mut Vec<Command>,
 ) {
@@ -176,32 +183,33 @@ fn walk(
         return;
     }
     let clean_title = truncate_utf8_chars(&one_line(raw_title), MAX_SEGMENT_CHARS);
-    let mut next = names.to_vec();
-    if !clean_title.is_empty() && menu_control(role) {
-        next.push(clean_title.clone());
+    let pushed_name = !clean_title.is_empty() && menu_control(role);
+    if pushed_name {
+        names.push(clean_title.clone());
     }
     if command(node, role, &clean_title) {
-        let breadcrumb = next.join(CRUMB);
+        let breadcrumb = names.join(CRUMB);
         out.push(Command {
-            segments: next.clone(),
+            segments: names.clone(),
             breadcrumb,
             badge: shortcut(node),
-            path: path.to_vec(),
+            path: path.clone(),
         });
     }
-    if depth == MAX_DEPTH {
-        return;
-    }
-    let Some(children) = node.get("children").and_then(Value::as_array) else {
-        return;
-    };
-    for (child_index, child) in children.iter().enumerate() {
-        if budget.nodes >= MAX_NODES {
-            break;
+    if depth < MAX_DEPTH
+        && let Some(children) = node.get("children").and_then(Value::as_array)
+    {
+        for (child_index, child) in children.iter().enumerate() {
+            if budget.nodes >= MAX_NODES {
+                break;
+            }
+            path.push(child_index);
+            walk(child, depth + 1, path, names, budget, out);
+            path.pop();
         }
-        let mut child_path = path.to_vec();
-        child_path.push(child_index);
-        walk(child, depth + 1, &child_path, &next, budget, out);
+    }
+    if pushed_name {
+        names.pop();
     }
 }
 
@@ -224,8 +232,16 @@ fn separator(node: &Value, role: &str, title: &str) -> bool {
     node.get("separator")
         .and_then(Value::as_bool)
         .unwrap_or(false)
-        || role.to_ascii_lowercase().contains("separator")
+        || contains_ascii_ci(role, "separator")
         || (role == "AXMenuItem" && (title.is_empty() || title == "-"))
+}
+
+fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
+    let nb = needle.as_bytes();
+    haystack
+        .as_bytes()
+        .windows(nb.len())
+        .any(|w| w.eq_ignore_ascii_case(nb))
 }
 
 fn menu_control(role: &str) -> bool {

@@ -6,11 +6,21 @@ pub(crate) enum HostOs {
 }
 
 pub(crate) fn detect_os(raw: &str) -> Option<HostOs> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "macos" | "darwin" | "mac" => Some(HostOs::Macos),
-        "linux" => Some(HostOs::Linux),
-        "windows" | "win32" | "win" => Some(HostOs::Windows),
-        _ => None,
+    let raw = raw.trim();
+    if raw.eq_ignore_ascii_case("macos")
+        || raw.eq_ignore_ascii_case("darwin")
+        || raw.eq_ignore_ascii_case("mac")
+    {
+        Some(HostOs::Macos)
+    } else if raw.eq_ignore_ascii_case("linux") {
+        Some(HostOs::Linux)
+    } else if raw.eq_ignore_ascii_case("windows")
+        || raw.eq_ignore_ascii_case("win32")
+        || raw.eq_ignore_ascii_case("win")
+    {
+        Some(HostOs::Windows)
+    } else {
+        None
     }
 }
 
@@ -253,17 +263,22 @@ fn hits(query: &str, surface: &str) -> bool {
         return false;
     }
     if !surface.is_ascii() {
-        return query.contains(&surface.to_ascii_lowercase());
+        return query.contains(surface);
     }
-    let phrase = surface.to_ascii_lowercase();
+    let sb = surface.as_bytes();
+    let qb = query.as_bytes();
+    if sb.len() > qb.len() {
+        return false;
+    }
     let mut offset = 0;
-    while let Some(found) = query[offset..].find(&phrase) {
-        let start = offset + found;
-        let end = start + phrase.len();
-        if before_boundary(query, start) && after_boundary(query, end) {
-            return true;
+    while offset + sb.len() <= qb.len() {
+        if qb[offset..offset + sb.len()].eq_ignore_ascii_case(sb) {
+            let end = offset + sb.len();
+            if before_boundary(query, offset) && after_boundary(query, end) {
+                return true;
+            }
         }
-        offset = start + 1;
+        offset += 1;
     }
     false
 }

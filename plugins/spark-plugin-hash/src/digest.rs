@@ -81,8 +81,10 @@ impl Digests {
     }
 
     pub fn matching(&self, expected: &str) -> Option<Algo> {
-        let folded = expected.trim().to_ascii_lowercase();
-        ALGOS.into_iter().find(|algo| self.get(*algo) == folded)
+        let trimmed = expected.trim();
+        ALGOS
+            .into_iter()
+            .find(|algo| self.get(*algo).eq_ignore_ascii_case(trimmed))
     }
 }
 
@@ -171,7 +173,7 @@ pub fn encode_base64(data: &[u8], url_safe: bool) -> String {
     } else {
         b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     };
-    let mut out = String::new();
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     let mut index = 0;
     while index + 3 <= data.len() {
         let value =
@@ -206,6 +208,10 @@ fn push_quantum(out: &mut String, alphabet: &[u8; 64], value: u32, chars: usize)
 
 pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let compact: String = input.chars().filter(|ch| !ch.is_whitespace()).collect();
+    decode_base64_compact(&compact)
+}
+
+fn decode_base64_compact(compact: &str) -> Option<Vec<u8>> {
     if compact.is_empty() {
         return None;
     }
@@ -303,7 +309,7 @@ pub fn looks_like_base64(input: &str) -> bool {
     {
         return false;
     }
-    decode_base64(&compact)
+    decode_base64_compact(&compact)
         .as_deref()
         .and_then(decoded_utf8_text)
         .is_some()

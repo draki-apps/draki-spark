@@ -155,12 +155,17 @@ pub const CSS_NAMED: &[(&str, u32, u8)] = &[
 ];
 
 pub fn css_named_color(input: &str) -> Option<Rgba> {
-    let key = input.trim().to_ascii_lowercase();
-    if key.is_empty() {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || trimmed.len() > 24 || !trimmed.is_ascii() {
         return None;
     }
+    let mut buf = [0_u8; 24];
+    for (dst, src) in buf.iter_mut().zip(trimmed.bytes()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    let key = std::str::from_utf8(&buf[..trimmed.len()]).ok()?;
     let index = CSS_NAMED
-        .binary_search_by_key(&key.as_str(), |(name, _, _)| *name)
+        .binary_search_by_key(&key, |(name, _, _)| *name)
         .ok()?;
     let (_, rgb, alpha) = CSS_NAMED[index];
     Some(from_bytes(
@@ -172,13 +177,13 @@ pub fn css_named_color(input: &str) -> Option<Rgba> {
 }
 
 pub fn named_prefix_matches<'a>(prefix: &str) -> Vec<(&'a str, Rgba)> {
-    let prefix = prefix.trim().to_ascii_lowercase();
-    if prefix.is_empty() || !prefix.chars().all(|ch| ch.is_ascii_alphabetic()) {
+    let trimmed = prefix.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_alphabetic()) {
         return Vec::new();
     }
     CSS_NAMED
         .iter()
-        .filter(|(name, _, _)| named_prefix_hit(name, &prefix))
+        .filter(|(name, _, _)| named_prefix_hit(name, trimmed))
         .take(8)
         .map(|(name, rgb, alpha)| {
             (
@@ -195,14 +200,20 @@ pub fn named_prefix_matches<'a>(prefix: &str) -> Vec<(&'a str, Rgba)> {
 }
 
 fn named_prefix_hit(name: &str, prefix: &str) -> bool {
-    let folded_name = fold_grey(name);
-    let folded_prefix = fold_grey(prefix);
-    name.starts_with(prefix)
-        || folded_name.starts_with(prefix)
-        || name.starts_with(&folded_prefix)
-        || folded_name.starts_with(&folded_prefix)
-}
-
-fn fold_grey(text: &str) -> String {
-    text.replace("grey", "gray")
+    let mut nb = name.bytes();
+    for pb in prefix.bytes() {
+        let Some(b) = nb.next() else {
+            return false;
+        };
+        let p = pb.to_ascii_lowercase();
+        if b == p {
+            continue;
+        }
+        // Treat "grey" and "gray" interchangeably without allocating.
+        let grey_match = (b == b'e' && p == b'a') || (b == b'a' && p == b'e');
+        if !grey_match {
+            return false;
+        }
+    }
+    true
 }

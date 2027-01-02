@@ -179,12 +179,10 @@ pub(crate) fn extract_query_tone(terms: &str) -> (String, QueryTone) {
     let mut kept = Vec::new();
     let mut override_tone = QueryTone::Inherit;
     for raw_tok in terms.split_whitespace() {
-        let lower = raw_tok.to_lowercase();
-        if let Some(rest) = lower
-            .strip_prefix("tone:")
-            .or_else(|| lower.strip_prefix("skin:"))
-        {
-            if matches!(rest, "none" | "default" | "0" | "yellow") {
+        let rest = strip_prefix_ascii_ci(raw_tok, "tone:")
+            .or_else(|| strip_prefix_ascii_ci(raw_tok, "skin:"));
+        if let Some(rest) = rest {
+            if matches_default_tone(rest) {
                 override_tone = QueryTone::DefaultYellow;
                 continue;
             }
@@ -211,4 +209,20 @@ pub(crate) fn extract_query_tone(terms: &str) -> (String, QueryTone) {
         kept.push(raw_tok.to_owned());
     }
     (kept.join(" "), override_tone)
+}
+
+fn strip_prefix_ascii_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = text.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        text.get(prefix.len()..)
+    } else {
+        None
+    }
+}
+
+fn matches_default_tone(value: &str) -> bool {
+    matches!(value, "0")
+        || value.eq_ignore_ascii_case("none")
+        || value.eq_ignore_ascii_case("default")
+        || value.eq_ignore_ascii_case("yellow")
 }

@@ -80,10 +80,10 @@ fn render_item(host: &impl HostApi, content: &str, active_tab: bool) -> Result<R
     let code = qrcode::QrCode::new(content.as_bytes()).map_err(|_| "encode qr".to_owned())?;
     let bytes = render_png(&code);
     let context = host.get_context()?;
+    let key = cache_key(content);
     let path = format!(
-        "{}/spark/qr/{:016x}.png",
+        "{}/spark/qr/{key:016x}.png",
         context.cache_dir.trim_end_matches(['/', '\\']),
-        cache_key(content)
     );
     host.fs_write_bytes(&path, &bytes, false)?;
     let ascii = code
@@ -103,7 +103,7 @@ fn render_item(host: &impl HostApi, content: &str, active_tab: bool) -> Result<R
     };
     let badge = if active_tab {
         "Active Tab"
-    } else if content.to_ascii_lowercase().starts_with("wifi:") {
+    } else if starts_with_ascii_ci(content, "wifi:") {
         "Wi-Fi"
     } else if looks_like_url(content).is_some() {
         "URL"
@@ -251,17 +251,22 @@ pub fn looks_like_url(query: &str) -> Option<String> {
     if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
         return None;
     }
-    let lower = trimmed.to_ascii_lowercase();
-    let candidate = if lower.starts_with("http://") || lower.starts_with("https://") {
-        trimmed.to_owned()
-    } else if lower.starts_with("www.") {
-        format!("https://{trimmed}")
-    } else {
-        return None;
-    };
+    let candidate =
+        if starts_with_ascii_ci(trimmed, "http://") || starts_with_ascii_ci(trimmed, "https://") {
+            trimmed.to_owned()
+        } else if starts_with_ascii_ci(trimmed, "www.") {
+            format!("https://{trimmed}")
+        } else {
+            return None;
+        };
     let parsed = Url::parse(&candidate).ok()?;
     let host = parsed.host_str()?;
     (host.eq_ignore_ascii_case("localhost") || host.contains('.')).then_some(candidate)
+}
+
+fn starts_with_ascii_ci(text: &str, prefix: &str) -> bool {
+    text.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 fn qr_command(query: &str) -> Option<String> {

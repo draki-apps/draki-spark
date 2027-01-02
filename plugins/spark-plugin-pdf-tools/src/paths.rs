@@ -13,7 +13,11 @@ pub(super) fn validate_output_path(path: &str) -> Result<(), String> {
 
 pub(super) fn is_pdf_path(path: &str) -> bool {
     let name = file_name(path);
-    name.len() > 4 && name.to_ascii_lowercase().ends_with(".pdf")
+    ends_with_pdf(name)
+}
+
+fn ends_with_pdf(name: &str) -> bool {
+    name.len() > 4 && name.as_bytes()[name.len() - 4..].eq_ignore_ascii_case(b".pdf")
 }
 
 pub(super) fn parent_dir(path: &str) -> &str {
@@ -43,7 +47,7 @@ pub(super) fn file_name(path: &str) -> &str {
 
 pub(super) fn pdf_stem(path: &str) -> String {
     let name = file_name(path);
-    let stem = if name.len() > 4 && name.to_ascii_lowercase().ends_with(".pdf") {
+    let stem = if ends_with_pdf(name) {
         &name[..name.len() - 4]
     } else {
         name

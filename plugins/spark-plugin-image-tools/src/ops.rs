@@ -145,7 +145,7 @@ impl ImageOperation {
                     "png"
                 }
             }
-            Self::Resize1920 | Self::StripExif => match extension_of(source).as_deref() {
+            Self::Resize1920 | Self::StripExif => match extension_of(source) {
                 Some("jpg" | "jpeg") => "jpg",
                 Some("webp") => "webp",
                 _ => "png",
@@ -179,7 +179,9 @@ pub fn items_for_query(paths: &[PathBuf], query: &str) -> Vec<ResultItem> {
         .map(|path| path.display().to_string())
         .collect::<Vec<_>>()
         .join("\n");
-    let mut items = Vec::new();
+    let path_str = paths.first().map(|path| path.display().to_string());
+    let subtitle = format!("{} image(s)", paths.len());
+    let mut items = Vec::with_capacity(ImageOperation::all().len());
     for operation in ImageOperation::all() {
         let title = operation.title(paths.len());
         let Some(match_score) = scorer.score(&[
@@ -195,14 +197,13 @@ pub fn items_for_query(paths: &[PathBuf], query: &str) -> Vec<ResultItem> {
         } else {
             operation.score() + match_score * 10
         };
-        let path = paths.first().map(|path| path.display().to_string());
         items.push(ResultItem {
             id: format!("image-tools:{}", operation.action_id()),
             title,
-            subtitle: format!("{} image(s)", paths.len()),
+            subtitle: subtitle.clone(),
             icon_key: "image".into(),
             badge: Some(operation.badge().into()),
-            path: path.clone(),
+            path: path_str.clone(),
             preview_text: None,
             autocomplete: None,
             score,
@@ -215,8 +216,9 @@ pub fn items_for_query(paths: &[PathBuf], query: &str) -> Vec<ResultItem> {
                 target: payload.clone(),
                 app_name: None,
             },
-            secondary_actions: path
-                .map(|path| vec![action_reveal("reveal", path)])
+            secondary_actions: path_str
+                .as_ref()
+                .map(|path| vec![action_reveal("reveal", path.clone())])
                 .unwrap_or_default(),
             control: None,
         });
@@ -243,33 +245,37 @@ pub fn empty_state_item(slug: &str, title: &str, subtitle: &str) -> ResultItem {
 }
 
 pub fn is_image_path(path: &Path) -> bool {
-    matches!(
-        extension_of(path).as_deref(),
-        Some("png" | "jpg" | "jpeg" | "webp")
-    )
+    extension_of(path).is_some()
 }
 
-fn extension_of(path: &Path) -> Option<String> {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| ext.to_ascii_lowercase())
+fn extension_of(path: &Path) -> Option<&'static str> {
+    let ext = path.extension().and_then(|ext| ext.to_str())?;
+    if ext.eq_ignore_ascii_case("png") {
+        Some("png")
+    } else if ext.eq_ignore_ascii_case("jpg") {
+        Some("jpg")
+    } else if ext.eq_ignore_ascii_case("jpeg") {
+        Some("jpeg")
+    } else if ext.eq_ignore_ascii_case("webp") {
+        Some("webp")
+    } else {
+        None
+    }
 }
 
 pub fn scan_document(src: &RgbImage, mode: ScanMode) -> RgbImage {
-    let mut image = if mode == ScanMode::CleanNoRedSeal {
-        suppress_red_seals(src)
-    } else {
-        src.clone()
-    };
-    image = paper_tone(&image);
+    let mut image = src.clone();
+    if mode == ScanMode::CleanNoRedSeal {
+        suppress_red_seals_in_place(&mut image);
+    }
+    paper_tone_in_place(&mut image);
     if mode == ScanMode::BlackAndWhite {
-        image = to_bw(&image);
+        to_bw_in_place(&mut image);
     }
     image
 }
 
-fn suppress_red_seals(src: &RgbImage) -> RgbImage {
-    let mut out = src.clone();
+fn suppress_red_seals_in_place(out: &mut RgbImage) {
     for pixel in out.pixels_mut() {
         let [red, green, blue] = pixel.0;
         let redness = red.saturating_sub(green.max(blue));
@@ -278,16 +284,13 @@ fn suppress_red_seals(src: &RgbImage) -> RgbImage {
             *pixel = Rgb([value, value, value]);
         }
     }
-    out
 }
 
-fn paper_tone(src: &RgbImage) -> RgbImage {
-    let mut out = src.clone();
+fn paper_tone_in_place(out: &mut RgbImage) {
     for pixel in out.pixels_mut() {
         let [red, green, blue] = pixel.0;
         *pixel = Rgb([tone(red), tone(green), tone(blue)]);
     }
-    out
 }
 
 fn tone(value: u8) -> u8 {
@@ -295,8 +298,7 @@ fn tone(value: u8) -> u8 {
     (scaled.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-fn to_bw(src: &RgbImage) -> RgbImage {
-    let mut out = src.clone();
+fn to_bw_in_place(out: &mut RgbImage) {
     for pixel in out.pixels_mut() {
         let [red, green, blue] = pixel.0;
         let luma =
@@ -304,7 +306,6 @@ fn to_bw(src: &RgbImage) -> RgbImage {
         let value = if luma > 160 { 255 } else { 0 };
         *pixel = Rgb([value, value, value]);
     }
-    out
 }
 
 fn scaled_max_edge(image: &RgbImage, max_edge: u32) -> RgbImage {
