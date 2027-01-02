@@ -210,29 +210,37 @@ pub(super) fn search_instant_local(
         }
         QueryRoute::Global => {
             let terms = context.terms.as_str();
-            let mut global_items = read_apps(&engine.apps).search(terms, limit);
-            global_items.extend(search_system_commands(terms, limit));
-            if engine.is_core_plugin_enabled("files")
-                && terms.chars().count() >= 2
-                && let Some(warm) =
-                    cached_warm_files(&engine.warm_files, terms, limit.min(GLOBAL_FILE_LIMIT))
+            let calc_item = engine
+                .is_core_plugin_enabled("calculator")
+                .then(|| engine.calculator.evaluate(terms))
+                .flatten();
+            if (trimmed.starts_with('=') || terms.trim_start().starts_with('='))
+                && let Some(calc_item) = calc_item
             {
-                global_items.extend(warm);
+                vec![calc_item]
+            } else {
+                let mut global_items = read_apps(&engine.apps).search(terms, limit);
+                global_items.extend(search_system_commands(terms, limit));
+                if engine.is_core_plugin_enabled("files")
+                    && terms.chars().count() >= 2
+                    && let Some(warm) =
+                        cached_warm_files(&engine.warm_files, terms, limit.min(GLOBAL_FILE_LIMIT))
+                {
+                    global_items.extend(warm);
+                }
+                if let Some(url_item) = direct_url_item(terms) {
+                    global_items.push(url_item);
+                }
+                if let Some(calc_item) = calc_item {
+                    global_items.push(calc_item);
+                }
+                let query = terms.trim();
+                if query.chars().count() >= 2 {
+                    let triggers = engine.plugins.cached_static_triggers();
+                    global_items.extend(plugin_discovery_items(&triggers, query));
+                }
+                global_items
             }
-            if let Some(url_item) = direct_url_item(terms) {
-                global_items.push(url_item);
-            }
-            if engine.is_core_plugin_enabled("calculator")
-                && let Some(calc_item) = engine.calculator.evaluate(terms)
-            {
-                global_items.push(calc_item);
-            }
-            let query = terms.trim();
-            if query.chars().count() >= 2 {
-                let triggers = engine.plugins.cached_static_triggers();
-                global_items.extend(plugin_discovery_items(&triggers, query));
-            }
-            global_items
         }
     };
 

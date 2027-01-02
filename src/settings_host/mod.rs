@@ -181,6 +181,7 @@ pub fn save_locale_pref(pref: &str) -> anyhow::Result<(String, String)> {
     let effective = effective_locale();
     spark_core::set_display_locale(&effective);
     super::emit_host_event("locale-changed", &effective);
+    super::emit_host_config_changed();
     Ok((saved, effective))
 }
 pub fn current_hotkey_view() -> super::HotkeyView {

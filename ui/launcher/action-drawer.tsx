@@ -52,7 +52,7 @@ export function ActionDrawer() {
                 </Container>,
                 <Text
                   style={{ fontFamily: geistMono }}
-                  class="shrink-0 text-[10px] text-[#8b8e95]"
+                  class="shrink-0 text-[10px] text-[#6b707a] dark:text-[#a1a5ae]"
                 >
                   {`${osCmdOrCtrl('K')} · Esc`}
                 </Text>,
@@ -87,7 +87,10 @@ export function ActionDrawer() {
                   {model.action_drawer_query
                     .trim()
                     .isEmpty()
-                    .select('No actions available', 'No matching actions')}
+                    .select(
+                      t('actionDrawer.empty'),
+                      t('actionDrawer.noMatches'),
+                    )}
                 </Text>
               </Column>,
               <Container class="w-full max-h-[320px] overflow-hidden">

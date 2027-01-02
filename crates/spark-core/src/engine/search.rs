@@ -145,43 +145,50 @@ pub(super) async fn search_with_context(
         }
         QueryRoute::Global => {
             let terms = context.terms.clone();
-            engine.fanout(
-                &mut tasks,
-                cancel.clone(),
-                app_query(Arc::clone(&engine.apps), terms.clone(), limit),
-            );
-            engine.fanout(
-                &mut tasks,
-                cancel.clone(),
-                system_query(terms.clone(), limit),
-            );
-            if engine.is_core_plugin_enabled("files") && terms.chars().count() >= 2 {
-                engine.record_file_search();
-                let file_terms = terms.clone();
-                let file_limit = limit.min(GLOBAL_FILE_LIMIT);
-                let warm = Arc::clone(&engine.warm_files);
-                let file_cancel = cancel.clone();
-                engine.fanout(&mut tasks, cancel.clone(), async move {
-                    let found =
-                        file_query(file_terms.clone(), file_limit, file_cancel.clone()).await;
-                    if !file_cancel.is_cancelled() {
-                        store_warm_files(&warm, &file_terms, file_limit, &found);
-                    }
-                    found
-                });
-            }
-            if let Some(url_item) = direct_url_item(&terms) {
-                items.push(url_item);
-            }
-            engine.fanout(
-                &mut tasks,
-                cancel.clone(),
-                plugin_query(Arc::clone(&engine.plugins), context.clone(), cancel.clone()),
-            );
-            if engine.is_core_plugin_enabled("calculator")
-                && let Some(item) = engine.calculator.evaluate(&terms)
-            {
+            let calc_item = engine
+                .is_core_plugin_enabled("calculator")
+                .then(|| engine.calculator.evaluate(&terms))
+                .flatten();
+            let explicit_calc = (raw_query.trim_start().starts_with('=')
+                || terms.trim_start().starts_with('='))
+                && calc_item.is_some();
+            if let Some(item) = calc_item {
                 items.push(item);
+            }
+            if !explicit_calc {
+                engine.fanout(
+                    &mut tasks,
+                    cancel.clone(),
+                    app_query(Arc::clone(&engine.apps), terms.clone(), limit),
+                );
+                engine.fanout(
+                    &mut tasks,
+                    cancel.clone(),
+                    system_query(terms.clone(), limit),
+                );
+                if engine.is_core_plugin_enabled("files") && terms.chars().count() >= 2 {
+                    engine.record_file_search();
+                    let file_terms = terms.clone();
+                    let file_limit = limit.min(GLOBAL_FILE_LIMIT);
+                    let warm = Arc::clone(&engine.warm_files);
+                    let file_cancel = cancel.clone();
+                    engine.fanout(&mut tasks, cancel.clone(), async move {
+                        let found =
+                            file_query(file_terms.clone(), file_limit, file_cancel.clone()).await;
+                        if !file_cancel.is_cancelled() {
+                            store_warm_files(&warm, &file_terms, file_limit, &found);
+                        }
+                        found
+                    });
+                }
+                if let Some(url_item) = direct_url_item(&terms) {
+                    items.push(url_item);
+                }
+                engine.fanout(
+                    &mut tasks,
+                    cancel.clone(),
+                    plugin_query(Arc::clone(&engine.plugins), context.clone(), cancel.clone()),
+                );
             }
         }
     }
@@ -315,7 +322,11 @@ pub(super) fn empty_query_response(
             generation,
             trigger_badge: None,
             items: Vec::new(),
-            status_hint: if cancelled { "Cancelled" } else { "" }.to_string(),
+            status_hint: if cancelled {
+                crate::i18n::t("shell.cancelled")
+            } else {
+                String::new()
+            },
         };
     }
     let triggers = engine.plugins.cached_static_triggers();
@@ -349,9 +360,12 @@ pub(super) fn empty_query_response(
     items.truncate(limit);
     let status_hint =
         if summon_ctx.focused_in_text_input && engine.is_core_plugin_enabled("clipboard") {
-            "Text input focused · Press → or ↵ for Clipboard History".to_string()
+            crate::i18n::t("shell.textInputFocusedHint")
         } else {
-            format!("{} quick actions", items.len())
+            crate::i18n::format(
+                "shell.quickActionsCount",
+                &[("count", crate::i18n::FormatValue::from(items.len() as i64))],
+            )
         };
     QueryResponse {
         generation,

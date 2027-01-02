@@ -37,6 +37,7 @@ fn default_vim_mode_is_false_and_vim_opt_in_still_works() {
 #[test]
 fn non_vim_tiered_escape_walks_overlay_preview_query_and_hide() {
     let _guard = crate::runtime_bridge::launcher_test_guard();
+    let _vis = crate::runtime_bridge::LauncherVisibilityGuard::set(true);
     crate::runtime_bridge::install();
     crate::runtime_bridge::show_launcher();
 
@@ -83,18 +84,84 @@ fn non_vim_tiered_escape_walks_overlay_preview_query_and_hide() {
     // Active collapsed trigger with empty query_input (`cb `) also exits trigger before hiding.
     crate::runtime_bridge::show_launcher();
     let cb_only = poll_search(state.set_query("cb ".to_string()));
-    state.apply_search_snapshot(cb_only);
+    drop(state.do_apply_search_results(cb_only));
     assert_eq!(state.trigger_kind, "clipboard");
     assert!(state.query_input.is_empty());
 
     let root = poll_search(state.handle_escape());
     assert!(!root.stale);
-    state.apply_search_snapshot(root);
+    drop(state.do_apply_search_results(root));
     assert_eq!(state.trigger_kind, "none");
     assert!(state.query.is_empty());
     assert!(crate::runtime_bridge::launcher_is_visible());
 
-    drop(state.handle_escape());
+    let hide = poll_search(state.handle_escape());
+    drop(state.do_apply_search_results(hide));
+    assert!(!crate::runtime_bridge::launcher_is_visible());
+
+    // Auto-preview triggers (`files` / `live-grep`) must NOT re-open preview on stale Escape callback.
+    crate::runtime_bridge::show_launcher();
+    let files_snap = crate::runtime_bridge::SearchSnapshot {
+        stale: false,
+        generation: 0,
+        query: "~/".to_string(),
+        trigger_kind: "files".to_string(),
+        trigger_label: "Files".to_string(),
+        trigger_keyword: "~".to_string(),
+        trigger_placeholder: "Browse files".to_string(),
+        trigger_icon_key: "folder".to_string(),
+        trigger_tone: "orange".to_string(),
+        items: vec![footer_item(
+            "file-1",
+            "file",
+            "open_path",
+            "/tmp/readme.md",
+            true,
+            true,
+            "",
+        )],
+        status_hint: "1 items".to_string(),
+        select_path: None,
+        buffer_count: 0,
+    };
+    drop(state.do_apply_search_results(files_snap));
+    assert_eq!(state.trigger_kind, "files");
+    assert!(state.preview_open);
+    state.open_action_drawer();
+
+    // Tier 1: close Action Drawer; preview stays open.
+    let esc1 = poll_search(state.handle_escape());
+    drop(state.do_apply_search_results(esc1));
+    assert!(!state.show_action_drawer);
+    assert!(state.preview_open);
+
+    // Tier 2: close Preview Pane; both stale and outdated-generation callbacks keep preview closed.
+    let esc2 = poll_search(state.handle_escape());
+    drop(state.do_apply_search_results(esc2));
+    assert!(
+        !state.preview_open,
+        "Esc #2 must keep preview closed on files browse"
+    );
+    let mut outdated = crate::runtime_bridge::SearchSnapshot::stale();
+    outdated.stale = false;
+    outdated.generation = u64::MAX;
+    drop(state.do_apply_search_results(outdated));
+    assert!(
+        !state.preview_open,
+        "Outdated search snapshot must not re-open closed preview"
+    );
+    assert_eq!(state.trigger_kind, "files");
+
+    // Tier 3: clear `~/` back to root.
+    let esc3 = poll_search(state.handle_escape());
+    drop(state.do_apply_search_results(esc3));
+    assert_eq!(state.trigger_kind, "none");
+    assert!(state.query.is_empty());
+    assert!(crate::runtime_bridge::launcher_is_visible());
+
+    // Tier 4: hide launcher window.
+    let esc4 = poll_search(state.handle_escape());
+    drop(state.do_apply_search_results(esc4));
     assert!(!crate::runtime_bridge::launcher_is_visible());
 }
 

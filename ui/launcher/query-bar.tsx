@@ -45,6 +45,11 @@ export function LauncherQueryBar() {
                 disabled={model.vim_normal.or(model.mark_mode.isEmpty().not())}
                 placeholder={model.trigger_placeholder
                   .isEmpty()
+                  .or(
+                    model.trigger_placeholder.eq(
+                      'Search apps, files, math, or gg · ddg · gpt · gh · cb · /',
+                    ),
+                  )
                   .select(
                     t('shell.searchPlaceholder'),
                     model.trigger_placeholder,

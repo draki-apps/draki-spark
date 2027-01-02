@@ -42,7 +42,9 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   });
   useShortcut('ArrowRight', actions.previewSelected, {
     allowInInput: true,
-    when: activeLauncher.and(emptyQueryOrVimNormal).and(model.can_preview_right),
+    when: activeLauncher
+      .and(emptyQueryOrVimNormal)
+      .and(model.can_preview_right),
   });
   useShortcut('ArrowRight', actions.drillIntoSelected, {
     allowInInput: true,
@@ -172,18 +174,22 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
 
   useShortcut('Escape', batch(actions.handleEscape, blur()), {
     allowInInput: true,
+    repeat: true,
     when: blurOnEscape,
   });
   useShortcut('Ctrl+[', batch(actions.handleEscape, blur()), {
     allowInInput: true,
+    repeat: true,
     when: blurOnEscape,
   });
   useShortcut('Escape', batch(actions.handleEscape, focus('spark-query')), {
     allowInInput: true,
+    repeat: true,
     when: focusOnEscape,
   });
   useShortcut('Ctrl+[', batch(actions.handleEscape, focus('spark-query')), {
     allowInInput: true,
+    repeat: true,
     when: focusOnEscape,
   });
   useShortcut('Ctrl+N', actions.moveBy(1), {

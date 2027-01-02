@@ -1,6 +1,6 @@
 import {
-  batch,
   Button,
+  batch,
   Column,
   Container,
   Row,
@@ -134,7 +134,7 @@ export function HotkeysPanel() {
                 </Text>,
                 <Text
                   style={{ fontFamily: geist }}
-                  class="shrink-0 text-[11px] font-medium text-[#586065]"
+                  class="shrink-0 text-[11px] font-medium text-[#586065] dark:text-[#a8adb5]"
                 >
                   {t('settings.hotkeys.spotlightActive')}
                 </Text>,

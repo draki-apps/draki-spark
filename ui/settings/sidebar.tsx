@@ -117,7 +117,7 @@ export function SettingsSidebar({
                 <Spacer />
                 <Text
                   style={{ fontFamily: geistMono }}
-                  class="text-[10px] text-[#586065]"
+                  class="text-[10px] text-[#586065] dark:text-[#a8adb5]"
                 >
                   {counts.plugins}
                 </Text>
@@ -156,7 +156,7 @@ export function SettingsSidebar({
                 <Spacer />
                 <Text
                   style={{ fontFamily: geistMono }}
-                  class="text-[10px] text-[#586065]"
+                  class="text-[10px] text-[#586065] dark:text-[#a8adb5]"
                 >
                   {counts.snippets}
                 </Text>
@@ -179,7 +179,7 @@ export function SettingsSidebar({
                 <Spacer />
                 <Text
                   style={{ fontFamily: geistMono }}
-                  class="text-[10px] text-[#586065]"
+                  class="text-[10px] text-[#586065] dark:text-[#a8adb5]"
                 >
                   {counts.quicklinks}
                 </Text>
@@ -202,7 +202,7 @@ export function SettingsSidebar({
                 <Spacer />
                 <Text
                   style={{ fontFamily: geistMono }}
-                  class="text-[10px] text-[#586065]"
+                  class="text-[10px] text-[#586065] dark:text-[#a8adb5]"
                 >
                   {counts.marks}
                 </Text>

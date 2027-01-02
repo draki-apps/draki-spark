@@ -193,14 +193,17 @@ pub(super) fn finish_search(params: FinishSearch<'_>) -> QueryResponse {
 
 pub(super) fn status_hint(route: QueryRoute, count: usize, cancelled: bool) -> String {
     if cancelled {
-        return "Cancelled".to_string();
+        return crate::i18n::t("shell.cancelled");
     }
+    let count_arg = [("count", crate::i18n::FormatValue::from(count as i64))];
     match route {
-        QueryRoute::Clipboard => format!("{count} clipboard items"),
-        QueryRoute::Browse => format!("{count} items"),
-        QueryRoute::FileSearch => format!("{count} files"),
-        QueryRoute::Plugin | QueryRoute::Global => format!("{count} results"),
-        QueryRoute::Web => "Web search".to_string(),
+        QueryRoute::Clipboard => crate::i18n::format("shell.clipboardCount", &count_arg),
+        QueryRoute::Browse => crate::i18n::format("shell.itemsCount", &count_arg),
+        QueryRoute::FileSearch => crate::i18n::format("shell.filesCount", &count_arg),
+        QueryRoute::Plugin | QueryRoute::Global => {
+            crate::i18n::format("shell.resultsCount", &count_arg)
+        }
+        QueryRoute::Web => crate::i18n::t("shell.webSearchHint"),
     }
 }
 

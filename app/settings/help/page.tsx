@@ -22,7 +22,10 @@ export default function SettingsHelpPage() {
   useWindowTitle('Spark Settings');
   const { t, pick } = createSparkI18n(model.effective_locale);
 
-  useShortcut('Escape', actions.goBack, { allowInInput: true });
+  useShortcut('Escape', actions.goBack, {
+    allowInInput: true,
+    repeat: true,
+  });
   useShortcut('CmdOrCtrl+W', actions.closeSettings, { allowInInput: true });
 
   return (

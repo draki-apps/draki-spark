@@ -21,6 +21,7 @@ impl State {
             Ok((saved, effective)) => {
                 self.locale_pref = saved;
                 self.effective_locale = effective;
+                self.apply_hotkey_view(crate::runtime_bridge::current_hotkey_view(), "");
             }
             Err(err) => self.status_toast = format!("Could not save language: {err}"),
         }
@@ -117,6 +118,7 @@ impl State {
             self.effective_locale = crate::runtime_bridge::effective_locale();
         }
         self.locale_pref = crate::runtime_bridge::load_locale_pref();
+        self.apply_hotkey_view(crate::runtime_bridge::current_hotkey_view(), "");
     }
     pub(crate) fn do_reload_index(&mut self) -> crate::runtime_bridge::MessageFuture {
         self.status_toast = "Reloading apps…".to_string();

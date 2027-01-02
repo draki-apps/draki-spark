@@ -94,34 +94,29 @@ fn macos_guidance(
 ) -> String {
     let mut parts = Vec::new();
     if needs_onboarding {
-        parts.push(
-            "Choose Cmd+Space by disabling macOS Spotlight, or keep a custom shortcut such as Alt+Space."
-                .to_string(),
-        );
+        parts.push(crate::i18n::t("settings.hotkeys.guidanceOnboarding"));
     }
     if snapshot.spotlight_enabled {
-        parts.push("macOS Spotlight is currently using Cmd+Space.".to_string());
+        parts.push(crate::i18n::t("settings.hotkeys.guidanceSpotlightEnabled"));
     } else if spotlight_disabled_by_spark {
-        parts.push(
-            "Spark disabled the macOS Spotlight shortcut. Restore it if you want Spotlight back on Cmd+Space."
-                .to_string(),
-        );
+        parts.push(crate::i18n::t("settings.hotkeys.guidanceDisabledBySpark"));
     } else {
-        parts.push("macOS Spotlight shortcut is not enabled.".to_string());
+        parts.push(crate::i18n::t("settings.hotkeys.guidanceSpotlightOff"));
     }
     if snapshot.input_source_conflict {
-        parts.push(
-            "Input Sources (symbolic hotkeys 60/61) also use Cmd+Space. Open Keyboard settings and change the input source shortcut."
-                .to_string(),
-        );
+        parts.push(crate::i18n::t(
+            "settings.hotkeys.guidanceInputSourceConflict",
+        ));
     }
     if active_hotkey.eq_ignore_ascii_case(SPOTLIGHT_SHORTCUT) && snapshot.spotlight_enabled {
-        parts.push(
-            "Spark is set to Cmd+Space while Spotlight still owns that shortcut. Disable Spotlight or pick another shortcut."
-                .to_string(),
-        );
+        parts.push(crate::i18n::t(
+            "settings.hotkeys.guidanceCmdSpaceOwnedBySpotlight",
+        ));
     }
-    parts.push(format!("Spark active hotkey: {active_hotkey}."));
+    parts.push(crate::i18n::format(
+        "settings.hotkeys.guidanceActiveHotkey",
+        &[("hotkey", crate::i18n::FormatValue::from(active_hotkey))],
+    ));
     parts.join(" ")
 }
 

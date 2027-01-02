@@ -225,5 +225,7 @@ impl State {
         } else {
             crate::runtime_bridge::effective_locale()
         };
+        self.internal.preserve_toast_on_reload = false;
+        self.status_toast.clear();
     }
 }

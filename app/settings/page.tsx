@@ -38,7 +38,10 @@ export default function SettingsPage() {
   const [tokenDraft, setTokenDraft] = useUiState('', 'githubToken');
   const inHelp = model.help_topic.isEmpty().not();
 
-  useShortcut('Escape', actions.handleEscape, { allowInInput: true });
+  useShortcut('Escape', actions.handleEscape, {
+    allowInInput: true,
+    repeat: true,
+  });
   useShortcut('CmdOrCtrl+W', actions.closeSettings, { allowInInput: true });
 
   const pluginMatches = (category: {

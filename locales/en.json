@@ -11,6 +11,15 @@
     "bufferedCount": "{count} buffered",
     "clearQuery": "Clear query",
     "clearTrigger": "Clear trigger",
+    "cycleContextTools": "Cycle context tools (Tab / Shift+Tab)",
+    "toolsCount": "{count} tools",
+    "quickActionsCount": "{count} quick actions",
+    "itemsCount": "{count} items",
+    "filesCount": "{count} files",
+    "clipboardCount": "{count} clipboard items",
+    "webSearchHint": "Web search",
+    "cancelled": "Cancelled",
+    "textInputFocusedHint": "Text input focused · Press → or ↵ for Clipboard History",
     "settingsTooltip": "Settings ({shortcut})",
     "footer": {
       "actions": "Actions",
@@ -21,8 +30,17 @@
       "settings": "Settings"
     }
   },
-  "triggers": { "googleLabel": "Google", "ddgLabel": "DuckDuckGo", "filesLabel": "Files" },
-  "actionDrawer": { "title": "Actions", "filterPlaceholder": "Filter actions" },
+  "triggers": {
+    "googleLabel": "Google",
+    "ddgLabel": "DuckDuckGo",
+    "filesLabel": "Files"
+  },
+  "actionDrawer": {
+    "title": "Actions",
+    "filterPlaceholder": "Filter actions",
+    "empty": "No actions available",
+    "noMatches": "No matching actions"
+  },
   "preview": {
     "title": "Preview",
     "loading": "Loading preview…",
@@ -118,7 +136,14 @@
       "useCmdSpace": "Use Cmd+Space",
       "restoreSpotlight": "Restore Spotlight",
       "pluginsTitle": "Plugin Hotkeys",
-      "pluginsHint": "Jump directly into a trigger from anywhere (applies live)"
+      "pluginsHint": "Jump directly into a trigger from anywhere (applies live)",
+      "guidanceOnboarding": "Choose Cmd+Space by disabling macOS Spotlight, or keep a custom shortcut such as Alt+Space.",
+      "guidanceSpotlightEnabled": "macOS Spotlight is currently using Cmd+Space.",
+      "guidanceDisabledBySpark": "Spark disabled the macOS Spotlight shortcut. Restore it if you want Spotlight back on Cmd+Space.",
+      "guidanceSpotlightOff": "macOS Spotlight shortcut is not enabled.",
+      "guidanceInputSourceConflict": "Input Sources (symbolic hotkeys 60/61) also use Cmd+Space. Open Keyboard settings and change the input source shortcut.",
+      "guidanceCmdSpaceOwnedBySpotlight": "Spark is set to Cmd+Space while Spotlight still owns that shortcut. Disable Spotlight or pick another shortcut.",
+      "guidanceActiveHotkey": "Spark active hotkey: {hotkey}."
     },
     "plugins": {
       "all": "All",
