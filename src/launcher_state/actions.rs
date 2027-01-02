@@ -235,9 +235,7 @@ impl State {
                 self.clear_preview();
                 return crate::runtime_bridge::stale_search();
             }
-            if !self.query.is_empty()
-                || !self.query_input.is_empty()
-                || self.trigger_kind != "none"
+            if !self.query.is_empty() || !self.query_input.is_empty() || self.trigger_kind != "none"
             {
                 self.clear_preview();
                 self.internal.ring_dir.clear();

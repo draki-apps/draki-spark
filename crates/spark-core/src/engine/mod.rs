@@ -2,6 +2,7 @@
 
 mod discovery;
 pub mod frecency;
+mod instant;
 mod providers;
 mod route;
 mod search;
@@ -11,6 +12,8 @@ mod tiers;
 mod test_support;
 #[cfg(test)]
 mod tests_frecency;
+#[cfg(test)]
+mod tests_instant;
 #[cfg(test)]
 mod tests_lifecycle;
 #[cfg(test)]
@@ -58,6 +61,7 @@ pub struct SparkEngine {
     clipboard: Arc<ClipboardStore>,
     plugins: Arc<dyn AsyncPluginProvider>,
     frecency: FrecencyStore,
+    warm_files: Arc<Mutex<instant::WarmFileCache>>,
     web_search_enabled: AtomicBool,
     calculator_enabled: AtomicBool,
     clipboard_enabled: AtomicBool,
@@ -66,19 +70,15 @@ pub struct SparkEngine {
     file_search_fanouts: AtomicU64,
     generation: AtomicU64,
     active_cancel: Mutex<Option<CancellationToken>>,
-    /// Injected permission cards for deterministic pre-flight tests. `None` uses the live probe.
     #[cfg(test)]
     test_os_statuses: Mutex<Option<Vec<OsPermissionStatus>>>,
 }
 
 impl SparkEngine {
-    /// Builds an engine that scans the local application index and loads persistent frecency
-    /// plus `<config_dir>/web_search.json`.
     pub fn new(clipboard: Arc<ClipboardStore>, plugins: Arc<dyn AsyncPluginProvider>) -> Self {
         Self::with_apps(AppIndex::scan_system(), clipboard, plugins)
     }
 
-    /// Builds an engine around a prepared application index.
     pub fn with_apps(
         apps: AppIndex,
         clipboard: Arc<ClipboardStore>,
@@ -89,8 +89,6 @@ impl SparkEngine {
         Self::with_storage(apps, clipboard, plugins, &config_dir, frecency)
     }
 
-    /// Builds an engine with an explicit config directory (`web_search.json`, `quicklinks.json`,
-    /// `snippets.json`) and an explicit [`FrecencyStore`].
     pub fn with_storage(
         apps: AppIndex,
         clipboard: Arc<ClipboardStore>,
@@ -109,6 +107,7 @@ impl SparkEngine {
             clipboard,
             plugins,
             frecency,
+            warm_files: Arc::new(Mutex::new(instant::WarmFileCache::default())),
             web_search_enabled: AtomicBool::new(true),
             calculator_enabled: AtomicBool::new(true),
             clipboard_enabled: AtomicBool::new(true),
@@ -122,35 +121,22 @@ impl SparkEngine {
         }
     }
 
-    /// Shared persistent frecency & 2-consecutive-launch latch store.
     pub fn frecency(&self) -> &FrecencyStore {
         &self.frecency
     }
 
-    /// Enables or disables a core toggleable capability (`web-search`, `calculator`, `clipboard`, `files`).
     pub fn set_core_plugin_enabled(&self, id: &str, enabled: bool) -> bool {
-        match id {
-            "web-search" => {
-                self.web_search_enabled.store(enabled, Ordering::Release);
-                true
-            }
-            "calculator" => {
-                self.calculator_enabled.store(enabled, Ordering::Release);
-                true
-            }
-            "clipboard" => {
-                self.clipboard_enabled.store(enabled, Ordering::Release);
-                true
-            }
-            "files" => {
-                self.files_enabled.store(enabled, Ordering::Release);
-                true
-            }
-            _ => false,
-        }
+        let target = match id {
+            "web-search" => &self.web_search_enabled,
+            "calculator" => &self.calculator_enabled,
+            "clipboard" => &self.clipboard_enabled,
+            "files" => &self.files_enabled,
+            _ => return false,
+        };
+        target.store(enabled, Ordering::Release);
+        true
     }
 
-    /// Reports whether a core toggleable capability is currently enabled.
     pub fn is_core_plugin_enabled(&self, id: &str) -> bool {
         match id {
             "web-search" => self.web_search_enabled.load(Ordering::Acquire),
@@ -161,7 +147,6 @@ impl SparkEngine {
         }
     }
 
-    /// Classifies `raw` into a trigger badge and the provider query context.
     pub fn parse_query(
         &self,
         raw: &str,
@@ -179,13 +164,27 @@ impl SparkEngine {
         (context, badge)
     }
 
-    /// Runs one search generation with a default summon context.
+    /// Resolves pure in-memory search results (`< 0.5ms`) without spawning tasks,
+    /// external CLIs, directory walks, or WASM plugin instances.
+    pub fn search_instant_local(
+        &self,
+        raw_query: &str,
+        limit: usize,
+        summon_ctx: &SummonContext,
+    ) -> Option<QueryResponse> {
+        instant::search_instant_local(self, raw_query, limit, summon_ctx)
+    }
+
+    /// Reports whether `raw_query` still needs a debounced async Tier-2 query.
+    pub fn needs_async_tier2(&self, raw_query: &str, limit: usize) -> bool {
+        instant::needs_async_tier2(self, raw_query, limit)
+    }
+
     pub async fn search(&self, raw_query: &str, limit: usize) -> QueryResponse {
         self.search_with_context(raw_query, limit, &SummonContext::default())
             .await
     }
 
-    /// Runs one search generation, cancelling the previous generation immediately.
     pub async fn search_with_context(
         &self,
         raw_query: &str,
@@ -195,14 +194,11 @@ impl SparkEngine {
         search::search_with_context(self, raw_query, limit, summon_ctx).await
     }
 
-    /// Records that `item_id` was activated for `raw_query` in persistent SQLite frecency.
     pub fn record_activation(&self, raw_query: &str, item_id: &str) {
         let (parsed, _) = self.parse_query(raw_query, 0, 1);
-        let key = scoped_latch_key(&parsed);
-        self.frecency.record(&key, item_id);
+        self.frecency.record(&scoped_latch_key(&parsed), item_id);
     }
 
-    /// Runs a plugin-owned action with a cancellation token tied to this engine.
     pub async fn execute_plugin_action(
         &self,
         plugin_id: &str,
@@ -220,34 +216,29 @@ impl SparkEngine {
         }
     }
 
-    /// Replaces the application index with a fresh system scan while keeping persistent frecency.
     pub fn reload_apps(&self) {
-        let mut apps = write_apps(&self.apps);
-        *apps = AppIndex::scan_system();
+        *write_apps(&self.apps) = AppIndex::scan_system();
     }
 
-    /// Cancels the in-flight [`Self::search`] or [`Self::search_with_context`], if any.
     pub fn cancel_active_search(&self) {
-        let mut active = self
+        if let Some(previous) = self
             .active_cancel
             .lock()
-            .expect("spark-engine active_cancel mutex poisoned");
-        if let Some(previous) = active.take() {
+            .expect("spark-engine active_cancel mutex poisoned")
+            .take()
+        {
             previous.cancel();
         }
     }
 
-    /// Static plugin triggers, without waking plugin instances.
     pub fn plugin_triggers(&self) -> Vec<PluginTriggerMeta> {
         self.plugins.static_triggers()
     }
 
-    /// Shared cached static plugin triggers, avoiding per-keystroke vector clones.
     pub fn cached_plugin_triggers(&self) -> Arc<Vec<PluginTriggerMeta>> {
         self.plugins.cached_static_triggers()
     }
 
-    /// Shared clipboard history owned by the engine.
     pub fn clipboard(&self) -> &Arc<ClipboardStore> {
         &self.clipboard
     }
@@ -296,8 +287,7 @@ impl SparkEngine {
             && let Some((badge, _)) = self.web_search.match_trigger(trimmed)
         {
             let terms = terms_after_keyword(trimmed, &badge.keyword);
-            let trigger = Some(badge.keyword.clone());
-            return (trigger, terms, Some(badge));
+            return (Some(badge.keyword.clone()), terms, Some(badge));
         }
         (None, trimmed.to_string(), None)
     }
@@ -311,11 +301,12 @@ impl SparkEngine {
     }
 
     fn supersede(&self, cancel: CancellationToken) {
-        let mut active = self
+        if let Some(previous) = self
             .active_cancel
             .lock()
-            .expect("spark-engine active_cancel mutex poisoned");
-        if let Some(previous) = active.replace(cancel) {
+            .expect("spark-engine active_cancel mutex poisoned")
+            .replace(cancel)
+        {
             previous.cancel();
         }
     }

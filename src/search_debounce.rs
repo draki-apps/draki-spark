@@ -1,9 +1,4 @@
 //! Keystroke debounce for launcher search.
-//!
-//! Local synchronous / in-memory searches (`Apps`, `Calculator`, `System`, `Marks`,
-//! `Dir Browse`, `Clipboard`, `Buffer`, `debounce_ms == 0` plugins, and global queries)
-//! run immediately (`0ms`). Debouncing (`90-180ms+`) is reserved exclusively for async,
-//! remote HTTP, or subprocess plugin / file-search queries.
 
 use std::future::Future;
 use std::sync::Mutex;
@@ -15,21 +10,11 @@ use tokio_util::sync::CancellationToken;
 /// Minimum debounce floor applied ONLY to async / remote / subprocess queries.
 pub const BASE_INPUT_DEBOUNCE: Duration = Duration::from_millis(90);
 
-/// Active debounce wait for one search generation.
 pub(super) struct DebouncePermit {
     pub(super) generation: u64,
     pub(super) cancel: CancellationToken,
 }
 
-/// Delay before a typed query may call the engine.
-///
-/// * empty / whitespace: `0ms`
-/// * bare trigger (`cb`, `cb `, `gh `, `gpt`): `0ms`, even when the manifest delay is higher
-/// * local synchronous / in-memory routes (`Apps`, `Calculator` including `=2+2`, `System`,
-///   `Marks` `mk`/`'`, `Dir Browse` `~/`/`/`, `Clipboard` `cb`, `Buffer` `buf`, web templates,
-///   `debounce_ms == 0` plugins, and global queries): `0ms`
-/// * async / remote / subprocess queries (`f <terms>` or plugins with `debounce_ms > 0`
-///   and non-empty arguments): `max(BASE_INPUT_DEBOUNCE, manifest debounce_ms)`
 pub(super) fn debounce_delay_for_query(query: &str, triggers: &[PluginTriggerMeta]) -> Duration {
     let trimmed = query.trim();
     if trimmed.is_empty() || is_local_instant_prefix(trimmed) {
@@ -45,26 +30,35 @@ pub(super) fn debounce_delay_for_query(query: &str, triggers: &[PluginTriggerMet
     Duration::ZERO
 }
 
-/// Cancels the previous debounce wait and returns a permit tied to `parent`.
-///
-/// `parent` should be the runtime scope token so shutdown cancels the sleep immediately.
+pub(in crate::runtime_bridge) fn tier2_debounce_delay_for_query(
+    query: &str,
+    triggers: &[PluginTriggerMeta],
+    tier1_painted: bool,
+) -> Duration {
+    let base = debounce_delay_for_query(query, triggers);
+    if tier1_painted && base.is_zero() {
+        BASE_INPUT_DEBOUNCE
+    } else {
+        base
+    }
+}
+
 pub(super) fn supersede_debounce(
     slot: &Mutex<Option<CancellationToken>>,
     parent: &CancellationToken,
     generation: u64,
 ) -> DebouncePermit {
     let cancel = parent.child_token();
-    let mut active = slot.lock().expect("search debounce cancel mutex poisoned");
-    if let Some(previous) = active.replace(cancel.clone()) {
+    if let Some(previous) = slot
+        .lock()
+        .expect("search debounce cancel mutex poisoned")
+        .replace(cancel.clone())
+    {
         previous.cancel();
     }
     DebouncePermit { generation, cancel }
 }
 
-/// Sleeps for `delay`, then runs `search` only if this permit is still current.
-///
-/// Returns `None` without calling `search` when a newer keystroke cancelled the wait or
-/// the generation moved on (bootstrap, summon, reload).
 pub(super) async fn commit_after_debounce<T, F, Fut>(
     delay: Duration,
     permit: DebouncePermit,
@@ -75,17 +69,13 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = T>,
 {
-    if !wait_for_debounce(delay, &permit.cancel).await {
-        return None;
-    }
-    if !permit_is_live(&permit, latest_generation()) {
+    if !wait_for_debounce(delay, &permit.cancel).await
+        || !permit_is_live(&permit, latest_generation())
+    {
         return None;
     }
     let value = search().await;
-    if !permit_is_live(&permit, latest_generation()) {
-        return None;
-    }
-    Some(value)
+    permit_is_live(&permit, latest_generation()).then_some(value)
 }
 
 fn is_local_instant_prefix(trimmed: &str) -> bool {
@@ -112,10 +102,9 @@ fn matching_trigger<'a>(
 }
 
 fn split_keyword(input: &str) -> (&str, &str) {
-    match input.split_once(char::is_whitespace) {
-        Some((keyword, rest)) => (keyword, rest.trim()),
-        None => (input, ""),
-    }
+    input
+        .split_once(char::is_whitespace)
+        .map_or((input, ""), |(k, rest)| (k, rest.trim()))
 }
 
 fn permit_is_live(permit: &DebouncePermit, latest_generation: u64) -> bool {
@@ -156,21 +145,24 @@ mod tests {
     }
 
     fn sample_triggers() -> Vec<PluginTriggerMeta> {
-        vec![
-            trigger("gh", 180),
-            trigger("tr", 220),
-            trigger("bw", 120),
-            trigger("ts", 80),
-            trigger("kill", 80),
-            trigger("gpt", 0),
-            trigger("ai", 0),
-            trigger("claude", 0),
-            trigger("grok", 0),
-            trigger("gemini", 0),
-            trigger("pplx", 0),
-            trigger("dev", 0),
-            trigger("em", 0),
+        [
+            ("gh", 180),
+            ("tr", 220),
+            ("bw", 120),
+            ("ts", 80),
+            ("kill", 80),
+            ("gpt", 0),
+            ("ai", 0),
+            ("claude", 0),
+            ("grok", 0),
+            ("gemini", 0),
+            ("pplx", 0),
+            ("dev", 0),
+            ("em", 0),
         ]
+        .into_iter()
+        .map(|(k, ms)| trigger(k, ms))
+        .collect()
     }
 
     fn delay_ms(query: &str) -> u128 {
@@ -179,19 +171,23 @@ mod tests {
 
     #[test]
     fn local_in_memory_routes_are_zero_ms_while_async_plugins_keep_debounce() {
+        let triggers = sample_triggers();
         let base = BASE_INPUT_DEBOUNCE.as_millis();
         assert_eq!(base, 90);
-
-        // Empty & bare triggers: 0ms
         for instant in [
-            "", "   ", "cb", "cb ", "  CB   ", "gh", "gh ", "GH  ", "gpt", "gpt ", "ai ", "gg",
+            "",
+            "   ",
+            "cb",
+            "cb ",
+            "  CB   ",
+            "gh",
+            "gh ",
+            "GH  ",
+            "gpt",
+            "gpt ",
+            "ai ",
+            "gg",
             "gg ",
-        ] {
-            assert_eq!(delay_ms(instant), 0, "{instant}");
-        }
-
-        // Local synchronous / in-memory searches: 0ms
-        for local in [
             "n",
             "no",
             "notes",
@@ -223,40 +219,46 @@ mod tests {
             "dev tools",
             "em smile",
         ] {
-            assert_eq!(delay_ms(local), 0, "local query `{local}` must be 0ms");
+            assert_eq!(delay_ms(instant), 0, "local query `{instant}` must be 0ms");
         }
-
-        // Subprocess file search & async/remote/subprocess plugins: 90..=220ms+
-        assert_eq!(delay_ms("f report"), base);
-        assert_eq!(delay_ms("f my notes"), base);
-        assert_eq!(delay_ms("gh tokio"), 180);
-        assert_eq!(delay_ms("GH Tokio"), 180);
-        assert_eq!(delay_ms("tr hello"), 220);
-        assert_eq!(delay_ms("TR  hello"), 220);
-        assert_eq!(delay_ms("bw vault"), 120);
         assert_eq!(
-            delay_ms("ts host"),
-            base,
-            "80ms subprocess manifest stays at the 90ms base floor"
+            tier2_debounce_delay_for_query("notes", &triggers, true),
+            BASE_INPUT_DEBOUNCE
         );
-        assert_eq!(delay_ms("kill firefox"), base);
+        assert_eq!(
+            tier2_debounce_delay_for_query("cb secret", &triggers, false),
+            Duration::ZERO
+        );
+        assert_eq!(
+            tier2_debounce_delay_for_query("gh tokio", &triggers, true).as_millis(),
+            180
+        );
+        for (q, expected) in [
+            ("f report", base),
+            ("f my notes", base),
+            ("gh tokio", 180),
+            ("GH Tokio", 180),
+            ("tr hello", 220),
+            ("TR  hello", 220),
+            ("bw vault", 120),
+            ("ts host", base),
+            ("kill firefox", base),
+        ] {
+            assert_eq!(delay_ms(q), expected, "{q}");
+        }
     }
 
     #[test]
     fn plugin_manifest_overrides_builtin_keyword_delay() {
         let triggers = vec![trigger("gg", 300), trigger("gh", 180)];
+        assert_eq!(debounce_delay_for_query("gg ", &triggers), Duration::ZERO);
         assert_eq!(
-            debounce_delay_for_query("gg ", &triggers),
-            Duration::ZERO,
-            "entering the trigger is still instant"
+            debounce_delay_for_query("gg rust", &triggers).as_millis(),
+            300
         );
         assert_eq!(
-            debounce_delay_for_query("gg rust", &triggers),
-            Duration::from_millis(300)
-        );
-        assert_eq!(
-            debounce_delay_for_query("gh tokio", &triggers),
-            Duration::from_millis(180)
+            debounce_delay_for_query("gh tokio", &triggers).as_millis(),
+            180
         );
     }
 
@@ -277,36 +279,36 @@ mod tests {
     async fn superseded_permits_skip_search_and_only_the_latest_runs() {
         let parent = CancellationToken::new();
         let slot = Mutex::new(None);
-        let generation = AtomicU64::new(0);
-        let mut permits = Vec::new();
-        for _ in 0..4 {
-            let current = generation.fetch_add(1, Ordering::AcqRel) + 1;
-            permits.push(supersede_debounce(&slot, &parent, current));
-        }
-
-        let generation = Arc::new(generation);
+        let generation = Arc::new(AtomicU64::new(0));
+        let permits: Vec<_> = (0..4)
+            .map(|_| {
+                let current = generation.fetch_add(1, Ordering::AcqRel) + 1;
+                supersede_debounce(&slot, &parent, current)
+            })
+            .collect();
         let executed = Arc::new(Mutex::new(Vec::new()));
-        let mut handles = Vec::new();
-        for permit in permits {
-            let generation = Arc::clone(&generation);
-            let executed = Arc::clone(&executed);
-            let id = permit.generation;
-            handles.push(tokio::spawn(async move {
-                commit_after_debounce(
-                    Duration::from_millis(40),
-                    permit,
-                    || generation.load(Ordering::Acquire),
-                    || {
-                        let executed = Arc::clone(&executed);
-                        async move {
+        let handles: Vec<_> = permits
+            .into_iter()
+            .map(|permit| {
+                let (generation, executed, id) = (
+                    Arc::clone(&generation),
+                    Arc::clone(&executed),
+                    permit.generation,
+                );
+                tokio::spawn(async move {
+                    commit_after_debounce(
+                        Duration::from_millis(40),
+                        permit,
+                        || generation.load(Ordering::Acquire),
+                        || async move {
                             executed.lock().expect("executed ids").push(id);
                             id
-                        }
-                    },
-                )
-                .await
-            }));
-        }
+                        },
+                    )
+                    .await
+                })
+            })
+            .collect();
 
         let started = std::time::Instant::now();
         let mut outcomes = Vec::new();
@@ -319,7 +321,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn cancelling_during_the_wait_never_runs_search() {
+    async fn cancelling_or_parent_cancellation_or_stale_generation_skips_search() {
         let parent = CancellationToken::new();
         let slot = Mutex::new(None);
         let permit = supersede_debounce(&slot, &parent, 1);
@@ -340,57 +342,42 @@ mod tests {
         let _replacement = supersede_debounce(&slot, &parent, 2);
         let outcome = tokio::time::timeout(Duration::from_secs(1), task)
             .await
-            .expect("cancelled debounce must not sleep out the full delay")
+            .expect("cancelled debounce must abort")
             .expect("debounce task");
-        assert!(outcome.is_none());
-        assert!(!executed.load(Ordering::SeqCst));
-    }
+        assert!(outcome.is_none() && !executed.load(Ordering::SeqCst));
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn stale_generation_after_the_wait_skips_search() {
-        let parent = CancellationToken::new();
-        let slot = Mutex::new(None);
-        let permit = supersede_debounce(&slot, &parent, 1);
-        let generation = AtomicU64::new(2);
-        let executed = AtomicBool::new(false);
-        let outcome = commit_after_debounce(
+        let stale_permit = supersede_debounce(&slot, &parent, 2);
+        let stale_exec = AtomicBool::new(false);
+        let stale = commit_after_debounce(
             Duration::ZERO,
-            permit,
-            || generation.load(Ordering::Acquire),
+            stale_permit,
+            || 3,
             || async {
-                executed.store(true, Ordering::SeqCst);
+                stale_exec.store(true, Ordering::SeqCst);
             },
         )
         .await;
-        assert!(outcome.is_none());
-        assert!(!executed.load(Ordering::SeqCst));
-    }
+        assert!(stale.is_none() && !stale_exec.load(Ordering::SeqCst));
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn parent_cancellation_aborts_debounce_without_search() {
-        let parent = CancellationToken::new();
-        let slot = Mutex::new(None);
-        let permit = supersede_debounce(&slot, &parent, 1);
-        let executed = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&executed);
-        let task = tokio::spawn(async move {
+        let child_permit = supersede_debounce(&slot, &parent, 4);
+        let flag2 = Arc::clone(&executed);
+        let task2 = tokio::spawn(async move {
             commit_after_debounce(
                 Duration::from_secs(30),
-                permit,
-                || 1,
+                child_permit,
+                || 4,
                 || async move {
-                    flag.store(true, Ordering::SeqCst);
+                    flag2.store(true, Ordering::SeqCst);
                 },
             )
             .await
         });
         tokio::task::yield_now().await;
         parent.cancel();
-        let outcome = tokio::time::timeout(Duration::from_secs(1), task)
+        let out2 = tokio::time::timeout(Duration::from_secs(1), task2)
             .await
-            .expect("scope cancellation must abort the debounce sleep")
+            .expect("scope cancel must abort")
             .expect("debounce task");
-        assert!(outcome.is_none());
-        assert!(!executed.load(Ordering::SeqCst));
+        assert!(out2.is_none() && !executed.load(Ordering::SeqCst));
     }
 }

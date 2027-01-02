@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 use tokio::task::JoinSet;
 
 use super::discovery::{ensure_bare_trigger_completes, plugin_discovery_items};
+use super::instant::{permission_guidance, store_warm_files};
 use super::providers::{
     FinishSearch, app_query, clipboard_query, exact_quicklink_and_snippet_ids, file_query,
     finish_search, inject_latched_catalog_item, plugin_query, resolve_frecency_catalog_items,
@@ -17,10 +18,22 @@ use super::tiers::{
 use super::{SparkEngine, scoped_latch_key};
 use crate::context_rank::{SummonContext, build_lazy_empty_state_items};
 use crate::files::{browse_path_with_pin, equivalent_paths};
-use crate::model::{QueryResponse, SearchItem};
+use crate::model::{QueryContext, QueryResponse, SearchItem, TriggerBadge};
 
-const GLOBAL_FILE_LIMIT: usize = 6;
+pub(super) const GLOBAL_FILE_LIMIT: usize = 6;
 const EMPTY_STATE_FRECENCY_LIMIT: usize = 4;
+
+pub(super) struct FinalizeRankedSearch<'a> {
+    pub(super) engine: &'a SparkEngine,
+    pub(super) context: &'a QueryContext,
+    pub(super) trimmed: &'a str,
+    pub(super) badge: Option<TriggerBadge>,
+    pub(super) route: QueryRoute,
+    pub(super) items: Vec<SearchItem>,
+    pub(super) limit: usize,
+    pub(super) cancelled: bool,
+    pub(super) summon_ctx: &'a SummonContext,
+}
 
 pub(super) async fn search_with_context(
     engine: &SparkEngine,
@@ -99,11 +112,16 @@ pub(super) async fn search_with_context(
         QueryRoute::FileSearch => {
             if engine.is_core_plugin_enabled("files") {
                 engine.record_file_search();
-                engine.fanout(
-                    &mut tasks,
-                    cancel.clone(),
-                    file_query(context.terms.clone(), limit, cancel.clone()),
-                );
+                let terms = context.terms.clone();
+                let warm = Arc::clone(&engine.warm_files);
+                let file_cancel = cancel.clone();
+                engine.fanout(&mut tasks, cancel.clone(), async move {
+                    let found = file_query(terms.clone(), limit, file_cancel.clone()).await;
+                    if !file_cancel.is_cancelled() {
+                        store_warm_files(&warm, &terms, limit, &found);
+                    }
+                    found
+                });
             }
         }
         QueryRoute::Plugin => {
@@ -139,11 +157,18 @@ pub(super) async fn search_with_context(
             );
             if engine.is_core_plugin_enabled("files") && terms.chars().count() >= 2 {
                 engine.record_file_search();
-                engine.fanout(
-                    &mut tasks,
-                    cancel.clone(),
-                    file_query(terms.clone(), limit.min(GLOBAL_FILE_LIMIT), cancel.clone()),
-                );
+                let file_terms = terms.clone();
+                let file_limit = limit.min(GLOBAL_FILE_LIMIT);
+                let warm = Arc::clone(&engine.warm_files);
+                let file_cancel = cancel.clone();
+                engine.fanout(&mut tasks, cancel.clone(), async move {
+                    let found =
+                        file_query(file_terms.clone(), file_limit, file_cancel.clone()).await;
+                    if !file_cancel.is_cancelled() {
+                        store_warm_files(&warm, &file_terms, file_limit, &found);
+                    }
+                    found
+                });
             }
             if let Some(url_item) = direct_url_item(&terms) {
                 items.push(url_item);
@@ -186,7 +211,32 @@ pub(super) async fn search_with_context(
         }
     }
 
-    let latch_key = scoped_latch_key(&context);
+    finalize_ranked_response(FinalizeRankedSearch {
+        engine,
+        context: &context,
+        trimmed,
+        badge,
+        route,
+        items,
+        limit,
+        cancelled,
+        summon_ctx,
+    })
+}
+
+pub(super) fn finalize_ranked_response(params: FinalizeRankedSearch<'_>) -> QueryResponse {
+    let FinalizeRankedSearch {
+        engine,
+        context,
+        trimmed,
+        badge,
+        route,
+        mut items,
+        limit,
+        cancelled,
+        summon_ctx,
+    } = params;
+    let latch_key = scoped_latch_key(context);
     let latched_id = engine.frecency.latched_item(&latch_key);
     if !cancelled && matches!(route, QueryRoute::Global) {
         inject_latched_catalog_item(&engine.apps, latched_id.as_deref(), &mut items);
@@ -227,7 +277,7 @@ pub(super) async fn search_with_context(
     });
     let usage = engine.frecency.usage_counts();
     let mut response = finish_search(FinishSearch {
-        generation,
+        generation: context.generation,
         trigger_badge: badge,
         items,
         limit,
@@ -253,7 +303,7 @@ pub(super) async fn search_with_context(
     response
 }
 
-fn empty_query_response(
+pub(super) fn empty_query_response(
     engine: &SparkEngine,
     generation: u64,
     limit: usize,
@@ -309,39 +359,4 @@ fn empty_query_response(
         items,
         status_hint,
     }
-}
-
-fn permission_guidance(engine: &SparkEngine, trigger: Option<&str>) -> Option<Vec<SearchItem>> {
-    let trigger = trigger?;
-    let (plugin_id, plugin_name, required) = engine.plugins.required_os_permissions(trigger)?;
-    let missing = missing_permissions(engine, &required);
-    if missing.is_empty() {
-        return None;
-    }
-    let zh = crate::preferences::is_zh_display_locale();
-    Some(
-        missing
-            .iter()
-            .map(|perm| {
-                crate::permissions::permission_guidance_item(&plugin_id, &plugin_name, perm, zh)
-            })
-            .collect(),
-    )
-}
-
-fn missing_permissions(
-    engine: &SparkEngine,
-    required: &[String],
-) -> Vec<crate::permissions::OsPermissionStatus> {
-    #[cfg(test)]
-    if let Some(statuses) = engine
-        .test_os_statuses
-        .lock()
-        .expect("spark-engine permission probe poisoned")
-        .clone()
-    {
-        return crate::permissions::missing_from_statuses(required, &statuses);
-    }
-    let _ = engine;
-    crate::permissions::missing_required_os_permissions(required)
 }

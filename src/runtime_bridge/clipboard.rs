@@ -2,15 +2,109 @@ use std::path::Path;
 use std::sync::Arc;
 #[cfg(not(test))]
 use std::time::Duration;
+use std::time::Instant;
 
 use spark_core::clipboard::{ClipboardActionEffect, record_watched_image, record_watched_text};
 
 use super::buffer::{clipboard_image_due, pasteboard_change_count};
-use super::launcher::hide_launcher;
-use super::pasteboard::{pasteboard_is_concealed, pasteboard_text_due, write_clipboard_png_file};
+use super::launcher::{hide_launcher, launcher_is_visible};
+use super::pasteboard::{
+    clipboard_poll_delay, pasteboard_is_concealed, pasteboard_text_due, write_clipboard_png_file,
+};
 use super::runtime::SparkRuntime;
 use super::triggers::lock_mutex;
-use super::types::{ActionFeedback, CLIPBOARD_POLL_FAST, CLIPBOARD_POLL_IDLE};
+use super::types::ActionFeedback;
+
+pub(in crate::runtime_bridge) struct ClipboardWatchCursor {
+    last_text: String,
+    quiet_polls: u32,
+    last_image_change: Option<isize>,
+    last_text_change: Option<isize>,
+    last_image_at: Instant,
+}
+
+impl ClipboardWatchCursor {
+    pub(in crate::runtime_bridge) fn new(
+        initial_text: String,
+        initial_change: Option<isize>,
+        now: Instant,
+    ) -> Self {
+        Self {
+            last_text: initial_text,
+            quiet_polls: 0,
+            last_image_change: initial_change,
+            last_text_change: initial_change,
+            last_image_at: now,
+        }
+    }
+
+    pub(in crate::runtime_bridge) fn next_delay(&self, visible: bool) -> std::time::Duration {
+        clipboard_poll_delay(self.quiet_polls, visible)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::runtime_bridge) fn step<P, C, I, R, W>(
+        &mut self,
+        clipboard_enabled: bool,
+        now: Instant,
+        mut probe_change_count: P,
+        mut is_concealed: C,
+        mut poll_image: I,
+        mut read_text: R,
+        mut on_new_text: W,
+    ) where
+        P: FnMut() -> Option<isize>,
+        C: FnMut() -> bool,
+        I: FnMut(),
+        R: FnMut() -> anyhow::Result<String>,
+        W: FnMut(&str),
+    {
+        if !clipboard_enabled {
+            self.quiet_polls = self.quiet_polls.saturating_add(1);
+            return;
+        }
+        let current_change = probe_change_count();
+        if let Some(seq) = current_change
+            && self.last_image_change == Some(seq)
+            && self.last_text_change == Some(seq)
+        {
+            self.quiet_polls = self.quiet_polls.saturating_add(1);
+            return;
+        }
+        let elapsed = now.saturating_duration_since(self.last_image_at);
+        let image_due = clipboard_image_due(self.last_image_change, current_change, elapsed);
+        let text_due = pasteboard_text_due(self.last_text_change, current_change);
+        if !image_due && !text_due {
+            self.quiet_polls = self.quiet_polls.saturating_add(1);
+            return;
+        }
+        if image_due {
+            self.last_image_change = current_change;
+            self.last_image_at = now;
+        }
+        if text_due {
+            self.last_text_change = current_change;
+        }
+        if is_concealed() {
+            self.quiet_polls = self.quiet_polls.saturating_add(1);
+            return;
+        }
+        if image_due {
+            poll_image();
+        }
+        let Some(text) = text_due.then(&mut read_text).and_then(Result::ok) else {
+            self.quiet_polls = self.quiet_polls.saturating_add(1);
+            return;
+        };
+        if text.is_empty() || text == self.last_text {
+            self.quiet_polls = self.quiet_polls.saturating_add(1);
+            return;
+        }
+        self.quiet_polls = 0;
+        self.last_text = text.clone();
+        on_new_text(&text);
+    }
+}
 
 impl SparkRuntime {
     pub(in crate::runtime_bridge) fn spawn_clipboard_watcher(self: &Arc<Self>) {
@@ -27,95 +121,41 @@ impl SparkRuntime {
     }
 
     pub(in crate::runtime_bridge) async fn watch_clipboard(&self) {
-        let mut last = if pasteboard_is_concealed() {
+        let initial_change = pasteboard_change_count();
+        let initial_text = if pasteboard_is_concealed() {
             String::new()
         } else {
             self.read_os_clipboard().unwrap_or_default()
         };
-        let mut quiet_polls = 0u32;
-        let initial_change = pasteboard_change_count();
-        let mut last_image_change = initial_change;
-        let mut last_text_change = initial_change;
-        let mut last_image_at = std::time::Instant::now();
+        let mut cursor = ClipboardWatchCursor::new(initial_text, initial_change, Instant::now());
         loop {
-            let delay = if quiet_polls >= 10 {
-                CLIPBOARD_POLL_IDLE
-            } else {
-                CLIPBOARD_POLL_FAST
-            };
-            tokio::time::sleep(delay).await;
-            if !self.hub.is_core_enabled("clipboard") {
-                quiet_polls = quiet_polls.saturating_add(1);
-                continue;
-            }
-            let current_change = pasteboard_change_count();
-            self.poll_clipboard_image_at(
-                current_change,
-                &mut last_image_change,
-                &mut last_image_at,
+            tokio::time::sleep(cursor.next_delay(launcher_is_visible())).await;
+            cursor.step(
+                self.hub.is_core_enabled("clipboard"),
+                Instant::now(),
+                pasteboard_change_count,
+                pasteboard_is_concealed,
+                || self.ingest_clipboard_image_unchecked(),
+                || self.read_os_clipboard(),
+                |text| {
+                    let source = self.clipboard_source_name();
+                    if let Err(err) =
+                        record_watched_text(self.engine.clipboard(), text, source.as_deref(), false)
+                    {
+                        eprintln!("spark: clipboard history: {err}");
+                    }
+                },
             );
-            if !pasteboard_text_due(last_text_change, current_change) {
-                quiet_polls = quiet_polls.saturating_add(1);
-                continue;
-            }
-            last_text_change = current_change;
-            if pasteboard_is_concealed() {
-                quiet_polls = quiet_polls.saturating_add(1);
-                continue;
-            }
-            let Ok(text) = self.read_os_clipboard() else {
-                quiet_polls = quiet_polls.saturating_add(1);
-                continue;
-            };
-            if text.is_empty() || text == last {
-                quiet_polls = quiet_polls.saturating_add(1);
-                continue;
-            }
-            quiet_polls = 0;
-            last = text.clone();
-            let source = self.clipboard_source_name();
-            if let Err(err) = record_watched_text(
-                self.engine.clipboard(),
-                &text,
-                source.as_deref(),
-                pasteboard_is_concealed(),
-            ) {
-                eprintln!("spark: clipboard history: {err}");
-            }
         }
     }
 
-    fn poll_clipboard_image_at(
-        &self,
-        change: Option<isize>,
-        last_change: &mut Option<isize>,
-        last_image_at: &mut std::time::Instant,
-    ) {
-        if !clipboard_image_due(*last_change, change, last_image_at.elapsed()) {
-            return;
-        }
-        *last_change = change;
-        *last_image_at = std::time::Instant::now();
-        self.ingest_clipboard_image();
-    }
-
-    pub(in crate::runtime_bridge) fn ingest_clipboard_image(&self) {
-        if pasteboard_is_concealed() {
-            return;
-        }
+    fn ingest_clipboard_image_unchecked(&self) {
         let Some((bytes, width, height)) = spark_core::ocr::read_clipboard_png() else {
             return;
         };
         let source = self.clipboard_source_name();
         let store = Arc::clone(self.engine.clipboard());
-        match record_watched_image(
-            &store,
-            &bytes,
-            width,
-            height,
-            source.as_deref(),
-            pasteboard_is_concealed(),
-        ) {
+        match record_watched_image(&store, &bytes, width, height, source.as_deref(), false) {
             Ok(Some((id, path))) => {
                 let cancel = self.scope.token().child_token();
                 let store = Arc::clone(&store);

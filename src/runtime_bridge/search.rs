@@ -1,130 +1,215 @@
-#![allow(unused_imports)]
-use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Context;
-use draki_plugin_clipboard::{ClipboardPlugin, DummyClipboardListener, SystemClipboard};
-use draki_plugin_opener::OpenerPlugin;
-use draki_runtime::{AppHandle, WindowCommand};
-use spark_core::file_buffer::{self, BufferToggle, FileBuffer};
-use spark_core::system::execute_system_command;
 use spark_core::{
-    ActiveContext, AsyncPluginProvider, ClipboardStore, ContextProviderRegistry, FilePreview,
-    FrontmostAppRef, HotkeySetupManager, ItemAction, ItemControl, ItemKind, PluginActionOutcome,
-    PluginHotkeyBinding, PluginHotkeyStore, QueryResponse, SearchItem, SparkEngine,
-    SpotlightConflictStatus, SummonContext, TaskScope, TriggerBadge, detect_summon_context,
-    preview_path_page_async,
+    ItemAction, ItemControl, QueryResponse, SearchItem, SummonContext, detect_summon_context,
 };
-use spark_plugin_host::WasmPluginHost;
-use tokio_util::sync::CancellationToken;
 
-use crate::plugin_hub::PluginHub;
-
-use super::activate::*;
-use super::browse::*;
-use super::buffer::*;
-use super::catalog::*;
-use super::clipboard::*;
-use super::launcher::*;
-use super::mapping::*;
-use super::marks::*;
-use super::pasteboard::*;
-use super::plugin_actions::*;
-use super::preview::*;
-use super::runtime::*;
-use super::summon::*;
-use super::triggers::*;
-use super::types::*;
+use super::browse::sync_active_browse_context;
+use super::buffer::{buffer_result_items, parse_buffer_query, vscode_available};
+use super::launcher::install;
+use super::mapping::{
+    action_type, map_hotkey_card, map_secondary_actions, should_resolve_item_icon,
+};
+use super::marks::{list_marks, marks_result_items, parse_marks_query};
+use super::runtime::SparkRuntime;
+use super::search_debounce::{DebouncePermit, tier2_debounce_delay_for_query};
+use super::triggers::{TriggerPresentation, lock_mutex, resolve_trigger, trigger_from_badge};
+use super::types::{
+    BootstrapFuture, BootstrapSnapshot, ControlChoiceSnapshot, PluginHotkeyCard, SEARCH_LIMIT,
+    SearchFuture, SearchSnapshot, SnapshotItem,
+};
 use super::{commit_after_debounce, debounce_delay_for_query, supersede_debounce};
 
-/// Debounced search for typed input.
-///
-/// Empty text and a bare trigger run immediately. Every other query waits for the base
-/// input delay or the plugin manifest `debounce_ms`, whichever is higher. A newer call
-/// cancels the pending wait and any search already running in the engine.
 pub fn search_async(query: String) -> SearchFuture {
-    let runtime = install();
-    let generation = runtime.begin_search();
-    let permit = supersede_debounce(
-        &runtime.search_debounce_cancel,
-        &runtime.scope.token(),
-        generation,
-    );
-    runtime.engine.cancel_active_search();
-    let triggers = runtime.engine.cached_plugin_triggers();
-    let delay = debounce_delay_for_query(&query, &triggers);
-    let cancel = super::debounce_cancel_token(&permit);
-    Box::pin(async move {
-        let task_runtime = Arc::clone(&runtime);
-        let joined = runtime.tokio.spawn(async move {
-            let latest_runtime = Arc::clone(&task_runtime);
-            let search_runtime = Arc::clone(&task_runtime);
-            let snapshot = commit_after_debounce(
-                delay,
-                permit,
-                move || latest_runtime.current_generation(),
-                move || async move {
-                    let _flight = search_runtime.search_flight.lock().await;
-                    if cancel.is_cancelled() || !search_runtime.is_latest_generation(generation) {
-                        return SearchSnapshot::stale();
-                    }
-                    let snapshot = search_runtime.search_snapshot(generation, &query).await;
-                    if cancel.is_cancelled() || !search_runtime.is_latest_generation(generation) {
-                        return SearchSnapshot::stale();
-                    }
-                    snapshot
-                },
-            )
-            .await;
-            snapshot.unwrap_or_else(SearchSnapshot::stale)
-        });
-        joined.await.unwrap_or_else(|_| SearchSnapshot::stale())
-    })
+    let rt = install();
+    let (generation, permit) = rt.next_search_permit();
+    let delay = debounce_delay_for_query(&query, &rt.engine.cached_plugin_triggers());
+    rt.spawn_debounced_search(generation, query, delay, permit)
 }
+
 pub fn stale_search() -> SearchFuture {
     Box::pin(async { SearchSnapshot::stale() })
 }
+
 pub fn is_latest_search_generation(generation: u64) -> bool {
     install().is_latest_generation(generation)
 }
+
 pub fn bootstrap_async() -> BootstrapFuture {
     let runtime = install();
     let generation = runtime.begin_search();
     Box::pin(async move {
-        let task_runtime = Arc::clone(&runtime);
-        let joined = runtime.tokio.spawn(async move {
-            let hotkey = task_runtime.hotkey_view();
-            let ctx = detect_summon_context().await;
-            *lock_mutex(&task_runtime.summon_ctx) = ctx;
-            let search = task_runtime.search_snapshot(generation, "").await;
-            BootstrapSnapshot {
-                active_hotkey: hotkey.active_hotkey,
-                spotlight_conflict: hotkey.spotlight_conflict,
-                spotlight_disabled_by_spark: hotkey.spotlight_disabled_by_spark,
-                hotkey_guidance: hotkey.hotkey_guidance,
-                show_onboarding: hotkey.show_onboarding,
-                search,
-            }
-        });
-        joined.await.unwrap_or_else(|_| BootstrapSnapshot {
-            active_hotkey: "Alt+Space".to_string(),
-            spotlight_conflict: false,
-            spotlight_disabled_by_spark: false,
-            hotkey_guidance: String::new(),
-            show_onboarding: false,
-            search: SearchSnapshot::stale(),
-        })
+        let task_rt = Arc::clone(&runtime);
+        runtime
+            .tokio
+            .spawn(async move {
+                let hk = task_rt.hotkey_view();
+                *lock_mutex(&task_rt.summon_ctx) = detect_summon_context().await;
+                BootstrapSnapshot {
+                    active_hotkey: hk.active_hotkey,
+                    spotlight_conflict: hk.spotlight_conflict,
+                    spotlight_disabled_by_spark: hk.spotlight_disabled_by_spark,
+                    hotkey_guidance: hk.hotkey_guidance,
+                    show_onboarding: hk.show_onboarding,
+                    search: task_rt.search_snapshot(generation, "").await,
+                }
+            })
+            .await
+            .unwrap_or_else(|_| BootstrapSnapshot {
+                active_hotkey: "Alt+Space".into(),
+                spotlight_conflict: false,
+                spotlight_disabled_by_spark: false,
+                hotkey_guidance: String::new(),
+                show_onboarding: false,
+                search: SearchSnapshot::stale(),
+            })
     })
 }
+
+fn map_control_ref(c: Option<&ItemControl>) -> (String, bool, String, Vec<ControlChoiceSnapshot>) {
+    match c {
+        Some(ItemControl::Toggle { checked, .. }) => ("toggle".into(), *checked, "".into(), vec![]),
+        Some(ItemControl::Choices { selected, options }) => (
+            "choices".into(),
+            false,
+            selected.clone(),
+            options
+                .iter()
+                .map(|o| ControlChoiceSnapshot {
+                    value: o.value.clone(),
+                    label: o.label.clone(),
+                })
+                .collect(),
+        ),
+        None => ("".into(), false, "".into(), vec![]),
+    }
+}
+
+pub(in crate::runtime_bridge) fn map_item_ref(item: &SearchItem) -> SnapshotItem {
+    let kind = item.kind.as_str().to_string();
+    let icon_key = if item.icon_key.is_empty() {
+        kind.clone()
+    } else {
+        item.icon_key.clone()
+    };
+    let path = item.path.clone().unwrap_or_default();
+    let icon_path = if should_resolve_item_icon(&kind, &path) {
+        crate::app_icons::cached_app_icon(&path)
+    } else {
+        String::new()
+    };
+    let has = |pred: fn(&ItemAction) -> bool| {
+        pred(&item.primary_action) || item.secondary_actions.iter().any(|a| pred(&a.action))
+    };
+    let (control_kind, control_checked, control_value, control_options) =
+        map_control_ref(item.control.as_ref());
+    SnapshotItem {
+        id: item.id.clone(),
+        title: item.title.clone(),
+        subtitle: item.subtitle.clone(),
+        kind,
+        icon_key,
+        icon_path,
+        badge: item.badge.clone().unwrap_or_default(),
+        path,
+        preview_text: item.preview_text.clone().unwrap_or_default(),
+        autocomplete: item.autocomplete.clone().unwrap_or_default(),
+        primary_action: action_type(&item.primary_action).to_string(),
+        can_reveal: has(|a| matches!(a, ItemAction::RevealInFinder { .. })),
+        can_copy_path: has(|a| matches!(a, ItemAction::CopyPath { .. })),
+        secondary_actions: map_secondary_actions(&item.secondary_actions),
+        control_kind,
+        control_checked,
+        control_value,
+        control_options,
+    }
+}
+
 impl SparkRuntime {
+    fn next_search_permit(&self) -> (u64, DebouncePermit) {
+        let generation = self.begin_search();
+        let permit = supersede_debounce(
+            &self.search_debounce_cancel,
+            &self.scope.token(),
+            generation,
+        );
+        self.engine.cancel_active_search();
+        (generation, permit)
+    }
+
+    pub(crate) fn search_tiered(
+        self: &Arc<Self>,
+        query: String,
+    ) -> (Option<SearchSnapshot>, Option<SearchFuture>) {
+        let (generation, permit) = self.next_search_permit();
+        if parse_buffer_query(&query).is_some() {
+            return (Some(self.finish_buffer_search(generation, &query)), None);
+        }
+        if parse_marks_query(&query).is_some() {
+            return (Some(self.finish_marks_search(generation, &query)), None);
+        }
+        let ctx = self.current_summon_ctx();
+        let instant = self
+            .engine
+            .search_instant_local(&query, SEARCH_LIMIT, &ctx)
+            .map(|resp| self.finish_search(generation, &query, resp));
+        if !self.engine.needs_async_tier2(&query, SEARCH_LIMIT) {
+            return (instant, None);
+        }
+        let delay = tier2_debounce_delay_for_query(
+            &query,
+            &self.engine.cached_plugin_triggers(),
+            instant.is_some(),
+        );
+        (
+            instant,
+            Some(self.spawn_debounced_search(generation, query, delay, permit)),
+        )
+    }
+
+    fn spawn_debounced_search(
+        self: &Arc<Self>,
+        generation: u64,
+        query: String,
+        delay: Duration,
+        permit: DebouncePermit,
+    ) -> SearchFuture {
+        let runtime = Arc::clone(self);
+        let cancel = super::debounce_cancel_token(&permit);
+        Box::pin(async move {
+            let task_rt = Arc::clone(&runtime);
+            runtime
+                .tokio
+                .spawn(async move {
+                    let latest_rt = Arc::clone(&task_rt);
+                    commit_after_debounce(
+                        delay,
+                        permit,
+                        move || latest_rt.current_generation(),
+                        move || async move {
+                            if cancel.is_cancelled() || !task_rt.is_latest_generation(generation) {
+                                return SearchSnapshot::stale();
+                            }
+                            let snap = task_rt.search_snapshot(generation, &query).await;
+                            if cancel.is_cancelled() || !task_rt.is_latest_generation(generation) {
+                                SearchSnapshot::stale()
+                            } else {
+                                snap
+                            }
+                        },
+                    )
+                    .await
+                    .unwrap_or_else(SearchSnapshot::stale)
+                })
+                .await
+                .unwrap_or_else(|_| SearchSnapshot::stale())
+        })
+    }
+
     pub(in crate::runtime_bridge) fn current_summon_ctx(&self) -> SummonContext {
         lock_mutex(&self.summon_ctx).clone()
     }
-}
-impl SparkRuntime {
     pub(in crate::runtime_bridge) fn plugin_hotkey_cards(&self) -> Vec<PluginHotkeyCard> {
         lock_mutex(&self.plugin_hotkeys)
             .bindings()
@@ -132,25 +217,17 @@ impl SparkRuntime {
             .map(map_hotkey_card)
             .collect()
     }
-}
-impl SparkRuntime {
     pub(in crate::runtime_bridge) fn begin_search(&self) -> u64 {
         let mut latest = lock_mutex(&self.latest);
         latest.generation = latest.generation.saturating_add(1);
         latest.generation
     }
-}
-impl SparkRuntime {
     pub(in crate::runtime_bridge) fn current_generation(&self) -> u64 {
         lock_mutex(&self.latest).generation
     }
-}
-impl SparkRuntime {
     pub(in crate::runtime_bridge) fn is_latest_generation(&self, generation: u64) -> bool {
         self.current_generation() == generation
     }
-}
-impl SparkRuntime {
     pub(in crate::runtime_bridge) async fn search_snapshot(
         &self,
         generation: u64,
@@ -159,8 +236,7 @@ impl SparkRuntime {
         self.search_snapshot_with(generation, query, self.current_summon_ctx())
             .await
     }
-}
-impl SparkRuntime {
+
     pub(in crate::runtime_bridge) async fn search_snapshot_with(
         &self,
         generation: u64,
@@ -177,17 +253,53 @@ impl SparkRuntime {
             return self.finish_marks_search(generation, query);
         }
         sync_active_browse_context(&self.hub, query);
-        let response = self
+        let resp = self
             .engine
             .search_with_context(query, SEARCH_LIMIT, &ctx)
             .await;
         if !self.is_latest_generation(generation) {
             return SearchSnapshot::stale();
         }
-        self.finish_search(generation, query, response)
+        self.finish_search(generation, query, resp)
     }
-}
-impl SparkRuntime {
+
+    fn commit_snapshot(
+        &self,
+        generation: u64,
+        query: &str,
+        t: TriggerPresentation,
+        items: Vec<SearchItem>,
+        status_hint: String,
+        buffer_count: usize,
+    ) -> SearchSnapshot {
+        if !self.is_latest_generation(generation) {
+            return SearchSnapshot::stale();
+        }
+        let mapped: Vec<SnapshotItem> = items.iter().map(map_item_ref).collect();
+        let mut latest = lock_mutex(&self.latest);
+        if latest.generation != generation {
+            return SearchSnapshot::stale();
+        }
+        latest.query = query.to_string();
+        latest.items = items;
+        drop(latest);
+        SearchSnapshot {
+            stale: false,
+            generation,
+            query: query.to_string(),
+            trigger_kind: t.kind,
+            trigger_label: t.label,
+            trigger_keyword: t.keyword,
+            trigger_placeholder: t.placeholder,
+            trigger_icon_key: t.icon_key,
+            trigger_tone: t.tone,
+            items: mapped,
+            status_hint,
+            select_path: None,
+            buffer_count,
+        }
+    }
+
     pub(in crate::runtime_bridge) fn finish_buffer_search(
         &self,
         generation: u64,
@@ -198,41 +310,21 @@ impl SparkRuntime {
         };
         let (items, count) = {
             let buffer = lock_mutex(&self.file_buffer);
-            let items = buffer_result_items(&buffer, parsed.filter, vscode_available());
-            (items, buffer.len())
+            (
+                buffer_result_items(&buffer, parsed.filter, vscode_available()),
+                buffer.len(),
+            )
         };
-        {
-            let mut latest = lock_mutex(&self.latest);
-            if latest.generation != generation {
-                return SearchSnapshot::stale();
-            }
-            latest.query = query.to_string();
-            latest.items = items.clone();
-        }
         let mut trigger = resolve_trigger(query, &[]);
         trigger.keyword = parsed.keyword.to_string();
-        SearchSnapshot {
-            stale: false,
-            generation,
-            query: query.to_string(),
-            trigger_kind: trigger.kind,
-            trigger_label: trigger.label,
-            trigger_keyword: trigger.keyword,
-            trigger_placeholder: trigger.placeholder,
-            trigger_icon_key: trigger.icon_key,
-            trigger_tone: trigger.tone,
-            items: items.into_iter().map(map_item).collect(),
-            status_hint: if count == 0 {
-                "File buffer is empty".to_string()
-            } else {
-                format!("{count} buffered")
-            },
-            select_path: None,
-            buffer_count: count,
-        }
+        let hint = if count == 0 {
+            "File buffer is empty".into()
+        } else {
+            format!("{count} buffered")
+        };
+        self.commit_snapshot(generation, query, trigger, items, hint, count)
     }
-}
-impl SparkRuntime {
+
     pub(in crate::runtime_bridge) fn finish_marks_search(
         &self,
         generation: u64,
@@ -245,73 +337,32 @@ impl SparkRuntime {
         let count = marks.len();
         let items = marks_result_items(&marks, parsed.filter);
         let buffer_count = lock_mutex(&self.file_buffer).len();
-        {
-            let mut latest = lock_mutex(&self.latest);
-            if latest.generation != generation {
-                return SearchSnapshot::stale();
-            }
-            latest.query = query.to_string();
-            latest.items = items.clone();
-        }
         let mut trigger = resolve_trigger(query, &[]);
         trigger.keyword = parsed.keyword.to_string();
-        SearchSnapshot {
-            stale: false,
-            generation,
-            query: query.to_string(),
-            trigger_kind: trigger.kind,
-            trigger_label: trigger.label,
-            trigger_keyword: trigger.keyword,
-            trigger_placeholder: trigger.placeholder,
-            trigger_icon_key: trigger.icon_key,
-            trigger_tone: trigger.tone,
-            items: items.into_iter().map(map_item).collect(),
-            status_hint: if count == 0 {
-                "No marks pinned yet".to_string()
-            } else {
-                format!("{count} marks")
-            },
-            select_path: None,
-            buffer_count,
-        }
+        let hint = if count == 0 {
+            "No marks pinned yet".into()
+        } else {
+            format!("{count} marks")
+        };
+        self.commit_snapshot(generation, query, trigger, items, hint, buffer_count)
     }
-}
-impl SparkRuntime {
+
     pub(in crate::runtime_bridge) fn finish_search(
         &self,
         generation: u64,
         query: &str,
-        response: QueryResponse,
+        resp: QueryResponse,
     ) -> SearchSnapshot {
         let buffer_count = lock_mutex(&self.file_buffer).len();
-        {
-            let mut latest = lock_mutex(&self.latest);
-            if latest.generation != generation {
-                return SearchSnapshot::stale();
-            }
-            latest.query = query.to_string();
-            latest.items = response.items.clone();
-        }
-
-        let trigger = trigger_from_badge(
-            query,
-            response.trigger_badge.as_ref(),
-            self.engine.is_core_plugin_enabled("web-search"),
-        );
-        SearchSnapshot {
-            stale: false,
+        let web_on = self.engine.is_core_plugin_enabled("web-search");
+        let trigger = trigger_from_badge(query, resp.trigger_badge.as_ref(), web_on);
+        self.commit_snapshot(
             generation,
-            query: query.to_string(),
-            trigger_kind: trigger.kind,
-            trigger_label: trigger.label,
-            trigger_keyword: trigger.keyword,
-            trigger_placeholder: trigger.placeholder,
-            trigger_icon_key: trigger.icon_key,
-            trigger_tone: trigger.tone,
-            items: response.items.into_iter().map(map_item).collect(),
-            status_hint: response.status_hint,
-            select_path: None,
+            query,
+            trigger,
+            resp.items,
+            resp.status_hint,
             buffer_count,
-        }
+        )
     }
 }

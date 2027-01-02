@@ -7,6 +7,7 @@ mod preview;
 mod preview_sync;
 mod rows;
 mod search;
+mod search_tier;
 mod snippets;
 mod switch_plan;
 mod switch_ring;

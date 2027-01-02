@@ -129,6 +129,8 @@ pub(crate) use settings_host::{load_autostart_view_with, set_autostart_enabled_w
 #[cfg(test)]
 mod tests_grep_preview;
 #[cfg(test)]
+mod tests_hotpath;
+#[cfg(test)]
 mod tests_part1;
 #[cfg(test)]
 mod tests_part2;

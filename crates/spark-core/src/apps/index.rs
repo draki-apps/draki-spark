@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
@@ -9,6 +10,11 @@ use super::rank::{app_item, entry_id, match_base};
 use super::windows::collect_windows_apps;
 use super::xdg::collect_xdg_apps;
 use crate::model::SearchItem;
+
+thread_local! {
+    static MATCHER_SCRATCH: RefCell<(Matcher, Vec<char>)> =
+        RefCell::new((new_matcher(), Vec::new()));
+}
 
 /// One indexed application or settings pane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,16 +97,15 @@ impl AppIndex {
             return Vec::new();
         }
         let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
-        let mut matcher = new_matcher();
-        let mut buffer = Vec::new();
-        let mut ranked: Vec<(&AppEntry, i64, String)> = self
-            .entries
-            .iter()
-            .filter_map(|entry| {
-                let base = match_base(entry, query, &pattern, &mut matcher, &mut buffer)?;
-                Some((entry, base, entry_id(entry)))
-            })
-            .collect();
+        let mut ranked: Vec<(&AppEntry, i64, String)> = with_matcher_scratch(|matcher, buffer| {
+            self.entries
+                .iter()
+                .filter_map(|entry| {
+                    let base = match_base(entry, query, &pattern, matcher, buffer)?;
+                    Some((entry, base, entry_id(entry)))
+                })
+                .collect()
+        });
 
         #[cfg(test)]
         if let Some(state) = &self.test_launches {
@@ -133,6 +138,21 @@ fn new_matcher() -> Matcher {
     let mut config = Config::DEFAULT;
     config.prefer_prefix = true;
     Matcher::new(config)
+}
+
+fn with_matcher_scratch<R>(f: impl FnOnce(&mut Matcher, &mut Vec<char>) -> R) -> R {
+    MATCHER_SCRATCH.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut guard) => {
+            let (matcher, buffer) = &mut *guard;
+            buffer.clear();
+            f(matcher, buffer)
+        }
+        Err(_) => {
+            let mut matcher = new_matcher();
+            let mut buffer = Vec::new();
+            f(&mut matcher, &mut buffer)
+        }
+    })
 }
 
 #[cfg(test)]
@@ -238,4 +258,94 @@ fn normalize_test_args(query: &str, item_id: &str) -> (String, String) {
         (query, item_id)
     };
     (q.trim().to_lowercase(), id.trim().to_string())
+}
+
+#[cfg(test)]
+mod scratch_reuse_tests {
+    use super::*;
+
+    fn sample_entry(name: &str, path: &str, keywords: &[&str]) -> AppEntry {
+        AppEntry {
+            name: name.to_string(),
+            path: path.to_string(),
+            bundle_id: None,
+            is_setting: false,
+            keywords: keywords.iter().map(|k| (*k).to_string()).collect(),
+        }
+    }
+
+    fn scratch_buffer_meta() -> (usize, usize) {
+        MATCHER_SCRATCH.with(|cell| {
+            let guard = cell.borrow();
+            (guard.1.as_ptr() as usize, guard.1.capacity())
+        })
+    }
+
+    #[test]
+    fn thread_local_matcher_reuses_scratch_and_stays_consistent_across_threads_and_cjk() {
+        let index = AppIndex::from_entries(vec![
+            sample_entry("Visual Studio Code", "/Applications/VSCode.app", &["code"]),
+            sample_entry("WeChat", "/Applications/WeChat.app", &["微信"]),
+            sample_entry("企业微信", "/Applications/WeCom.app", &["wecom"]),
+            sample_entry(
+                "NetEase Music",
+                "/Applications/NetEaseMusic.app",
+                &["网易云音乐"],
+            ),
+            sample_entry("Safari", "/Applications/Safari.app", &["browser"]),
+        ]);
+
+        let queries = [
+            ("vsc", "Visual Studio Code"),
+            ("wx", "WeChat"),
+            ("微信", "WeChat"),
+            ("qywx", "企业微信"),
+            ("wangyiyun", "NetEase Music"),
+            ("saf", "Safari"),
+        ];
+
+        let baseline: Vec<Vec<(String, i64)>> = queries
+            .iter()
+            .map(|(q, top)| {
+                let hits = index.search(q, 5);
+                assert_eq!(hits[0].title, *top, "unexpected top result for `{q}`");
+                hits.into_iter().map(|item| (item.id, item.score)).collect()
+            })
+            .collect();
+
+        let (ptr_before, cap_before) = scratch_buffer_meta();
+        assert!(cap_before > 0);
+        with_matcher_scratch(|_, buf| assert!(buf.is_empty(), "scratch buffer must clear"));
+
+        for (expected, (q, _)) in baseline.iter().zip(queries.iter()) {
+            let actual: Vec<(String, i64)> = index
+                .search(q, 5)
+                .into_iter()
+                .map(|item| (item.id, item.score))
+                .collect();
+            assert_eq!(&actual, expected, "repeated search drifted for `{q}`");
+        }
+        let (ptr_after, cap_after) = scratch_buffer_meta();
+        assert_eq!(ptr_before, ptr_after, "scratch Vec<char> reallocated");
+        assert_eq!(cap_before, cap_after, "scratch capacity changed");
+
+        std::thread::scope(|scope| {
+            for worker in 0..4 {
+                let index_ref = &index;
+                let baseline_ref = &baseline;
+                scope.spawn(move || {
+                    for round in 0..6 {
+                        let slot = (worker + round) % queries.len();
+                        let (q, _) = queries[slot];
+                        let actual: Vec<(String, i64)> = index_ref
+                            .search(q, 5)
+                            .into_iter()
+                            .map(|item| (item.id, item.score))
+                            .collect();
+                        assert_eq!(&actual, &baseline_ref[slot]);
+                    }
+                });
+            }
+        });
+    }
 }
