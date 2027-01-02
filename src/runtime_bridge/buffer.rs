@@ -162,6 +162,7 @@ pub(in crate::runtime_bridge) fn dispatch_buffer_action(
     }
     Ok(outcome)
 }
+#[cfg(test)]
 pub(in crate::runtime_bridge) fn record_new_clipboard_image(
     store: &ClipboardStore,
     png_bytes: &[u8],

@@ -21,11 +21,11 @@ pub(super) fn is_excluded_app(source_app: &str) -> bool {
 
 fn normalize_app_name(source_app: &str) -> String {
     let normalized = source_app.trim().to_ascii_lowercase();
-    normalized
+    let stripped = normalized
         .strip_suffix(".app")
-        .unwrap_or(&normalized)
-        .trim()
-        .to_string()
+        .or_else(|| normalized.strip_suffix(".exe"))
+        .unwrap_or(&normalized);
+    stripped.trim().to_string()
 }
 
 pub(super) fn prune_unpinned(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<Vec<String>> {

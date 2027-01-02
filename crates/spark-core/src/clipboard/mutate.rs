@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use anyhow::Context;
 use rusqlite::params;
 
@@ -7,6 +9,12 @@ use super::history::{is_excluded_app, prune_unpinned};
 use super::image_io::write_png_atomic;
 use super::rows::{preview_text, stored_image_preview};
 use super::timefmt::next_timestamp;
+
+pub(super) struct ImageRecordOutcome {
+    pub(super) id: i64,
+    pub(super) path: PathBuf,
+    pub(super) inserted: bool,
+}
 
 pub(super) fn record(
     store: &ClipboardStore,
@@ -60,6 +68,34 @@ pub(super) fn record_image(
     source_app: Option<&str>,
     ocr_text: Option<&str>,
 ) -> anyhow::Result<Option<i64>> {
+    Ok(
+        record_image_inner(store, png_bytes, width, height, source_app, ocr_text)?
+            .map(|outcome| outcome.id),
+    )
+}
+
+pub(super) fn record_new_image(
+    store: &ClipboardStore,
+    png_bytes: &[u8],
+    width: u32,
+    height: u32,
+    source_app: Option<&str>,
+) -> anyhow::Result<Option<(i64, PathBuf)>> {
+    Ok(
+        record_image_inner(store, png_bytes, width, height, source_app, None)?
+            .filter(|outcome| outcome.inserted)
+            .map(|outcome| (outcome.id, outcome.path)),
+    )
+}
+
+fn record_image_inner(
+    store: &ClipboardStore,
+    png_bytes: &[u8],
+    width: u32,
+    height: u32,
+    source_app: Option<&str>,
+    ocr_text: Option<&str>,
+) -> anyhow::Result<Option<ImageRecordOutcome>> {
     if png_bytes.is_empty() || source_app.is_some_and(is_excluded_app) {
         return Ok(None);
     }
@@ -67,7 +103,7 @@ pub(super) fn record_image(
     let path = store.image_dir.join(format!("{hash}.png"));
     let path_str = path.to_string_lossy().into_owned();
     let ocr = ocr_text.unwrap_or("").trim().to_string();
-    let (id, removed) = {
+    let (id, inserted, removed) = {
         let mut conn = store.lock();
         write_png_atomic(&path, png_bytes)?;
         let tx = conn
@@ -99,7 +135,7 @@ pub(super) fn record_image(
                 ],
             )
             .context("failed to refresh duplicate clipboard image")?;
-        let id = if updated == 0 {
+        let (id, inserted) = if updated == 0 {
             tx.execute(
                 "INSERT INTO clipboard_entries (
                     content, content_hash, preview, source_app, pinned, created_at,
@@ -118,19 +154,21 @@ pub(super) fn record_image(
                 ],
             )
             .context("failed to insert clipboard image")?;
-            tx.last_insert_rowid()
+            (tx.last_insert_rowid(), true)
         } else {
-            tx.query_row(
-                "SELECT id FROM clipboard_entries WHERE content_hash = ?1",
-                [&hash],
-                |row| row.get(0),
-            )
-            .context("failed to read duplicate clipboard image id")?
+            let existing = tx
+                .query_row(
+                    "SELECT id FROM clipboard_entries WHERE content_hash = ?1",
+                    [&hash],
+                    |row| row.get(0),
+                )
+                .context("failed to read duplicate clipboard image id")?;
+            (existing, false)
         };
         let removed = prune_unpinned(&tx)?;
         tx.commit().context("failed to commit clipboard image")?;
-        (id, removed)
+        (id, inserted, removed)
     };
     store.remove_image_files(&removed)?;
-    Ok(Some(id))
+    Ok(Some(ImageRecordOutcome { id, path, inserted }))
 }

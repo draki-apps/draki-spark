@@ -30,6 +30,54 @@ pub(super) fn referenced_image_paths(conn: &Connection) -> anyhow::Result<Vec<St
         .context("failed to read clipboard image paths")
 }
 
+pub(super) fn unpinned_image_paths(conn: &Connection) -> anyhow::Result<Vec<String>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT image_path FROM clipboard_entries
+             WHERE pinned = 0 AND image_path IS NOT NULL AND image_path != ''",
+        )
+        .context("failed to prepare unpinned clipboard image lookup")?;
+    stmt.query_map([], |row| row.get(0))
+        .context("failed to query unpinned clipboard image paths")?
+        .collect::<Result<Vec<_>, _>>()
+        .context("failed to read unpinned clipboard image paths")
+}
+
+pub(super) fn remove_unreferenced_images(
+    conn: &Connection,
+    image_dir: &Path,
+    paths: &[String],
+) -> anyhow::Result<()> {
+    for path in paths {
+        let candidate = Path::new(path);
+        if !candidate.starts_with(image_dir)
+            || !candidate
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+        {
+            continue;
+        }
+        let still: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM clipboard_entries WHERE image_path = ?1",
+                [path],
+                |row| row.get(0),
+            )
+            .context("failed to check clipboard image references")?;
+        if still == 0 {
+            match std::fs::remove_file(path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    return Err(err)
+                        .with_context(|| format!("failed to remove clipboard image {path}"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn write_png_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     if let Ok(meta) = std::fs::metadata(path)
         && meta.is_file()

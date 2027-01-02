@@ -315,15 +315,26 @@ fn record_image_dedups_filters_password_managers_and_searches_ocr() -> anyhow::R
         .iter()
         .map(|action| action.label.as_str())
         .collect();
-    assert_eq!(labels, vec!["Copy OCR Text", "Reveal in Finder", "Pin"]);
-    assert!(matches!(
-        &hits[0].secondary_actions[0].action,
+    assert_eq!(
+        labels,
+        vec![
+            "Paste Image",
+            "Copy Image",
+            "Pin",
+            "Delete",
+            "Clear Unpinned",
+            "Copy OCR Text",
+            "Reveal in Finder",
+        ]
+    );
+    assert!(hits[0].secondary_actions.iter().any(|named| matches!(
+        &named.action,
         ItemAction::CopyText { text } if text.contains("报错")
-    ));
-    assert!(matches!(
-        &hits[0].secondary_actions[1].action,
+    )));
+    assert!(hits[0].secondary_actions.iter().any(|named| matches!(
+        &named.action,
         ItemAction::RevealInFinder { path } if path == png.to_str().unwrap()
-    ));
+    )));
     assert!(store.search("Safari", 5)?.len() == 1);
     assert!(store.toggle_pin(id)?);
     assert_eq!(store.search("报错", 1)?[0].badge.as_deref(), Some("Pinned"));

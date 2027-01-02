@@ -1,3 +1,4 @@
+use super::ClipboardStore;
 use super::timefmt::format_timestamp;
 use crate::model::{ItemAction, ItemKind, NamedAction, SearchItem};
 
@@ -70,6 +71,55 @@ pub(super) fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchItem> {
     ))
 }
 
+fn clipboard_plugin_action(
+    prefix: &str,
+    id: i64,
+    label: &str,
+    shortcut_hint: &str,
+    action_id: &str,
+    payload: String,
+) -> NamedAction {
+    NamedAction {
+        id: format!("clipboard-{prefix}:{id}"),
+        label: label.to_string(),
+        shortcut_hint: shortcut_hint.to_string(),
+        action: ItemAction::ExecutePlugin {
+            plugin_id: ClipboardStore::PLUGIN_ID.to_string(),
+            action_id: action_id.to_string(),
+            payload,
+        },
+        icon_key: None,
+    }
+}
+
+fn push_management_actions(actions: &mut Vec<NamedAction>, id: i64, pinned: bool) {
+    let pin_label = if pinned { "Unpin" } else { "Pin" };
+    actions.push(clipboard_plugin_action(
+        "pin",
+        id,
+        pin_label,
+        "⌘⇧P",
+        ClipboardStore::ACTION_TOGGLE_PIN,
+        id.to_string(),
+    ));
+    actions.push(clipboard_plugin_action(
+        "delete",
+        id,
+        "Delete",
+        "⌘⌫",
+        ClipboardStore::ACTION_DELETE,
+        id.to_string(),
+    ));
+    actions.push(clipboard_plugin_action(
+        "clear-unpinned",
+        id,
+        "Clear Unpinned",
+        "⌘⇧⌫",
+        ClipboardStore::ACTION_CLEAR_UNPINNED,
+        String::new(),
+    ));
+}
+
 fn clipboard_item(
     id: i64,
     content: &str,
@@ -94,6 +144,16 @@ fn clipboard_item(
     } else {
         created_at
     };
+    let mut secondary_actions = vec![NamedAction {
+        id: format!("clipboard-copy:{id}"),
+        label: "Copy".to_string(),
+        shortcut_hint: "⌘C".to_string(),
+        action: ItemAction::CopyText {
+            text: content.to_string(),
+        },
+        icon_key: None,
+    }];
+    push_management_actions(&mut secondary_actions, id, pinned);
     SearchItem {
         id: format!("clipboard:{id}"),
         title,
@@ -108,17 +168,7 @@ fn clipboard_item(
         primary_action: ItemAction::PasteText {
             text: content.to_string(),
         },
-        secondary_actions: vec![NamedAction {
-            id: format!("clipboard-copy:{id}"),
-            label: "Copy".to_string(),
-            shortcut_hint: "⌘C".to_string(),
-            action: ItemAction::CopyText {
-                text: content.to_string(),
-            },
-
-            icon_key: None,
-        }],
-
+        secondary_actions,
         control: None,
     }
 }
@@ -177,6 +227,25 @@ fn image_item(
         }
     };
     let mut secondary_actions = Vec::new();
+    if !image_path.is_empty() {
+        secondary_actions.push(clipboard_plugin_action(
+            "paste-image",
+            id,
+            "Paste Image",
+            "⌘⇧V",
+            ClipboardStore::ACTION_PASTE_IMAGE,
+            id.to_string(),
+        ));
+        secondary_actions.push(clipboard_plugin_action(
+            "copy-image",
+            id,
+            "Copy Image",
+            "⌘⇧C",
+            ClipboardStore::ACTION_COPY_IMAGE,
+            id.to_string(),
+        ));
+    }
+    push_management_actions(&mut secondary_actions, id, pinned);
     if !ocr.is_empty() {
         secondary_actions.push(NamedAction {
             id: format!("clipboard-ocr:{id}"),
@@ -185,7 +254,6 @@ fn image_item(
             action: ItemAction::CopyText {
                 text: ocr.to_string(),
             },
-
             icon_key: None,
         });
     }
@@ -197,22 +265,9 @@ fn image_item(
             action: ItemAction::RevealInFinder {
                 path: image_path.to_string(),
             },
-
             icon_key: None,
         });
     }
-    secondary_actions.push(NamedAction {
-        id: format!("clipboard-pin:{id}"),
-        label: "Pin".to_string(),
-        shortcut_hint: "⌘⇧P".to_string(),
-        action: ItemAction::ExecutePlugin {
-            plugin_id: "clipboard".to_string(),
-            action_id: "toggle-pin".to_string(),
-            payload: id.to_string(),
-        },
-
-        icon_key: None,
-    });
     SearchItem {
         id: format!("clipboard:{id}"),
         title,
@@ -226,7 +281,6 @@ fn image_item(
         score,
         primary_action,
         secondary_actions,
-
         control: None,
     }
 }

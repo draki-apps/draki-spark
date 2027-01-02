@@ -1,16 +1,21 @@
 //! SQLite-backed clipboard history for text and images, with pinned items,
 //! password-manager filtering, and optional OCR text.
 
+mod actions;
 mod hash;
 mod history;
 mod image_io;
+mod image_pasteboard;
 mod mutate;
+mod pasteboard_policy;
 mod rows;
 mod schema;
 mod timefmt;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_security_and_actions;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -20,8 +25,16 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::model::SearchItem;
 
-use image_io::referenced_image_paths;
+pub use actions::ClipboardActionEffect;
+use image_io::{referenced_image_paths, unpinned_image_paths};
+pub use pasteboard_policy::{
+    MACOS_EXCLUDED_PASTEBOARD_TYPES, WINDOWS_CAN_INCLUDE_HISTORY_FORMAT,
+    WINDOWS_EXCLUDE_MONITOR_FORMAT, has_excluded_macos_pasteboard_type,
+    is_excluded_macos_pasteboard_type, is_excluded_windows_clipboard, pasteboard_text_due,
+    record_watched_image, record_watched_text,
+};
 use rows::{like_pattern, map_row, stored_image_preview};
+
 /// One remembered clipboard clip.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ClipboardEntry {
@@ -42,7 +55,7 @@ pub struct ClipboardStore {
 
 impl Drop for ClipboardStore {
     fn drop(&mut self) {
-        if !(self.ephemeral_images) {
+        if !self.ephemeral_images {
             return;
         }
         let _ = std::fs::remove_dir_all(&self.image_dir);
@@ -50,6 +63,13 @@ impl Drop for ClipboardStore {
 }
 
 impl ClipboardStore {
+    pub const PLUGIN_ID: &'static str = "clipboard";
+    pub const ACTION_TOGGLE_PIN: &'static str = "toggle-pin";
+    pub const ACTION_DELETE: &'static str = "delete";
+    pub const ACTION_CLEAR_UNPINNED: &'static str = "clear-unpinned";
+    pub const ACTION_COPY_IMAGE: &'static str = "copy-image";
+    pub const ACTION_PASTE_IMAGE: &'static str = "paste-image";
+
     /// Opens or creates a clipboard database at `path`, including parent directories.
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         if let Some(parent) = path.parent()
@@ -92,6 +112,11 @@ impl ClipboardStore {
         ]
     }
 
+    /// Reports whether `source_app` matches an excluded password manager.
+    pub fn is_excluded_app(source_app: &str) -> bool {
+        history::is_excluded_app(source_app)
+    }
+
     /// Stores `content` unless it is blank or copied from an excluded password manager.
     ///
     /// Returns `false` when the clip is ignored. Duplicate content is kept as one row and
@@ -114,6 +139,43 @@ impl ClipboardStore {
         ocr_text: Option<&str>,
     ) -> anyhow::Result<Option<i64>> {
         mutate::record_image(self, png_bytes, width, height, source_app, ocr_text)
+    }
+
+    /// Stores a PNG screenshot and returns `Some((id, image_path))` only when a genuinely new
+    /// image row is inserted (even when unpinned history is already at the 1,000-row cap).
+    ///
+    /// Duplicate images refresh `created_at` in place and return `Ok(None)`.
+    pub fn record_new_image(
+        &self,
+        png_bytes: &[u8],
+        width: u32,
+        height: u32,
+        source_app: Option<&str>,
+    ) -> anyhow::Result<Option<(i64, PathBuf)>> {
+        mutate::record_new_image(self, png_bytes, width, height, source_app)
+    }
+
+    /// Places a stored PNG file back onto the OS clipboard (`public.png` on macOS,
+    /// `DataObject` bitmap + `PNG` on Windows, `wl-copy` / `xclip` on Linux).
+    pub fn write_png_to_os_clipboard(path: &Path) -> anyhow::Result<()> {
+        image_pasteboard::write_png_to_os_clipboard(path)
+    }
+
+    /// Returns the managed PNG path for an image entry, if present.
+    pub fn image_path(&self, id: i64) -> anyhow::Result<Option<PathBuf>> {
+        let path: Option<Option<String>> = self
+            .lock()
+            .query_row(
+                "SELECT image_path FROM clipboard_entries WHERE id = ?1 AND entry_kind = 'image'",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .context("failed to read clipboard image path")?;
+        Ok(path
+            .flatten()
+            .filter(|candidate| !candidate.is_empty() && self.is_managed_image_path(candidate))
+            .map(PathBuf::from))
     }
 
     /// Fills OCR text after a background recognition pass.
@@ -239,6 +301,31 @@ impl ClipboardStore {
         self.remove_image_files(&removed)
     }
 
+    /// Dispatches a built-in `plugin_id == "clipboard"` action (`toggle-pin`, `delete`,
+    /// `clear-unpinned`, `copy-image`, `paste-image`).
+    pub fn execute_action(
+        &self,
+        item_id: &str,
+        action_id: &str,
+        payload: &str,
+    ) -> anyhow::Result<ClipboardActionEffect> {
+        actions::execute_action(self, item_id, action_id, payload)
+    }
+
+    /// Deletes all unpinned clips while preserving pinned items, removing unreferenced PNGs.
+    pub fn clear_unpinned(&self) -> anyhow::Result<usize> {
+        let (deleted, removed) = {
+            let conn = self.lock();
+            let paths = unpinned_image_paths(&conn)?;
+            let deleted = conn
+                .execute("DELETE FROM clipboard_entries WHERE pinned = 0", [])
+                .context("failed to clear unpinned clipboard entries")?;
+            (deleted, paths)
+        };
+        self.remove_image_files(&removed)?;
+        Ok(deleted)
+    }
+
     /// Deletes every clip, including pinned ones, and removes stored PNGs.
     pub fn clear(&self) -> anyhow::Result<()> {
         let removed = {
@@ -281,29 +368,7 @@ impl ClipboardStore {
             return Ok(());
         }
         let conn = self.lock();
-        for path in paths {
-            if !self.is_managed_image_path(path) {
-                continue;
-            }
-            let still: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM clipboard_entries WHERE image_path = ?1",
-                    [path],
-                    |row| row.get(0),
-                )
-                .context("failed to check clipboard image references")?;
-            if still == 0 {
-                match std::fs::remove_file(path) {
-                    Ok(()) => {}
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(err) => {
-                        return Err(err)
-                            .with_context(|| format!("failed to remove clipboard image {path}"));
-                    }
-                }
-            }
-        }
-        Ok(())
+        image_io::remove_unreferenced_images(&conn, &self.image_dir, paths)
     }
 }
 

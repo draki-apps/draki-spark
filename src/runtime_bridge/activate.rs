@@ -246,6 +246,9 @@ impl SparkRuntime {
                         .await
                 } else if plugin_id == MARKS_PLUGIN_ID {
                     self.execute_marks_action(query, action_id, payload).await
+                } else if plugin_id == spark_core::ClipboardStore::PLUGIN_ID {
+                    self.execute_clipboard_action(query, item_id, action_id, payload)
+                        .await
                 } else if plugin_id == "snippets" && action_id == "fill" {
                     self.snippet_fill_feedback(payload)
                 } else {
