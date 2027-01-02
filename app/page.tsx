@@ -2,6 +2,7 @@ import { Column, Container, Stack, useWindowTitle } from '@draki/core';
 import { GpuiGlass } from '@draki/gpui-core';
 import { Motion, springs } from '@draki/motion';
 import { ActionDrawer } from '../ui/launcher/action-drawer';
+import { HistoryOverlay } from '../ui/launcher/history-overlay';
 import { LauncherOverlays } from '../ui/launcher/overlays';
 import { LauncherQueryBar } from '../ui/launcher/query-bar';
 import { LauncherResults } from '../ui/launcher/results';
@@ -20,7 +21,9 @@ export default function SparkPage() {
 
   useLauncherShortcuts(mainLauncherActive);
 
-  const backgroundScrollEnabled = model.show_onboarding.not();
+  const backgroundScrollEnabled = model.show_onboarding
+    .or(model.show_history_overlay)
+    .not();
   const showSplitPreview = model.preview_open.and(
     model.selected_path
       .isEmpty()
@@ -65,6 +68,7 @@ export default function SparkPage() {
           </Motion>
         </Container>
         <ActionDrawer />
+        <HistoryOverlay />
         <LauncherOverlays />
       </Stack>
     </SparkI18nProvider>

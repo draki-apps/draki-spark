@@ -20,6 +20,8 @@ impl State {
 
     pub(crate) fn do_on_config_changed(&mut self) {
         self.reload_marks();
+        self.query_history_enabled = crate::runtime_bridge::load_query_history_enabled();
+        self.query_history_count = crate::runtime_bridge::query_history_count();
     }
 
     pub(crate) fn do_delete_mark(&mut self, slot: String) {

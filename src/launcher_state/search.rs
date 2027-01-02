@@ -14,10 +14,15 @@ impl State {
         self.hotkey_guidance = snap.hotkey_guidance;
         self.show_onboarding = snap.show_onboarding;
         self.vim_mode = crate::runtime_bridge::load_vim_mode();
+        let _ = crate::runtime_bridge::load_query_history_enabled();
         self.effective_locale = crate::runtime_bridge::effective_locale();
         self.refresh_mark_chips();
         crate::runtime_bridge::apply_saved_theme();
         self.apply_search_snapshot(snap.search);
+    }
+    #[cfg(test)]
+    pub(crate) fn open_clipboard(&mut self) -> crate::runtime_bridge::SearchFuture {
+        self.do_open_clipboard()
     }
     pub(crate) fn do_open_clipboard(&mut self) -> crate::runtime_bridge::SearchFuture {
         self.do_enter_insert();
@@ -35,6 +40,8 @@ impl State {
         crate::runtime_bridge::take_pending_summon_async()
     }
     pub(crate) fn prepare_summon(&mut self, explicit: bool) -> bool {
+        self.close_history_overlay_discard();
+        self.internal.history_nav.reset();
         self.cancel_mark_mode();
         self.refresh_mark_chips();
         self.vim_normal = false;
@@ -103,6 +110,13 @@ impl State {
         crate::runtime_bridge::stale_search()
     }
     pub(crate) fn commit_query(&mut self, next: String) -> crate::runtime_bridge::SearchFuture {
+        self.internal.history_nav.reset();
+        self.commit_query_preserving_history_nav(next)
+    }
+    pub(crate) fn commit_query_preserving_history_nav(
+        &mut self,
+        next: String,
+    ) -> crate::runtime_bridge::SearchFuture {
         self.mark_mode.clear();
         self.internal.marks_restore = None;
         let next = self.prepare_committed_query(next);
@@ -171,6 +185,7 @@ impl State {
             self.trigger_icon_key = t.icon_key.to_string();
             self.trigger_tone = t.tone.to_string();
         }
+        self.refresh_ghost_suggestion();
     }
     pub(crate) fn do_apply_search_results(
         &mut self,
@@ -210,7 +225,12 @@ impl State {
             self.show_cheatsheet = false;
         }
         self.effective_locale = crate::runtime_bridge::effective_locale();
+        let _ = crate::runtime_bridge::load_query_history_enabled();
         self.refresh_mark_chips();
+        self.refresh_ghost_suggestion();
+        if self.show_history_overlay {
+            self.rebuild_history_overlay();
+        }
         if !self.mark_mode.is_empty() || !crate::runtime_bridge::launcher_is_visible() {
             return crate::runtime_bridge::stale_search();
         }

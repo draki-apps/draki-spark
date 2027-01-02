@@ -138,6 +138,9 @@ pub struct AppPreferences {
     /// Launch Spark automatically in the background at OS login. Defaults to off.
     #[serde(default)]
     pub launch_at_login: bool,
+    /// Persist executed queries for `Ctrl+R` search and ghost autosuggestions. Defaults to on.
+    #[serde(default = "default_true")]
+    pub query_history_enabled: bool,
 }
 
 impl Default for AppPreferences {
@@ -149,6 +152,7 @@ impl Default for AppPreferences {
             vim_mode: default_true(),
             auto_check_updates: default_true(),
             launch_at_login: false,
+            query_history_enabled: default_true(),
         }
     }
 }
@@ -164,6 +168,7 @@ impl AppPreferences {
             vim_mode: self.vim_mode,
             auto_check_updates: self.auto_check_updates,
             launch_at_login: self.launch_at_login,
+            query_history_enabled: self.query_history_enabled,
         }
     }
 

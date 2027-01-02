@@ -86,6 +86,8 @@ pub struct State {
     pub launch_at_login: bool,
     pub autostart_error: String,
     pub vim_mode: bool,
+    pub query_history_enabled: bool,
+    pub query_history_count: usize,
     pub updater_status: String,
     pub updater_current_version: String,
     pub updater_available_version: String,
@@ -182,6 +184,12 @@ impl State {
     }
     pub fn toggle_vim_mode(&mut self) {
         self.do_toggle_vim_mode()
+    }
+    pub fn toggle_query_history(&mut self) {
+        self.do_toggle_query_history()
+    }
+    pub fn clear_query_history(&mut self) {
+        self.do_clear_query_history()
     }
     #[draki(then = "apply_update_state")]
     pub fn check_for_updates(&mut self) -> crate::runtime_bridge::UpdateFuture {

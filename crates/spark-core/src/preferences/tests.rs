@@ -23,6 +23,7 @@ fn missing_preferences_use_defaults_and_do_not_create_a_file() {
     assert!(loaded.vim_mode);
     assert!(loaded.auto_check_updates);
     assert!(!loaded.launch_at_login);
+    assert!(loaded.query_history_enabled);
     assert!(!dir.path().join(FILE_NAME).exists());
     assert!(!dir.path().join(CORRUPT_BACKUP_FILE_NAME).exists());
     assert_eq!(loaded.effective_locale(), detect_system_locale());
@@ -40,6 +41,7 @@ fn save_creates_config_dir_and_round_trips() {
         vim_mode: false,
         auto_check_updates: false,
         launch_at_login: true,
+        query_history_enabled: false,
     };
     prefs.save(&config_dir).expect("save");
     let path = config_dir.join(FILE_NAME);
@@ -54,6 +56,7 @@ fn save_creates_config_dir_and_round_trips() {
     assert_eq!(raw_json["vim_mode"], false);
     assert_eq!(raw_json["auto_check_updates"], false);
     assert_eq!(raw_json["launch_at_login"], true);
+    assert_eq!(raw_json["query_history_enabled"], false);
     assert_eq!(AppPreferences::load_or_default(&config_dir), prefs);
 }
 
@@ -83,6 +86,7 @@ fn partial_json_uses_defaults_without_rewriting() {
     assert!(!loaded.vim_mode);
     assert!(loaded.auto_check_updates);
     assert!(!loaded.launch_at_login);
+    assert!(loaded.query_history_enabled);
     assert_eq!(fs::read_to_string(&path).expect("read"), raw);
 
     let autostart_only = tempfile::tempdir().expect("tempdir");
@@ -95,6 +99,34 @@ fn partial_json_uses_defaults_without_rewriting() {
     assert!(autostart_loaded.launch_at_login);
     assert_eq!(autostart_loaded.theme, "system");
     assert!(autostart_loaded.vim_mode);
+    assert!(autostart_loaded.query_history_enabled);
+
+    let history_off_only = tempfile::tempdir().expect("tempdir");
+    let history_off_path = history_off_only.path().join(FILE_NAME);
+    let history_off_raw = r#"{"query_history_enabled":false}"#;
+    fs::write(&history_off_path, history_off_raw).expect("write");
+    let history_off_loaded = AppPreferences::load_or_default(history_off_only.path());
+    assert!(!history_off_loaded.query_history_enabled);
+    assert_eq!(history_off_loaded.theme, "system");
+    assert_eq!(history_off_loaded.max_results, DEFAULT_MAX_RESULTS);
+    assert!(history_off_loaded.vim_mode);
+    assert_eq!(
+        fs::read_to_string(&history_off_path).expect("read"),
+        history_off_raw
+    );
+
+    let wrong_type = tempfile::tempdir().expect("tempdir");
+    fs::write(
+        wrong_type.path().join(FILE_NAME),
+        r#"{"query_history_enabled":"false"}"#,
+    )
+    .expect("write wrong type");
+    let fallback = AppPreferences::load_or_default(wrong_type.path());
+    assert!(fallback.query_history_enabled);
+    assert_eq!(
+        fs::read(wrong_type.path().join(CORRUPT_BACKUP_FILE_NAME)).expect("corrupt backup"),
+        br#"{"query_history_enabled":"false"}"#
+    );
 }
 
 #[test]
@@ -223,6 +255,7 @@ fn persisted_enum_and_numeric_bounds_validate_on_load_and_save() {
         vim_mode: true,
         auto_check_updates: true,
         launch_at_login: false,
+        query_history_enabled: true,
     };
     unsanitized.save(dir.path()).expect("save sanitized");
     let raw_saved: serde_json::Value =

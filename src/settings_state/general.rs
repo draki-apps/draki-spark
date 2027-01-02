@@ -87,6 +87,27 @@ impl State {
             self.status_toast = format!("Could not save Vim mode: {err}");
         }
     }
+    pub(crate) fn do_toggle_query_history(&mut self) {
+        let next = !self.query_history_enabled;
+        match crate::runtime_bridge::set_query_history_enabled(next) {
+            Ok(saved) => {
+                self.query_history_enabled = saved;
+                self.query_history_count = crate::runtime_bridge::query_history_count();
+            }
+            Err(err) => {
+                self.status_toast = format!("Could not save query history setting: {err}");
+            }
+        }
+    }
+    pub(crate) fn do_clear_query_history(&mut self) {
+        crate::runtime_bridge::clear_query_history();
+        self.query_history_count = crate::runtime_bridge::query_history_count();
+        self.status_toast = spark_core::i18n::format_for(
+            &self.effective_locale,
+            "settings.general.historyClearedToast",
+            &[],
+        );
+    }
     pub(crate) fn do_check_for_updates(&mut self) -> crate::runtime_bridge::UpdateFuture {
         self.updater_status = "checking".to_string();
         self.updater_message = "Checking for updates…".to_string();
@@ -133,6 +154,8 @@ impl State {
         self.effective_locale = crate::runtime_bridge::effective_locale();
         self.apply_autostart_view(crate::runtime_bridge::load_autostart_view());
         self.vim_mode = crate::runtime_bridge::load_vim_mode();
+        self.query_history_enabled = crate::runtime_bridge::load_query_history_enabled();
+        self.query_history_count = crate::runtime_bridge::query_history_count();
         self.apply_update_state(crate::runtime_bridge::updater_snapshot());
         let hotkey = crate::runtime_bridge::current_hotkey_view();
         self.apply_hotkey_view(hotkey, "");

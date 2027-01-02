@@ -48,11 +48,13 @@ fn config_reload_preserves_pin_toast_across_full_lifecycle() {
     state.apply_search_snapshot(post_reload);
     assert_eq!(state.status_toast, "Post-reload hint");
 
-    // A new query superseding an unapplied reload clears `preserve_toast_on_reload`.
+    // A new query superseding an unapplied reload clears `preserve_toast_on_reload` and replaces prior toast.
     drop(state.do_reload_host_config());
+    assert!(state.internal.preserve_toast_on_reload);
     state.vim_normal = false;
     let mut superseded = poll_search(state.set_query("work".into()));
-    assert!(state.status_toast.is_empty());
+    assert!(!state.internal.preserve_toast_on_reload);
+    assert_ne!(state.status_toast, "Post-reload hint");
     superseded.status_hint = "Superseded query hint".to_string();
     state.apply_search_snapshot(superseded);
     assert_eq!(state.status_toast, "Superseded query hint");
@@ -182,14 +184,17 @@ fn generation_supersede_covers_flag_toggle_buffer_marks_and_synthetic() {
     assert!(!mk_snap.stale && mk_snap.generation > buf_snap.generation);
     mk_snap.status_hint = "stale mk hint".to_string();
 
-    // Clearing to empty query supersedes mk_snap; delivering mk_snap clears `searching`.
+    // Clearing to empty query paints Tier-1 immediately and supersedes mk_snap;
+    // delivering superseded buf_snap / mk_snap clears any pending `searching` flag without leaking stale hints.
     drop(state.set_query(String::new()));
-    assert!(state.query.is_empty() && state.searching);
+    assert!(state.query.is_empty() && !state.searching);
+    let tier1_empty_toast = state.status_toast.clone();
+    state.searching = true;
     state.apply_search_snapshot(buf_snap);
     assert!(!state.searching);
-    assert!(state.status_toast.is_empty());
+    assert_eq!(state.status_toast, tier1_empty_toast);
     state.apply_search_snapshot(mk_snap);
-    assert!(state.status_toast.is_empty());
+    assert_eq!(state.status_toast, tier1_empty_toast);
 
     // Synthetic snapshot (`generation == 0`) still applies even after real generations ran.
     let mut synthetic = footer_snapshot(vec![]);

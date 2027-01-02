@@ -104,6 +104,16 @@ pub struct MarkChipDisplay {
     pub target: String,
     pub icon_key: String,
 }
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HistoryEntryDisplay {
+    pub id: String,
+    pub query: String,
+    pub trigger_badge: String,
+    pub trigger_tone: String,
+    pub relative_time: String,
+    pub frequency_label: String,
+    pub segments: Vec<PreviewGrepSpanDisplay>,
+}
 
 #[draki_model]
 #[derive(Debug)]
@@ -184,6 +194,11 @@ pub struct State {
     pub drawer_actions: Vec<DrawerActionDisplay>,
     pub mark_chips: Vec<MarkChipDisplay>,
     pub mark_mode: String,
+    pub ghost_suffix: String,
+    pub show_history_overlay: bool,
+    pub history_query: String,
+    pub history_selected_index: usize,
+    pub history_entries: Vec<HistoryEntryDisplay>,
     internal: launcher_state::InternalState,
 }
 
@@ -195,10 +210,6 @@ impl State {
     }
     pub fn apply_bootstrap(&mut self, snapshot: rb::BootstrapSnapshot) {
         self.do_apply_bootstrap(snapshot)
-    }
-    #[draki(then = "apply_search_results")]
-    pub fn open_clipboard(&mut self) -> rb::SearchFuture {
-        self.do_open_clipboard()
     }
     #[draki(
         on_plugin_event = "spark-host:refresh-summon",
@@ -262,22 +273,22 @@ impl State {
         self.do_apply_action_feedback(feedback)
     }
     pub fn set_snip_0(&mut self, value: String) {
-        self.do_set_snip_0(value)
+        self.set_snippet_value(0, value)
     }
     pub fn set_snip_1(&mut self, value: String) {
-        self.do_set_snip_1(value)
+        self.set_snippet_value(1, value)
     }
     pub fn set_snip_2(&mut self, value: String) {
-        self.do_set_snip_2(value)
+        self.set_snippet_value(2, value)
     }
     pub fn set_snip_3(&mut self, value: String) {
-        self.do_set_snip_3(value)
+        self.set_snippet_value(3, value)
     }
     pub fn set_snip_4(&mut self, value: String) {
-        self.do_set_snip_4(value)
+        self.set_snippet_value(4, value)
     }
     pub fn set_snip_5(&mut self, value: String) {
-        self.do_set_snip_5(value)
+        self.set_snippet_value(5, value)
     }
     #[draki(then = "apply_search_results")]
     pub fn drill_into_selected(&mut self) -> rb::SearchFuture {
@@ -330,9 +341,6 @@ impl State {
     pub fn page_move(&mut self, delta: i32) -> rb::PreviewFuture {
         self.do_page_move(delta)
     }
-    pub fn scroll_preview(&mut self, delta: i32) {
-        self.do_scroll_preview(delta)
-    }
     #[draki(then = "apply_search_results")]
     pub fn cycle_mode(&mut self, delta: i32) -> rb::SearchFuture {
         self.do_cycle_mode(delta)
@@ -345,22 +353,11 @@ impl State {
     pub fn toggle_query_flag(&mut self, slot: usize) -> rb::SearchFuture {
         self.do_toggle_query_flag(slot)
     }
-    #[draki(then = "apply_search_results")]
-    pub fn clear_context_path(&mut self) -> rb::SearchFuture {
-        self.do_clear_context_path()
-    }
     pub fn drawer_mode(&mut self, mode: String) {
         self.do_drawer_mode(mode)
     }
     pub fn set_action_drawer_query(&mut self, next: String) {
         self.do_set_action_drawer_query(next)
-    }
-    pub fn move_drawer(&mut self, delta: i32) {
-        self.do_move_drawer(delta)
-    }
-    #[draki(then = "apply_leap")]
-    pub fn activate_drawer(&mut self) -> rb::LeapFuture {
-        self.do_activate_drawer()
     }
     #[draki(then = "apply_leap")]
     pub fn activate_drawer_index(&mut self, index: usize) -> rb::LeapFuture {
@@ -377,9 +374,6 @@ impl State {
     pub fn apply_locale(&mut self, payload: String) {
         self.do_apply_locale(payload)
     }
-    pub fn onboarding_action(&mut self, action: String) {
-        self.do_onboarding_action(action)
-    }
     #[draki(then = "apply_search_results")]
     pub fn mark_key(&mut self, key: String) -> rb::SearchFuture {
         self.do_mark_key(key)
@@ -388,7 +382,11 @@ impl State {
     pub fn jump_mark_slot(&mut self, slot: String) -> rb::SearchFuture {
         self.do_jump_mark_slot(slot)
     }
-    pub fn delete_mark_slot(&mut self, slot: String) {
-        self.do_delete_mark_slot(slot)
+    pub fn set_history_query(&mut self, next: String) {
+        self.do_set_history_query(next)
+    }
+    #[draki(then = "apply_search_results")]
+    pub fn history_action(&mut self, cmd: String) -> rb::SearchFuture {
+        self.do_history_action(cmd)
     }
 }

@@ -42,6 +42,7 @@ impl State {
             self.sync_nav_flags();
         }
         let id = item.id;
+        self.record_current_query_history();
         self.status_toast = "Working…".to_string();
         crate::runtime_bridge::activate_async(id)
     }
@@ -122,7 +123,10 @@ impl State {
             return;
         }
         match crate::runtime_bridge::reveal_path(&target) {
-            Ok(()) => self.status_toast = revealed_toast_for_os(std::env::consts::OS).to_string(),
+            Ok(()) => {
+                self.record_current_query_history();
+                self.status_toast = revealed_toast_for_os(std::env::consts::OS).to_string();
+            }
             Err(err) => self.status_toast = format!("Reveal failed: {err}"),
         }
     }
@@ -136,6 +140,7 @@ impl State {
         }
         let path = item.path.clone();
         let (toast, count) = crate::runtime_bridge::toggle_buffered_path(&path);
+        self.record_current_query_history();
         self.buffer_count = count;
         self.status_toast = toast;
     }
@@ -161,6 +166,7 @@ impl State {
         }
         match crate::runtime_bridge::copy_text(&text) {
             Ok(()) => {
+                self.record_current_query_history();
                 if self.selected_path.is_empty() && self.preview_path.is_empty() {
                     self.status_toast = format!("Copied: {text}");
                 } else {
@@ -171,6 +177,16 @@ impl State {
         }
     }
     pub(crate) fn do_run_command(&mut self, cmd: String) {
+        if let Some(action) = cmd.strip_prefix("onboarding:") {
+            self.do_onboarding_action(action.to_string());
+            return;
+        }
+        if let Some(raw_delta) = cmd.strip_prefix("scroll:") {
+            if let Ok(delta) = raw_delta.parse::<i32>() {
+                self.do_scroll_preview(delta);
+            }
+            return;
+        }
         match cmd.as_str() {
             "quick-look" => self.do_quick_look_selected(),
             "close-preview" => self.clear_preview(),
@@ -202,6 +218,10 @@ impl State {
         self.do_submit_snippet_fill();
     }
     pub(crate) fn do_handle_escape(&mut self) -> crate::runtime_bridge::SearchFuture {
+        if self.show_history_overlay {
+            self.cancel_history_overlay();
+            return crate::runtime_bridge::stale_search();
+        }
         if self.show_action_drawer {
             if self.vim_mode && !self.action_drawer_normal {
                 self.action_drawer_normal = true;
@@ -228,6 +248,7 @@ impl State {
         if self.vim_mode && !self.vim_normal {
             self.vim_normal = true;
             self.capture_visible_origin();
+            self.refresh_ghost_suggestion();
             return crate::runtime_bridge::stale_search();
         }
         if !self.vim_mode {
@@ -254,7 +275,10 @@ impl State {
             return;
         };
         match crate::runtime_bridge::copy_text(&yanked.text) {
-            Ok(()) => self.status_toast = yanked.toast,
+            Ok(()) => {
+                self.record_current_query_history();
+                self.status_toast = yanked.toast;
+            }
             Err(err) => self.status_toast = format!("Copy failed: {err}"),
         }
     }

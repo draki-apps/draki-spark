@@ -75,6 +75,7 @@ pub struct SparkRuntime {
     pub(in crate::runtime_bridge) search_flight: tokio::sync::Mutex<()>,
     pub(in crate::runtime_bridge) token_marker: PathBuf,
     pub(in crate::runtime_bridge) file_buffer: Mutex<FileBuffer>,
+    pub(in crate::runtime_bridge) query_history: Arc<spark_core::QueryHistoryStore>,
     pub(in crate::runtime_bridge) clipboard_source_app: Mutex<Option<String>>,
 }
 impl Drop for SparkRuntime {
@@ -90,8 +91,25 @@ impl SparkRuntime {
         let data_dir = spark_data_dir();
         let _ = std::fs::create_dir_all(&config_dir);
         let _ = std::fs::create_dir_all(&data_dir);
-        let locale = spark_core::AppPreferences::load_or_default(&config_dir).effective_locale();
+        let prefs = spark_core::AppPreferences::load_or_default(&config_dir);
+        let locale = prefs.effective_locale();
         spark_core::set_display_locale(locale);
+        let history_cfg = spark_core::QueryHistoryConfig {
+            max_entries: spark_core::history::DEFAULT_MAX_ENTRIES,
+            enabled: prefs.query_history_enabled,
+        };
+        let query_history = match spark_core::QueryHistoryStore::open_with_config(
+            &data_dir.join("query_history.sqlite"),
+            history_cfg.clone(),
+        ) {
+            Ok(store) => Arc::new(store),
+            Err(err) => {
+                eprintln!("spark: query history database unavailable ({err}); using memory");
+                Arc::new(spark_core::QueryHistoryStore::in_memory_with_config(
+                    history_cfg,
+                ))
+            }
+        };
 
         let clipboard = match ClipboardStore::open(&data_dir.join("clipboard.sqlite")) {
             Ok(store) => Arc::new(store),
@@ -170,6 +188,7 @@ impl SparkRuntime {
             search_flight: tokio::sync::Mutex::new(()),
             token_marker: data_dir.join("github-token.present"),
             file_buffer: Mutex::new(FileBuffer::new()),
+            query_history,
             clipboard_source_app: Mutex::new(None),
         }
     }

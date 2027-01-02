@@ -33,16 +33,22 @@ impl State {
             "insert" if self.show_action_drawer => {
                 self.action_drawer_normal = false;
             }
+            "next" => self.do_move_drawer(1),
+            "prev" => self.do_move_drawer(-1),
+            "first" => self.do_move_drawer(-10_000),
+            "last" => self.do_move_drawer(10_000),
             _ => {}
         }
     }
 
     pub(crate) fn do_open_action_drawer(&mut self) {
+        self.close_history_overlay_discard();
         self.action_drawer_query.clear();
         self.action_drawer_index = 0;
         self.action_drawer_normal = self.vim_mode && self.vim_normal;
         self.show_action_drawer = true;
         self.rebuild_drawer();
+        self.refresh_ghost_suggestion();
     }
 
     pub(crate) fn do_close_action_drawer(&mut self) {
@@ -50,6 +56,7 @@ impl State {
         self.action_drawer_normal = false;
         self.action_drawer_query.clear();
         self.action_drawer_index = 0;
+        self.refresh_ghost_suggestion();
     }
 
     pub(crate) fn do_set_action_drawer_query(&mut self, next: String) {
@@ -67,19 +74,21 @@ impl State {
         self.action_drawer_index = next as usize;
     }
 
-    pub(crate) fn do_activate_drawer(&mut self) -> crate::runtime_bridge::LeapFuture {
-        self.do_activate_drawer_index(self.action_drawer_index)
-    }
-
     pub(crate) fn do_activate_drawer_index(
         &mut self,
         index: usize,
     ) -> crate::runtime_bridge::LeapFuture {
-        let Some(action) = self.drawer_actions.get(index).cloned() else {
+        let resolved = if index == usize::MAX {
+            self.action_drawer_index
+        } else {
+            index
+        };
+        let Some(action) = self.drawer_actions.get(resolved).cloned() else {
             return crate::runtime_bridge::leap_idle();
         };
         self.show_action_drawer = false;
         self.action_drawer_normal = false;
+        self.refresh_ghost_suggestion();
         if action.kind == "secondary" {
             let slot = action.entry_id.parse().unwrap_or(usize::MAX);
             return crate::runtime_bridge::leap_action(self.activate_secondary(slot));
@@ -92,6 +101,7 @@ impl State {
             self.do_delete_mark_slot(action.payload);
             return crate::runtime_bridge::leap_idle();
         }
+        self.record_current_query_history();
         if action.action_id.is_empty() {
             let future = self.open_grep_at(&action.payload);
             return Box::pin(

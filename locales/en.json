@@ -41,6 +41,20 @@
     "empty": "No actions available",
     "noMatches": "No matching actions"
   },
+  "history": {
+    "title": "Query History",
+    "filterPlaceholder": "Search past queries…",
+    "empty": "No query history yet",
+    "emptyHint": "Executed searches appear here automatically (passwords & tokens are excluded).",
+    "noMatches": "No matching history entries",
+    "acceptGhostTooltip": "Accept suggestion ({shortcut})",
+    "deleteTooltip": "Delete entry",
+    "footerRun": "Run",
+    "footerEdit": "Edit",
+    "footerCycle": "Cycle",
+    "footerDelete": "Delete",
+    "footerRestore": "Restore"
+  },
   "preview": {
     "title": "Preview",
     "loading": "Loading preview…",
@@ -117,6 +131,11 @@
       "autostartHint": "Start Spark automatically in the background when you sign in",
       "vimTitle": "Vim / Leap Mode",
       "vimHint": "Drive the launcher from the keyboard",
+      "historyTitle": "Enable query history & autosuggestions",
+      "historyHint": "Remember executed searches locally for Ctrl+R search and inline ghost completions (secrets excluded)",
+      "historyCount": "{count} saved queries",
+      "historyClear": "Clear History",
+      "historyClearedToast": "Cleared query history",
       "updatesTitle": "Software Updates",
       "updatesHint": "Download & verify Spark release",
       "updatesCheck": "Check for Updates",

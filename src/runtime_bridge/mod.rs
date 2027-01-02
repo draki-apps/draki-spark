@@ -7,6 +7,7 @@ mod catalog;
 mod clipboard;
 mod context_probe;
 mod grep_preview;
+mod history;
 mod launcher;
 mod mapping;
 mod marks;
@@ -61,6 +62,16 @@ pub use catalog::{
     save_snippet, save_vim_mode, toggle_browser_source, toggle_plugin, toggle_plugin_hotkey,
 };
 pub use grep_preview::{GrepMatchOptions, load_grep_preview_async, parse_grep_item_id};
+#[cfg(test)]
+pub(crate) use history::{
+    ClearQueryHistoryGuard, record_query_history_at_for_test, test_preferences_path,
+};
+pub use history::{
+    HISTORY_SEARCH_LIMIT, clear_query_history, delete_query_history_entry,
+    is_sensitive_history_mode, load_query_history_enabled, query_history_count,
+    record_query_history, search_query_history, set_query_history_enabled,
+    step_query_history_newer, step_query_history_older, suggest_query_history,
+};
 #[cfg(test)]
 pub(crate) use launcher::{LauncherVisibilityGuard, clear_file_buffer_for_test};
 pub use launcher::{

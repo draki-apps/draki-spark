@@ -40,3 +40,5 @@ mod tests_ai;
 mod tests_autostart;
 #[cfg(test)]
 mod tests_help;
+#[cfg(test)]
+mod tests_history;

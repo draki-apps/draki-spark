@@ -5,6 +5,7 @@ import {
   Container,
   Progress,
   Row,
+  Spacer,
   Switch,
   Text,
 } from '@draki/core';
@@ -225,6 +226,57 @@ export function GeneralPanel({
             />
           </Container>
         </Row>
+      </Container>
+      <Container data-testid="spark-query-history-card" class={CARD}>
+        <Column class="w-full gap-3">
+          <Row class="w-full gap-4 items-center">
+            <Column class="flex-1 min-w-0 gap-1">
+              <Text
+                data-testid="spark-query-history-title"
+                style={{ fontFamily: geist }}
+                class={`${TITLE} truncate`}
+              >
+                {t('settings.general.historyTitle')}
+              </Text>
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {t('settings.general.historyHint')}
+              </Text>
+            </Column>
+            <Container class="shrink-0">
+              <Switch
+                data-testid="spark-query-history-switch"
+                checked={model.query_history_enabled}
+                onToggle={actions.toggleQueryHistory}
+              />
+            </Container>
+          </Row>
+          <Row class="w-full gap-3 pt-0.5 items-center">
+            <Text
+              data-testid="spark-query-history-count"
+              style={{ fontFamily: geist }}
+              class={HINT}
+            >
+              {t('settings.general.historyCount', {
+                count: model.query_history_count,
+              })}
+            </Text>
+            <Spacer />
+            <KitButton
+              data-testid="spark-clear-query-history-btn"
+              variant="glass"
+              size="sm"
+              disabled={model.query_history_count.eq(0)}
+              onClick={actions.clearQueryHistory}
+            >
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[12px] font-medium"
+              >
+                {t('settings.general.historyClear')}
+              </Text>
+            </KitButton>
+          </Row>
+        </Column>
       </Container>
       <Container data-testid="spark-updater-card" class={CARD}>
         <Column class="w-full gap-3">

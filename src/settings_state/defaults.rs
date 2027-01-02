@@ -6,6 +6,8 @@ pub(crate) fn default_state() -> super::super::State {
         launch_at_login: false,
         autostart_error: String::new(),
         vim_mode: true,
+        query_history_enabled: true,
+        query_history_count: 0,
         updater_status: "idle".to_string(),
         updater_current_version: env!("CARGO_PKG_VERSION").to_string(),
         updater_available_version: String::new(),

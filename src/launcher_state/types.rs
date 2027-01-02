@@ -59,6 +59,18 @@ pub(crate) struct MarksRestoreSnapshot {
     pub(crate) status_toast: String,
 }
 
+/// Pre-`Ctrl+R` launcher draft and selection restored on `Esc` / `Ctrl+[`.
+#[derive(Debug, Clone)]
+pub(crate) struct HistoryOverlayRestore {
+    pub(crate) query: String,
+    pub(crate) keyword_expanded: bool,
+    pub(crate) items: Vec<super::super::DisplayItem>,
+    pub(crate) selected_index: usize,
+    pub(crate) preview_open: bool,
+    pub(crate) status_toast: String,
+    pub(crate) vim_normal: bool,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct InternalState {
     /// Backspace just restored a keyword alias, so the trailing space must not re-collapse.
@@ -97,4 +109,8 @@ pub(crate) struct InternalState {
     pub(crate) engine_query: String,
     pub(crate) marks_restore: Option<MarksRestoreSnapshot>,
     pub(crate) preserve_toast_on_reload: bool,
+    pub(crate) ghost_full_query: String,
+    pub(crate) history_nav: spark_core::HistoryNavigator,
+    pub(crate) history_draft_expanded: bool,
+    pub(crate) history_restore: Option<HistoryOverlayRestore>,
 }

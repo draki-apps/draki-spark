@@ -15,6 +15,7 @@ impl State {
         self.cancel_mark_mode();
         self.vim_normal = false;
         self.show_cheatsheet = false;
+        self.refresh_ghost_suggestion();
     }
     pub(crate) fn do_toggle_cheatsheet(&mut self) {
         if !self.vim_mode {
@@ -52,6 +53,7 @@ impl State {
             return crate::runtime_bridge::idle_action(String::new());
         }
         let id = item.id.clone();
+        self.record_current_query_history();
         crate::runtime_bridge::activate_secondary_async(id, slot)
     }
     pub(crate) fn do_activate_control(
@@ -59,6 +61,7 @@ impl State {
         item_id: String,
         value: String,
     ) -> crate::runtime_bridge::ActionFuture {
+        self.record_current_query_history();
         self.status_toast = "Working…".to_string();
         crate::runtime_bridge::activate_control_async(item_id, value)
     }
@@ -77,6 +80,7 @@ impl State {
         if item.control_kind == "choices" && value.is_empty() {
             return crate::runtime_bridge::leap_preview(self.do_toggle_preview_pane());
         }
+        self.record_current_query_history();
         self.status_toast = "Working…".to_string();
         crate::runtime_bridge::leap_action(crate::runtime_bridge::activate_control_async(
             item.id, value,

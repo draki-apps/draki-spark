@@ -51,7 +51,7 @@ function presetBtn(shortcut: string, label = shortcut) {
       data-active={model.active_hotkey.eq(shortcut)}
       className={CHOICE_BTN}
       onClick={batch(
-        actions.onboardingAction(`hotkey:${shortcut}`),
+        actions.runCommand(`onboarding:hotkey:${shortcut}`),
         pluginEffect('spark-host', 'sync-hotkeys'),
         focus('spark-query'),
       )}
@@ -99,9 +99,10 @@ export function LauncherOverlays() {
   const escActive = model.show_onboarding
     .and(model.show_cheatsheet.not())
     .and(model.show_snippet_fill.not())
-    .and(model.show_action_drawer.not());
+    .and(model.show_action_drawer.not())
+    .and(model.show_history_overlay.not());
   const dismiss = batch(
-    actions.onboardingAction('dismiss'),
+    actions.runCommand('onboarding:dismiss'),
     focus('spark-query'),
   );
   useShortcut('Escape', dismiss, { allowInInput: true, when: escActive });
@@ -268,7 +269,7 @@ export function LauncherOverlays() {
                 variant="primary"
                 size="sm"
                 onClick={batch(
-                  actions.onboardingAction('spotlight'),
+                  actions.runCommand('onboarding:spotlight'),
                   pluginEffect('spark-host', 'sync-hotkeys'),
                   focus('spark-query'),
                 )}
@@ -325,7 +326,7 @@ export function LauncherOverlays() {
               <KitButton
                 variant="ghost"
                 size="sm"
-                onClick={actions.onboardingAction('keyboard')}
+                onClick={actions.runCommand('onboarding:keyboard')}
               >
                 <Text
                   style={{ fontFamily: geist }}

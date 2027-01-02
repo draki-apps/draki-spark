@@ -16,11 +16,13 @@ export function useVimNormalShortcuts(
   const markModeIdle = model.mark_mode.isEmpty();
   const markModeActive = mainLauncherActive
     .and(model.show_action_drawer.not())
+    .and(model.show_history_overlay.not())
     .and(model.show_cheatsheet.not())
     .and(markModeIdle.not());
   const markJumpActive = markModeActive.and(model.mark_mode.eq('jump'));
   const nav = normalModeActive
     .and(model.show_action_drawer.not())
+    .and(model.show_history_overlay.not())
     .and(markModeIdle);
   const dirPreviewLeap = nav
     .and(model.preview_open)
@@ -266,22 +268,22 @@ export function useVimNormalShortcuts(
     allowInInput: true,
     when: nav,
   });
-  useShortcut('Shift+J', actions.scrollPreview(64), {
+  useShortcut('Shift+J', actions.runCommand('scroll:64'), {
     allowInInput: true,
     repeat: true,
     when: nav,
   });
-  useShortcut('Shift+K', actions.scrollPreview(-64), {
+  useShortcut('Shift+K', actions.runCommand('scroll:-64'), {
     allowInInput: true,
     repeat: true,
     when: nav,
   });
-  useShortcut('Alt+ArrowDown', actions.scrollPreview(64), {
+  useShortcut('Alt+ArrowDown', actions.runCommand('scroll:64'), {
     allowInInput: true,
     repeat: true,
     when: nav,
   });
-  useShortcut('Alt+ArrowUp', actions.scrollPreview(-64), {
+  useShortcut('Alt+ArrowUp', actions.runCommand('scroll:-64'), {
     allowInInput: true,
     repeat: true,
     when: nav,

@@ -5,6 +5,8 @@ import {
   focus,
   MouseArea,
   Row,
+  Stack,
+  snapToEnd,
   Text,
   Tooltip,
 } from '@draki/core';
@@ -16,12 +18,15 @@ import { geist, geistMono } from '../../app/fonts.ts';
 import { useSparkI18n } from '../../app/i18n.ts';
 import { MarksChips } from './marks-chips';
 import { ModePills, QueryPathPill, QueryToggles } from './query-chrome';
-import { osCmdOrCtrl } from './rows';
+import { IS_MAC, osCmdOrCtrl } from './rows';
 import { ICON_BTN, INK_ICON, MUTED_ICON } from './styles';
 import { TriggerPills } from './trigger-pills';
 
+const GHOST_CHIP_SHORTCUT = IS_MAC ? '⌃E' : 'Ctrl+E';
+
 export function LauncherQueryBar() {
   const { t } = useSparkI18n();
+  const hasGhost = model.ghost_suffix.isEmpty().not();
   return (
     <>
       <Container class="w-full px-4 py-3.5 bg-white/32 dark:bg-white/3">
@@ -32,35 +37,59 @@ export function LauncherQueryBar() {
           </Row>
 
           <Container class="flex-1 min-w-0">
-            <MouseArea
-              onClick={batch(
-                actions.runCommand('insert'),
-                focus('spark-query'),
-              )}
-            >
-              <KitInput
-                id="spark-query"
-                data-testid="spark-query"
-                style={{ fontFamily: geist }}
-                disabled={model.vim_normal.or(model.mark_mode.isEmpty().not())}
-                placeholder={model.trigger_placeholder
-                  .isEmpty()
-                  .or(
-                    model.trigger_placeholder.eq(
-                      'Search apps, files, math, or gg · ddg · gpt · gh · cb · /',
-                    ),
-                  )
-                  .select(
-                    t('shell.searchPlaceholder'),
-                    model.trigger_placeholder,
+            <Stack class="w-full overflow-hidden">
+              <MouseArea
+                onClick={batch(
+                  actions.runCommand('insert'),
+                  focus('spark-query'),
+                )}
+              >
+                <KitInput
+                  id="spark-query"
+                  data-testid="spark-query"
+                  style={{ fontFamily: geist }}
+                  disabled={model.vim_normal.or(
+                    model.mark_mode.isEmpty().not(),
                   )}
-                value={model.query_input}
-                onChange={actions.setQueryInput}
-                appearance={false}
-                bordered={false}
-                className="w-full px-0 py-0 text-[18px] font-normal bg-transparent border-0 rounded-none dark:bg-transparent"
-              />
-            </MouseArea>
+                  placeholder={model.trigger_placeholder
+                    .isEmpty()
+                    .or(
+                      model.trigger_placeholder.eq(
+                        'Search apps, files, math, or gg · ddg · gpt · gh · cb · /',
+                      ),
+                    )
+                    .select(
+                      t('shell.searchPlaceholder'),
+                      model.trigger_placeholder,
+                    )}
+                  value={model.query_input}
+                  onChange={actions.setQueryInput}
+                  appearance={false}
+                  bordered={false}
+                  className="w-full px-0 py-0 text-[18px] font-normal bg-transparent border-0 rounded-none dark:bg-transparent"
+                />
+              </MouseArea>
+              {hasGhost.branch(
+                <Row
+                  data-testid="spark-ghost-preview"
+                  class="w-full h-full px-[10px] gap-0 items-center overflow-hidden"
+                >
+                  <Text
+                    style={{ fontFamily: geist }}
+                    class="text-[14px] leading-[20px] font-normal whitespace-nowrap text-transparent"
+                  >
+                    {model.query_input}
+                  </Text>
+                  <Text
+                    data-testid="spark-ghost-suffix"
+                    style={{ fontFamily: geist }}
+                    class="text-[14px] leading-[20px] font-normal whitespace-nowrap text-[#151618]/36 dark:text-[#f2f3f5]/34"
+                  >
+                    {model.ghost_suffix}
+                  </Text>
+                </Row>,
+              )}
+            </Stack>
           </Container>
 
           <MarksChips />
@@ -155,6 +184,33 @@ export function LauncherQueryBar() {
                 {t('shell.searching')}
               </Text>
             </GlassCapsule>,
+            hasGhost.branch(
+              <Container class="shrink-0">
+                <Tooltip
+                  content={t('history.acceptGhostTooltip', {
+                    shortcut: GHOST_CHIP_SHORTCUT,
+                  })}
+                >
+                  <Button
+                    data-testid="spark-ghost-accept-btn"
+                    class="shrink-0 px-1.5 py-0.5 rounded-md border border-[#151618]/10 bg-white/55 hover:bg-white/85 dark:bg-white/6 dark:border-white/10 dark:hover:bg-white/14"
+                    onClick={batch(
+                      actions.historyAction('accept-full'),
+                      focus('spark-query'),
+                      snapToEnd('spark-query'),
+                    )}
+                  >
+                    <Text
+                      data-testid="spark-ghost-accept-label"
+                      style={{ fontFamily: geistMono }}
+                      class="text-[10px] font-medium whitespace-nowrap text-[#6f737b] dark:text-[#9ca3af]"
+                    >
+                      {GHOST_CHIP_SHORTCUT}
+                    </Text>
+                  </Button>
+                </Tooltip>
+              </Container>,
+            ),
           )}
 
           {model.query

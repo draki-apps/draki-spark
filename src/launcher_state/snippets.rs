@@ -13,24 +13,6 @@ use super::triggers::*;
 use super::types::*;
 
 impl State {
-    pub(crate) fn do_set_snip_0(&mut self, value: String) {
-        self.set_snippet_value(0, value);
-    }
-    pub(crate) fn do_set_snip_1(&mut self, value: String) {
-        self.set_snippet_value(1, value);
-    }
-    pub(crate) fn do_set_snip_2(&mut self, value: String) {
-        self.set_snippet_value(2, value);
-    }
-    pub(crate) fn do_set_snip_3(&mut self, value: String) {
-        self.set_snippet_value(3, value);
-    }
-    pub(crate) fn do_set_snip_4(&mut self, value: String) {
-        self.set_snippet_value(4, value);
-    }
-    pub(crate) fn do_set_snip_5(&mut self, value: String) {
-        self.set_snippet_value(5, value);
-    }
     pub(crate) fn do_submit_snippet_fill(&mut self) {
         if !self.show_snippet_fill {
             return;

@@ -84,6 +84,11 @@ pub(crate) fn default_state() -> super::super::State {
         drawer_actions: Vec::new(),
         mark_chips: Vec::new(),
         mark_mode: String::new(),
+        ghost_suffix: String::new(),
+        show_history_overlay: false,
+        history_query: String::new(),
+        history_selected_index: 0,
+        history_entries: Vec::new(),
         internal: super::types::InternalState {
             keyword_expanded: false,
             trigger_keyword: String::new(),
@@ -119,6 +124,10 @@ pub(crate) fn default_state() -> super::super::State {
             engine_query: String::new(),
             marks_restore: None,
             preserve_toast_on_reload: false,
+            ghost_full_query: String::new(),
+            history_nav: spark_core::HistoryNavigator::new(),
+            history_draft_expanded: false,
+            history_restore: None,
         },
     }
 }

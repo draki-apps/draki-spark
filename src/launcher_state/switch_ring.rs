@@ -36,6 +36,9 @@ impl State {
     }
 
     pub(crate) fn do_select_mode(&mut self, id: String) -> crate::runtime_bridge::SearchFuture {
+        if id == "__clear_context_path__" {
+            return self.do_clear_context_path();
+        }
         if self.show_action_drawer {
             return crate::runtime_bridge::stale_search();
         }
@@ -68,6 +71,11 @@ impl State {
             self.query.clone()
         };
         self.commit_query(clean)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn clear_context_path(&mut self) -> crate::runtime_bridge::SearchFuture {
+        self.do_clear_context_path()
     }
 
     pub(crate) fn do_clear_context_path(&mut self) -> crate::runtime_bridge::SearchFuture {

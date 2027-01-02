@@ -1,6 +1,8 @@
 mod actions;
 mod defaults;
 mod drawer;
+mod history;
+mod history_format;
 mod marks;
 mod navigation;
 mod preview;
@@ -26,6 +28,10 @@ pub(crate) use types::*;
 
 #[cfg(test)]
 mod tests_drawer;
+#[cfg(test)]
+mod tests_history;
+#[cfg(test)]
+mod tests_history_ghost;
 #[cfg(test)]
 mod tests_marks;
 #[cfg(test)]

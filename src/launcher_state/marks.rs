@@ -252,6 +252,11 @@ impl State {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn delete_mark_slot(&mut self, slot: String) {
+        self.do_delete_mark_slot(slot);
+    }
+
     pub(crate) fn do_delete_mark_slot(&mut self, slot: String) {
         let Some(ch) = parse_single_slot(&slot) else {
             return;

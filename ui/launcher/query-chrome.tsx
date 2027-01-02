@@ -26,7 +26,7 @@ export function QueryPathPill() {
           <Button
             data-testid="spark-path-pill-clear"
             class="shrink-0 px-1 rounded-full"
-            onClick={actions.clearContextPath}
+            onClick={actions.selectMode('__clear_context_path__')}
           >
             <Text class="text-[11px] text-[#9a5b00] dark:text-[#fbbf24]">
               ×

@@ -10,6 +10,7 @@ import {
 } from '@draki/core';
 import { actions, model } from '../../app/.draki/page.gen';
 import { useDrawerShortcuts } from './drawer-shortcuts';
+import { useHistoryShortcuts } from './history-shortcuts';
 import { IS_MAC } from './rows';
 import { useVimNormalShortcuts } from './vim-shortcuts';
 
@@ -17,7 +18,11 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   const markModeIdle = model.mark_mode.isEmpty();
   const markModeActive = markModeIdle.not();
   const drawerOpen = model.show_action_drawer;
-  const drawerClosed = drawerOpen.not().and(markModeIdle);
+  const historyOpen = model.show_history_overlay;
+  const drawerClosed = drawerOpen
+    .not()
+    .and(historyOpen.not())
+    .and(markModeIdle);
   const activeLauncher = mainLauncherActive.and(drawerClosed);
   const emptyQueryOrVimNormal = model.query_input
     .isEmpty()
@@ -33,12 +38,12 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   useShortcut('ArrowDown', actions.moveBy(1), {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive.and(drawerOpen.not()),
+    when: mainLauncherActive.and(drawerOpen.not()).and(historyOpen.not()),
   });
   useShortcut('ArrowUp', actions.moveBy(-1), {
     allowInInput: true,
     repeat: true,
-    when: mainLauncherActive.and(drawerOpen.not()),
+    when: mainLauncherActive.and(drawerOpen.not()).and(historyOpen.not()),
   });
   useShortcut('ArrowRight', actions.previewSelected, {
     allowInInput: true,
@@ -130,14 +135,18 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   useShortcuts(
     {
       'Shift+Enter': actions.runCommand('reveal'),
-      'CmdOrCtrl+R': actions.runCommand('reveal'),
+      'CmdOrCtrl+Shift+R': actions.runCommand('reveal'),
       'CmdOrCtrl+Shift+C': actions.runCommand('copy-path'),
-      'Alt+Cmd+V': actions.openClipboard,
-      'Ctrl+Shift+V': actions.openClipboard,
+      'Alt+Cmd+V': actions.historyAction('open-clipboard'),
+      'Ctrl+Shift+V': actions.historyAction('open-clipboard'),
       'CmdOrCtrl+,': actions.runCommand('settings'),
     },
     { allowInInput: true, when: activeLauncher },
   );
+  useShortcut('Cmd+R', actions.runCommand('reveal'), {
+    allowInInput: true,
+    when: IS_MAC ? activeLauncher : false,
+  });
   useShortcut('CmdOrCtrl+Shift+B', actions.runCommand('buffer'), {
     allowInInput: true,
     when: activeLauncher,
@@ -166,10 +175,14 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   const enterNormalGuard = model.vim_mode
     .and(model.vim_normal.not())
     .and(activeLauncher);
+  const historyNormalRestore = historyOpen
+    .and(model.vim_mode)
+    .and(model.vim_normal);
   const blurOnEscape = enterNormalGuard
     .or(drawerInsertVim)
     .or(drawerNormal.and(model.vim_normal))
-    .or(markModeActive.and(model.vim_normal));
+    .or(markModeActive.and(model.vim_normal))
+    .or(historyNormalRestore);
   const focusOnEscape = blurOnEscape.not();
 
   useShortcut('Escape', batch(actions.handleEscape, blur()), {
@@ -236,6 +249,7 @@ export function useLauncherShortcuts(mainLauncherActive: BoolExpr) {
   });
 
   useDrawerShortcuts(mainLauncherActive);
+  useHistoryShortcuts(mainLauncherActive, activeLauncher);
 
   const toggles = activeLauncher.and(model.query_toggles.isEmpty().not());
   useShortcut('Alt+Q', actions.toggleQueryFlag(0), {

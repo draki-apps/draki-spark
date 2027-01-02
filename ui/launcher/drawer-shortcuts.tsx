@@ -19,6 +19,7 @@ export function useDrawerShortcuts(mainLauncherActive: BoolExpr) {
   const markModeIdle = model.mark_mode.isEmpty();
   const canOpenDrawer = mainLauncherActive
     .and(drawerOpen.not())
+    .and(model.show_history_overlay.not())
     .and(markModeIdle);
   const drawerNormal = drawerOpen
     .and(model.vim_mode)
@@ -28,32 +29,32 @@ export function useDrawerShortcuts(mainLauncherActive: BoolExpr) {
     .and(model.action_drawer_normal.not());
   const launcherInNormal = model.vim_mode.and(model.vim_normal);
 
-  useShortcut('ArrowDown', actions.moveDrawer(1), {
+  useShortcut('ArrowDown', actions.drawerMode('next'), {
     allowInInput: true,
     repeat: true,
     when: drawerOpen,
   });
-  useShortcut('ArrowUp', actions.moveDrawer(-1), {
+  useShortcut('ArrowUp', actions.drawerMode('prev'), {
     allowInInput: true,
     repeat: true,
     when: drawerOpen,
   });
-  useShortcut('Ctrl+N', actions.moveDrawer(1), {
+  useShortcut('Ctrl+N', actions.drawerMode('next'), {
     allowInInput: true,
     repeat: true,
     when: drawerInsertVim,
   });
-  useShortcut('Ctrl+J', actions.moveDrawer(1), {
+  useShortcut('Ctrl+J', actions.drawerMode('next'), {
     allowInInput: true,
     repeat: true,
     when: drawerInsertVim,
   });
-  useShortcut('Ctrl+P', actions.moveDrawer(-1), {
+  useShortcut('Ctrl+P', actions.drawerMode('prev'), {
     allowInInput: true,
     repeat: true,
     when: IS_MAC ? drawerInsertVim : false,
   });
-  useShortcut('Ctrl+K', actions.moveDrawer(-1), {
+  useShortcut('Ctrl+K', actions.drawerMode('prev'), {
     allowInInput: true,
     repeat: true,
     when: IS_MAC ? drawerInsertVim : false,
@@ -89,21 +90,21 @@ export function useDrawerShortcuts(mainLauncherActive: BoolExpr) {
     },
   );
 
-  useShortcut('J', actions.moveDrawer(1), {
+  useShortcut('J', actions.drawerMode('next'), {
     allowInInput: true,
     repeat: true,
     when: drawerNormal,
   });
-  useShortcut('K', actions.moveDrawer(-1), {
+  useShortcut('K', actions.drawerMode('prev'), {
     allowInInput: true,
     repeat: true,
     when: drawerNormal,
   });
-  useShortcut('0', actions.moveDrawer(-10000), {
+  useShortcut('0', actions.drawerMode('first'), {
     allowInInput: true,
     when: drawerNormal,
   });
-  useShortcut('Shift+G', actions.moveDrawer(10000), {
+  useShortcut('Shift+G', actions.drawerMode('last'), {
     allowInInput: true,
     when: drawerNormal,
   });
@@ -117,22 +118,36 @@ export function useDrawerShortcuts(mainLauncherActive: BoolExpr) {
     batch(actions.drawerMode('insert'), focus('spark-drawer-query')),
     { allowInInput: true, when: drawerNormal },
   );
-  useShortcut('L', actions.activateDrawer, {
+  useShortcut('L', actions.activateDrawerIndex(model.action_drawer_index), {
     allowInInput: true,
     when: drawerNormal.and(launcherInNormal),
   });
-  useShortcut('L', batch(actions.activateDrawer, focus('spark-query')), {
-    allowInInput: true,
-    when: drawerNormal.and(launcherInNormal.not()),
-  });
-  useShortcut('Space', actions.activateDrawer, {
+  useShortcut(
+    'L',
+    batch(
+      actions.activateDrawerIndex(model.action_drawer_index),
+      focus('spark-query'),
+    ),
+    {
+      allowInInput: true,
+      when: drawerNormal.and(launcherInNormal.not()),
+    },
+  );
+  useShortcut('Space', actions.activateDrawerIndex(model.action_drawer_index), {
     allowInInput: true,
     when: drawerNormal.and(launcherInNormal),
   });
-  useShortcut('Space', batch(actions.activateDrawer, focus('spark-query')), {
-    allowInInput: true,
-    when: drawerNormal.and(launcherInNormal.not()),
-  });
+  useShortcut(
+    'Space',
+    batch(
+      actions.activateDrawerIndex(model.action_drawer_index),
+      focus('spark-query'),
+    ),
+    {
+      allowInInput: true,
+      when: drawerNormal.and(launcherInNormal.not()),
+    },
+  );
   useShortcut('H', batch(actions.drawerMode('close'), blur()), {
     allowInInput: true,
     when: drawerNormal.and(launcherInNormal),
@@ -149,14 +164,21 @@ export function useDrawerShortcuts(mainLauncherActive: BoolExpr) {
     allowInInput: true,
     when: drawerNormal.and(launcherInNormal.not()),
   });
-  useShortcut('Enter', actions.activateDrawer, {
+  useShortcut('Enter', actions.activateDrawerIndex(model.action_drawer_index), {
     allowInInput: true,
     when: drawerOpen.and(launcherInNormal),
   });
-  useShortcut('Enter', batch(actions.activateDrawer, focus('spark-query')), {
-    allowInInput: true,
-    when: drawerOpen.and(launcherInNormal.not()),
-  });
+  useShortcut(
+    'Enter',
+    batch(
+      actions.activateDrawerIndex(model.action_drawer_index),
+      focus('spark-query'),
+    ),
+    {
+      allowInInput: true,
+      when: drawerOpen.and(launcherInNormal.not()),
+    },
+  );
 
   // Bare 1..9 strictly in Vim drawer Normal mode; Alt+1..9 and CmdOrCtrl+1..9 work while filtering.
   for (const [digit, slot] of DRAWER_SLOTS) {

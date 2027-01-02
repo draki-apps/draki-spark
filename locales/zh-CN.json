@@ -41,6 +41,20 @@
     "empty": "暂无可用操作",
     "noMatches": "没有匹配的操作"
   },
+  "history": {
+    "title": "查询历史",
+    "filterPlaceholder": "模糊搜索历史查询…",
+    "empty": "暂无查询历史",
+    "emptyHint": "已执行的搜索会自动记录在此（密码与令牌自动排除）。",
+    "noMatches": "没有匹配的历史记录",
+    "acceptGhostTooltip": "采纳补全建议 ({shortcut})",
+    "deleteTooltip": "删除此记录",
+    "footerRun": "执行",
+    "footerEdit": "编辑",
+    "footerCycle": "切换",
+    "footerDelete": "删除",
+    "footerRestore": "还原"
+  },
   "preview": {
     "title": "预览",
     "loading": "正在加载预览…",
@@ -117,6 +131,11 @@
       "autostartHint": "登录系统时在后台自动启动 Spark",
       "vimTitle": "Vim / Leap 模式",
       "vimHint": "用键盘驱动启动器",
+      "historyTitle": "启用查询历史与自动补全建议",
+      "historyHint": "在本地保存已执行的搜索，用于 Ctrl+R 反向搜索与内联补全（敏感凭据自动排除）",
+      "historyCount": "已保存 {count} 条查询",
+      "historyClear": "清空历史",
+      "historyClearedToast": "已清空查询历史",
       "updatesTitle": "软件更新",
       "updatesHint": "有新版本时下载并校验 Spark 更新",
       "updatesCheck": "检查更新",
