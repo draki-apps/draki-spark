@@ -10,6 +10,7 @@ pub mod context_rank;
 pub mod engine;
 pub mod file_buffer;
 pub mod files;
+pub mod history;
 pub mod hotkey_setup;
 pub mod i18n;
 pub mod model;
@@ -35,6 +36,10 @@ pub use engine::SparkEngine;
 pub use files::{
     FilePreview, PreviewDirEntry, clear_search_cache, detect_language, preview_path,
     preview_path_async, preview_path_page, preview_path_page_async,
+};
+pub use history::{
+    AutosuggestEngine, AutosuggestMatch, HistoryMatchKind, HistoryNavigator, HistorySearchHit,
+    QueryHistoryConfig, QueryHistoryEntry, QueryHistoryStore, search_history,
 };
 pub use hotkey_setup::{HotkeySetupManager, HotkeyStrategy, SpotlightConflictStatus};
 pub use model::{

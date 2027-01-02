@@ -223,7 +223,7 @@ fn windows_backslash_paths_empty_selection_and_global_query_guard() {
         .unwrap();
     assert_eq!(extract.path.as_deref(), Some("C:\\Docs\\report (2).txt"));
 
-    // Untriggered calculator expression `20-10` with PDFs selected must NOT hijack or error!
+    // Untriggered calculator expression `20-10` with PDFs selected must NOT hijack or tracing::error!
     let calc = super::guest::query_with(
         &win_host,
         &QueryInput {
