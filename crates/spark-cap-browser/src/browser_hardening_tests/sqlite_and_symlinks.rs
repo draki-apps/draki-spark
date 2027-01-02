@@ -1,15 +1,21 @@
 //! Hermetic SQLite snapshot, live-lock tolerance, WAL stamp invalidation, and symlink rejection tests.
 
+#[cfg(unix)]
 use spark_plugin_sdk::browser_config::EnabledBrowsers;
 
 use super::{create_synthetic_sqlite_db, web_url};
-use crate::bookmarks::{read_chromium_bookmarks_file, read_firefox_bookmarks_sqlite};
+#[cfg(unix)]
+use crate::bookmarks::read_chromium_bookmarks_file;
+use crate::bookmarks::read_firefox_bookmarks_sqlite;
+#[cfg(unix)]
 use crate::cdp::read_devtools_port_file;
+#[cfg(unix)]
 use crate::firefox_lz4::collect_tabs_from_profiles_dir;
 use crate::fs_guard::suffix_path;
 use crate::history::{
     read_chromium_history_sqlite, read_firefox_history_sqlite, read_safari_history_sqlite,
 };
+#[cfg(unix)]
 use crate::profiles::{HostPlatform, discover_browser_profiles_in};
 
 #[test]

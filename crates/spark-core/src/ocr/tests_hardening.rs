@@ -2,12 +2,16 @@
 //! subprocess timeout & bounded pipe draining, poison-safe LRU caching, and cross-OS diagnostics.
 
 use std::path::Path;
+#[cfg(unix)]
 use std::process::Command;
 use std::sync::{Arc, Mutex};
+#[cfg(unix)]
 use std::time::Duration;
 
 use super::cache::{OcrCacheKey, OcrResultCache, private_ocr_temp_dir};
-use super::command_util::{normalize_ocr_text, output_with_timeout_bounded, safe_cli_path_arg};
+#[cfg(unix)]
+use super::command_util::output_with_timeout_bounded;
+use super::command_util::{normalize_ocr_text, safe_cli_path_arg};
 use super::guard::{
     MAX_OCR_IMAGE_BYTES, MAX_OCR_IMAGE_DIMENSION, dimensions_within_ocr_bounds,
     probe_image_dimensions, validate_clipboard_png_bytes, validate_ocr_image_path,
@@ -123,8 +127,7 @@ fn subprocess_timeout_kills_hung_child_and_caps_runaway_stdout_stderr_without_de
     sleeper.arg("10");
     let started = std::time::Instant::now();
     let err = output_with_timeout_bounded(&mut sleeper, Duration::from_millis(60), 4096, 4096)
-        .err()
-        .expect("must time out");
+        .expect_err("must time out");
     assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
     assert!(
         started.elapsed() < Duration::from_secs(2),

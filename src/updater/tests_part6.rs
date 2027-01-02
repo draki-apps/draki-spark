@@ -85,6 +85,21 @@ fn remote_http_and_unsafe_redirects_are_rejected_even_in_test_mode() {
     );
 }
 
+fn drain_http_request_headers(stream: &mut std::net::TcpStream) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut collected = Vec::with_capacity(256);
+    let mut buf = [0u8; 512];
+    while let Ok(read) = stream.read(&mut buf) {
+        if read == 0 {
+            break;
+        }
+        collected.extend_from_slice(&buf[..read]);
+        if collected.windows(4).any(|w| w == b"\r\n\r\n") || collected.len() > 8192 {
+            break;
+        }
+    }
+}
+
 #[test]
 fn transport_enforces_redirect_validation_read_timeout_and_response_bounds() {
     let remote_http_target = ["http", "://", "example.com/Spark.dmg"].concat();
@@ -92,12 +107,13 @@ fn transport_enforces_redirect_validation_read_timeout_and_response_bounds() {
     let redir_addr = redir_listener.local_addr().expect("addr");
     let redir_handle = std::thread::spawn(move || {
         if let Ok((mut stream, _)) = redir_listener.accept() {
-            let mut req = [0u8; 512];
-            let _ = stream.read(&mut req);
+            drain_http_request_headers(&mut stream);
             let resp = format!(
                 "HTTP/1.1 302 Found\r\nLocation: {remote_http_target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             );
             let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+            let _ = stream.shutdown(std::net::Shutdown::Write);
         }
     });
     let transport = ReqwestUpdateTransport::with_https_only("0.3.1", false).expect("transport");
@@ -115,7 +131,7 @@ fn transport_enforces_redirect_validation_read_timeout_and_response_bounds() {
 
     let huge_manifest = vec![b' '; 1024 * 1024 + 64];
     let mut files = HashMap::new();
-    files.insert("/huge.json".to_owned(), huge_manifest);
+    files.insert("/huge.json".to_owned(), huge_manifest.clone());
     let server = MockServer::start(files);
     let huge_url = Url::parse(&server.url("/huge.json")).expect("huge url");
     let size_err = transport
@@ -123,20 +139,51 @@ fn transport_enforces_redirect_validation_read_timeout_and_response_bounds() {
         .expect_err("oversized manifest must fail");
     assert!(size_err.to_string().contains("exceeds limit"), "{size_err}");
 
-    let stall_listener = TcpListener::bind("127.0.0.1:0").expect("bind stall server");
-    let stall_addr = stall_listener.local_addr().expect("stall addr");
-    let stall_handle = std::thread::spawn(move || {
-        if let Ok((mut stream, _)) = stall_listener.accept() {
-            let mut req = [0u8; 512];
-            let _ = stream.read(&mut req);
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 128\r\n\r\npartial");
-            std::thread::sleep(Duration::from_millis(250));
+    let stream_cap_listener = TcpListener::bind("127.0.0.1:0").expect("bind stream cap server");
+    let stream_cap_addr = stream_cap_listener.local_addr().expect("stream cap addr");
+    let stream_cap_handle = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = stream_cap_listener.accept() {
+            drain_http_request_headers(&mut stream);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+            let _ = stream.write_all(&huge_manifest);
+            let _ = stream.flush();
         }
     });
+    let stream_cap_raw = ["http", "://", &stream_cap_addr.to_string(), "/stream.json"].concat();
+    let stream_cap_url = Url::parse(&stream_cap_raw).expect("stream cap url");
+    let stream_size_err = transport
+        .fetch_manifest(&stream_cap_url)
+        .expect_err("unbounded streaming manifest must fail");
+    let _ = stream_cap_handle.join();
+    assert!(
+        stream_size_err
+            .to_string()
+            .contains("response exceeds limit of 1048576 bytes"),
+        "{stream_size_err}"
+    );
+
+    let stall_listener = TcpListener::bind("127.0.0.1:0").expect("bind stall server");
+    let stall_addr = stall_listener.local_addr().expect("stall addr");
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let stall_handle = std::thread::spawn(move || {
+        let _ = ready_tx.send(());
+        if let Ok((mut stream, _)) = stall_listener.accept() {
+            drain_http_request_headers(&mut stream);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 128\r\n\r\npartial");
+            let _ = stream.flush();
+            // Keep the socket open until the client surfaces its read timeout so heavy CI load
+            // never turns a stalled response into a premature TCP EOF (`IncompleteMessage`).
+            let _ = release_rx.recv_timeout(Duration::from_secs(10));
+        }
+    });
+    ready_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("stall server thread ready");
     let fast_transport = ReqwestUpdateTransport::with_timeouts(
         "0.3.1",
         false,
-        Duration::from_millis(200),
+        Duration::from_secs(2),
         Duration::from_millis(80),
     )
     .expect("fast timeout transport");
@@ -145,11 +192,12 @@ fn transport_enforces_redirect_validation_read_timeout_and_response_bounds() {
     let timeout_err = fast_transport
         .fetch_manifest(&stall_url)
         .expect_err("stalled stream must time out");
+    drop(release_tx);
+    let _ = stall_handle.join();
     assert!(
         timeout_err.to_string().contains("timed out"),
         "{timeout_err}"
     );
-    let _ = stall_handle.join();
 }
 
 #[test]

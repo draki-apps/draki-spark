@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use super::super::*;
-use crate::notes::{NOTES_DIR_NAME, NOTES_META_FILE, NotesStore};
+use crate::notes::NotesStore;
+#[cfg(unix)]
+use crate::notes::{NOTES_DIR_NAME, NOTES_META_FILE};
 
 #[test]
 fn conflict_naming_handles_multi_collisions_incoming_remote_and_long_cjk_stem_dedup() {

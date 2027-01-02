@@ -1,8 +1,10 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
-use super::exec::{
-    ExecError, MAX_CAPTURE_BYTES, run_argv_bounded, run_fallbacks_sync, validate_argv,
-};
+#[cfg(unix)]
+use super::exec::MAX_CAPTURE_BYTES;
+use super::exec::{ExecError, run_argv_bounded, run_fallbacks_sync, validate_argv};
 use super::platform::{SystemExecPlan, format_actionable_error, linux_plan};
 use super::search_system_commands;
 

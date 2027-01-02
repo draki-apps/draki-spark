@@ -1,10 +1,12 @@
+#[cfg(unix)]
 use std::time::Duration;
 
 use super::catalog::COMMANDS;
 use super::exec::validate_argv;
+#[cfg(unix)]
+use super::platform::execute_linux_theme_toggle;
 use super::platform::{
-    command_argv, execute_linux_theme_toggle, linux_argv, linux_plan, macos_argv, macos_plan,
-    windows_argv, windows_plan,
+    command_argv, linux_argv, linux_plan, macos_argv, macos_plan, windows_argv, windows_plan,
 };
 use super::*;
 

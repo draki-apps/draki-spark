@@ -120,18 +120,6 @@ pub(crate) fn sanitize_title(raw: &str) -> String {
     out
 }
 
-pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    if text.chars().count() <= max_chars {
-        return text.to_owned();
-    }
-    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-    out.push('…');
-    out
-}
-
 pub(crate) fn items(entries: &[Entry], query: &str, limit: u32) -> Vec<ResultItem> {
     let mut scorer = MultiTermScorer::new(query);
     let mut items = Vec::new();

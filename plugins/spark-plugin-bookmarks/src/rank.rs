@@ -118,27 +118,6 @@ pub(crate) fn sanitize_text(text: &str, max_chars: usize) -> String {
     out
 }
 
-pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    let keep = max_chars.saturating_sub(1);
-    let mut keep_byte = 0_usize;
-    for (idx, (byte_idx, _)) in text.char_indices().enumerate() {
-        if idx == keep {
-            keep_byte = byte_idx;
-        }
-        if idx == max_chars {
-            let prefix = text.get(..keep_byte).unwrap_or("");
-            let mut out = String::with_capacity(prefix.len() + '…'.len_utf8());
-            out.push_str(prefix);
-            out.push('…');
-            return out;
-        }
-    }
-    text.to_owned()
-}
-
 pub(crate) fn deduplicate(bookmarks: Vec<Bookmark>) -> Vec<Bookmark> {
     let mut index_by_url: HashMap<String, usize> = HashMap::new();
     let mut merged: Vec<Bookmark> = Vec::new();

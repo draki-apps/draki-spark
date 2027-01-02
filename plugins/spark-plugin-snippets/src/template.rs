@@ -1,10 +1,13 @@
 //! Snippet placeholder parsing and token expansion unified with `spark-core`.
 
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
-use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnippetPlaceholder {
     pub index: u32,
@@ -25,6 +28,7 @@ enum Piece<'a> {
     Stop { index: u32, default_text: &'a str },
 }
 
+#[cfg(test)]
 pub fn parse_placeholders(body: &str) -> Vec<SnippetPlaceholder> {
     let mut found = BTreeMap::<u32, SnippetPlaceholder>::new();
     for piece in pieces(body) {

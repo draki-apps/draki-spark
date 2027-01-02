@@ -5,14 +5,14 @@ use super::query::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-struct MemHost {
-    canceled: bool,
+pub(super) struct MemHost {
+    pub(super) canceled: bool,
     kv: RefCell<BTreeMap<String, String>>,
-    fail_set: Option<String>,
+    pub(super) fail_set: Option<String>,
 }
 
 impl MemHost {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             canceled: false,
             kv: RefCell::new(BTreeMap::new()),
@@ -41,7 +41,7 @@ impl PluginHost for MemHost {
     }
 }
 
-fn request(trigger: Option<&str>, terms: &str) -> QueryRequest {
+pub(super) fn request(trigger: Option<&str>, terms: &str) -> QueryRequest {
     let raw_query = match trigger {
         Some(trigger) if terms.is_empty() => trigger.to_string(),
         Some(trigger) => format!("{trigger} {terms}"),
@@ -55,7 +55,7 @@ fn request(trigger: Option<&str>, terms: &str) -> QueryRequest {
     }
 }
 
-fn parse_quick_payload(action: &Action) -> QuickAiPayload {
+pub(super) fn parse_quick_payload(action: &Action) -> QuickAiPayload {
     assert_eq!(action.kind, ActionKind::PluginExecute);
     assert_eq!(action.id, QUICK_AI_ACTION_ID);
     QuickAiPayload::from_json(&action.target).expect("valid QuickAiPayload JSON")
@@ -277,111 +277,5 @@ fn gemini_prompt_action_copies_prompt_and_opens_gemini_cleanly() {
     assert_eq!(
         browse[0].primary_action.target,
         "https://gemini.google.com/app"
-    );
-}
-
-#[test]
-fn at_model_and_provider_triggers_scope_and_encode_urls() {
-    let host = MemHost::new();
-    let o3 = handle_query(&request(Some("gpt"), "@o3 a b&c=d 你好"), &host).expect("o3");
-    assert_eq!(o3[0].id, "ai:o3");
-    assert_eq!(o3[0].score, 10_000);
-    assert_eq!(
-        o3[0].primary_action.target,
-        "https://chatgpt.com/?q=a%20b%26c%3Dd%20%E4%BD%A0%E5%A5%BD&model=o3"
-    );
-
-    let claude = handle_query(&request(Some("claude"), "ship the plugin"), &host).expect("claude");
-    assert_eq!(claude[0].id, "ai:claude-sonnet");
-    assert_eq!(claude[1].id, "ai:claude-opus");
-
-    let grok = handle_query(&request(None, "grok trace the host"), &host).expect("grok");
-    assert_eq!(grok[0].id, "ai:grok-4.7");
-    assert_eq!(
-        grok[0].primary_action.target,
-        "https://grok.com/?q=trace%20the%20host"
-    );
-
-    let pplx = handle_query(&request(Some("pplx"), "wit bindgen"), &host).expect("pplx");
-    assert_eq!(pplx[0].id, "ai:perplexity");
-    assert_eq!(
-        pplx[0].primary_action.target,
-        "https://www.perplexity.ai/search?q=wit%20bindgen"
-    );
-}
-
-#[test]
-fn set_default_model_persists_and_updates_web_fallbacks() {
-    let host = MemHost::new();
-    let outcome = handle_execute("set_default_model", "o3", &host).expect("execute");
-    assert!(!outcome.close_launcher);
-    assert_eq!(host.kv_get(DEFAULT_MODEL_KEY).as_deref(), Some("o3"));
-
-    let prompted = handle_query(&request(Some("gpt"), "check lifetimes"), &host).expect("prompt");
-    assert_eq!(prompted[0].id, "ai:quick:ask");
-    assert_eq!(
-        prompted[0].secondary_actions[0].target,
-        "https://chatgpt.com/?q=check%20lifetimes&model=o3"
-    );
-    assert_eq!(prompted[1].id, "ai:o3");
-    assert_eq!(prompted[1].badge.as_deref(), Some("Default"));
-}
-
-#[test]
-fn model_prefix_unknown_fallback_limit_cancellation_and_errors() {
-    let host = MemHost::new();
-    let partial = handle_query(&request(Some("gpt"), "@o"), &host).expect("prefix");
-    let ids: Vec<&str> = partial.iter().map(|item| item.id.as_str()).collect();
-    assert!(ids.contains(&"ai:o3"));
-    assert!(ids.contains(&"ai:o4-mini"));
-    assert!(!ids.contains(&"ai:gpt-5"));
-
-    let unknown = handle_query(&request(Some("gpt"), "@not-a-model hi"), &host).expect("unknown");
-    assert_eq!(unknown[0].id, "ai:quick:ask");
-    assert_eq!(unknown[1].id, "ai:gpt-5");
-
-    let mut limited = request(Some("gpt"), "hello");
-    limited.limit = 2;
-    let truncated = handle_query(&limited, &host).expect("limit");
-    assert_eq!(truncated.len(), 2);
-
-    let valid_quick = QuickAiPayload::for_prompt("ping", None).to_json();
-    let quick_out = handle_execute(QUICK_AI_ACTION_ID, &valid_quick, &host).expect("quick_ai");
-    assert_eq!(quick_out.toast.as_deref(), Some("Quick AI"));
-    let preset_quick =
-        QuickAiPayload::for_preset(super::presets::PresetCommand::Fix, "teh typo", None).to_json();
-    let preset_out =
-        handle_execute(QUICK_AI_ACTION_ID, &preset_quick, &host).expect("preset quick_ai");
-    assert_eq!(preset_out.toast.as_deref(), Some("Quick AI: Fix Grammar"));
-
-    let bad_json_err =
-        handle_execute(QUICK_AI_ACTION_ID, "{bad-json", &host).expect_err("bad payload");
-    assert!(bad_json_err.starts_with("invalid Quick AI payload:"));
-    assert_eq!(
-        handle_execute("launch", "gpt-5", &host).expect_err("unknown action"),
-        "unknown action `launch`"
-    );
-    assert_eq!(
-        handle_execute("set_default_model", "gpt-9", &host).expect_err("unknown model"),
-        "unknown model `gpt-9`"
-    );
-
-    let mut canceled_host = MemHost::new();
-    canceled_host.canceled = true;
-    assert!(
-        handle_query(&request(Some("gpt"), "hello"), &canceled_host)
-            .expect("canceled")
-            .is_empty()
-    );
-    assert_eq!(
-        handle_execute("set_default_model", "o3", &canceled_host).expect("canceled exec"),
-        Outcome::default()
-    );
-
-    let mut failing_host = MemHost::new();
-    failing_host.fail_set = Some("disk full".to_string());
-    assert_eq!(
-        handle_execute("set_default_model", "o3", &failing_host).expect_err("kv err"),
-        "disk full"
     );
 }

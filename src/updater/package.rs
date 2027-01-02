@@ -180,14 +180,14 @@ impl SparkPackageInstaller {
     }
 
     /// Overrides the macOS `.app` bundle path replaced by `.app.tar.gz` / `.app.tar.zst` installs.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, target_os = "macos")), allow(dead_code))]
     pub fn with_macos_target_app(mut self, target_app: impl Into<PathBuf>) -> Self {
         self.macos_target_app = Some(target_app.into());
         self
     }
 
     /// Overrides the package launcher callback (used in tests to verify relaunch rollback).
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub fn with_launcher(
         mut self,
         hook: impl Fn(&LaunchRequest) -> Result<(), UpdaterError> + Send + Sync + 'static,

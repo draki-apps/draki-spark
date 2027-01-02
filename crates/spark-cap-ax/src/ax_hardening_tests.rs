@@ -2,7 +2,9 @@
 //! subprocess pipe-leak timeouts, symlink/NUL guards, and window list caps.
 
 use std::ffi::OsStr;
+#[cfg(unix)]
 use std::sync::RwLock;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use spark_core::bdd_fixture::{BddFixture, FixtureMenuItem, FixtureWindow, with_test_fixture};
@@ -10,6 +12,7 @@ use spark_plugin_sdk::macos_ax::{MENU_MAX_DEPTH, MENU_MAX_NODES, MenuCollect, Ui
 
 use crate::platform::linux_gnome::parse_gnome_windows_json;
 use crate::platform::linux_x11::parse_wmctrl_lpg;
+#[cfg(unix)]
 use crate::platform::subprocess::{ToolAvailabilityCache, run_cmd_bounded};
 use crate::sanitize::{
     MAX_AX_TITLE_CHARS, MAX_LISTED_WINDOWS, MAX_MENU_CHILDREN_PER_NODE, MAX_MENU_PATH_JSON_BYTES,

@@ -94,7 +94,7 @@ pub fn is_javascript(payload: &str) -> bool {
 
 fn is_script_scheme(payload: &str) -> bool {
     let trimmed = payload.trim();
-    starts_with_ascii_ci(trimmed, "javascript:")
+    is_javascript(trimmed)
         || starts_with_ascii_ci(trimmed, "vbscript:")
         || starts_with_ascii_ci(trimmed, "data:")
 }

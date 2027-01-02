@@ -208,30 +208,77 @@ fn archive_guard_enforces_limits_case_collisions_link_bounds_and_tarzst_formats(
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn bundle_verifier_enforces_byte_caps_and_symlink_ancestors() {
-    use std::os::unix::fs::symlink;
-
     let temp = TempTree::new();
-    let app = temp.path().join("Spark.app");
+    let stage = temp.path().join("stage");
+    let app = stage.join("Spark.app");
     fs::create_dir_all(app.join("Contents/MacOS")).expect("dirs");
     fs::write(app.join("Contents/Info.plist"), b"<plist/>").expect("plist");
     fs::write(app.join("Contents/MacOS/spark"), vec![0u8; 64]).expect("bin");
+
+    let exact_limits = ArchiveLimits {
+        max_entries: 4,
+        max_total_bytes: 72,
+        max_single_file_bytes: 64,
+    };
+    assert!(verify_extracted_bundle_tree_with_limits(&stage, "Spark.app", exact_limits).is_ok());
 
     let small_file_cap = ArchiveLimits {
         max_entries: 100,
         max_total_bytes: 1024,
         max_single_file_bytes: 32,
     };
-    let err = verify_extracted_bundle_tree_with_limits(temp.path(), "Spark.app", small_file_cap)
+    let single_err = verify_extracted_bundle_tree_with_limits(&stage, "Spark.app", small_file_cap)
         .expect_err("single file cap must trigger");
-    assert!(err.to_string().contains("exceeds limit"), "{err}");
+    assert!(
+        single_err.to_string().contains("exceeds limit 32"),
+        "{single_err}"
+    );
+
+    let total_byte_cap = ArchiveLimits {
+        max_entries: 100,
+        max_total_bytes: 71,
+        max_single_file_bytes: 64,
+    };
+    let total_err = verify_extracted_bundle_tree_with_limits(&stage, "Spark.app", total_byte_cap)
+        .expect_err("cumulative total byte cap must trigger");
+    assert!(
+        total_err
+            .to_string()
+            .contains("exceeds maximum allowed 71 bytes"),
+        "{total_err}"
+    );
+
+    let entry_count_cap = ArchiveLimits {
+        max_entries: 3,
+        max_total_bytes: 1024,
+        max_single_file_bytes: 64,
+    };
+    let count_err = verify_extracted_bundle_tree_with_limits(&stage, "Spark.app", entry_count_cap)
+        .expect_err("entry count cap must trigger");
+    assert!(
+        count_err
+            .to_string()
+            .contains("exceeds maximum allowed 3 entries"),
+        "{count_err}"
+    );
 
     let root = temp.path().join("ancestors");
-    fs::create_dir_all(&root).expect("ancestors");
-    symlink(temp.path(), root.join("linked")).expect("symlink dir");
-    assert!(ensure_no_symlink_ancestors(&root, Path::new("linked/file.txt")).is_err());
+    fs::create_dir_all(root.join("real")).expect("ancestors");
+    assert!(ensure_no_symlink_ancestors(&root, Path::new("real/file.txt")).is_ok());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(temp.path(), root.join("linked")).expect("symlink dir");
+        let sym_err = ensure_no_symlink_ancestors(&root, Path::new("linked/file.txt"))
+            .expect_err("symlinked ancestor must fail");
+        assert!(
+            sym_err.to_string().contains("traverses existing symlink"),
+            "{sym_err}"
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]

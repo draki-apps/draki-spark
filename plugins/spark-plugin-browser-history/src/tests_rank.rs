@@ -1,4 +1,4 @@
-use super::rank::{Entry, cap, items, truncate_chars};
+use super::rank::{Entry, cap, items, sanitize_title};
 
 #[test]
 fn multi_term_boundary_scoring_cjk_and_url_scheme_safety() {
@@ -22,7 +22,7 @@ fn multi_term_boundary_scoring_cjk_and_url_scheme_safety() {
         Entry {
             browser: "Safari".into(),
             profile: "Default".into(),
-            title: "My rusty old bike".into(),
+            title: "Antitrust case notes".into(),
             url: "https://blog.other.org/post".into(),
             visit_count: 99,
             last_visit_unix_us: 9_000_000,
@@ -32,6 +32,22 @@ fn multi_term_boundary_scoring_cjk_and_url_scheme_safety() {
             profile: "Default".into(),
             title: "Local".into(),
             url: "file:///etc/passwd".into(),
+            visit_count: 1,
+            last_visit_unix_us: 9_000_000,
+        },
+        Entry {
+            browser: "Chrome".into(),
+            profile: "Default".into(),
+            title: "Script".into(),
+            url: "javascript:alert(1)".into(),
+            visit_count: 1,
+            last_visit_unix_us: 9_000_000,
+        },
+        Entry {
+            browser: "Chrome".into(),
+            profile: "Default".into(),
+            title: "Creds".into(),
+            url: "https://user:secret@docs.example.com/private".into(),
             visit_count: 1,
             last_visit_unix_us: 9_000_000,
         },
@@ -49,18 +65,46 @@ fn multi_term_boundary_scoring_cjk_and_url_scheme_safety() {
     assert_eq!(multi.len(), 1);
     assert_eq!(multi[0].title, "Rust 异步编程指南 🚀");
 
-    let ranked = items(&merged, "rust", 10);
-    assert_eq!(ranked[0].title, "Rust 异步编程指南 🚀");
+    let boundary_entries = vec![
+        Entry {
+            browser: "Safari".into(),
+            profile: "Default".into(),
+            title: "antitrust".into(),
+            url: "https://a.example/sub".into(),
+            visit_count: 500,
+            last_visit_unix_us: 9_000_000,
+        },
+        Entry {
+            browser: "Safari".into(),
+            profile: "Default".into(),
+            title: "asyncRust".into(),
+            url: "https://a.example/camel".into(),
+            visit_count: 10,
+            last_visit_unix_us: 1_000_000,
+        },
+        Entry {
+            browser: "Safari".into(),
+            profile: "Default".into(),
+            title: "guide: rust".into(),
+            url: "https://a.example/word".into(),
+            visit_count: 1,
+            last_visit_unix_us: 0,
+        },
+    ];
+    let ranked_titles: Vec<_> = items(&boundary_entries, "rust", 10)
+        .into_iter()
+        .map(|item| item.title)
+        .collect();
+    assert_eq!(ranked_titles, vec!["guide: rust", "asyncRust", "antitrust"]);
 
-    let sample_cjk = "历史记录搜索🚀中文边界截断检查";
-    assert_eq!(truncate_chars(sample_cjk, 0), "");
-    assert_eq!(truncate_chars(sample_cjk, 8), "历史记录搜索🚀…");
     assert_eq!(
-        truncate_chars(sample_cjk, sample_cjk.chars().count()),
-        sample_cjk
+        sanitize_title("  历史记录\n\t搜索 🚀  中文  "),
+        "历史记录 搜索 🚀 中文"
     );
-    for cap_len in 0..=18 {
-        let out = truncate_chars(sample_cjk, cap_len);
-        assert!(out.chars().count() <= cap_len);
-    }
+    let exact_160: String = "历史记录🚀".chars().cycle().take(160).collect();
+    assert_eq!(sanitize_title(&exact_160), exact_160);
+    let over_160 = format!("{exact_160}截断");
+    let truncated = sanitize_title(&over_160);
+    assert_eq!(truncated.chars().count(), 160);
+    assert!(truncated.ends_with('…'));
 }

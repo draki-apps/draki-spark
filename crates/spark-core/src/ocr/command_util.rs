@@ -15,6 +15,7 @@ use super::guard::{MAX_OCR_STDERR_BYTES, MAX_OCR_STDOUT_BYTES};
 const MAX_PIPE_DISCARD_BYTES: usize = 8 * 1024 * 1024;
 const TESSERACT_TIMEOUT: Duration = Duration::from_secs(20);
 
+#[derive(Debug)]
 pub(crate) struct BoundedOutput {
     pub(crate) status: ExitStatus,
     pub(crate) stdout: Vec<u8>,
@@ -135,20 +136,7 @@ pub(crate) fn output_with_timeout_bounded(
     })
 }
 
-pub(crate) fn output_with_timeout(
-    command: &mut Command,
-    timeout: Duration,
-) -> std::io::Result<std::process::Output> {
-    let bounded =
-        output_with_timeout_bounded(command, timeout, MAX_OCR_STDOUT_BYTES, MAX_OCR_STDERR_BYTES)?;
-    Ok(std::process::Output {
-        status: bounded.status,
-        stdout: bounded.stdout,
-        stderr: bounded.stderr,
-    })
-}
-
-pub(crate) fn drain_pipe_bounded(pipe: Option<impl Read>, cap: usize) -> (Vec<u8>, bool) {
+fn drain_pipe_bounded(pipe: Option<impl Read>, cap: usize) -> (Vec<u8>, bool) {
     let mut buf = Vec::new();
     let Some(mut pipe) = pipe else {
         return (buf, false);
@@ -255,10 +243,15 @@ fn run_tesseract(path: &Path, lang: &str) -> TesseractRun {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stderr = stderr.trim();
             let status = output.status;
+            let trunc = if output.stderr_truncated {
+                " (stderr truncated)"
+            } else {
+                ""
+            };
             let detail = if stderr.is_empty() {
                 format!("tesseract exited with {status}")
             } else {
-                format!("tesseract exited with {status}: {stderr}")
+                format!("tesseract exited with {status}{trunc}: {stderr}")
             };
             if looks_like_missing_traineddata(&detail) {
                 TesseractRun::LanguageUnavailable(detail)

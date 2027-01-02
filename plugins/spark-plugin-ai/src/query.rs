@@ -36,7 +36,9 @@ pub(crate) fn handle_query(
     if models.is_empty() && parsed.model_filter.is_some() {
         parsed.prompt = parsed.body.clone();
         parsed.model_filter = None;
-        parsed.preset = split_preset_command(&parsed.prompt);
+        if !matches!(parsed.scope, Some(Provider::Grok | Provider::Perplexity)) {
+            parsed.preset = split_preset_command(&parsed.prompt);
+        }
         models = select_models(&parsed, saved);
     }
 
@@ -67,9 +69,7 @@ fn append_quick_ai_items(
     if parsed.model_filter.is_some() && parsed.prompt.is_empty() {
         return;
     }
-    if matches!(parsed.scope, Some(Provider::Grok | Provider::Perplexity))
-        && parsed.preset.is_none()
-    {
+    if matches!(parsed.scope, Some(Provider::Grok | Provider::Perplexity)) {
         return;
     }
 
@@ -177,9 +177,14 @@ pub(crate) fn parse_query(input: &QueryRequest) -> ParsedQuery {
     let (keyword, body) = resolve_keyword_and_body(input);
     let body = body.trim().to_string();
     let (model_filter, prompt) = split_model_filter(&body);
-    let preset = split_preset_command(&prompt);
+    let scope = scope_for(&keyword);
+    let preset = if matches!(scope, Some(Provider::Grok | Provider::Perplexity)) {
+        None
+    } else {
+        split_preset_command(&prompt)
+    };
     ParsedQuery {
-        scope: scope_for(&keyword),
+        scope,
         keyword,
         model_filter,
         preset,
