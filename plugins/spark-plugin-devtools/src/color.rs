@@ -10,43 +10,47 @@ pub(crate) fn parse_color(input: &str) -> Result<Rgb, String> {
     if let Some(hex) = text.strip_prefix('#') {
         return parse_hex(hex);
     }
-    let lower = text.to_ascii_lowercase();
-    if let Some(inner) = lower
-        .strip_prefix("rgb(")
-        .and_then(|rest| rest.strip_suffix(')'))
+    if text.len() >= 5
+        && text.is_ascii()
+        && text.as_bytes()[..4].eq_ignore_ascii_case(b"rgb(")
+        && let Some(inner) = text.get(4..text.len() - 1)
+        && text.as_bytes()[text.len() - 1] == b')'
     {
-        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-        if parts.len() != 3 {
+        let mut parts = inner.split(',').map(str::trim);
+        let (Some(r), Some(g), Some(b), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
             return Err("rgb() needs 3 components".into());
-        }
+        };
         return Ok(Rgb {
-            r: parse_channel(parts[0])?,
-            g: parse_channel(parts[1])?,
-            b: parse_channel(parts[2])?,
+            r: parse_channel(r)?,
+            g: parse_channel(g)?,
+            b: parse_channel(b)?,
         });
     }
-    if text.chars().all(|ch| ch.is_ascii_hexdigit()) && (text.len() == 3 || text.len() == 6) {
+    if text.bytes().all(|b| b.is_ascii_hexdigit()) && (text.len() == 3 || text.len() == 6) {
         return parse_hex(text);
     }
     Err("expected #RRGGBB or rgb(r, g, b)".into())
 }
 
 pub(crate) fn parse_hex(input: &str) -> Result<Rgb, String> {
-    let chars: Vec<char> = input.chars().collect();
-    let hex: String = if chars.len() == 3 {
-        chars.into_iter().flat_map(|ch| [ch, ch]).collect()
-    } else if chars.len() == 6 {
-        chars.into_iter().collect()
-    } else {
-        return Err("hex color must be #RGB or #RRGGBB".into());
+    let bytes = input.as_bytes();
+    let hex: [u8; 6] = match bytes {
+        [r, g, b] if bytes.iter().all(u8::is_ascii_hexdigit) => [*r, *r, *g, *g, *b, *b],
+        [r1, r2, g1, g2, b1, b2] if bytes.iter().all(u8::is_ascii_hexdigit) => {
+            [*r1, *r2, *g1, *g2, *b1, *b2]
+        }
+        _ if input.len() != 3 && input.len() != 6 => {
+            return Err("hex color must be #RGB or #RRGGBB".into());
+        }
+        _ => return Err("invalid hex digit".into()),
     };
-    if !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
-        return Err("invalid hex digit".into());
-    }
+    let hex_str = std::str::from_utf8(&hex).map_err(|_| "invalid hex".to_string())?;
     Ok(Rgb {
-        r: u8::from_str_radix(&hex[0..2], 16).map_err(|_| "invalid hex".to_string())?,
-        g: u8::from_str_radix(&hex[2..4], 16).map_err(|_| "invalid hex".to_string())?,
-        b: u8::from_str_radix(&hex[4..6], 16).map_err(|_| "invalid hex".to_string())?,
+        r: u8::from_str_radix(&hex_str[0..2], 16).map_err(|_| "invalid hex".to_string())?,
+        g: u8::from_str_radix(&hex_str[2..4], 16).map_err(|_| "invalid hex".to_string())?,
+        b: u8::from_str_radix(&hex_str[4..6], 16).map_err(|_| "invalid hex".to_string())?,
     })
 }
 

@@ -66,7 +66,10 @@ pub fn parse_placeholders(body: &str) -> Vec<SnippetPlaceholder> {
 }
 
 pub fn has_placeholders(body: &str) -> bool {
-    !parse_placeholders(body).is_empty()
+    body.contains('$')
+        && pieces(body)
+            .into_iter()
+            .any(|piece| matches!(piece, Piece::Stop { index, .. } if index != 0))
 }
 
 pub fn render_live(
@@ -112,13 +115,26 @@ pub fn render_tokens(
     uuid: &str,
     clipboard: Option<&str>,
 ) -> String {
-    let substituted = substitute_placeholders(body, values);
-    substituted
-        .replace("{datetime}", datetime)
-        .replace("{date}", date)
-        .replace("{time}", time)
-        .replace("{uuid}", uuid)
-        .replace("{clipboard}", clipboard.unwrap_or(""))
+    let mut rendered = substitute_placeholders(body, values);
+    if !rendered.contains('{') {
+        return rendered;
+    }
+    if rendered.contains("{datetime}") {
+        rendered = rendered.replace("{datetime}", datetime);
+    }
+    if rendered.contains("{date}") {
+        rendered = rendered.replace("{date}", date);
+    }
+    if rendered.contains("{time}") {
+        rendered = rendered.replace("{time}", time);
+    }
+    if rendered.contains("{uuid}") {
+        rendered = rendered.replace("{uuid}", uuid);
+    }
+    if rendered.contains("{clipboard}") {
+        rendered = rendered.replace("{clipboard}", clipboard.unwrap_or(""));
+    }
+    rendered
 }
 
 pub fn clock_from_unix_ms(now_unix_ms: u64) -> ClockParts {

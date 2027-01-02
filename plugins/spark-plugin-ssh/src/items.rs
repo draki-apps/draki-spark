@@ -79,8 +79,9 @@ fn finalize(mut items: Vec<ResultItem>, limit: u32) -> Vec<ResultItem> {
             .cmp(&left.score)
             .then_with(|| {
                 left.title
-                    .to_ascii_lowercase()
-                    .cmp(&right.title.to_ascii_lowercase())
+                    .bytes()
+                    .map(|b| b.to_ascii_lowercase())
+                    .cmp(right.title.bytes().map(|b| b.to_ascii_lowercase()))
             })
             .then_with(|| left.id.cmp(&right.id))
     });

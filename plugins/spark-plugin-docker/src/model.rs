@@ -158,11 +158,16 @@ fn search_text<'a>(trigger: Option<&str>, terms: &'a str, raw_query: &'a str) ->
 }
 
 fn normalize_global(query: &str) -> String {
-    query
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase()
+    let mut out = String::with_capacity(query.len());
+    for word in query.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        for ch in word.chars() {
+            out.push(ch.to_ascii_lowercase());
+        }
+    }
+    out
 }
 
 fn split_head(text: &str) -> (&str, &str) {
@@ -283,27 +288,41 @@ pub(crate) fn mapped_port_summary(raw: &str) -> String {
 }
 
 pub(crate) fn sanitize_display(value: &str) -> String {
-    let mut cleaned = String::with_capacity(value.len());
+    let mut out = String::with_capacity(value.len());
+    let mut pending_space = false;
     for ch in value.chars() {
-        if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
-            cleaned.push(' ');
-        } else {
-            cleaned.push(ch);
+        if ch.is_control() || ch.is_whitespace() || matches!(ch, '\u{2028}' | '\u{2029}') {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
         }
+        if pending_space {
+            out.push(' ');
+            pending_space = false;
+        }
+        out.push(ch);
     }
-    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+    out
 }
 
 pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     if max_chars == 0 {
         return String::new();
     }
-    let count = text.chars().count();
-    if count <= max_chars {
-        return text.to_owned();
-    }
     let keep = max_chars.saturating_sub(1);
-    let mut shortened: String = text.chars().take(keep).collect();
-    shortened.push('…');
-    shortened
+    let mut keep_byte = 0_usize;
+    for (idx, (byte_idx, _)) in text.char_indices().enumerate() {
+        if idx == keep {
+            keep_byte = byte_idx;
+        }
+        if idx == max_chars {
+            let prefix = text.get(..keep_byte).unwrap_or("");
+            let mut out = String::with_capacity(prefix.len() + '…'.len_utf8());
+            out.push_str(prefix);
+            out.push('…');
+            return out;
+        }
+    }
+    text.to_owned()
 }

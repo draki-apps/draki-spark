@@ -92,16 +92,26 @@ fn classify_header(line: &str) -> Header {
     if code.starts_with("[[") {
         return Header::Section(None);
     }
-    let inner = code[1..code.len() - 1].trim();
-    let compact: String = inner.chars().filter(|ch| !ch.is_whitespace()).collect();
-    let section = match compact.as_str() {
-        "dependencies" => Some("dependencies"),
-        "dev-dependencies" => Some("dev-dependencies"),
-        "build-dependencies" => Some("build-dependencies"),
-        "workspace.dependencies" => Some("workspace.dependencies"),
-        _ => None,
+    let inner = code.get(1..code.len() - 1).map_or("", str::trim);
+    let section = if eq_ignore_ws(inner, "dependencies") {
+        Some("dependencies")
+    } else if eq_ignore_ws(inner, "dev-dependencies") {
+        Some("dev-dependencies")
+    } else if eq_ignore_ws(inner, "build-dependencies") {
+        Some("build-dependencies")
+    } else if eq_ignore_ws(inner, "workspace.dependencies") {
+        Some("workspace.dependencies")
+    } else {
+        None
     };
     Header::Section(section)
+}
+
+fn eq_ignore_ws(input: &str, expected: &str) -> bool {
+    input
+        .chars()
+        .filter(|ch| !ch.is_whitespace())
+        .eq(expected.chars())
 }
 
 fn assignment_rhs_start(line: &str) -> Option<(String, usize, u8)> {

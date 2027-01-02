@@ -6,10 +6,16 @@ use crate::model::PortRow;
 
 pub(crate) fn items_from_ports(rows: &[PortRow], query: &str, limit: usize) -> Vec<ResultItem> {
     let filter = normalize_filter(query);
-    let exact = exact_port(&filter);
+    let filter_lower = filter.to_ascii_lowercase();
+    let filter_is_digits = !filter.is_empty() && filter.bytes().all(|b| b.is_ascii_digit());
+    let exact = if filter_is_digits {
+        filter.parse::<u16>().ok()
+    } else {
+        None
+    };
     let mut matched: Vec<&PortRow> = rows
         .iter()
-        .filter(|row| row_matches(row, &filter))
+        .filter(|row| row_matches(row, &filter_lower, filter_is_digits))
         .collect();
     matched.sort_by(|left, right| cmp_rows(left, right, exact));
     let limit = effective_limit(limit);
@@ -38,29 +44,32 @@ fn normalize_filter(query: &str) -> String {
     text
 }
 
-fn row_matches(row: &PortRow, filter: &str) -> bool {
-    if filter.is_empty() {
+fn row_matches(row: &PortRow, filter_lower: &str, is_digits: bool) -> bool {
+    if filter_lower.is_empty() {
         return true;
     }
-    let filter_l = filter.to_ascii_lowercase();
-    if row.process.to_ascii_lowercase().contains(&filter_l)
-        || row.user.to_ascii_lowercase().contains(&filter_l)
-        || row.bind.to_ascii_lowercase().contains(&filter_l)
-        || row.proto.to_ascii_lowercase().contains(&filter_l)
+    if contains_ascii_ignore_case(&row.process, filter_lower)
+        || contains_ascii_ignore_case(&row.user, filter_lower)
+        || contains_ascii_ignore_case(&row.bind, filter_lower)
+        || contains_ascii_ignore_case(&row.proto, filter_lower)
     {
         return true;
     }
-    if filter.chars().all(|ch| ch.is_ascii_digit()) {
-        return row.port.to_string().contains(filter) || row.pid.to_string() == filter;
+    if is_digits {
+        return row.port.to_string().contains(filter_lower) || row.pid.to_string() == filter_lower;
     }
     false
 }
 
-fn exact_port(filter: &str) -> Option<u16> {
-    if filter.is_empty() || !filter.chars().all(|ch| ch.is_ascii_digit()) {
-        return None;
+fn contains_ascii_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    let needle = needle_lower.as_bytes();
+    if needle.is_empty() {
+        return true;
     }
-    filter.parse::<u16>().ok()
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 fn cmp_rows(left: &PortRow, right: &PortRow, exact: Option<u16>) -> std::cmp::Ordering {

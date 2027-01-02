@@ -12,21 +12,21 @@ pub(crate) fn truncate_utf8_chars(text: &str, max_chars: usize) -> String {
     if max_chars == 0 {
         return String::new();
     }
-    let mut iter = text.char_indices();
-    let Some((cut_byte, _)) = iter.nth(max_chars) else {
-        return text.to_string();
-    };
     let keep = max_chars.saturating_sub(1);
-    let end_byte = if keep == 0 {
-        0
-    } else {
-        text.char_indices()
-            .nth(keep)
-            .map(|(idx, _)| idx)
-            .unwrap_or(cut_byte)
-    };
-    let prefix = text.get(..end_byte).unwrap_or("").trim_end();
-    format!("{prefix}…")
+    let mut keep_byte = 0_usize;
+    for (idx, (byte_idx, _)) in text.char_indices().enumerate() {
+        if idx == keep {
+            keep_byte = byte_idx;
+        }
+        if idx == max_chars {
+            let prefix = text.get(..keep_byte).unwrap_or("").trim_end();
+            let mut out = String::with_capacity(prefix.len() + '…'.len_utf8());
+            out.push_str(prefix);
+            out.push('…');
+            return out;
+        }
+    }
+    text.to_string()
 }
 
 pub(crate) fn parse_cached_hits(plan: &SearchPlan, body: &[u8]) -> Option<Vec<CachedHit>> {
@@ -213,7 +213,14 @@ pub(crate) fn copy_action(id: &str, label: &str, target: &str) -> ItemAction {
 }
 
 pub(crate) fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 pub(crate) fn limit_items(mut items: Vec<ResultItem>, limit: u32) -> Vec<ResultItem> {

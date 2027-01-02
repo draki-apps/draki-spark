@@ -341,14 +341,31 @@ pub(crate) fn bounded_limit(limit: u32, default: usize, max: usize) -> usize {
 }
 
 pub(crate) fn one_line(value: &str, max_chars: usize) -> String {
-    let flat = value.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut out = String::new();
-    for (index, ch) in flat.chars().enumerate() {
-        if index >= max_chars {
+    let mut out = String::with_capacity(value.len().min(max_chars.saturating_mul(4)));
+    let mut count = 0_usize;
+    let mut pending_space = false;
+    for ch in value.chars() {
+        if ch.is_whitespace() {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        if count >= max_chars {
             out.push('…');
             break;
         }
+        if pending_space {
+            out.push(' ');
+            count += 1;
+            pending_space = false;
+            if count >= max_chars {
+                out.push('…');
+                break;
+            }
+        }
         out.push(ch);
+        count += 1;
     }
     if out.is_empty() {
         "(empty)".into()

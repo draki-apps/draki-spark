@@ -321,13 +321,15 @@ pub(crate) fn sort_items(items: &mut [ResultItem]) {
         right
             .score
             .cmp(&left.score)
-            .then_with(|| {
-                left.title
-                    .to_ascii_lowercase()
-                    .cmp(&right.title.to_ascii_lowercase())
-            })
+            .then_with(|| cmp_ascii_ignore_case(&left.title, &right.title))
             .then_with(|| left.id.cmp(&right.id))
     });
+}
+
+fn cmp_ascii_ignore_case(left: &str, right: &str) -> std::cmp::Ordering {
+    left.bytes()
+        .map(|b| b.to_ascii_lowercase())
+        .cmp(right.bytes().map(|b| b.to_ascii_lowercase()))
 }
 
 pub(crate) fn limit_items(mut items: Vec<ResultItem>, limit: u32) -> Vec<ResultItem> {

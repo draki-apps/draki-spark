@@ -1,5 +1,6 @@
 //! Multi-term boundary-aware scoring, URL validation, and canonical URL deduplication.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use spark_plugin_guest::{ActionKind, ResultItem, Scorer, item_action};
@@ -82,30 +83,60 @@ pub(crate) fn url_domain(url: &str) -> &str {
 }
 
 pub(crate) fn sanitize_text(text: &str, max_chars: usize) -> String {
-    let collapsed = text
-        .chars()
-        .map(|ch| {
-            if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
-                ' '
-            } else {
-                ch
+    if max_chars == 0 {
+        return String::new();
+    }
+    let mut out = String::with_capacity(text.len().min(max_chars.saturating_mul(4)));
+    let mut pending_space = false;
+    let mut count = 0_usize;
+    for ch in text.chars() {
+        let is_ws = ch.is_control() || ch.is_whitespace() || matches!(ch, '\u{2028}' | '\u{2029}');
+        if is_ws {
+            if !out.is_empty() {
+                pending_space = true;
             }
-        })
-        .collect::<String>();
-    let trimmed = collapsed.split_whitespace().collect::<Vec<_>>().join(" ");
-    truncate_chars(&trimmed, max_chars)
+            continue;
+        }
+        if pending_space {
+            if count >= max_chars {
+                out.pop();
+                out.push('…');
+                return out;
+            }
+            out.push(' ');
+            count += 1;
+            pending_space = false;
+        }
+        if count >= max_chars {
+            out.pop();
+            out.push('…');
+            return out;
+        }
+        out.push(ch);
+        count += 1;
+    }
+    out
 }
 
 pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     if max_chars == 0 {
         return String::new();
     }
-    if text.chars().count() <= max_chars {
-        return text.to_owned();
+    let keep = max_chars.saturating_sub(1);
+    let mut keep_byte = 0_usize;
+    for (idx, (byte_idx, _)) in text.char_indices().enumerate() {
+        if idx == keep {
+            keep_byte = byte_idx;
+        }
+        if idx == max_chars {
+            let prefix = text.get(..keep_byte).unwrap_or("");
+            let mut out = String::with_capacity(prefix.len() + '…'.len_utf8());
+            out.push_str(prefix);
+            out.push('…');
+            return out;
+        }
     }
-    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-    out.push('…');
-    out
+    text.to_owned()
 }
 
 pub(crate) fn deduplicate(bookmarks: Vec<Bookmark>) -> Vec<Bookmark> {
@@ -247,17 +278,20 @@ impl MultiTermScorer {
         if self.terms.is_empty() {
             return Some(1);
         }
+        let mut lowered_fields: Vec<(&str, Cow<'_, str>, i64)> = Vec::with_capacity(fields.len());
+        for &(field, weight) in fields {
+            let trimmed = field.trim();
+            if !trimmed.is_empty() {
+                lowered_fields.push((trimmed, cow_lowercase(trimmed), weight));
+            }
+        }
         let mut total = 0_i64;
         for term in &mut self.terms {
             let mut best = 0_i64;
-            for &(field, weight) in fields {
-                let field = field.trim();
-                if field.is_empty() {
-                    continue;
-                }
-                let raw = score_single_term(term, field);
+            for (orig, lower, weight) in &lowered_fields {
+                let raw = score_single_term(term, orig, lower);
                 if raw > 0 {
-                    best = best.max(raw * weight);
+                    best = best.max(raw * *weight);
                 }
             }
             if best == 0 {
@@ -266,8 +300,8 @@ impl MultiTermScorer {
             total = total.saturating_add(best);
         }
         if self.terms.len() > 1
-            && let Some(&(title, _)) = fields.first()
-            && title.to_lowercase().contains(&self.phrase_lower)
+            && let Some((_, title_lower, _)) = lowered_fields.first()
+            && title_lower.contains(&self.phrase_lower)
         {
             total = total.saturating_add(1_500);
         }
@@ -275,15 +309,22 @@ impl MultiTermScorer {
     }
 }
 
-fn score_single_term(term: &mut TermQuery, field: &str) -> i64 {
-    let lower = field.to_lowercase();
+fn cow_lowercase(text: &str) -> Cow<'_, str> {
+    if text.chars().any(char::is_uppercase) {
+        Cow::Owned(text.to_lowercase())
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+fn score_single_term(term: &mut TermQuery, field: &str, lower: &str) -> i64 {
     if lower == term.lower {
         return 1_000;
     }
     if lower.starts_with(&term.lower) {
         return 820;
     }
-    if let Some(tier) = boundary_or_substring_tier(field, &lower, &term.lower) {
+    if let Some(tier) = boundary_or_substring_tier(field, lower, &term.lower) {
         return tier;
     }
     term.scorer
