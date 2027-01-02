@@ -243,13 +243,14 @@ fn run_tesseract(path: &Path, lang: &str) -> TesseractRun {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stderr = stderr.trim();
             let status = output.status;
-            let trunc = if output.stderr_truncated {
-                " (stderr truncated)"
-            } else {
-                ""
+            let trunc = match (output.stdout_truncated, output.stderr_truncated) {
+                (true, true) => " (stdout and stderr truncated)",
+                (true, false) => " (stdout truncated)",
+                (false, true) => " (stderr truncated)",
+                (false, false) => "",
             };
             let detail = if stderr.is_empty() {
-                format!("tesseract exited with {status}")
+                format!("tesseract exited with {status}{trunc}")
             } else {
                 format!("tesseract exited with {status}{trunc}: {stderr}")
             };

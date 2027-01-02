@@ -1,10 +1,13 @@
 #[cfg(target_os = "windows")]
 use spark_plugin_sdk::macos_ax::AxCallError;
 
+#[cfg(test)]
 pub(crate) use super::windows_geom::{
-    WS_CHILD, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WinRect, compensate_dwm_frame,
-    display_info_from_monitor, exe_stem, is_win32_shell_class, should_list_win32_window,
-    visible_ax_from_win_rects,
+    WS_CHILD, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+};
+pub(crate) use super::windows_geom::{
+    WinRect, compensate_dwm_frame, display_info_from_monitor, exe_stem, is_win32_shell_class,
+    should_list_win32_window, visible_ax_from_win_rects,
 };
 #[cfg(target_os = "windows")]
 use crate::WindowInfo;

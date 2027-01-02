@@ -28,7 +28,7 @@ pub(crate) const ENCODED_SECRET_PREFIX: &[u8] = b"spark-b64v1:";
 const B64_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// Validates a `secret-tool` attribute value against empty, padded, NUL/control, leading `-`, and `> 256` byte bounds.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(test)]
 pub(crate) fn validate_secret_tool_attr(kind: &str, value: &str) -> anyhow::Result<()> {
     let field = match kind {
         "service" => IdentifierField::Service,

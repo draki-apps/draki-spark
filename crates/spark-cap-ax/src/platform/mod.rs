@@ -35,10 +35,7 @@ pub(crate) use macos::{bundle_id, copy_cg_records};
 #[cfg(target_os = "linux")]
 pub(crate) use subprocess::{run_linux_cmd, run_linux_cmd_within};
 
-#[cfg_attr(
-    not(any(target_os = "macos", target_os = "linux", test)),
-    allow(dead_code)
-)]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(crate) fn own_exe_name() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
     NAME.get_or_init(|| {
