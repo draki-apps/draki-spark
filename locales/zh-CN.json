@@ -212,7 +212,16 @@
       "pushNow": "立即推送",
       "pullRestore": "拉取并恢复",
       "clearDisconnect": "清除并断开"
-    }
+    },
+    "aiTitle": "Quick AI 模型服务",
+    "aiBaseUrl": "接口地址 (https:// 或 localhost)",
+    "aiModel": "模型名称",
+    "aiNoKey": "未配置密钥",
+    "aiCommands": "自定义 AI 命令",
+    "aiEditCommand": "编辑命令",
+    "aiSystemPrompt": "系统提示词",
+    "aiPromptTemplate": "提示词模板",
+    "aiPresetsHint": "内置：fix、summarize、explain、translate、concise。"
   },
   "permissions": {
     "accessibilityTitle": "辅助功能",

@@ -212,7 +212,16 @@
       "pushNow": "Push Now",
       "pullRestore": "Pull & Restore",
       "clearDisconnect": "Clear / Disconnect"
-    }
+    },
+    "aiTitle": "Quick AI Provider",
+    "aiBaseUrl": "Base URL (https:// or localhost)",
+    "aiModel": "Model",
+    "aiNoKey": "No key",
+    "aiCommands": "Custom AI Commands",
+    "aiEditCommand": "Edit Command",
+    "aiSystemPrompt": "System Prompt",
+    "aiPromptTemplate": "Prompt Template",
+    "aiPresetsHint": "Presets: fix, summarize, explain, translate, concise."
   },
   "permissions": {
     "accessibilityTitle": "Accessibility",

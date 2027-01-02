@@ -1,16 +1,20 @@
-use crate::items::make_item;
+use crate::items::{make_item, make_preset_item, make_quick_prompt_item};
 use crate::model::*;
+use crate::presets::{
+    GEMINI_APP_URL, OPEN_GEMINI_ACTION_ID, PresetCommand, QUICK_AI_ACTION_ID, QuickAiPayload,
+    split_preset_command,
+};
 
 pub(crate) fn plugin_metadata() -> PluginMetadata {
     PluginMetadata {
         id: "ai",
         name: "AI Chat & Models",
         version: env!("CARGO_PKG_VERSION"),
-        description: "Start new AI chat sessions in ChatGPT, Grok, Claude, Gemini, or Perplexity with model selection",
+        description: "Run Quick AI commands (fix, summarize, explain, translate, concise) inline or open AI chat sessions",
         default_trigger: "gpt",
         icon_key: "sparkle",
         accent_hex: "#10A37F",
-        placeholder: "Ask GPT or type @model <prompt> (e.g. @o3, @grok, @claude)...",
+        placeholder: "Ask Quick AI, type fix/summarize/explain/translate/concise, or @model <prompt>...",
     }
 }
 
@@ -32,11 +36,17 @@ pub(crate) fn handle_query(
     if models.is_empty() && parsed.model_filter.is_some() {
         parsed.prompt = parsed.body.clone();
         parsed.model_filter = None;
+        parsed.preset = split_preset_command(&parsed.prompt);
         models = select_models(&parsed, saved);
     }
 
+    let chatgpt_model = default_chatgpt_model_id(saved);
     let top_explicit = explicit_top_match(&parsed, &models);
-    let mut items = Vec::with_capacity(models.len());
+    let model_hint = models.first().map(|model| model.id);
+
+    let mut items = Vec::with_capacity(models.len().saturating_add(PresetCommand::ALL.len()));
+    append_quick_ai_items(&mut items, &parsed, chatgpt_model, model_hint);
+
     for (index, model) in models.iter().enumerate() {
         items.push(make_item(model, &parsed, saved, index, top_explicit));
     }
@@ -48,6 +58,62 @@ pub(crate) fn handle_query(
     Ok(items)
 }
 
+fn append_quick_ai_items(
+    items: &mut Vec<Item>,
+    parsed: &ParsedQuery,
+    chatgpt_model: &str,
+    model_hint: Option<&str>,
+) {
+    if parsed.model_filter.is_some() && parsed.prompt.is_empty() {
+        return;
+    }
+    if matches!(parsed.scope, Some(Provider::Grok | Provider::Perplexity))
+        && parsed.preset.is_none()
+    {
+        return;
+    }
+
+    if let Some((preset, ref inline_arg)) = parsed.preset {
+        let hint = (parsed.scope.is_some() || parsed.model_filter.is_some())
+            .then_some(model_hint)
+            .flatten();
+        items.push(make_preset_item(
+            preset,
+            inline_arg,
+            &parsed.keyword,
+            chatgpt_model,
+            hint,
+            10_500,
+        ));
+        return;
+    }
+
+    if !parsed.prompt.is_empty() {
+        if parsed.scope.is_none() && parsed.model_filter.is_none() {
+            items.push(make_quick_prompt_item(
+                &parsed.prompt,
+                chatgpt_model,
+                None,
+                10_500,
+            ));
+        }
+        return;
+    }
+
+    if parsed.scope.is_none() && parsed.model_filter.is_none() {
+        for (idx, preset) in PresetCommand::ALL.iter().copied().enumerate() {
+            items.push(make_preset_item(
+                preset,
+                "",
+                &parsed.keyword,
+                chatgpt_model,
+                None,
+                9_500 - idx as i64,
+            ));
+        }
+    }
+}
+
 pub(crate) fn handle_execute(
     action_id: &str,
     payload: &str,
@@ -56,28 +122,67 @@ pub(crate) fn handle_execute(
     if host.is_canceled() {
         return Ok(Outcome::default());
     }
-    if action_id != "set_default_model" {
-        return Err(format!("unknown action `{action_id}`"));
+    match action_id {
+        "set_default_model" => {
+            let model =
+                resolve_model(payload).ok_or_else(|| format!("unknown model `{payload}`"))?;
+            host.kv_set(DEFAULT_MODEL_KEY, model.id)?;
+            Ok(Outcome {
+                close_launcher: false,
+                toast: Some(format!("Default AI model set to {}", model.browse_title)),
+                copy_text: None,
+                open_url: None,
+                replace_query: None,
+            })
+        }
+        OPEN_GEMINI_ACTION_ID => {
+            let trimmed = payload.trim();
+            let (copy_text, toast) = if trimmed.is_empty() {
+                (None, None)
+            } else {
+                (
+                    Some(trimmed.to_string()),
+                    Some("Prompt copied — paste into Gemini".to_string()),
+                )
+            };
+            Ok(Outcome {
+                close_launcher: true,
+                toast,
+                copy_text,
+                open_url: Some(GEMINI_APP_URL.to_string()),
+                replace_query: None,
+            })
+        }
+        QUICK_AI_ACTION_ID => {
+            let parsed = QuickAiPayload::from_json(payload)
+                .map_err(|err| format!("invalid Quick AI payload: {err}"))?;
+            let toast = if parsed.title == "Quick AI" {
+                "Quick AI".to_string()
+            } else {
+                format!("Quick AI: {}", parsed.title)
+            };
+            Ok(Outcome {
+                close_launcher: false,
+                toast: Some(toast),
+                copy_text: None,
+                open_url: None,
+                replace_query: None,
+            })
+        }
+        _ => Err(format!("unknown action `{action_id}`")),
     }
-    let model = resolve_model(payload).ok_or_else(|| format!("unknown model `{payload}`"))?;
-    host.kv_set(DEFAULT_MODEL_KEY, model.id)?;
-    Ok(Outcome {
-        close_launcher: false,
-        toast: Some(format!("Default AI model set to {}", model.browse_title)),
-        copy_text: None,
-        open_url: None,
-        replace_query: None,
-    })
 }
 
 pub(crate) fn parse_query(input: &QueryRequest) -> ParsedQuery {
     let (keyword, body) = resolve_keyword_and_body(input);
     let body = body.trim().to_string();
     let (model_filter, prompt) = split_model_filter(&body);
+    let preset = split_preset_command(&prompt);
     ParsedQuery {
         scope: scope_for(&keyword),
         keyword,
         model_filter,
+        preset,
         prompt,
         body,
     }
@@ -109,11 +214,7 @@ pub(crate) fn split_leading_trigger(text: &str) -> Option<(String, String)> {
         None => (text, ""),
     };
     let keyword = first.to_ascii_lowercase();
-    if is_ai_trigger(&keyword) {
-        Some((keyword, rest.to_string()))
-    } else {
-        None
-    }
+    is_ai_trigger(&keyword).then(|| (keyword, rest.to_string()))
 }
 
 pub(crate) fn split_model_filter(body: &str) -> (Option<String>, String) {
@@ -151,6 +252,13 @@ pub(crate) fn scope_for(keyword: &str) -> Option<Provider> {
 pub(crate) fn saved_default(host: &dyn PluginHost) -> Option<&'static Model> {
     let value = host.kv_get(DEFAULT_MODEL_KEY)?;
     resolve_model(value.trim())
+}
+
+fn default_chatgpt_model_id(saved: Option<&Model>) -> &'static str {
+    match saved {
+        Some(model) if model.provider == Provider::ChatGpt => model.id,
+        _ => BUILTIN_DEFAULT_MODEL,
+    }
 }
 
 pub(crate) fn resolve_model(token: &str) -> Option<&'static Model> {
@@ -221,10 +329,9 @@ pub(crate) fn order_with_default(
         if preferred.is_some_and(|model| model.id == *id) {
             continue;
         }
-        if let Some(model) = model_by_id(id) {
-            if ordered.iter().any(|existing| existing.id == model.id) {
-                continue;
-            }
+        if let Some(model) = model_by_id(id)
+            && !ordered.iter().any(|existing| existing.id == model.id)
+        {
             ordered.push(model);
         }
     }
@@ -264,11 +371,7 @@ pub(crate) fn match_quality(model: &Model, filter: &str) -> Option<u8> {
 
 pub(crate) fn rank(model: &Model, filter: &str, saved: Option<&Model>) -> (u8, u8, u16) {
     let quality = match_quality(model, filter).unwrap_or(u8::MAX);
-    let default_penalty = if saved.is_some_and(|saved| saved.id == model.id) {
-        0
-    } else {
-        1
-    };
+    let default_penalty = u8::from(!saved.is_some_and(|saved| saved.id == model.id));
     (quality, default_penalty, model.index)
 }
 

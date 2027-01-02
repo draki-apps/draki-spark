@@ -1,5 +1,6 @@
 //! GUI-free domain engine for Draki Spark.
 
+pub mod ai;
 pub mod apps;
 pub mod bdd_fixture;
 pub mod calculator;

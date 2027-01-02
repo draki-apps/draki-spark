@@ -1,3 +1,4 @@
+mod ai;
 mod defaults;
 mod general;
 mod help;
@@ -8,6 +9,8 @@ mod quicklinks;
 mod snippets;
 mod webdav;
 
+#[allow(unused_imports)]
+pub(crate) use ai::*;
 pub(crate) use defaults::default_state;
 #[allow(unused_imports)]
 pub(crate) use general::*;
@@ -28,6 +31,8 @@ pub(crate) use webdav::*;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_ai;
 #[cfg(test)]
 mod tests_autostart;
 #[cfg(test)]

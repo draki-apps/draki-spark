@@ -213,6 +213,7 @@ pub(crate) struct ParsedQuery {
     pub(crate) keyword: String,
     pub(crate) scope: Option<Provider>,
     pub(crate) model_filter: Option<String>,
+    pub(crate) preset: Option<(crate::presets::PresetCommand, String)>,
     pub(crate) prompt: String,
     pub(crate) body: String,
 }
