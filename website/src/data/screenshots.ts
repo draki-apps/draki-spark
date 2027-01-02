@@ -156,7 +156,7 @@ export const NATIVE_SCREENSHOTS: NativeScreenshotItem[] = [
     badge: '简体中文 UI · Keychain HTTPS',
     headline: 'External locales/*.json i18n & ciphertext WebDAV sync',
     caption:
-      'Native GPUI Settings window localized via external locales/zh-CN.json catalog: manage 41 plugins, snippets, quicklinks, marks, and HTTPS WebDAV sync where totp_vault.enc.json syncs exclusively as encrypted ciphertext.',
+      'Native GPUI Settings window localized via external locales/zh-CN.json catalog: manage 38 plugins, snippets, quicklinks, marks, and HTTPS WebDAV sync where totp_vault.enc.json syncs exclusively as encrypted ciphertext.',
     altDark:
       'Real native macOS GPUI Spark Settings window in Simplified Chinese showing HTTPS WebDAV configuration and encrypted TOTP vault sync',
     chips: ['locales/zh-CN.json', 'totp_vault.enc.json', 'HTTPS Keychain'],

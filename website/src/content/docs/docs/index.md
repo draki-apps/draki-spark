@@ -6,11 +6,10 @@ description: Complete user and architecture guide for Draki Spark — native GPU
 **Spark** is a fast, minimalist Spotlight-class desktop launcher built with
 [Draki](https://draki-apps.github.io/draki/) and native **GPUI 0.3**.
 
-Search indexing, **0ms WAL SQLite frecency + 2-launch latches**, fuzzy Mandarin
-Pinyin ranking (`pinyin.bin`), Quick Notes (`note` / `notes` / `memo`), Numbat
-calculations (`= 128 * 4`), WCAG color contrast (`#1e293b vs #ffffff`), rich
+Search indexing runs at **0ms Tier-1 speed (`p50 = 151 µs`, `p99 < 200 µs`, `0 B` net retained heap)** with pure-Rust zero-fork macOS app scanning, a 4 MiB LRU file cache, **WAL SQLite frecency + 2-launch latches**, fuzzy Mandarin
+Pinyin ranking (`pinyin.bin`), Zsh-style query history (`Ctrl+R`, `Alt+↑/↓`, `Ctrl+E`), floating **Quick Notes (`/notes`)**, Numbat calculations (`= 128 * 4`), WCAG color contrast (`#1e293b vs #ffffff`), rich
 file previews, external `locales/*.json` i18n catalogs, and foreground context
-probes stay 100% GUI-free Rust — paired with **37 toggleable `wasm32-wasip2`
+probes — paired with **38 toggleable `wasm32-wasip2`
 plugins** running inside a default-deny Wasmtime component sandbox.
 
 ## Start Here
@@ -30,7 +29,7 @@ plugins** running inside a default-deny Wasmtime component sandbox.
   `mozLz40`), terminals (`proc_pidinfo`, Windows PEB, `/proc` + `tmux`), and
   paste restoration.
 - **[Core & WASM Plugins](./features/plugins/)** — Trigger reference for core
-  capabilities (`note`, `cb`, `=`, `mk`, `buf`) and all 37 bundled
+  capabilities (`note`, `cb`, `=`, `mk`, `buf`) and all 38 bundled
   `wasm32-wasip2` plugins (including Quick AI BYOK + Local Ollama & WCAG
   contrast).
 - **[Sync, TOTP Vault & Security](./features/sync-and-security/)** — Quick Notes
@@ -47,6 +46,6 @@ plugins** running inside a default-deny Wasmtime component sandbox.
 | **Core Engine**       | `crates/spark-core` + `locales/*.json`                | 0ms app/Pinyin search, WAL `frecency.sqlite` (14d decay + 2-launch latches), Quick Notes, Numbat (`=`), password-excluded SQLite clipboard + OCR, `draki-plugin-i18n` |
 | **Rich Preview**      | `crates/spark-preview`                                | Code highlighting, PDF/SVG/font/Office/ZIP previews, macOS Quick Look/PDFKit, Windows `IShellItemImageFactory`, Linux Freedesktop cache + `pdftoppm`/`rsvg`           |
 | **Host Capabilities** | `crates/spark-cap-{fs,exec,secrets,browser,media,ax}` | Scoped FS/SQLite, command allowlists, Keychain / `advapi32` / `secret-tool`, CDP & `mozLz40` browser tabs, eyedropper/OCR, and macOS/Win32/GNOME window control       |
-| **WASM Plugin Host**  | `crates/spark-plugin-host` + `plugins/spark-plugin-*` | Wasmtime `wasm32-wasip2` runtime hosting 37 data-only plugins (Quick AI BYOK + Local Ollama, WCAG Color, DevOps, Vault) + 45 bundled offline MDX guides               |
+| **WASM Plugin Host**  | `crates/spark-plugin-host` + `plugins/spark-plugin-*` | Wasmtime `wasm32-wasip2` runtime hosting 38 data-only plugins (Quick AI BYOK + Local Ollama, WCAG Color, DevOps, Vault) + 45 bundled offline MDX guides               |
 | **Desktop GPUI App**  | `app/` + `src/` + `ui/launcher/`                      | Draki compile-time TSX → native GPUI 0.3 shell, Stacked Context Switcher (`Tab ⇄`), 64×64 native icon cache, `draki-plugin-autostart`, and `updater-plus`             |
 | **Browser Preview**   | `crates/spark-web-preview`                            | Pure-Rust GPUI 0.3 WebAssembly sandbox compiled via `gpui_platform_web` for GitHub Pages                                                                              |

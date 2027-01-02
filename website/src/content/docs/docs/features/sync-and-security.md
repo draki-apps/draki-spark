@@ -14,9 +14,11 @@ Configure any WebDAV endpoint in **Settings → Sync** to keep Quick Notes (`not
   API keys are stored exclusively in native OS credential stores — never written
   in plaintext to `webdav.json` (`0o600` on Unix). HTTPS is enforced by default
   (with explicit opt-in restricted to loopback or trusted RFC1918 LAN hosts).
-- **Conflict-Safe Markdown Quick Notes**: Local Markdown scratchpad notes
-  (`#tag` indexed in 0ms) sync with ETag/timestamp checks and preserve divergent
-  edits as conflict-safe Markdown copies rather than silently overwriting data.
+- **Floating Quick Notes (`/notes`) & ETag WebDAV Sync**: The dedicated
+  translucent GPUI glass window supports clickable Markdown checklists, `#tag`
+  filtering, and Daily Note (`CmdOrCtrl+D`). Cross-device sync uses HTTP ETag
+  `If-Match` / `412 Precondition Failed` checks and preserves divergent edits as
+  non-destructive `.conflict-*.md` copies rather than overwriting data.
 - **Strict Config Allowlist**: Only explicitly allowlisted JSON config files
   (`plugins_state.json`, `hotkey.json`, `plugin_hotkeys.json`,
   `browser_sources.json`, `snippets.json`, `quicklinks.json`, `web_search.json`,
@@ -54,12 +56,13 @@ Configure any WebDAV endpoint in **Settings → Sync** to keep Quick Notes (`not
     `secret-tool` (`libsecret-tools`), piping secrets exclusively over `stdin`
     under a bounded 10-second timeout.
 
-## Launch at Login & Differential Updates (`updater-plus`)
+## Launch at Login & Differential Updates (`updater-plus 0.8.1`)
 
 - **Launch at Login (`draki-plugin-autostart`)**: Registers `dev.draki.spark`
   with `--hidden` across macOS LaunchAgents, Windows Registry `Run`, and Linux
   XDG `~/.config/autostart`, redacting local filesystem paths from UI errors.
-- **Differential Updates**: Applies SHA-256 + Ed25519 verified FastCDC v2
-  `.blockmap` patches against a bounded 1-archive baseline cache
-  (`<cache_dir>/spark/updates/baseline/`), with `codesign`-verified atomic
-  `Spark.app` swaps on macOS.
+- **Differential Updates (`updater-plus 0.8.1`)**: Applies SHA-256 + Ed25519
+  verified FastCDC `.blockmap` patches with `--changing-last` packing and
+  `.app.tar.zst` support against a bounded 1-archive baseline cache
+  (`<cache_dir>/spark/updates/baseline/`), with symlink-hardened atomic
+  rollback on macOS.

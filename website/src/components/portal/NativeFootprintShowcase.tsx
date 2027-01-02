@@ -7,8 +7,8 @@ const PLATFORM_SPECS = {
     context: 'Finder AppleScript + Terminal proc_pidinfo + Browser Tabs',
     ocr: 'Apple Vision (zh-Hans, zh-Hant, en-US) + PDFKit + Quick Look',
     security:
-      'Touch ID Keychain · HTTPS WebDAV Notes & Config · Atomic .app.tar.gz swap',
-    blockmapBytes: '14.5 KB blockmap vs 27.2 MB signed .app.tar.gz',
+      'Touch ID Keychain · ETag WebDAV (/notes) · updater-plus 0.8.1 atomic rollback',
+    blockmapBytes: 'updater-plus 0.8.1 FastCDC (--changing-last · .app.tar.zst)',
     savingsPct: 82,
   },
   linux: {

@@ -11,40 +11,40 @@ import type {
 
 export const FLAGSHIP_PILLARS_ZH: FlagshipPillar[] = [
   {
-    eyebrow: '三端原生 GPUI 桌面体验',
-    title: 'macOS · Windows 10/11 · Linux GNOME (Wayland / X11)',
-    body: '通过 Draki 将 TSX 提前编译为原生 Rust GPUI 0.3 渲染树（Metal / DirectX / Vulkan）。具备 64×64 原生图标缓存、跨平台粘贴恢复与约 34 MB 静默内存占用，零 Electron / Node 运行时。',
-    chips: ['Metal · DX · Vulkan', 'Wayland 与 X11', '~34 MB 内存'],
+    eyebrow: '0MS TIER-1 本地极速检索',
+    title: 'p50 = 151 µs · p99 < 200 µs · 0 B 净堆留存',
+    body: '通过 CountingAllocator 实测验证的本地检索管线，配合纯 Rust 零 fork macOS 应用扫描、4 MiB LRU 文件缓存、WAL frecency.sqlite（14 天衰减 + 2 次启动锁定）与 20,992 字拼音索引。',
+    chips: ['151 µs p50', '0 B 堆留存', '4 MiB LRU'],
   },
   {
-    eyebrow: '0MS 瞬时检索与 SQLITE 频率引擎',
-    title: '本地内存索引、汉字拼音检索与 2 次连续启动锁定',
-    body: '内存常驻 WAL 模式 frecency.sqlite 快照，结合 14 天指数衰减与 2 次连续命中关键词锁定，0ms 检索应用、20,992 字无调拼音、Numbat 计算器（= 128 * 4）、书签与文件。',
-    chips: ['frecency.sqlite', '内置 pinyin.bin', '= 128 * 4'],
+    eyebrow: 'ZSH 风格查询历史与幽灵补全',
+    title: 'Ctrl+R 模糊历史抽屉与行内幽灵建议',
+    body: '按 Ctrl+R 呼出模糊历史抽屉，Alt+↑/↓ 前缀循环浏览，Ctrl+E 或 Alt+→ 一键采纳行内幽灵补全；密码与敏感查询自动排除，不写入历史库。',
+    chips: ['Ctrl+R 抽屉', 'Alt+↑/↓ 循环', 'Ctrl+E 采纳'],
   },
   {
-    eyebrow: '快速笔记与跨设备 WEBDAV 同步',
-    title: '系统密钥链保护的冲突安全 Markdown 速记本',
-    body: '输入 note、note #work 或 note ship v0.4 即可捕获与按标签过滤 Markdown 笔记并实时分栏预览；WebDAV 强制 HTTPS 传输，凭据仅存于系统密钥链且支持冲突安全合并。',
-    chips: ['note #work', 'HTTPS WebDAV', '系统密钥链'],
+    eyebrow: '悬浮快速笔记 (/NOTES)',
+    title: '半透明 GPUI 独立窗口 + ETag WebDAV 自动同步',
+    body: '独立半透明 GPUI 玻璃窗口，支持可点击 Markdown 清单、#tag 标签过滤与每日笔记（CmdOrCtrl+D）。HTTPS 密钥链 WebDAV 采用 If-Match/412 非破坏性 .conflict-*.md 冲突副本同步。',
+    chips: ['/notes 窗口', 'CmdOrCtrl+D', 'If-Match / 412'],
   },
   {
     eyebrow: 'QUICK AI（BYOK + 本地 OLLAMA）',
-    title: '零云端外发的本地 Ollama 或密钥链 BYOK 模型',
-    body: '支持 gpt summarize、gpt fix 与 @ollama 前缀指令：既可直连本地 Ollama（127.0.0.1:11434）完成离线推理，也可安全调用存于系统密钥链的 Anthropic / OpenAI / Gemini 密钥。',
-    chips: ['gpt summarize', 'gpt fix', '@ollama 本地推理'],
+    title: '零外发本地 Ollama 流式输出与密钥链 BYOK',
+    body: '输入 gpt summarize、gpt fix 或 @ollama 直连本地 Ollama（127.0.0.1:11434）流式推理且零云端外发，或安全调用存于系统密钥链的 Anthropic / OpenAI / Gemini 密钥。',
+    chips: ['gpt summarize', 'Ollama 流式', '系统密钥链'],
   },
   {
-    eyebrow: '隐私剪贴板 OCR 与 37 个 WASM 插件',
-    title: '密码管理器自动排除 + 默认拒绝 Wasmtime 沙箱',
-    body: 'WAL SQLite 剪贴板自动过滤 1Password / Bitwarden 等敏感标记，并调用 Apple Vision、WinRT 与 Tesseract 提取截图文字；内置 37 个可独立开关的 wasm32-wasip2 沙箱插件。',
-    chips: ['密码自动排除', 'Vision · WinRT OCR', '37 个 WASM 插件'],
+    eyebrow: 'UPDATER-PLUS 0.8.1 差分更新',
+    title: 'FastCDC --changing-last 打包与原子回滚',
+    body: '支持 FastCDC 差分增量更新（--changing-last）、.app.tar.zst 压缩包与防符号链接劫持的原子回滚，全程经 SHA-256 与 Ed25519 签名双重校验。',
+    chips: ['updater-plus 0.8.1', '.app.tar.zst', '原子回滚'],
   },
   {
-    eyebrow: '堆叠式上下文切换器与外部 JSON 国际化',
-    title: '显式分层 Tab ⇄ 工具卡组与 locales/*.json 语言包',
-    body: '搜索栏下方提供层叠式兄弟工具胶囊切换器（按 Tab ⇄ 在 Files / Live Grep / Crates / Notes 间循环），配套外部 locales/en.json、locales/zh-CN.json 与 45 篇离线 MDX 指南。',
-    chips: ['Tab ⇄ 层叠切换', 'locales/*.json', '45 篇离线指南'],
+    eyebrow: '三端原生一致性与 38 个 WASM 插件',
+    title: '原生 GPUI 0.3 + 默认拒绝 Wasmtime 沙箱',
+    body: '编译为 macOS、Windows 10/11 与 Linux GNOME（Wayland/X11）原生二进制，静默内存约 34 MB、零 Electron；内置 38 个可独立开关的 wasm32-wasip2 插件与 45 篇离线 MDX 指南。',
+    chips: ['~34 MB 内存', '38 个 WASM 插件', 'Tab ⇄ 层叠切换'],
   },
 ];
 
@@ -241,17 +241,17 @@ export const FAQ_ITEMS_ZH = [
       '完全不依赖。Draki 在编译期将 TSX 视图编译为原生 Rust GPUI 0.3 代码，并通过 draki-plugin-i18n 加载外部 locales/en.json 与 locales/zh-CN.json 语言包，无任何 Chromium 或 Node 进程。',
   },
   {
-    question: '0ms 本地检索与 SQLite Frecency 频率排序是如何工作的？',
+    question: '0ms Tier-1 本地检索与 Zsh 风格历史补全有多快？',
     answer:
-      'Spark 在内存中维护 WAL 模式 frecency.sqlite 快照，使模糊检索与 20,992 字中文拼音匹配保持 0ms 零阻塞，同时融合 14 天半衰期权重与“连续 2 次启动即锁定关键词首位”的确定性体验。',
+      'CountingAllocator 实测 p50 = 151 µs、p99 < 200 µs、净堆留存 0 B，结合纯 Rust 零 fork macOS 应用扫描、4 MiB LRU 文件缓存、WAL frecency.sqlite 与 20,992 字拼音索引。查询历史支持 Ctrl+R 模糊抽屉、Alt+↑/↓ 前缀循环与 Ctrl+E / Alt+→ 幽灵补全，并自动排除密码敏感记录。',
   },
   {
-    question: '快速笔记、WebDAV 同步与 Quick AI 如何保障隐私与密钥安全？',
+    question: '悬浮快速笔记（/notes）、WebDAV 同步与 Quick AI 如何保障隐私？',
     answer:
-      'WebDAV 密码与 BYOK AI 密钥仅存储在 macOS 钥匙串、Windows 凭据管理器（advapi32）或 GNOME Keyring（secret-tool）中并默认强制 HTTPS。快速笔记支持冲突安全 Markdown 同步，剪贴板自动忽略密码管理器内容，Quick AI 原生支持 100% 离线 Ollama。',
+      'WebDAV 密码与 BYOK AI 密钥仅存储在 macOS 钥匙串、Windows 凭据管理器（advapi32）或 GNOME Keyring（secret-tool）中并默认强制 HTTPS。独立 /notes 窗口采用 ETag If-Match/412 非破坏性 .conflict-*.md 同步，剪贴板自动忽略密码管理器内容，Quick AI 支持 100% 离线本地 Ollama 流式输出。',
   },
   {
-    question: '全部 37 个 WASM 插件都处于沙箱隔离且可按需关闭吗？',
+    question: '全部 38 个 WASM 插件都处于沙箱隔离且可按需关闭吗？',
     answer:
       '是的。每个 wasm32-wasip2 插件运行在受内存上限、epoch 超时中断、作用域路径与默认拒绝 DNS SSRF 白名单约束的 Wasmtime 组件沙箱中；关闭后零代码执行、零资源占用。',
   },

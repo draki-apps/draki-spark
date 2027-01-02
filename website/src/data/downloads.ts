@@ -48,10 +48,10 @@ export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
         notes: 'Recommended installer with signed Spark.app bundle',
       },
       {
-        label: 'App Archive (.app.tar.gz)',
+        label: 'App Archive (.app.tar.zst / .tar.gz)',
         filename: 'spark-macos-aarch64.app.tar.gz',
         size: '27.2 MB',
-        notes: 'Signed rsyncable bundle with updater-plus .blockmap',
+        notes: 'Signed bundle with updater-plus 0.8.1 FastCDC .blockmap',
       },
       {
         label: 'Raw Binary (.tar.gz)',
@@ -127,12 +127,12 @@ export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
 
 export const WASM_PLUGIN_BUNDLE = {
   filename: `spark-wasm-plugins-${SPARK_TAG}.tar.gz`,
-  count: 37,
+  count: 38,
   highlights: [
     'System & Window (sys, wm, win, menu)',
     'Browser & Vault (tab, bm, hist, clip, otp, bw, qr, ocr)',
     'Files & Crypto (rg, proj, zip, img, pdf, hash, jwt, color)',
     'Dev & Cloud Ops (dk, k8s, ssh, port, top, ts, tmux, crate, npm)',
-    'Quick AI, Notes & Text (gpt/@ollama, note, gh, dev, snip, ql, em, tr, case)',
+    'Quick AI, Notes & Text (gpt/@ollama streaming, note, gh, dev, snip, ql, em, tr, case)',
   ],
 };

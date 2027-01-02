@@ -27,6 +27,10 @@ foreground context.
 | `→` / `←`                        | Open split preview / drill into folder, or step up to parent directory / exit active trigger                                        |
 | `Alt+1` … `Alt+5`                | Execute footer action slots 1–5 (Reveal, VS Code, Copy Path, Copy Name, Terminal)                                                   |
 | `Cmd+K`                          | Toggle the Action Drawer (including **Pin to Mark**)                                                                                |
+| `Ctrl+R` (history)               | Open Zsh-style fuzzy query history drawer (automatic secret exclusion)                                                              |
+| `Alt+↑` / `Alt+↓`                | Cycle query history entries sharing the current prefix                                                                              |
+| `Ctrl+E` / `Alt+→`               | Accept inline ghost completion suggestion in place                                                                                  |
+| `CmdOrCtrl+D` (in `/notes`)      | Open or create today's Daily Note inside the floating Quick Notes window                                                            |
 | `Cmd+Y` (macOS)                  | Open native `QLPreviewPanel` Quick Look for the selected file                                                                       |
 | `Cmd+R` / `Ctrl+R`               | Reveal & select item in Finder, `explorer.exe /select,`, or `org.freedesktop.FileManager1.ShowItems`                                |
 | `Cmd+Shift+C`                    | Copy full path or primary payload                                                                                                   |

@@ -107,7 +107,7 @@ export const NATIVE_SCREENSHOTS_ZH: NativeScreenshotItem[] = [
     badge: '原生简体中文 · 密钥链 HTTPS',
     headline: '外部 locales/*.json 语言包与系统密钥链密文同步',
     caption:
-      '由外部 locales/zh-CN.json 语言包驱动的原生 GPUI 设置窗口：一站管理 41 个插件、代码片段、快速链接、标记与 HTTPS WebDAV 同步，加密的 totp_vault.enc.json 全程仅以密文同步。',
+      '由外部 locales/zh-CN.json 语言包驱动的原生 GPUI 设置窗口：一站管理 38 个插件、代码片段、快速链接、标记与 HTTPS WebDAV 同步，加密的 totp_vault.enc.json 全程仅以密文同步。',
     altDark:
       'Spark macOS 原生 GPUI 简体中文设置窗口实机截图，展示 HTTPS WebDAV 配置同步与加密 TOTP 密文同步',
     chips: ['locales/zh-CN.json', 'totp_vault.enc.json 密文', 'HTTPS 密钥链'],

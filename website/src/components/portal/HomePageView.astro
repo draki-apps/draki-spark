@@ -34,8 +34,8 @@ const showcaseCopy = zh ? NATIVE_SHOWCASE_COPY_ZH : NATIVE_SHOWCASE_COPY;
   }
   description={
     zh
-      ? '基于 Draki 与原生 GPUI 0.3 构建的跨平台桌面启动器：0ms SQLite 频率检索、快速笔记 WebDAV 同步、Quick AI (BYOK + 本地 Ollama)、37 个沙箱 WASM 插件与三端原生一致性。'
-      : 'Fast, minimalist Spotlight-class desktop launcher built with Draki and native GPUI. 0ms SQLite frecency search, Quick Notes WebDAV sync, Quick AI (BYOK + Ollama), and 37 sandboxed WASM plugins.'
+      ? '基于 Draki 与原生 GPUI 0.3 构建的跨平台桌面启动器：0ms Tier-1 本地检索（p50 151 µs）、Zsh 风格历史补全、悬浮快速笔记 (/notes) WebDAV 同步、updater-plus 0.8.1 与 38 个沙箱 WASM 插件。'
+      : 'Fast, minimalist Spotlight-class desktop launcher built with Draki and native GPUI. 0ms Tier-1 search (p50 151 µs), Zsh-style query history, floating Quick Notes (/notes) WebDAV sync, updater-plus 0.8.1, and 38 sandboxed WASM plugins.'
   }
   currentPath={zh ? '/zh/' : '/'}
   locale={locale}
@@ -77,8 +77,8 @@ const showcaseCopy = zh ? NATIVE_SHOWCASE_COPY_ZH : NATIVE_SHOWCASE_COPY;
           <p class="sp-animate-rise sp-delay-2 sp-muted mx-auto mt-4 max-w-2xl text-[0.98rem] leading-[1.68] sm:text-[1.05rem]">
             {
               zh
-                ? '基于 Draki 与原生 GPUI 构建的纯 Rust 启动器 — 零 Electron、0ms SQLite 频率与拼音检索、快速笔记 HTTPS WebDAV 同步、本地 Ollama + BYOK AI，以及 37 个可独立开关的沙箱 WASM 插件。'
-                : 'A pure-Rust Spotlight-class launcher built with Draki and GPUI — zero Electron, 0ms SQLite frecency & Pinyin search, Quick Notes HTTPS WebDAV sync, BYOK + Local Ollama AI, and 37 sandboxed WASM plugins across macOS, Windows, and Linux (GNOME).'
+                ? '基于 Draki 与原生 GPUI 构建的纯 Rust 启动器 — 零 Electron、0ms Tier-1 检索（p50 = 151 µs · 0 B 堆留存）、Zsh 风格 Ctrl+R 历史补全、悬浮快速笔记 (/notes) ETag WebDAV 同步，以及 38 个沙箱 WASM 插件。'
+                : 'A pure-Rust Spotlight-class launcher built with Draki and GPUI — zero Electron, 0ms Tier-1 search (p50 = 151 µs · 0 B retained heap), Zsh-style Ctrl+R history, floating Quick Notes (/notes) ETag WebDAV sync, and 38 sandboxed WASM plugins.'
             }
           </p>
           <div class="sp-animate-rise sp-delay-3 mt-6 flex flex-wrap items-center justify-center gap-3.5">
@@ -203,12 +203,12 @@ const showcaseCopy = zh ? NATIVE_SHOWCASE_COPY_ZH : NATIVE_SHOWCASE_COPY;
       </div>
     </section>
 
-    <!-- Section 4: Core + 37 Sandboxed WASM Plugins (Fanned Deck) -->
+    <!-- Section 4: Core + 38 Sandboxed WASM Plugins (Fanned Deck) -->
     <section class="relative py-14 sm:py-22">
       <div class="sp-container space-y-12">
         <div class="mx-auto max-w-2xl space-y-3 text-center" data-reveal>
           <p class="sp-eyebrow-blue font-mono text-[0.74rem] font-semibold tracking-[0.08em]">
-            {zh ? '核心引擎 + 37 个 WASM 沙箱插件' : 'CORE ENGINE + 37 WASM PLUGINS'}
+            {zh ? '核心引擎 + 38 个 WASM 沙箱插件' : 'CORE ENGINE + 38 WASM PLUGINS'}
           </p>
           <h2 class="sp-display sp-heading text-[clamp(1.85rem,3.5vw,2.85rem)] leading-[1.12] font-semibold">
             {
@@ -294,8 +294,8 @@ const showcaseCopy = zh ? NATIVE_SHOWCASE_COPY_ZH : NATIVE_SHOWCASE_COPY;
             <p class="sp-muted text-[0.96rem] leading-[1.7]">
               {
                 zh
-                  ? '外部 locales/*.json 双语目录、HTTPS WebDAV 冲突安全笔记与配置同步、系统密钥链解锁、开机静默自启，以及基于校验基线缓存的 updater-plus 差分升级开箱即用。'
-                  : 'External locales/*.json catalogs, HTTPS WebDAV conflict-safe Markdown notes & config sync, Keychain / Credential Manager / GNOME Keyring unlock, Launch at Login, and differential updates.'
+                  ? '外部 locales/*.json 双语目录、HTTPS 密钥链 WebDAV（If-Match/412 .conflict-*.md）、开机静默自启，以及支持 --changing-last、.app.tar.zst 与原子回滚的 updater-plus 0.8.1 差分升级。'
+                  : 'External locales/*.json catalogs, HTTPS Keychain WebDAV (If-Match/412 .conflict-*.md), Launch at Login, and updater-plus 0.8.1 FastCDC differential updates (--changing-last, .app.tar.zst, atomic rollback).'
               }
             </p>
           </div>

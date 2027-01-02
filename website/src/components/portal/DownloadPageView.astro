@@ -24,8 +24,8 @@ const prefix = zh ? '/zh' : '';
   }
   description={
     zh
-      ? '下载面向 macOS Apple Silicon、Windows 10/11 与 Linux GNOME (.deb, .rpm, .AppImage) 的原生 Draki Spark GPUI 安装包，内置 ripgrep、37 个 WASM 插件、差分 blockmap 与 SHA-256 校验。'
-      : 'Download native Draki Spark GPUI installers for macOS Apple Silicon, Windows (-setup.exe, .zip), and Linux (.deb, .rpm, .AppImage) with bundled ripgrep, 37 WASM plugins, differential blockmaps, and SHA-256 verification.'
+      ? '下载面向 macOS Apple Silicon、Windows 10/11 与 Linux GNOME (.deb, .rpm, .AppImage) 的原生 Draki Spark GPUI 安装包，内置 ripgrep、38 个 WASM 插件、updater-plus 0.8.1 FastCDC 差分 blockmap 与 SHA-256 校验。'
+      : 'Download native Draki Spark GPUI installers for macOS Apple Silicon, Windows (-setup.exe, .zip), and Linux (.deb, .rpm, .AppImage) with bundled ripgrep, 38 WASM plugins, updater-plus 0.8.1 FastCDC differential blockmaps, and SHA-256 verification.'
   }
   currentPath={zh ? '/zh/download' : '/download'}
   locale={locale}
@@ -50,12 +50,12 @@ const prefix = zh ? '/zh' : '';
                 zh ? (
                   <>
                     所有桌面安装包均附带 SHA-256 校验文件与{' '}
-                    <code class="sp-code-chip">updater-plus</code> 差分 blockmap 清单，支持应用内校验基线增量升级。
+                    <code class="sp-code-chip">updater-plus 0.8.1</code> FastCDC 差分 blockmap 清单（<code class="sp-code-chip">--changing-last</code> + 原子回滚）。
                   </>
                 ) : (
                   <>
                     Every desktop package ships with SHA-256 checksums and{' '}
-                    <code class="sp-code-chip">updater-plus</code> differential blockmaps for fast in-app upgrades.
+                    <code class="sp-code-chip">updater-plus 0.8.1</code> FastCDC differential blockmaps (<code class="sp-code-chip">--changing-last</code> + atomic rollback).
                   </>
                 )
               }

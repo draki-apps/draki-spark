@@ -5,8 +5,8 @@ description: Install Spark on macOS, Linux (GNOME), or Windows, enable Launch at
 
 Download prebuilt native packages from the [Download page](../../../download/)
 or [GitHub](https://github.com/draki-apps/spark). Every official release bundles
-`ripgrep` (`rg`), all 37 `wasm32-wasip2` plugins, SHA-256 checksums, and
-`updater-plus` differential `.blockmap` files.
+`ripgrep` (`rg`), all 38 `wasm32-wasip2` plugins, SHA-256 checksums, and
+`updater-plus 0.8.1` FastCDC differential `.blockmap` files (`--changing-last`).
 
 ## macOS (Apple Silicon)
 

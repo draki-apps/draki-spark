@@ -1,6 +1,6 @@
 ---
 title: Core & WASM Plugins
-description: Complete trigger reference for Spark's core Rust capabilities and 37 toggleable sandboxed wasm32-wasip2 plugins across macOS, Windows, and Linux.
+description: Complete trigger reference for Spark's core Rust capabilities and 38 toggleable sandboxed wasm32-wasip2 plugins across macOS, Windows, and Linux.
 ---
 
 Every plugin in Spark is strictly **data-only**, asynchronous, and toggleable
@@ -20,7 +20,7 @@ a compiled offline MDX guide under **Settings → Help** localized via external
 | `cb` (`Alt+Cmd+V`/`Ctrl+Shift+V`) | Clipboard & Image OCR History | Local WAL SQLite, password-manager exclusion, Vision / WinRT / Tesseract image OCR, and paste-to-frontmost (`⌘V` / `Ctrl+V`)   |
 | `/` / `~` / `C:\` / `f` / `buf`   | Files, Stacked Ring & Buffer  | Split previews, explicit Stacked Context Switcher (`Tab ⇄` `Files` / `rg` / `crate`), and 64-item batch copy/move/zip/trash    |
 
-## Bundled Sandboxed WASM Plugins (37 `wasm32-wasip2` Modules)
+## Bundled Sandboxed WASM Plugins (38 `wasm32-wasip2` Modules)
 
 ### System, Window & Productivity
 

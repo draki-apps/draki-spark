@@ -22,40 +22,40 @@ export interface FlagshipPillar {
 
 export const FLAGSHIP_PILLARS: FlagshipPillar[] = [
   {
-    eyebrow: '3-OS NATIVE GPUI PARITY',
-    title: 'macOS, Windows 10/11 & Linux GNOME (Wayland / X11)',
-    body: 'Compiled ahead of time from Draki TSX into native GPUI 0.3 (Metal, DirectX, Vulkan). 64×64 OS icon caches, native paste restoration, ~34 MB idle RSS, and zero Electron/JS runtime.',
-    chips: ['Metal · DX · Vulkan', 'Wayland & X11', '~34 MB RSS'],
+    eyebrow: '0MS TIER-1 LOCAL SEARCH',
+    title: 'p50 = 151 µs · p99 < 200 µs · 0 B retained heap',
+    body: 'CountingAllocator-verified local search paired with pure-Rust zero-fork macOS app scanning, a 4 MiB LRU file cache, WAL frecency.sqlite (14-day decay + 2-launch latches), and 20,992-char Mandarin Pinyin.',
+    chips: ['151 µs p50', '0 B Heap', '4 MiB LRU'],
   },
   {
-    eyebrow: '0MS SEARCH & SQLITE FRECENCY',
-    title: 'Instant local index, Mandarin Pinyin & 2-launch latches',
-    body: 'In-memory WAL frecency.sqlite with 14-day exponential decay and 2-consecutive-launch keyword latches across apps, 20,992-char Pinyin, Numbat (= 128 * 4), WCAG contrast, bookmarks, and files.',
-    chips: ['frecency.sqlite', 'pinyin.bin', '= 128 * 4'],
+    eyebrow: 'ZSH-STYLE QUERY HISTORY & GHOST',
+    title: 'Fuzzy Ctrl+R drawer & inline ghost completion',
+    body: 'Press Ctrl+R for the fuzzy query history drawer, cycle prefix matches with Alt+↑/↓, and accept inline ghost suggestions with Ctrl+E or Alt+→. Secrets and sensitive commands are excluded automatically.',
+    chips: ['Ctrl+R Drawer', 'Alt+↑/↓ Cycle', 'Ctrl+E Ghost'],
   },
   {
-    eyebrow: 'QUICK NOTES & WEBDAV SYNC',
-    title: 'Conflict-safe Markdown scratchpad synced via OS Keychain',
-    body: 'Capture memos and filter by #tag (note #work, note ship v0.4) with live split Markdown preview. Cross-device WebDAV sync enforces HTTPS and stores credentials exclusively in OS Keychain / Secret Service.',
-    chips: ['note #work', 'HTTPS WebDAV', 'OS Keychain'],
+    eyebrow: 'FLOATING QUICK NOTES (/NOTES)',
+    title: 'Translucent GPUI window + ETag WebDAV auto-sync',
+    body: 'Dedicated translucent Quick Notes window with clickable Markdown checklists, #tag filters, and Daily Note (CmdOrCtrl+D). HTTPS Keychain WebDAV sync enforces If-Match/412 non-destructive .conflict-*.md copies.',
+    chips: ['/notes Window', 'CmdOrCtrl+D', 'If-Match / 412'],
   },
   {
     eyebrow: 'QUICK AI (BYOK + LOCAL OLLAMA)',
-    title: 'Air-gapped local Ollama or Keychain-backed BYOK models',
-    body: 'Run gpt summarize, gpt fix, or @model prompts against your local Ollama daemon (127.0.0.1:11434) with zero cloud egress, or use Keychain-stored Anthropic, OpenAI, and Gemini keys.',
-    chips: ['gpt summarize', 'gpt fix', '@ollama local'],
+    title: 'Air-gapped Ollama streaming or Keychain BYOK',
+    body: 'Run gpt summarize, gpt fix, or @model prompts against local Ollama (127.0.0.1:11434) with live streaming and zero cloud egress, or use Keychain-stored Anthropic, OpenAI, and Gemini keys.',
+    chips: ['gpt summarize', 'Ollama Stream', 'OS Keychain'],
   },
   {
-    eyebrow: 'CLIPBOARD OCR & 37 WASM PLUGINS',
-    title: 'Password-manager exclusion + default-deny Wasmtime sandbox',
-    body: 'SQLite clipboard history automatically excludes 1Password/Bitwarden/Keychain conceals while indexing screenshot text via Apple Vision, WinRT, and Tesseract. Pair with 37 toggleable wasm32-wasip2 plugins.',
-    chips: ['Secret Excluded', 'Vision · WinRT OCR', '37 WASM Plugins'],
+    eyebrow: 'UPDATER-PLUS 0.8.1 DIFFERENTIAL',
+    title: 'FastCDC --changing-last & atomic rollback',
+    body: 'Ships FastCDC differential updates with --changing-last packing, .app.tar.zst support, and symlink-hardened atomic rollback verified by SHA-256 and Ed25519 signatures across all three desktop OSes.',
+    chips: ['updater-plus 0.8.1', '.app.tar.zst', 'Atomic Rollback'],
   },
   {
-    eyebrow: 'STACKED SWITCHER & EXTERNAL I18N',
-    title: 'Layered Tab ⇄ context deck & locales/*.json catalogs',
-    body: 'An explicit stacked card pill switcher cycles sibling tools in context (Files ⇄ Live Grep ⇄ Crates ⇄ Notes) via Tab, paired with external locales/en.json & locales/zh-CN.json catalogs and 45 offline MDX guides.',
-    chips: ['Tab ⇄ Deck', 'locales/*.json', '45 MDX Guides'],
+    eyebrow: '3-OS PARITY & 38 WASM PLUGINS',
+    title: 'Native GPUI 0.3 + default-deny Wasmtime sandbox',
+    body: 'Compiled ahead of time for macOS, Windows 10/11, and Linux GNOME (Wayland/X11) at ~34 MB idle RSS with zero Electron. Pair with 38 toggleable wasm32-wasip2 plugins and 45 offline MDX guides.',
+    chips: ['~34 MB RSS', '38 WASM Plugins', 'Tab ⇄ Deck'],
   },
 ];
 
@@ -269,18 +269,18 @@ export const FAQ_ITEMS = [
       'No. Draki compiles TSX views ahead of time into native Rust GPUI 0.3 code, loading external locales/en.json and locales/zh-CN.json catalogs at startup with zero Chromium or Node runtime.',
   },
   {
-    question: 'How does 0ms search ranking and SQLite frecency work?',
+    question: 'How fast is Tier-1 local search and query history?',
     answer:
-      'Spark caches frecency.sqlite (WAL mode) in memory so fuzzy + 20,992-character Mandarin Pinyin queries execute in 0ms with zero blocking I/O, combining 14-day exponential decay with 2-consecutive-launch keyword latches.',
+      'CountingAllocator benchmarks confirm p50 = 151 µs, p99 < 200 µs, and 0 B net retained heap across WAL frecency.sqlite, 20,992-character Mandarin Pinyin, pure-Rust zero-fork macOS app scanning, and a 4 MiB LRU file cache. Zsh-style history adds Ctrl+R fuzzy drawer, Alt+↑/↓ prefix cycling, and Ctrl+E / Alt+→ ghost completion with automatic secret exclusion.',
   },
   {
     question:
-      'How do Quick Notes, WebDAV sync, and Quick AI protect private data?',
+      'How do floating Quick Notes (/notes), WebDAV sync, and Quick AI protect private data?',
     answer:
-      'WebDAV passwords and BYOK AI keys live exclusively in macOS Keychain, Windows Credential Manager (advapi32), or GNOME Keyring (secret-tool) over enforced HTTPS. Quick Notes syncs conflict-safe Markdown, Clipboard History excludes password-manager conceals, and Quick AI supports 100% offline local Ollama.',
+      'WebDAV passwords and BYOK AI keys live exclusively in macOS Keychain, Windows Credential Manager (advapi32), or GNOME Keyring (secret-tool) over enforced HTTPS. The floating /notes window syncs via ETag If-Match/412 with non-destructive .conflict-*.md copies, Clipboard History excludes password-manager conceals, and Quick AI supports 100% offline Ollama streaming.',
   },
   {
-    question: 'Are all 37 WASM plugins sandboxed and individually toggleable?',
+    question: 'Are all 38 WASM plugins sandboxed and individually toggleable?',
     answer:
       'Yes. Every wasm32-wasip2 plugin runs inside Wasmtime with memory caps, epoch interruption budgets, scoped paths, and default-deny DNS SSRF allowlists—and performs zero work when toggled off.',
   },
