@@ -1,120 +1,20 @@
-use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-use super::SparkEngine;
 use super::discovery::plugin_discovery_items;
-use super::providers::{read_apps, status_hint};
-use super::route::{QueryRoute, route_for};
-use super::search::{
-    FinalizeRankedSearch, GLOBAL_FILE_LIMIT, empty_query_response, finalize_ranked_response,
-};
+use super::providers::{read_apps, resolve_frecency_catalog_items, status_hint};
+use super::route::{QueryRoute, classify_light, route_for};
+use super::search::{FinalizeRankedSearch, GLOBAL_FILE_LIMIT, finalize_ranked_response};
 use super::tiers::direct_url_item;
-use crate::context_rank::SummonContext;
+use super::warm_cache::{cached_warm_files, has_warm_files};
+use super::{MAX_LOCAL_QUERY_BYTES, SparkEngine, clamp_query_utf8, has_explicit_calc_prefix};
+use crate::context_rank::{SummonContext, build_lazy_empty_state_items};
 use crate::model::{QueryResponse, SearchItem};
 use crate::system::search_system_commands;
 
-const WARM_FILE_CACHE_TTL: Duration = Duration::from_secs(25);
-const WARM_FILE_CACHE_CAPACITY: usize = 64;
+const EMPTY_STATE_FRECENCY_LIMIT: usize = 4;
 
-#[derive(Default)]
-pub(super) struct WarmFileCache {
-    entries: VecDeque<WarmFileEntry>,
-}
-
-struct WarmFileEntry {
-    root: PathBuf,
-    query: String,
-    limit: usize,
-    items: Arc<[SearchItem]>,
-    stored_at: Instant,
-}
-
-impl WarmFileEntry {
-    fn fresh(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.stored_at) < WARM_FILE_CACHE_TTL
-    }
-}
-
-impl WarmFileCache {
-    fn get(
-        &mut self,
-        root: &Path,
-        query: &str,
-        limit: usize,
-        now: Instant,
-    ) -> Option<Vec<SearchItem>> {
-        self.entries.retain(|entry| entry.fresh(now));
-        let hit = self
-            .entries
-            .iter()
-            .rev()
-            .find(|entry| entry.root == root && entry.query == query && entry.limit >= limit)?;
-        Some(hit.items.iter().take(limit).cloned().collect())
-    }
-
-    fn insert(
-        &mut self,
-        root: PathBuf,
-        query: String,
-        limit: usize,
-        items: Arc<[SearchItem]>,
-        now: Instant,
-    ) {
-        self.entries.retain(|entry| {
-            entry.fresh(now) && (entry.root != root || entry.query != query || entry.limit > limit)
-        });
-        while self.entries.len() >= WARM_FILE_CACHE_CAPACITY {
-            self.entries.pop_front();
-        }
-        self.entries.push_back(WarmFileEntry {
-            root,
-            query,
-            limit,
-            items,
-            stored_at: now,
-        });
-    }
-}
-
-fn effective_file_root() -> Option<PathBuf> {
-    crate::bdd_fixture::active()
-        .and_then(|fixture| fixture.home_dir())
-        .or_else(dirs::home_dir)
-}
-
-pub(super) fn store_warm_files(
-    cache: &Mutex<WarmFileCache>,
-    terms: &str,
-    limit: usize,
-    items: &[SearchItem],
-) {
-    let query = terms.trim().to_lowercase();
-    if query.is_empty() || limit == 0 {
-        return;
-    }
-    let Some(root) = effective_file_root() else {
-        return;
-    };
-    let shared: Arc<[SearchItem]> = Arc::from(items);
-    let mut guard = cache.lock().unwrap_or_else(|err| err.into_inner());
-    guard.insert(root, query, limit, shared, Instant::now());
-}
-
-pub(super) fn cached_warm_files(
-    cache: &Mutex<WarmFileCache>,
-    terms: &str,
-    limit: usize,
-) -> Option<Vec<SearchItem>> {
-    let query = terms.trim().to_lowercase();
-    if query.is_empty() || limit == 0 {
-        return None;
-    }
-    let root = effective_file_root()?;
-    let mut guard = cache.lock().unwrap_or_else(|err| err.into_inner());
-    guard.get(&root, &query, limit, Instant::now())
+#[inline]
+pub(super) fn has_at_least_two_chars(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some() && chars.next().is_some()
 }
 
 pub(super) fn needs_async_tier2(engine: &SparkEngine, raw_query: &str, limit: usize) -> bool {
@@ -122,28 +22,26 @@ pub(super) fn needs_async_tier2(engine: &SparkEngine, raw_query: &str, limit: us
     if trimmed.is_empty() || limit == 0 {
         return false;
     }
-    let (context, badge) = engine.parse_query(raw_query, 0, limit);
-    let route = route_for(context.trigger.as_deref(), badge.as_ref());
+    let (route, _, terms) = classify_light(engine, trimmed);
     match route {
         QueryRoute::Web => false,
         QueryRoute::Clipboard => engine.is_core_plugin_enabled("clipboard"),
         QueryRoute::Browse => engine.is_core_plugin_enabled("files"),
         QueryRoute::FileSearch => {
             engine.is_core_plugin_enabled("files")
-                && cached_warm_files(&engine.warm_files, &context.terms, limit).is_none()
+                && !has_warm_files(&engine.warm_files, terms, limit)
         }
         QueryRoute::Plugin => true,
         QueryRoute::Global => {
-            let explicit_calc_hit = trimmed.starts_with('=')
-                && engine.is_core_plugin_enabled("calculator")
-                && engine.calculator.evaluate(&context.terms).is_some();
-            if explicit_calc_hit {
+            if has_explicit_calc_prefix(trimmed) && engine.evaluate_calc_cached(terms).is_some() {
                 return false;
             }
             let file_limit = limit.min(GLOBAL_FILE_LIMIT);
+            let bounded_terms = clamp_query_utf8(terms.trim(), MAX_LOCAL_QUERY_BYTES).trim();
             let needs_files = engine.is_core_plugin_enabled("files")
-                && context.terms.chars().count() >= 2
-                && cached_warm_files(&engine.warm_files, &context.terms, file_limit).is_none();
+                && terms.len() <= MAX_LOCAL_QUERY_BYTES
+                && has_at_least_two_chars(bounded_terms)
+                && !has_warm_files(&engine.warm_files, bounded_terms, file_limit);
             let needs_plugins = !engine.plugins.cached_static_triggers().is_empty();
             needs_files || needs_plugins
         }
@@ -158,8 +56,7 @@ pub(super) fn search_instant_local(
 ) -> Option<QueryResponse> {
     let trimmed = raw_query.trim();
     if trimmed.is_empty() {
-        engine.cancel_active_search();
-        let generation = engine.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let generation = engine.begin_instant_generation();
         return Some(empty_query_response(
             engine, generation, limit, summon_ctx, false,
         ));
@@ -168,8 +65,7 @@ pub(super) fn search_instant_local(
     let (mut context, badge) = engine.parse_query(raw_query, 0, limit);
     let route = route_for(context.trigger.as_deref(), badge.as_ref());
     if limit == 0 {
-        engine.cancel_active_search();
-        let generation = engine.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let generation = engine.begin_instant_generation();
         return Some(QueryResponse {
             generation,
             trigger_badge: badge,
@@ -188,8 +84,9 @@ pub(super) fn search_instant_local(
         }
         QueryRoute::Web => {
             let mut web_items = Vec::new();
+            let bounded = clamp_query_utf8(trimmed, MAX_LOCAL_QUERY_BYTES);
             if engine.is_core_plugin_enabled("web-search")
-                && let Some((_, item)) = engine.web_search.match_trigger(trimmed)
+                && let Some((_, item)) = engine.web_search.match_trigger(bounded)
             {
                 web_items.push(item);
             }
@@ -200,8 +97,9 @@ pub(super) fn search_instant_local(
             if engine.plugins.required_os_permissions(trigger).is_some() {
                 return None;
             }
+            let bounded = clamp_query_utf8(trimmed, MAX_LOCAL_QUERY_BYTES);
             if engine.is_core_plugin_enabled("web-search")
-                && let Some((_, item)) = engine.web_search.match_trigger(trimmed)
+                && let Some((_, item)) = engine.web_search.match_trigger(bounded)
             {
                 vec![item]
             } else {
@@ -210,21 +108,23 @@ pub(super) fn search_instant_local(
         }
         QueryRoute::Global => {
             let terms = context.terms.as_str();
-            let calc_item = engine
-                .is_core_plugin_enabled("calculator")
-                .then(|| engine.calculator.evaluate(terms))
-                .flatten();
-            if (trimmed.starts_with('=') || terms.trim_start().starts_with('='))
+            let calc_item = engine.evaluate_calc_cached(terms);
+            if (has_explicit_calc_prefix(trimmed) || has_explicit_calc_prefix(terms))
                 && let Some(calc_item) = calc_item
             {
                 vec![calc_item]
             } else {
-                let mut global_items = read_apps(&engine.apps).search(terms, limit);
-                global_items.extend(search_system_commands(terms, limit));
+                let bounded_terms = clamp_query_utf8(terms.trim(), MAX_LOCAL_QUERY_BYTES).trim();
+                let mut global_items = read_apps(&engine.apps).search(bounded_terms, limit);
+                global_items.extend(search_system_commands(bounded_terms, limit));
                 if engine.is_core_plugin_enabled("files")
-                    && terms.chars().count() >= 2
-                    && let Some(warm) =
-                        cached_warm_files(&engine.warm_files, terms, limit.min(GLOBAL_FILE_LIMIT))
+                    && terms.len() <= MAX_LOCAL_QUERY_BYTES
+                    && has_at_least_two_chars(bounded_terms)
+                    && let Some(warm) = cached_warm_files(
+                        &engine.warm_files,
+                        bounded_terms,
+                        limit.min(GLOBAL_FILE_LIMIT),
+                    )
                 {
                     global_items.extend(warm);
                 }
@@ -234,18 +134,16 @@ pub(super) fn search_instant_local(
                 if let Some(calc_item) = calc_item {
                     global_items.push(calc_item);
                 }
-                let query = terms.trim();
-                if query.chars().count() >= 2 {
+                if has_at_least_two_chars(bounded_terms) {
                     let triggers = engine.plugins.cached_static_triggers();
-                    global_items.extend(plugin_discovery_items(&triggers, query));
+                    global_items.extend(plugin_discovery_items(&triggers, bounded_terms));
                 }
                 global_items
             }
         }
     };
 
-    engine.cancel_active_search();
-    let generation = engine.generation.fetch_add(1, Ordering::AcqRel) + 1;
+    let generation = engine.begin_instant_generation();
     context.generation = generation;
     Some(finalize_ranked_response(FinalizeRankedSearch {
         engine,
@@ -258,6 +156,73 @@ pub(super) fn search_instant_local(
         cancelled: false,
         summon_ctx,
     }))
+}
+
+pub(super) fn empty_query_response(
+    engine: &SparkEngine,
+    generation: u64,
+    limit: usize,
+    summon_ctx: &SummonContext,
+    cancelled: bool,
+) -> QueryResponse {
+    if limit == 0 || cancelled {
+        return QueryResponse {
+            generation,
+            trigger_badge: None,
+            items: Vec::new(),
+            status_hint: if cancelled {
+                crate::i18n::t("shell.cancelled")
+            } else {
+                String::new()
+            },
+        };
+    }
+    let triggers = engine.plugins.cached_static_triggers();
+    let snippets_enabled = triggers
+        .iter()
+        .any(|meta| meta.plugin_id == "snippets" || meta.trigger.eq_ignore_ascii_case("snip"));
+    let top_ids = engine
+        .frecency
+        .shared_top_item_ids(EMPTY_STATE_FRECENCY_LIMIT * 2);
+    let recent = resolve_frecency_catalog_items(
+        &engine.apps,
+        &top_ids,
+        &triggers,
+        EMPTY_STATE_FRECENCY_LIMIT,
+    );
+    let mut items = build_lazy_empty_state_items(
+        summon_ctx,
+        &triggers,
+        engine.is_core_plugin_enabled("clipboard"),
+        snippets_enabled,
+        engine.is_core_plugin_enabled("files"),
+        &recent,
+    );
+    if !engine.is_core_plugin_enabled("web-search") {
+        items.retain(|item| item.id != "empty:gg");
+    }
+    let ai_enabled = triggers
+        .iter()
+        .any(|meta| meta.plugin_id == "ai" || meta.trigger.eq_ignore_ascii_case("gpt"));
+    if !ai_enabled {
+        items.retain(|item| item.id != "empty:gpt");
+    }
+    items.truncate(limit);
+    let status_hint =
+        if summon_ctx.focused_in_text_input && engine.is_core_plugin_enabled("clipboard") {
+            crate::i18n::t("shell.textInputFocusedHint")
+        } else {
+            crate::i18n::format(
+                "shell.quickActionsCount",
+                &[("count", crate::i18n::FormatValue::from(items.len() as i64))],
+            )
+        };
+    QueryResponse {
+        generation,
+        trigger_badge: None,
+        items,
+        status_hint,
+    }
 }
 
 pub(super) fn permission_guidance(
@@ -289,7 +254,7 @@ fn missing_permissions(
     if let Some(statuses) = engine
         .test_os_statuses
         .lock()
-        .expect("spark-engine permission probe poisoned")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
     {
         return crate::permissions::missing_from_statuses(required, &statuses);

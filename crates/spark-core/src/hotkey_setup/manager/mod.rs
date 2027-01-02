@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
-use super::commands::{HotkeyCommands, LiveCommands};
+use super::commands::{HotkeyCommands, LiveCommands, command_output};
 use super::document::{HotkeySnapshot, SPOTLIGHT_HOTKEY_ID, parse_hotkey_document};
 use super::guidance::{HotkeyPlatform, build_guidance};
+use super::shortcut::validate_and_normalize_shortcut;
 
 const DEFAULTS: &str = "/usr/bin/defaults";
 const PLUTIL: &str = "/usr/bin/plutil";
@@ -18,6 +18,7 @@ const KEYBOARD_SETTINGS_URL: &str =
 const HOTKEY_FILE: &str = "hotkey.json";
 const DEFAULT_SHORTCUT: &str = "Alt+Space";
 const SPOTLIGHT_SHORTCUT: &str = "Cmd+Space";
+const MAX_HOTKEY_STATE_BYTES: u64 = 64 * 1024;
 
 /// How Spark claims a global shortcut relative to macOS Spotlight.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,8 +99,8 @@ impl HotkeySetupManager {
         self.inspect_status().guidance
     }
 
-    /// Parses an exported macOS symbolic-hotkeys JSON or XML plist document against this
-    /// manager's saved state without invoking external OS tools.
+    /// Parses an exported macOS symbolic-hotkeys JSON, XML plist, or legacy ASCII plist
+    /// document against this manager's saved state without invoking external OS tools.
     pub fn inspect_document(&self, document: &str) -> anyhow::Result<SpotlightConflictStatus> {
         let snapshot = parse_hotkey_document(document)
             .context("spotlight plist document could not be parsed")?;
@@ -111,15 +112,9 @@ impl HotkeySetupManager {
         if !cfg!(target_os = "macos") {
             anyhow::bail!("macOS Keyboard settings can only be opened on macOS");
         }
-        let status = Command::new(OPEN)
-            .arg(KEYBOARD_SETTINGS_URL)
-            .status()
+        let _ = command_output(OPEN, &[KEYBOARD_SETTINGS_URL], None)
             .context("failed to open macOS Keyboard settings")?;
-        if status.success() {
-            Ok(())
-        } else {
-            anyhow::bail!("open exited with {status}")
-        }
+        Ok(())
     }
 
     /// Disables Spotlight symbolic hotkey 64 after an explicit user confirmation.
@@ -148,16 +143,13 @@ impl HotkeySetupManager {
         Ok(self.inspect_status())
     }
 
-    /// Selects a non-empty custom shortcut and finishes onboarding.
+    /// Validates, normalizes token spacing, and persists a custom global shortcut.
     pub fn set_custom_hotkey(&mut self, shortcut: &str) -> anyhow::Result<SpotlightConflictStatus> {
-        let shortcut = shortcut.trim();
-        if shortcut.is_empty() {
-            anyhow::bail!("shortcut must not be empty");
-        }
+        let (cleaned, _) = validate_and_normalize_shortcut(shortcut, self.platform)?;
         self.state.strategy = HotkeyStrategy::Custom {
-            shortcut: shortcut.to_string(),
+            shortcut: cleaned.clone(),
         };
-        self.state.active_hotkey = shortcut.to_string();
+        self.state.active_hotkey = cleaned;
         self.state.needs_onboarding = false;
         self.save()?;
         Ok(self.inspect_status())
@@ -190,7 +182,7 @@ impl HotkeySetupManager {
         platform: HotkeyPlatform,
         commands: Box<dyn HotkeyCommands>,
     ) -> Self {
-        let state = load_state(&config_dir.join(HOTKEY_FILE)).unwrap_or_default();
+        let state = load_state(&config_dir.join(HOTKEY_FILE), platform).unwrap_or_default();
         Self {
             config_dir: config_dir.to_path_buf(),
             state,
@@ -231,6 +223,7 @@ impl HotkeySetupManager {
                 ) {
                     return Some(json);
                 }
+                return Some(exported);
             }
         }
         self.commands
@@ -306,9 +299,29 @@ impl HotkeySetupManager {
     }
 }
 
-fn load_state(path: &Path) -> Option<HotkeyState> {
+fn load_state(path: &Path, platform: HotkeyPlatform) -> Option<HotkeyState> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > MAX_HOTKEY_STATE_BYTES {
+        return None;
+    }
     let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
+    let mut parsed: HotkeyState = serde_json::from_str(&text).ok()?;
+    match &mut parsed.strategy {
+        HotkeyStrategy::ReplaceSpotlight => {
+            parsed.active_hotkey = SPOTLIGHT_SHORTCUT.to_string();
+        }
+        HotkeyStrategy::Custom { shortcut } => {
+            let candidate = if parsed.active_hotkey.trim().is_empty() {
+                shortcut.as_str()
+            } else {
+                parsed.active_hotkey.as_str()
+            };
+            let (cleaned, _) = validate_and_normalize_shortcut(candidate, platform).ok()?;
+            *shortcut = cleaned.clone();
+            parsed.active_hotkey = cleaned;
+        }
+    }
+    Some(parsed)
 }
 
 fn spotlight_hotkey_xml(enabled: bool, parameters: [i64; 3]) -> String {

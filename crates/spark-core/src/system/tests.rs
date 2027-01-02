@@ -1,5 +1,11 @@
+use std::time::Duration;
+
 use super::catalog::COMMANDS;
-use super::platform::{command_argv, linux_argv, macos_argv, windows_argv};
+use super::exec::validate_argv;
+use super::platform::{
+    command_argv, execute_linux_theme_toggle, linux_argv, linux_plan, macos_argv, macos_plan,
+    windows_argv, windows_plan,
+};
 use super::*;
 
 #[test]
@@ -19,6 +25,8 @@ fn sleep_outranks_sleep_displays_and_keywords_match() {
 
     let trash = search_system_commands("trash", 5);
     assert_eq!(trash[0].title, "Empty Trash");
+    let recycle = search_system_commands("recycle bin", 5);
+    assert_eq!(recycle[0].id, "system:emptytrash");
     let display = search_system_commands("display", 5);
     assert!(display.iter().any(|item| item.title == "Sleep Displays"));
 
@@ -33,6 +41,10 @@ fn sleep_outranks_sleep_displays_and_keywords_match() {
         search_system_commands("清空垃圾桶", 5)[0].title,
         "Empty Trash"
     );
+    assert_eq!(
+        search_system_commands("清空回收站", 5)[0].title,
+        "Empty Trash"
+    );
     assert_eq!(search_system_commands("关机", 5)[0].title, "Shutdown");
     assert_eq!(
         search_system_commands("系统设置", 5)[0].title,
@@ -40,6 +52,10 @@ fn sleep_outranks_sleep_displays_and_keywords_match() {
     );
     assert_eq!(
         search_system_commands("偏好设置", 5)[0].title,
+        "System Settings"
+    );
+    assert_eq!(
+        search_system_commands("控制面板", 5)[0].title,
         "System Settings"
     );
     assert_eq!(
@@ -74,10 +90,13 @@ fn reload_is_local_and_unknown_commands_fail() {
     );
     assert!(execute_system_command(" Reload ").is_ok());
     assert!(execute_system_command("nope").is_err());
+    assert!(execute_system_command("").is_err());
+    assert!(execute_system_command("lock\0evil").is_err());
+    assert!(execute_system_command("reload\nrm").is_err());
 }
 
 #[test]
-fn command_tables_cover_macos_windows_and_linux_gnome_without_spawning() {
+fn command_tables_cover_macos_windows_and_linux_gnome_with_strict_direct_argv() {
     // macOS
     assert_eq!(macos_argv("sleep"), Some(&["pmset", "sleepnow"][..]));
     assert_eq!(
@@ -152,15 +171,20 @@ fn command_tables_cover_macos_windows_and_linux_gnome_without_spawning() {
     assert!(win_theme.contains("SystemUsesLightTheme"));
     assert!(windows_argv("reload").is_none());
 
-    // Linux (GNOME Wayland + X11)
-    let linux_lock = linux_argv("lock").unwrap().join(" ");
-    assert!(linux_lock.contains("org.gnome.ScreenSaver.Lock"));
-    assert!(linux_lock.contains("loginctl lock-session"));
+    // Linux (GNOME Wayland + X11) — 100% direct argv, zero `sh -c`
+    let linux_lock_argvs = linux_plan("lock").unwrap().all_argvs();
+    assert_eq!(linux_lock_argvs[0][0], "gdbus");
+    assert!(linux_lock_argvs[0].contains(&"org.gnome.ScreenSaver.Lock"));
+    assert_eq!(linux_lock_argvs[1], &["loginctl", "lock-session"]);
+    assert_eq!(linux_lock_argvs[2], &["xdg-screensaver", "lock"]);
     assert_eq!(linux_argv("sleep"), Some(&["systemctl", "suspend"][..]));
-    let linux_disp = linux_argv("sleepdisplays").unwrap().join(" ");
-    assert!(linux_disp.contains("org.gnome.Mutter.DisplayConfig"));
-    assert!(linux_disp.contains("PowerSaveMode"));
-    assert!(linux_disp.contains("xset dpms force off"));
+
+    let linux_disp_argvs = linux_plan("sleepdisplays").unwrap().all_argvs();
+    assert_eq!(linux_disp_argvs[0][0], "gdbus");
+    assert!(linux_disp_argvs[0].contains(&"org.gnome.Mutter.DisplayConfig"));
+    assert!(linux_disp_argvs[0].contains(&"PowerSaveMode"));
+    assert_eq!(linux_disp_argvs[1], &["xset", "dpms", "force", "off"]);
+
     assert_eq!(
         linux_argv("emptytrash"),
         Some(&["gio", "trash", "--empty"][..])
@@ -168,29 +192,66 @@ fn command_tables_cover_macos_windows_and_linux_gnome_without_spawning() {
     assert_eq!(linux_argv("restart"), Some(&["systemctl", "reboot"][..]));
     assert_eq!(linux_argv("shutdown"), Some(&["systemctl", "poweroff"][..]));
     assert_eq!(linux_argv("settings"), Some(&["gnome-control-center"][..]));
-    let linux_theme = linux_argv("theme").unwrap().join(" ");
-    assert!(linux_theme.contains("gsettings get org.gnome.desktop.interface color-scheme"));
-    assert!(linux_theme.contains("gsettings set org.gnome.desktop.interface color-scheme default"));
-    assert!(
-        linux_theme.contains("gsettings set org.gnome.desktop.interface color-scheme prefer-dark")
+
+    let linux_theme_argvs = linux_plan("theme").unwrap().all_argvs();
+    assert_eq!(
+        linux_theme_argvs[0],
+        &[
+            "gsettings",
+            "get",
+            "org.gnome.desktop.interface",
+            "color-scheme"
+        ]
+    );
+    assert_eq!(
+        linux_theme_argvs[1],
+        &[
+            "gsettings",
+            "set",
+            "org.gnome.desktop.interface",
+            "color-scheme",
+            "prefer-dark"
+        ]
+    );
+    assert_eq!(
+        linux_theme_argvs[2],
+        &[
+            "gsettings",
+            "set",
+            "org.gnome.desktop.interface",
+            "color-scheme",
+            "default"
+        ]
     );
     assert!(linux_argv("reload").is_none());
 
+    // Every candidate across all 3 platforms passes strict direct-argv validation (zero shells).
     assert!(command_argv("reload").is_none());
     for command in COMMANDS {
         if command.id == "reload" {
             continue;
         }
-        assert!(macos_argv(command.id).is_some(), "macos {}", command.id);
-        assert!(windows_argv(command.id).is_some(), "windows {}", command.id);
-        assert!(linux_argv(command.id).is_some(), "linux {}", command.id);
+        for plan in [
+            macos_plan(command.id).expect("macos plan"),
+            windows_plan(command.id).expect("windows plan"),
+            linux_plan(command.id).expect("linux plan"),
+        ] {
+            for argv in plan.all_argvs() {
+                assert!(
+                    validate_argv(argv).is_ok(),
+                    "disallowed shell or invalid argv in {}: {argv:?}",
+                    command.id
+                );
+            }
+            assert!(!plan.remediation().is_empty());
+        }
         assert!(command_argv(command.id).is_some(), "host {}", command.id);
     }
 }
 
 #[cfg(unix)]
 #[test]
-fn linux_gnome_theme_command_toggles_between_prefer_dark_and_default() {
+fn linux_gnome_theme_command_toggles_between_prefer_dark_and_default_via_direct_argv() {
     use std::os::unix::fs::PermissionsExt;
 
     let tmp = tempfile::tempdir().unwrap();
@@ -208,30 +269,20 @@ fn linux_gnome_theme_command_toggles_between_prefer_dark_and_default() {
     perms.set_mode(0o755);
     std::fs::set_permissions(&mock_gsettings, perms).unwrap();
 
-    let argv = linux_argv("theme").unwrap();
     let path_env = format!(
         "{}:{}",
         tmp.path().display(),
         std::env::var("PATH").unwrap_or_default()
     );
+    let envs = [("PATH", path_env.as_str())];
 
-    let first = std::process::Command::new(argv[0])
-        .args(&argv[1..])
-        .env("PATH", &path_env)
-        .status()
-        .unwrap();
-    assert!(first.success());
+    execute_linux_theme_toggle(Duration::from_secs(3), &envs).unwrap();
     assert_eq!(
         std::fs::read_to_string(&state_file).unwrap().trim(),
         "'prefer-dark'"
     );
 
-    let second = std::process::Command::new(argv[0])
-        .args(&argv[1..])
-        .env("PATH", &path_env)
-        .status()
-        .unwrap();
-    assert!(second.success());
+    execute_linux_theme_toggle(Duration::from_secs(3), &envs).unwrap();
     assert_eq!(
         std::fs::read_to_string(&state_file).unwrap().trim(),
         "'default'"

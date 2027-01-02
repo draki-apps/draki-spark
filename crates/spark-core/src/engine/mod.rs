@@ -1,17 +1,22 @@
 //! Async launcher engine: trigger routing, cancellation, frecency persistence, and provider fan-out.
 
+mod calc_filter;
 mod discovery;
 pub mod frecency;
+mod frecency_sql;
 mod instant;
 mod providers;
 mod route;
 mod search;
 mod tiers;
+mod warm_cache;
 
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod tests_frecency;
+#[cfg(test)]
+mod tests_hardening;
 #[cfg(test)]
 mod tests_instant;
 #[cfg(test)]
@@ -35,7 +40,6 @@ use crate::apps::AppIndex;
 use crate::calculator::CalculatorEngine;
 use crate::clipboard::ClipboardStore;
 use crate::context_rank::SummonContext;
-use crate::files::is_path_browse_query;
 use crate::model::{
     AsyncClose, AsyncPluginProvider, PluginActionOutcome, PluginTriggerMeta, QueryContext,
     QueryResponse, SearchItem, TaskScope, TriggerBadge,
@@ -44,24 +48,32 @@ use crate::model::{
 use crate::permissions::OsPermissionStatus;
 use crate::web_search::WebSearchRegistry;
 
+use calc_filter::{CalcMemoCache, might_be_calc_expression};
 use providers::write_apps;
 use route::{
-    browse_keyword, clipboard_badge, files_badge, plugin_badge, split_first_token,
-    terms_after_keyword,
+    MAX_LOCAL_QUERY_BYTES, clamp_query_utf8, classify_owned, has_explicit_calc_prefix,
+    scoped_latch_key,
 };
 
 const WEB_SEARCH_CONFIG_FILE: &str = "web_search.json";
+
+#[derive(Default)]
+struct ActiveSearchState {
+    latest_generation: u64,
+    cancel: Option<CancellationToken>,
+}
 
 pub struct SparkEngine {
     scope: TaskScope,
     config_dir: PathBuf,
     web_search: WebSearchRegistry,
     calculator: CalculatorEngine,
+    calc_memo: Mutex<CalcMemoCache>,
     apps: Arc<RwLock<AppIndex>>,
     clipboard: Arc<ClipboardStore>,
     plugins: Arc<dyn AsyncPluginProvider>,
     frecency: FrecencyStore,
-    warm_files: Arc<Mutex<instant::WarmFileCache>>,
+    warm_files: Arc<Mutex<warm_cache::WarmFileCache>>,
     web_search_enabled: AtomicBool,
     calculator_enabled: AtomicBool,
     clipboard_enabled: AtomicBool,
@@ -69,7 +81,7 @@ pub struct SparkEngine {
     #[cfg(test)]
     file_search_fanouts: AtomicU64,
     generation: AtomicU64,
-    active_cancel: Mutex<Option<CancellationToken>>,
+    active_cancel: Mutex<ActiveSearchState>,
     #[cfg(test)]
     test_os_statuses: Mutex<Option<Vec<OsPermissionStatus>>>,
 }
@@ -103,11 +115,12 @@ impl SparkEngine {
             config_dir: config_dir.to_path_buf(),
             web_search,
             calculator: CalculatorEngine::new(),
+            calc_memo: Mutex::new(CalcMemoCache::default()),
             apps: Arc::new(RwLock::new(apps)),
             clipboard,
             plugins,
             frecency,
-            warm_files: Arc::new(Mutex::new(instant::WarmFileCache::default())),
+            warm_files: Arc::new(Mutex::new(warm_cache::WarmFileCache::default())),
             web_search_enabled: AtomicBool::new(true),
             calculator_enabled: AtomicBool::new(true),
             clipboard_enabled: AtomicBool::new(true),
@@ -115,7 +128,7 @@ impl SparkEngine {
             #[cfg(test)]
             file_search_fanouts: AtomicU64::new(0),
             generation: AtomicU64::new(0),
-            active_cancel: Mutex::new(None),
+            active_cancel: Mutex::new(ActiveSearchState::default()),
             #[cfg(test)]
             test_os_statuses: Mutex::new(None),
         }
@@ -153,7 +166,7 @@ impl SparkEngine {
         generation: u64,
         limit: usize,
     ) -> (QueryContext, Option<TriggerBadge>) {
-        let (trigger, terms, badge) = self.classify(raw.trim());
+        let (trigger, terms, badge) = classify_owned(self, raw.trim());
         let context = QueryContext {
             generation,
             raw_query: raw.to_string(),
@@ -224,7 +237,8 @@ impl SparkEngine {
         if let Some(previous) = self
             .active_cancel
             .lock()
-            .expect("spark-engine active_cancel mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cancel
             .take()
         {
             previous.cancel();
@@ -243,72 +257,61 @@ impl SparkEngine {
         &self.clipboard
     }
 
-    fn classify(&self, trimmed: &str) -> (Option<String>, String, Option<TriggerBadge>) {
-        if trimmed.is_empty() {
-            return (None, String::new(), None);
+    pub(super) fn evaluate_calc_cached(&self, terms: &str) -> Option<SearchItem> {
+        if !self.is_core_plugin_enabled("calculator") || !might_be_calc_expression(terms) {
+            return None;
         }
-        if is_path_browse_query(trimmed) {
-            if !self.is_core_plugin_enabled("files") {
-                return (None, trimmed.to_string(), None);
-            }
-            let keyword = browse_keyword(trimmed);
-            return (
-                Some(keyword.to_string()),
-                trimmed.to_string(),
-                Some(files_badge(keyword)),
-            );
-        }
-        let (keyword, rest) = split_first_token(trimmed);
-        if self.is_core_plugin_enabled("clipboard") && keyword.eq_ignore_ascii_case("cb") {
-            return (
-                Some("cb".to_string()),
-                rest.to_string(),
-                Some(clipboard_badge()),
-            );
-        }
-        if self.is_core_plugin_enabled("files")
-            && keyword.eq_ignore_ascii_case("f")
-            && !rest.is_empty()
+        let trimmed = terms.trim();
+        let cacheable = calc_filter::is_memo_cacheable(trimmed);
+        if cacheable
+            && let Some(cached) = self
+                .calc_memo
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(trimmed)
         {
-            return (
-                Some("f".to_string()),
-                rest.to_string(),
-                Some(files_badge("f")),
-            );
+            return cached;
         }
-        if let Some(meta) = self.plugin_for(keyword) {
-            return (
-                Some(meta.trigger.clone()),
-                rest.to_string(),
-                Some(plugin_badge(&meta)),
-            );
+        let result = self.calculator.evaluate(trimmed);
+        if cacheable {
+            self.calc_memo
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(trimmed.to_owned(), result.clone());
         }
-        if self.is_core_plugin_enabled("web-search")
-            && let Some((badge, _)) = self.web_search.match_trigger(trimmed)
-        {
-            let terms = terms_after_keyword(trimmed, &badge.keyword);
-            return (Some(badge.keyword.clone()), terms, Some(badge));
-        }
-        (None, trimmed.to_string(), None)
+        result
     }
 
-    fn plugin_for(&self, keyword: &str) -> Option<PluginTriggerMeta> {
-        self.plugins
-            .cached_static_triggers()
-            .iter()
-            .find(|meta| meta.trigger.eq_ignore_ascii_case(keyword))
-            .cloned()
-    }
-
-    fn supersede(&self, cancel: CancellationToken) {
-        if let Some(previous) = self
+    pub(super) fn begin_instant_generation(&self) -> u64 {
+        let mut state = self
             .active_cancel
             .lock()
-            .expect("spark-engine active_cancel mutex poisoned")
-            .replace(cancel)
-        {
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        state.latest_generation = state.latest_generation.max(generation);
+        if let Some(previous) = state.cancel.take() {
             previous.cancel();
         }
+        generation
+    }
+
+    pub(super) fn begin_async_generation(&self) -> (u64, CancellationToken) {
+        let mut state = self
+            .active_cancel
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let cancel = self.scope.token().child_token();
+        if let Some(previous) = state.cancel.take() {
+            previous.cancel();
+        }
+        if generation < state.latest_generation {
+            cancel.cancel();
+        } else {
+            state.latest_generation = generation;
+            state.cancel = Some(cancel.clone());
+        }
+        (generation, cancel)
     }
 
     fn fanout<F>(&self, tasks: &mut JoinSet<Vec<SearchItem>>, cancel: CancellationToken, work: F)
@@ -333,16 +336,6 @@ impl SparkEngine {
         {
             self.file_search_fanouts.fetch_add(1, Ordering::Relaxed);
         }
-    }
-}
-
-pub(super) fn scoped_latch_key(context: &QueryContext) -> String {
-    let terms = context.terms.trim().to_lowercase();
-    match context.trigger.as_deref().map(str::trim) {
-        Some(trigger) if !trigger.is_empty() && !terms.is_empty() => {
-            format!("{}:{terms}", trigger.to_lowercase())
-        }
-        _ => terms,
     }
 }
 

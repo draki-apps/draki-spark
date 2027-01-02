@@ -1,6 +1,7 @@
+use super::conflict::{OsConflictKind, detect_os_hotkey_conflict, is_macos_cmd_space_chord};
 use super::document::HotkeySnapshot;
+pub use super::shortcut::normalize_shortcut_tokens;
 
-const SPOTLIGHT_SHORTCUT: &str = "Cmd+Space";
 const ALERT_PREFIX: &str = "Registration issue:";
 
 /// Host desktop platform used to tailor first-run and Settings hotkey guidance.
@@ -36,20 +37,6 @@ impl HotkeyPlatform {
             || wayland_display.is_some_and(|disp| !disp.trim().is_empty());
         Self::Linux { wayland }
     }
-}
-
-/// Normalizes Windows `Win+` / `Windows+` modifier prefixes to `Super+` for shortcut parsing.
-#[must_use]
-pub fn normalize_shortcut_tokens(raw: &str) -> String {
-    let mut parts: Vec<&str> = raw.trim().split('+').map(str::trim).collect();
-    if let Some((_, mods)) = parts.split_last_mut() {
-        for token in mods {
-            if token.eq_ignore_ascii_case("win") || token.eq_ignore_ascii_case("windows") {
-                *token = "Super";
-            }
-        }
-    }
-    parts.join("+")
 }
 
 /// Formats an OS-aware hotkey registration failure banner string for Settings → Hotkeys.
@@ -108,10 +95,14 @@ fn macos_guidance(
             "settings.hotkeys.guidanceInputSourceConflict",
         ));
     }
-    if active_hotkey.eq_ignore_ascii_case(SPOTLIGHT_SHORTCUT) && snapshot.spotlight_enabled {
+    if is_macos_cmd_space_chord(active_hotkey) && snapshot.spotlight_enabled {
         parts.push(crate::i18n::t(
             "settings.hotkeys.guidanceCmdSpaceOwnedBySpotlight",
         ));
+    } else if let Some(conflict) = detect_os_hotkey_conflict(active_hotkey, HotkeyPlatform::Macos)
+        && conflict.kind == OsConflictKind::MacosSystem
+    {
+        parts.push(format!("Conflict warning: {}", conflict.detail));
     }
     parts.push(crate::i18n::format(
         "settings.hotkeys.guidanceActiveHotkey",
@@ -121,7 +112,7 @@ fn macos_guidance(
 }
 
 fn windows_guidance(active_hotkey: &str, needs_onboarding: bool) -> String {
-    if needs_onboarding {
+    let mut base = if needs_onboarding {
         format!(
             "Windows: Choose Alt+Space, Ctrl+Space, or Win+Alt+Space to summon Spark anywhere (Alt+Space opens the window system menu only when Spark is closed). Spark active hotkey: {active_hotkey}."
         )
@@ -129,11 +120,19 @@ fn windows_guidance(active_hotkey: &str, needs_onboarding: bool) -> String {
         format!(
             "Windows global shortcut configured (presets: Alt+Space, Ctrl+Space, Win+Alt+Space). Spark active hotkey: {active_hotkey}."
         )
+    };
+    if let Some(conflict) = detect_os_hotkey_conflict(active_hotkey, HotkeyPlatform::Windows) {
+        base.push(' ');
+        base.push_str(&format!(
+            "Conflict warning ({}): {}",
+            conflict.owner, conflict.detail
+        ));
     }
+    base
 }
 
 fn linux_guidance(active_hotkey: &str, needs_onboarding: bool, wayland: bool) -> String {
-    if wayland {
+    let mut base = if wayland {
         if needs_onboarding {
             format!(
                 "Linux (GNOME Wayland): Wayland compositors isolate global key grabs. Bind `spark` in Settings → Keyboard → View and Customize Shortcuts, or pick an X11 fallback (Alt+Space, Ctrl+Space, Super+Alt+Space). Spark active hotkey: {active_hotkey}."
@@ -151,5 +150,15 @@ fn linux_guidance(active_hotkey: &str, needs_onboarding: bool, wayland: bool) ->
         format!(
             "Linux (X11): Direct X11 shortcut capture is active (on GNOME Wayland, use Settings → Keyboard → View and Customize Shortcuts). Spark active hotkey: {active_hotkey}."
         )
+    };
+    if let Some(conflict) =
+        detect_os_hotkey_conflict(active_hotkey, HotkeyPlatform::Linux { wayland })
+    {
+        base.push(' ');
+        base.push_str(&format!(
+            "Conflict warning ({}): {}",
+            conflict.owner, conflict.detail
+        ));
     }
+    base
 }

@@ -1,27 +1,28 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use tokio::task::JoinSet;
 
 use super::discovery::{ensure_bare_trigger_completes, plugin_discovery_items};
-use super::instant::{permission_guidance, store_warm_files};
+use super::instant::{empty_query_response, has_at_least_two_chars, permission_guidance};
 use super::providers::{
     FinishSearch, app_query, clipboard_query, exact_quicklink_and_snippet_ids, file_query,
-    finish_search, inject_latched_catalog_item, plugin_query, resolve_frecency_catalog_items,
-    status_hint, system_query,
+    finish_search, inject_latched_catalog_item, plugin_query, status_hint, system_query,
 };
 use super::route::{QueryRoute, route_for};
 use super::tiers::{
     TIER_PREFIX_APP_OR_TRIGGER, TIER_WEB_FALLBACK, apply_global_tiers, direct_url_item,
 };
-use super::{SparkEngine, scoped_latch_key};
-use crate::context_rank::{SummonContext, build_lazy_empty_state_items};
+use super::warm_cache::store_warm_files;
+use super::{
+    MAX_LOCAL_QUERY_BYTES, SparkEngine, clamp_query_utf8, has_explicit_calc_prefix,
+    scoped_latch_key,
+};
+use crate::context_rank::SummonContext;
 use crate::files::{browse_path_with_pin, equivalent_paths};
 use crate::model::{QueryContext, QueryResponse, SearchItem, TriggerBadge};
 
 pub(super) const GLOBAL_FILE_LIMIT: usize = 6;
-const EMPTY_STATE_FRECENCY_LIMIT: usize = 4;
 
 pub(super) struct FinalizeRankedSearch<'a> {
     pub(super) engine: &'a SparkEngine,
@@ -41,9 +42,7 @@ pub(super) async fn search_with_context(
     limit: usize,
     summon_ctx: &SummonContext,
 ) -> QueryResponse {
-    let generation = engine.generation.fetch_add(1, Ordering::AcqRel) + 1;
-    let cancel = engine.scope.token().child_token();
-    engine.supersede(cancel.clone());
+    let (generation, cancel) = engine.begin_async_generation();
     let trimmed = raw_query.trim();
     if trimmed.is_empty() {
         return empty_query_response(engine, generation, limit, summon_ctx, cancel.is_cancelled());
@@ -89,7 +88,7 @@ pub(super) async fn search_with_context(
         }
         QueryRoute::Browse => {
             if engine.is_core_plugin_enabled("files") {
-                let terms = context.terms.clone();
+                let terms = clamp_query_utf8(&context.terms, MAX_LOCAL_QUERY_BYTES * 4).to_owned();
                 let pin = summon_ctx.pin_path.as_deref().map(PathBuf::from);
                 let fixture = crate::bdd_fixture::active();
                 let blocking = tokio::task::spawn_blocking(move || {
@@ -112,12 +111,13 @@ pub(super) async fn search_with_context(
         QueryRoute::FileSearch => {
             if engine.is_core_plugin_enabled("files") {
                 engine.record_file_search();
-                let terms = context.terms.clone();
+                let terms = clamp_query_utf8(&context.terms, MAX_LOCAL_QUERY_BYTES).to_owned();
+                let cacheable = context.terms.len() <= MAX_LOCAL_QUERY_BYTES;
                 let warm = Arc::clone(&engine.warm_files);
                 let file_cancel = cancel.clone();
                 engine.fanout(&mut tasks, cancel.clone(), async move {
                     let found = file_query(terms.clone(), limit, file_cancel.clone()).await;
-                    if !file_cancel.is_cancelled() {
+                    if cacheable && !file_cancel.is_cancelled() {
                         store_warm_files(&warm, &terms, limit, &found);
                     }
                     found
@@ -125,8 +125,9 @@ pub(super) async fn search_with_context(
             }
         }
         QueryRoute::Plugin => {
+            let bounded = clamp_query_utf8(trimmed, MAX_LOCAL_QUERY_BYTES);
             if engine.is_core_plugin_enabled("web-search")
-                && let Some((_, item)) = engine.web_search.match_trigger(trimmed)
+                && let Some((_, item)) = engine.web_search.match_trigger(bounded)
             {
                 items.push(item);
             }
@@ -137,38 +138,40 @@ pub(super) async fn search_with_context(
             );
         }
         QueryRoute::Web => {
+            let bounded = clamp_query_utf8(trimmed, MAX_LOCAL_QUERY_BYTES);
             if engine.is_core_plugin_enabled("web-search")
-                && let Some((_, item)) = engine.web_search.match_trigger(trimmed)
+                && let Some((_, item)) = engine.web_search.match_trigger(bounded)
             {
                 items.push(item);
             }
         }
         QueryRoute::Global => {
-            let terms = context.terms.clone();
-            let calc_item = engine
-                .is_core_plugin_enabled("calculator")
-                .then(|| engine.calculator.evaluate(&terms))
-                .flatten();
-            let explicit_calc = (raw_query.trim_start().starts_with('=')
-                || terms.trim_start().starts_with('='))
+            let terms = context.terms.as_str();
+            let calc_item = engine.evaluate_calc_cached(terms);
+            let explicit_calc = (has_explicit_calc_prefix(raw_query)
+                || has_explicit_calc_prefix(terms))
                 && calc_item.is_some();
             if let Some(item) = calc_item {
                 items.push(item);
             }
             if !explicit_calc {
+                let bounded = clamp_query_utf8(terms.trim(), MAX_LOCAL_QUERY_BYTES).to_owned();
                 engine.fanout(
                     &mut tasks,
                     cancel.clone(),
-                    app_query(Arc::clone(&engine.apps), terms.clone(), limit),
+                    app_query(Arc::clone(&engine.apps), bounded.clone(), limit),
                 );
                 engine.fanout(
                     &mut tasks,
                     cancel.clone(),
-                    system_query(terms.clone(), limit),
+                    system_query(bounded.clone(), limit),
                 );
-                if engine.is_core_plugin_enabled("files") && terms.chars().count() >= 2 {
+                if engine.is_core_plugin_enabled("files")
+                    && terms.len() <= MAX_LOCAL_QUERY_BYTES
+                    && has_at_least_two_chars(&bounded)
+                {
                     engine.record_file_search();
-                    let file_terms = terms.clone();
+                    let file_terms = bounded.clone();
                     let file_limit = limit.min(GLOBAL_FILE_LIMIT);
                     let warm = Arc::clone(&engine.warm_files);
                     let file_cancel = cancel.clone();
@@ -181,7 +184,7 @@ pub(super) async fn search_with_context(
                         found
                     });
                 }
-                if let Some(url_item) = direct_url_item(&terms) {
+                if let Some(url_item) = direct_url_item(terms) {
                     items.push(url_item);
                 }
                 engine.fanout(
@@ -203,8 +206,8 @@ pub(super) async fn search_with_context(
     if !cancelled {
         match route {
             QueryRoute::Global => {
-                let query = context.terms.trim();
-                if query.chars().count() >= 2 {
+                let query = clamp_query_utf8(context.terms.trim(), MAX_LOCAL_QUERY_BYTES).trim();
+                if has_at_least_two_chars(query) {
                     let triggers = engine.plugins.cached_static_triggers();
                     items.extend(plugin_discovery_items(&triggers, query));
                 }
@@ -245,6 +248,7 @@ pub(super) fn finalize_ranked_response(params: FinalizeRankedSearch<'_>) -> Quer
     } = params;
     let latch_key = scoped_latch_key(context);
     let latched_id = engine.frecency.latched_item(&latch_key);
+    let bounded_trimmed = clamp_query_utf8(trimmed, MAX_LOCAL_QUERY_BYTES);
     if !cancelled && matches!(route, QueryRoute::Global) {
         inject_latched_catalog_item(&engine.apps, latched_id.as_deref(), &mut items);
         let exact_ql_snip =
@@ -259,7 +263,7 @@ pub(super) fn finalize_ranked_response(params: FinalizeRankedSearch<'_>) -> Quer
         if engine.is_core_plugin_enabled("web-search")
             && (items.is_empty() || top_score < TIER_PREFIX_APP_OR_TRIGGER)
         {
-            for mut fallback in engine.web_search.fallback_items(trimmed) {
+            for mut fallback in engine.web_search.fallback_items(bounded_trimmed) {
                 fallback.score = TIER_WEB_FALLBACK + fallback.score.clamp(0, 5_000);
                 items.push(fallback);
             }
@@ -269,7 +273,7 @@ pub(super) fn finalize_ranked_response(params: FinalizeRankedSearch<'_>) -> Quer
         && engine.is_core_plugin_enabled("web-search")
         && matches!(route, QueryRoute::Plugin)
     {
-        items.extend(engine.web_search.fallback_items(trimmed));
+        items.extend(engine.web_search.fallback_items(bounded_trimmed));
     }
 
     let pinned_item = summon_ctx.pin_path.as_deref().and_then(|pin| {
@@ -282,7 +286,7 @@ pub(super) fn finalize_ranked_response(params: FinalizeRankedSearch<'_>) -> Quer
             })
             .cloned()
     });
-    let usage = engine.frecency.usage_counts();
+    let usage = engine.frecency.shared_usage_counts();
     let mut response = finish_search(FinishSearch {
         generation: context.generation,
         trigger_badge: badge,
@@ -308,69 +312,4 @@ pub(super) fn finalize_ranked_response(params: FinalizeRankedSearch<'_>) -> Quer
         }
     }
     response
-}
-
-pub(super) fn empty_query_response(
-    engine: &SparkEngine,
-    generation: u64,
-    limit: usize,
-    summon_ctx: &SummonContext,
-    cancelled: bool,
-) -> QueryResponse {
-    if limit == 0 || cancelled {
-        return QueryResponse {
-            generation,
-            trigger_badge: None,
-            items: Vec::new(),
-            status_hint: if cancelled {
-                crate::i18n::t("shell.cancelled")
-            } else {
-                String::new()
-            },
-        };
-    }
-    let triggers = engine.plugins.cached_static_triggers();
-    let snippets_enabled = triggers
-        .iter()
-        .any(|meta| meta.plugin_id == "snippets" || meta.trigger.eq_ignore_ascii_case("snip"));
-    let top_ids = engine.frecency.top_item_ids(EMPTY_STATE_FRECENCY_LIMIT * 2);
-    let recent = resolve_frecency_catalog_items(
-        &engine.apps,
-        top_ids,
-        &triggers,
-        EMPTY_STATE_FRECENCY_LIMIT,
-    );
-    let mut items = build_lazy_empty_state_items(
-        summon_ctx,
-        &triggers,
-        engine.is_core_plugin_enabled("clipboard"),
-        snippets_enabled,
-        engine.is_core_plugin_enabled("files"),
-        &recent,
-    );
-    if !engine.is_core_plugin_enabled("web-search") {
-        items.retain(|item| item.id != "empty:gg");
-    }
-    let ai_enabled = triggers
-        .iter()
-        .any(|meta| meta.plugin_id == "ai" || meta.trigger.eq_ignore_ascii_case("gpt"));
-    if !ai_enabled {
-        items.retain(|item| item.id != "empty:gpt");
-    }
-    items.truncate(limit);
-    let status_hint =
-        if summon_ctx.focused_in_text_input && engine.is_core_plugin_enabled("clipboard") {
-            crate::i18n::t("shell.textInputFocusedHint")
-        } else {
-            crate::i18n::format(
-                "shell.quickActionsCount",
-                &[("count", crate::i18n::FormatValue::from(items.len() as i64))],
-            )
-        };
-    QueryResponse {
-        generation,
-        trigger_badge: None,
-        items,
-        status_hint,
-    }
 }

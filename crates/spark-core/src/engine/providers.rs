@@ -5,6 +5,7 @@ use std::sync::{Arc, RwLock};
 use tokio_util::sync::CancellationToken;
 
 use super::route::QueryRoute;
+use super::{MAX_LOCAL_QUERY_BYTES, clamp_query_utf8};
 use crate::apps::AppIndex;
 use crate::clipboard::ClipboardStore;
 use crate::context_rank::rank_items_smart;
@@ -16,14 +17,18 @@ use crate::model::{
 use crate::stores::{QuicklinkStore, SnippetStore};
 use crate::system::search_system_commands;
 
+const INLINE_DEDUP_CAP: usize = 32;
+
 pub(super) fn read_apps(apps: &Arc<RwLock<AppIndex>>) -> std::sync::RwLockReadGuard<'_, AppIndex> {
-    apps.read().expect("spark-engine apps rwlock poisoned")
+    apps.read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub(super) fn write_apps(
     apps: &Arc<RwLock<AppIndex>>,
 ) -> std::sync::RwLockWriteGuard<'_, AppIndex> {
-    apps.write().expect("spark-engine apps rwlock poisoned")
+    apps.write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub(super) async fn clipboard_query(
@@ -31,7 +36,8 @@ pub(super) async fn clipboard_query(
     terms: String,
     limit: usize,
 ) -> Vec<SearchItem> {
-    clipboard.search(&terms, limit).unwrap_or_default()
+    let bounded = clamp_query_utf8(terms.trim(), MAX_LOCAL_QUERY_BYTES);
+    clipboard.search(bounded, limit).unwrap_or_default()
 }
 
 pub(super) async fn file_query(
@@ -39,7 +45,8 @@ pub(super) async fn file_query(
     limit: usize,
     cancel: CancellationToken,
 ) -> Vec<SearchItem> {
-    search_files(&terms, limit, cancel).await
+    let bounded = clamp_query_utf8(terms.trim(), MAX_LOCAL_QUERY_BYTES);
+    search_files(bounded, limit, cancel).await
 }
 
 pub(super) async fn plugin_query(
@@ -55,11 +62,13 @@ pub(super) async fn app_query(
     terms: String,
     limit: usize,
 ) -> Vec<SearchItem> {
-    read_apps(&apps).search(&terms, limit)
+    let bounded = clamp_query_utf8(terms.trim(), MAX_LOCAL_QUERY_BYTES);
+    read_apps(&apps).search(bounded, limit)
 }
 
 pub(super) async fn system_query(terms: String, limit: usize) -> Vec<SearchItem> {
-    search_system_commands(&terms, limit)
+    let bounded = clamp_query_utf8(terms.trim(), MAX_LOCAL_QUERY_BYTES);
+    search_system_commands(bounded, limit)
 }
 
 pub(super) fn inject_latched_catalog_item(
@@ -80,25 +89,25 @@ pub(super) fn inject_latched_catalog_item(
 
 pub(super) fn resolve_frecency_catalog_items(
     apps: &Arc<RwLock<AppIndex>>,
-    top_ids: Vec<String>,
+    top_ids: &[String],
     triggers: &[PluginTriggerMeta],
     limit: usize,
 ) -> Vec<SearchItem> {
-    if top_ids.is_empty() {
+    if top_ids.is_empty() || limit == 0 {
         return Vec::new();
     }
     let apps = read_apps(apps);
-    let mut out = Vec::with_capacity(limit);
+    let mut out = Vec::with_capacity(limit.min(top_ids.len()));
     for id in top_ids {
         if out.len() >= limit {
             break;
         }
-        if let Some(item) = apps.item_by_id(&id, 0) {
+        if let Some(item) = apps.item_by_id(id, 0) {
             out.push(item);
         } else if let Some(cmd_id) = id.strip_prefix("system:")
             && let Some(item) = search_system_commands(cmd_id, 4)
                 .into_iter()
-                .find(|item| item.id == id)
+                .find(|item| item.id == *id)
         {
             out.push(item);
         } else if let Some(plugin_id) = id.strip_prefix("plugin-entry:")
@@ -106,7 +115,7 @@ pub(super) fn resolve_frecency_catalog_items(
         {
             let query = format!("{} ", meta.trigger.trim());
             out.push(SearchItem {
-                id,
+                id: id.clone(),
                 title: meta.name.clone(),
                 subtitle: meta.trigger.trim().to_string(),
                 kind: ItemKind::Plugin,
@@ -130,12 +139,22 @@ pub(super) fn exact_quicklink_and_snippet_ids(
     items: &[SearchItem],
     query_terms: &str,
 ) -> HashSet<String> {
-    let trimmed = query_terms.trim();
+    let trimmed = clamp_query_utf8(query_terms.trim(), MAX_LOCAL_QUERY_BYTES).trim();
     if trimmed.is_empty() {
         return HashSet::new();
     }
-    let has_ql = items.iter().any(|item| item.id.starts_with("ql:"));
-    let has_snip = items.iter().any(|item| item.id.starts_with("snippets:"));
+    let mut has_ql = false;
+    let mut has_snip = false;
+    for item in items {
+        has_ql |= item.id.starts_with("ql:");
+        has_snip |= item.id.starts_with("snippets:");
+        if has_ql && has_snip {
+            break;
+        }
+    }
+    if !has_ql && !has_snip {
+        return HashSet::new();
+    }
     let mut exact = HashSet::new();
     let first_token = trimmed.split_whitespace().next().unwrap_or(trimmed);
     if has_ql && config_dir.join("quicklinks.json").is_file() {
@@ -175,10 +194,11 @@ pub(super) struct FinishSearch<'a> {
 }
 
 pub(super) fn finish_search(params: FinishSearch<'_>) -> QueryResponse {
+    let bounded_terms = clamp_query_utf8(params.query_terms.trim(), MAX_LOCAL_QUERY_BYTES);
     let items = rank_and_dedupe(
         params.items,
         params.limit,
-        params.query_terms,
+        bounded_terms,
         params.latched_id,
         params.usage_counts,
     );
@@ -207,7 +227,7 @@ pub(super) fn status_hint(route: QueryRoute, count: usize, cancelled: bool) -> S
     }
 }
 
-fn rank_and_dedupe(
+pub(super) fn rank_and_dedupe(
     items: Vec<SearchItem>,
     limit: usize,
     query_terms: &str,
@@ -218,16 +238,28 @@ fn rank_and_dedupe(
         return Vec::new();
     }
     let mut unique: Vec<SearchItem> = Vec::with_capacity(items.len());
-    let mut index_by_id: HashMap<String, usize> = HashMap::with_capacity(items.len());
-    for item in items {
-        if let Some(&idx) = index_by_id.get(&item.id) {
-            if item.score > unique[idx].score {
-                unique[idx] = item;
+    if items.len() <= INLINE_DEDUP_CAP {
+        for item in items {
+            if let Some(existing) = unique.iter_mut().find(|u| u.id == item.id) {
+                if item.score > existing.score {
+                    *existing = item;
+                }
+            } else {
+                unique.push(item);
             }
-        } else {
-            let idx = unique.len();
-            index_by_id.insert(item.id.clone(), idx);
-            unique.push(item);
+        }
+    } else {
+        let mut index_by_id: HashMap<String, usize> = HashMap::with_capacity(items.len());
+        for item in items {
+            if let Some(&idx) = index_by_id.get(&item.id) {
+                if item.score > unique[idx].score {
+                    unique[idx] = item;
+                }
+            } else {
+                let idx = unique.len();
+                index_by_id.insert(item.id.clone(), idx);
+                unique.push(item);
+            }
         }
     }
     rank_items_smart(&mut unique, query_terms, latched_id, usage_counts);

@@ -4,8 +4,10 @@
 //! cannot bleed across intent boundaries. Only an explicit 2-consecutive-launch user
 //! Keyword Latch (`GLOBAL_LATCH_TIER_JUMP`) can override the default hierarchy.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
+use super::{MAX_LOCAL_QUERY_BYTES, clamp_query_utf8};
 use crate::model::{ItemAction, ItemKind, NamedAction, SearchItem};
 use crate::pinyin::{MatchClass, MatchMode};
 
@@ -23,6 +25,7 @@ pub(super) const TIER_WEB_FALLBACK: i64 = 1_000;
 pub(super) const GLOBAL_LATCH_TIER_JUMP: i64 = 65_000;
 
 const MAX_SUB_SCORE: i64 = 2_000;
+const MAX_DIRECT_URL_BYTES: usize = 4_096;
 
 /// If `query` is a bare URL (`http://`, `https://`, or `www.`), builds a direct Open URL row.
 pub(super) fn direct_url_item(query: &str) -> Option<SearchItem> {
@@ -63,9 +66,9 @@ pub(super) fn apply_global_tiers(
     latched_id: Option<&str>,
     exact_ql_snip_ids: &HashSet<String>,
 ) {
-    let trimmed = query_terms.trim();
-    let lower = trimmed.to_lowercase();
-    let is_url = parse_bare_url(trimmed).is_some();
+    let trimmed = clamp_query_utf8(query_terms.trim(), MAX_LOCAL_QUERY_BYTES).trim();
+    let lower = cow_lowercase(trimmed);
+    let is_url = parse_bare_url(query_terms).is_some();
     for item in items.iter_mut() {
         let mut tiered = classify_global_score(item, trimmed, &lower, is_url, exact_ql_snip_ids);
         if latched_id == Some(item.id.as_str()) {
@@ -117,15 +120,10 @@ fn classify_global_score(
 }
 
 fn classify_plugin_entry(item: &SearchItem, lower: &str) -> i64 {
-    let trigger = item
-        .badge
-        .as_deref()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    if !trigger.is_empty() && trigger == lower {
+    let trigger = item.badge.as_deref().unwrap_or("").trim();
+    if !trigger.is_empty() && trigger.eq_ignore_ascii_case(lower) {
         TIER_EXACT_TRIGGER + 800
-    } else if !trigger.is_empty() && trigger.starts_with(lower) {
+    } else if !trigger.is_empty() && starts_with_ignore_ascii_case(trigger, lower) {
         let tightness =
             300 - i64::try_from(trigger.len().saturating_sub(lower.len())).unwrap_or(0) * 20;
         TIER_PREFIX_APP_OR_TRIGGER + tightness.clamp(0, 300)
@@ -139,18 +137,19 @@ fn classify_app(item: &SearchItem, trimmed: &str, lower: &str, sub: i64) -> i64 
     if title.eq_ignore_ascii_case(trimmed) {
         return TIER_EXACT_APP + sub;
     }
-    let title_lower = title.to_lowercase();
-    let pinyin_strong = (!lower.is_ascii() || lower.len() >= 2)
+    let prefix_hit = starts_with_case_folded(title, lower);
+    let pinyin_strong = !prefix_hit
+        && (!lower.is_ascii() || lower.len() >= 2)
         && matches!(
             crate::pinyin::match_name(title, lower, MatchMode::Browse),
             Some(MatchClass::ExactPrefix | MatchClass::FullPinyin | MatchClass::Initials)
         );
     // `apps::rank` grants >= 950 bonus for Pinyin keyword/title hits or camelCase acronyms.
     let keyword_pinyin_or_acronym = item.score >= 950;
-    if title_lower.starts_with(lower)
-        || crate::apps::AppIndex::matches_camel_acronym(title, trimmed)
-        || pinyin_strong
+    if prefix_hit
         || keyword_pinyin_or_acronym
+        || pinyin_strong
+        || crate::apps::AppIndex::matches_camel_acronym(title, trimmed)
     {
         return TIER_PREFIX_APP_OR_TRIGGER + 200 + sub;
     }
@@ -257,18 +256,59 @@ fn clamp_sub_score(raw: i64) -> i64 {
     }
 }
 
+#[inline]
+fn starts_with_ignore_ascii_case(haystack: &str, prefix: &str) -> bool {
+    haystack.len() >= prefix.len()
+        && haystack.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+#[inline]
+fn cow_lowercase(s: &str) -> Cow<'_, str> {
+    if s.is_ascii() {
+        if s.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Owned(s.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(s)
+        }
+    } else if s.chars().any(char::is_uppercase) {
+        Cow::Owned(s.to_lowercase())
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+#[inline]
+fn starts_with_case_folded(title: &str, lower_query: &str) -> bool {
+    if lower_query.is_empty() {
+        return true;
+    }
+    if title.is_ascii() && lower_query.is_ascii() {
+        return starts_with_ignore_ascii_case(title, lower_query);
+    }
+    let mut title_lower = title.chars().flat_map(char::to_lowercase);
+    for q_ch in lower_query.chars() {
+        if title_lower.next() != Some(q_ch) {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn parse_bare_url(query: &str) -> Option<String> {
     let trimmed = query.trim();
-    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_DIRECT_URL_BYTES
+        || (!starts_with_ignore_ascii_case(trimmed, "https://")
+            && !starts_with_ignore_ascii_case(trimmed, "http://")
+            && !starts_with_ignore_ascii_case(trimmed, "www."))
+        || trimmed.chars().any(char::is_whitespace)
+    {
         return None;
     }
-    let lower = trimmed.to_ascii_lowercase();
-    let candidate = if lower.starts_with("http://") || lower.starts_with("https://") {
-        trimmed.to_owned()
-    } else if lower.starts_with("www.") {
+    let candidate = if starts_with_ignore_ascii_case(trimmed, "www.") {
         format!("https://{trimmed}")
     } else {
-        return None;
+        trimmed.to_owned()
     };
     let parsed = url::Url::parse(&candidate).ok()?;
     let host = parsed.host_str()?;

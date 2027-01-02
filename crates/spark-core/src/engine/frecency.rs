@@ -1,17 +1,21 @@
 //! Persistent SQLite-backed frecency and 2-consecutive-launch keyword latches.
 //!
 //! Stores `(item_id, query_norm, launch_count, consecutive_count, last_used_ms)` in
-//! `<data_dir>/frecency.sqlite` (or in-memory for tests) with an in-memory snapshot cache
-//! so search and empty-state reads stay 0ms and zero-I/O while activations persist across
-//! restarts and `reload_apps()`.
+//! `<data_dir>/frecency.sqlite` (or in-memory for tests) with an indexed RAM arena
+//! and 1-second-bucketed decayed usage cache so Tier-1 keystrokes run with zero I/O and
+//! zero per-keystroke map/decay allocations.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
+
+use super::frecency_sql::{
+    FRECENCY_FILE_NAME, compute_top_item_ids, compute_usage_counts, default_frecency_data_dir,
+    init_schema, load_all_rows, normalize_query_cow, now_unix_ms, persist_activation,
+};
 
 /// Minimum consecutive launches for the same normalized query before an item latches.
 pub const LATCH_MIN_CONSECUTIVE: u32 = 2;
@@ -20,7 +24,7 @@ pub const LATCH_MIN_CONSECUTIVE: u32 = 2;
 pub const HALF_LIFE_DAYS: f64 = 14.0;
 
 const HALF_LIFE_MS: f64 = HALF_LIFE_DAYS * 86_400_000.0;
-const FRECENCY_FILE_NAME: &str = "frecency.sqlite";
+const USAGE_CACHE_BUCKET_MS: i64 = 1_000;
 
 /// One persisted `(item_id, query_norm)` frecency row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +39,47 @@ pub struct FrecencyEntry {
 #[derive(Default)]
 struct FrecencyInner {
     conn: Option<Connection>,
-    rows: HashMap<(String, String), FrecencyEntry>,
+    rows: Vec<FrecencyEntry>,
+    index_by_key: HashMap<(String, String), usize>,
+    indices_by_query: HashMap<String, Vec<usize>>,
+    usage_cache: Option<(i64, Arc<HashMap<String, u32>>)>,
+    top_ids_cache: Option<(i64, usize, Arc<[String]>)>,
+}
+
+impl FrecencyInner {
+    fn from_loaded(conn: Option<Connection>, loaded: Vec<FrecencyEntry>) -> Self {
+        let mut inner = Self {
+            conn,
+            rows: Vec::with_capacity(loaded.len()),
+            index_by_key: HashMap::with_capacity(loaded.len()),
+            indices_by_query: HashMap::new(),
+            usage_cache: None,
+            top_ids_cache: None,
+        };
+        for entry in loaded {
+            let key = (entry.item_id.clone(), entry.query_norm.clone());
+            if let Some(&idx) = inner.index_by_key.get(&key) {
+                inner.rows[idx] = entry;
+            } else {
+                let idx = inner.rows.len();
+                if !entry.query_norm.is_empty() {
+                    inner
+                        .indices_by_query
+                        .entry(entry.query_norm.clone())
+                        .or_default()
+                        .push(idx);
+                }
+                inner.index_by_key.insert(key, idx);
+                inner.rows.push(entry);
+            }
+        }
+        inner
+    }
+
+    fn invalidate_caches(&mut self) {
+        self.usage_cache = None;
+        self.top_ids_cache = None;
+    }
 }
 
 /// Thread-safe persistent SQLite frecency and 2-launch latch store.
@@ -58,22 +102,17 @@ impl FrecencyStore {
         init_schema(&conn, true)?;
         let rows = load_all_rows(&conn)?;
         Ok(Self {
-            inner: Mutex::new(FrecencyInner {
-                conn: Some(conn),
-                rows,
-            }),
+            inner: Mutex::new(FrecencyInner::from_loaded(Some(conn), rows)),
         })
     }
 
-    /// Opens an isolated in-memory SQLite frecency store for deterministic tests.
+    /// Opens an isolated in-memory SQLite frecency store for deterministic tests without panicking.
     pub fn in_memory() -> Self {
-        let conn = Connection::open_in_memory().expect("open in-memory frecency sqlite");
-        init_schema(&conn, false).expect("initialize in-memory frecency schema");
+        let conn = Connection::open_in_memory()
+            .ok()
+            .filter(|c| init_schema(c, false).is_ok());
         Self {
-            inner: Mutex::new(FrecencyInner {
-                conn: Some(conn),
-                rows: HashMap::new(),
-            }),
+            inner: Mutex::new(FrecencyInner::from_loaded(conn, Vec::new())),
         }
     }
 
@@ -83,15 +122,12 @@ impl FrecencyStore {
         let Some(data_dir) = default_frecency_data_dir() else {
             return Self::in_memory();
         };
-        match Self::open(&data_dir.join(FRECENCY_FILE_NAME)) {
-            Ok(store) => store,
-            Err(_) => Self::in_memory(),
-        }
+        Self::open(&data_dir.join(FRECENCY_FILE_NAME)).unwrap_or_else(|_| Self::in_memory())
     }
 
-    /// Normalizes a query string for latch lookup and persistence.
+    /// Normalizes a query string for latch lookup and persistence (UTF-8 bounded to 1 KiB).
     pub fn normalize_query(query: &str) -> String {
-        query.trim().to_lowercase()
+        normalize_query_cow(query).into_owned()
     }
 
     /// Records one activation at the current wall-clock millisecond timestamp.
@@ -107,36 +143,47 @@ impl FrecencyStore {
         }
         let query_norm = Self::normalize_query(query_raw);
         let mut guard = self.lock();
-        if !query_norm.is_empty() {
-            for ((existing_item, existing_query), entry) in &mut guard.rows {
-                if existing_query == &query_norm && existing_item != item_id {
-                    entry.consecutive_count = 0;
+        let inner = &mut *guard;
+        inner.invalidate_caches();
+        if !query_norm.is_empty()
+            && let Some(siblings) = inner.indices_by_query.get(&query_norm)
+        {
+            for &idx in siblings {
+                if inner.rows[idx].item_id != item_id {
+                    inner.rows[idx].consecutive_count = 0;
                 }
             }
         }
         let key = (item_id.to_string(), query_norm.clone());
-        let next = match guard.rows.get_mut(&key) {
-            Some(entry) => {
-                entry.launch_count = entry.launch_count.saturating_add(1);
-                if !query_norm.is_empty() {
-                    entry.consecutive_count = entry.consecutive_count.saturating_add(1);
-                }
-                entry.last_used_ms = now_ms;
-                entry.clone()
+        let next = if let Some(&idx) = inner.index_by_key.get(&key) {
+            let entry = &mut inner.rows[idx];
+            entry.launch_count = entry.launch_count.saturating_add(1);
+            if !query_norm.is_empty() {
+                entry.consecutive_count = entry.consecutive_count.saturating_add(1);
             }
-            None => {
-                let created = FrecencyEntry {
-                    item_id: item_id.to_string(),
-                    query_norm: query_norm.clone(),
-                    launch_count: 1,
-                    consecutive_count: u32::from(!query_norm.is_empty()),
-                    last_used_ms: now_ms,
-                };
-                guard.rows.insert(key, created.clone());
-                created
+            entry.last_used_ms = now_ms;
+            entry.clone()
+        } else {
+            let idx = inner.rows.len();
+            let created = FrecencyEntry {
+                item_id: item_id.to_string(),
+                query_norm: query_norm.clone(),
+                launch_count: 1,
+                consecutive_count: u32::from(!query_norm.is_empty()),
+                last_used_ms: now_ms,
+            };
+            inner.index_by_key.insert(key, idx);
+            if !query_norm.is_empty() {
+                inner
+                    .indices_by_query
+                    .entry(query_norm)
+                    .or_default()
+                    .push(idx);
             }
+            inner.rows.push(created.clone());
+            created
         };
-        if let Some(conn) = guard.conn.as_mut() {
+        if let Some(conn) = inner.conn.as_mut() {
             let _ = persist_activation(conn, &next);
         }
     }
@@ -144,7 +191,11 @@ impl FrecencyStore {
     /// Inspects a stored `(item_id, query_norm)` entry, if present.
     pub fn entry(&self, query_raw: &str, item_id: &str) -> Option<FrecencyEntry> {
         let key = (item_id.trim().to_string(), Self::normalize_query(query_raw));
-        self.lock().rows.get(&key).cloned()
+        let guard = self.lock();
+        guard
+            .index_by_key
+            .get(&key)
+            .map(|&idx| guard.rows[idx].clone())
     }
 
     /// Returns the latched `item_id` for `query_raw` if an item has at least
@@ -155,14 +206,16 @@ impl FrecencyStore {
 
     /// Deterministic variant of [`Self::latched_item`] evaluated at `now_ms`.
     pub fn latched_item_at(&self, query_raw: &str, now_ms: i64) -> Option<String> {
-        let query_norm = Self::normalize_query(query_raw);
+        let query_norm = normalize_query_cow(query_raw);
         if query_norm.is_empty() {
             return None;
         }
         let guard = self.lock();
+        let indices = guard.indices_by_query.get(query_norm.as_ref())?;
         let mut best: Option<(&FrecencyEntry, f64)> = None;
-        for entry in guard.rows.values() {
-            if entry.query_norm != query_norm || entry.consecutive_count < LATCH_MIN_CONSECUTIVE {
+        for &idx in indices {
+            let entry = &guard.rows[idx];
+            if entry.consecutive_count < LATCH_MIN_CONSECUTIVE {
                 continue;
             }
             let decayed = decayed_weight(entry.launch_count, entry.last_used_ms, now_ms);
@@ -196,67 +249,64 @@ impl FrecencyStore {
         let guard = self.lock();
         guard
             .rows
-            .values()
+            .iter()
             .filter(|entry| entry.item_id == target)
             .map(|entry| decayed_weight(entry.launch_count, entry.last_used_ms, now_ms))
             .sum()
     }
 
+    /// Shared 1s-bucketed `Arc<HashMap<String, u32>>` snapshot for zero-alloc Tier-1 keystrokes.
+    pub(super) fn shared_usage_counts(&self) -> Arc<HashMap<String, u32>> {
+        let now_ms = now_unix_ms();
+        let bucket = now_ms.div_euclid(USAGE_CACHE_BUCKET_MS);
+        let mut guard = self.lock();
+        if let Some((cached_bucket, ref shared)) = guard.usage_cache
+            && cached_bucket == bucket
+        {
+            return Arc::clone(shared);
+        }
+        let computed = Arc::new(compute_usage_counts(&guard.rows, now_ms));
+        guard.usage_cache = Some((bucket, Arc::clone(&computed)));
+        computed
+    }
+
     /// Decayed effective launch counts per `item_id` for `rank_items_smart`.
     pub fn usage_counts(&self) -> HashMap<String, u32> {
-        self.usage_counts_at(now_unix_ms())
+        (*self.shared_usage_counts()).clone()
     }
 
     /// Deterministic variant of [`Self::usage_counts`] evaluated at `now_ms`.
     pub fn usage_counts_at(&self, now_ms: i64) -> HashMap<String, u32> {
-        let totals = self.aggregated_scores_at(now_ms);
-        let mut counts = HashMap::with_capacity(totals.len());
-        for (item_id, (score, _)) in totals {
-            let rounded = score.round().clamp(0.0, f64::from(u32::MAX)) as u32;
-            if rounded > 0 {
-                counts.insert(item_id, rounded);
-            }
+        compute_usage_counts(&self.lock().rows, now_ms)
+    }
+
+    /// Shared 1s-bucketed top item IDs for zero-alloc empty-state rendering.
+    pub(super) fn shared_top_item_ids(&self, limit: usize) -> Arc<[String]> {
+        if limit == 0 {
+            return Arc::from([]);
         }
-        counts
+        let now_ms = now_unix_ms();
+        let bucket = now_ms.div_euclid(USAGE_CACHE_BUCKET_MS);
+        let mut guard = self.lock();
+        if let Some((cached_bucket, cached_limit, ref shared)) = guard.top_ids_cache
+            && cached_bucket == bucket
+            && cached_limit == limit
+        {
+            return Arc::clone(shared);
+        }
+        let ids: Arc<[String]> = Arc::from(compute_top_item_ids(&guard.rows, limit, now_ms));
+        guard.top_ids_cache = Some((bucket, limit, Arc::clone(&ids)));
+        ids
     }
 
     /// Top `limit` item IDs ranked by 14-day exponentially decayed frecency.
     pub fn top_item_ids(&self, limit: usize) -> Vec<String> {
-        self.top_item_ids_at(limit, now_unix_ms())
+        self.shared_top_item_ids(limit).to_vec()
     }
 
     /// Deterministic variant of [`Self::top_item_ids`] evaluated at `now_ms`.
     pub fn top_item_ids_at(&self, limit: usize, now_ms: i64) -> Vec<String> {
-        if limit == 0 {
-            return Vec::new();
-        }
-        let mut ranked: Vec<(String, f64, i64)> = self
-            .aggregated_scores_at(now_ms)
-            .into_iter()
-            .filter(|(_, (score, _))| *score >= 0.05)
-            .map(|(id, (score, last_ms))| (id, score, last_ms))
-            .collect();
-        ranked.sort_by(|left, right| {
-            right
-                .1
-                .total_cmp(&left.1)
-                .then_with(|| right.2.cmp(&left.2))
-                .then_with(|| left.0.cmp(&right.0))
-        });
-        ranked.truncate(limit);
-        ranked.into_iter().map(|(id, _, _)| id).collect()
-    }
-
-    fn aggregated_scores_at(&self, now_ms: i64) -> HashMap<String, (f64, i64)> {
-        let guard = self.lock();
-        let mut totals: HashMap<String, (f64, i64)> = HashMap::new();
-        for entry in guard.rows.values() {
-            let weight = decayed_weight(entry.launch_count, entry.last_used_ms, now_ms);
-            let slot = totals.entry(entry.item_id.clone()).or_insert((0.0, 0));
-            slot.0 += weight;
-            slot.1 = slot.1.max(entry.last_used_ms);
-        }
-        totals
+        compute_top_item_ids(&self.lock().rows, limit, now_ms)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, FrecencyInner> {
@@ -274,116 +324,4 @@ pub fn decayed_weight(launch_count: u32, last_used_ms: i64, now_ms: i64) -> f64 
     let elapsed_ms = (now_ms.saturating_sub(last_used_ms)).max(0) as f64;
     let factor = 0.5_f64.powf(elapsed_ms / HALF_LIFE_MS);
     f64::from(launch_count) * factor
-}
-
-pub(super) fn default_frecency_data_dir() -> Option<PathBuf> {
-    if let Ok(override_dir) = std::env::var("SPARK_DATA_DIR")
-        && !override_dir.trim().is_empty()
-    {
-        return Some(PathBuf::from(override_dir));
-    }
-    if cfg!(test)
-        || crate::bdd_fixture::active().is_some()
-        || std::env::var_os("SPARK_TEST_HEADLESS").is_some()
-    {
-        return None;
-    }
-    if let Some(dir) = dirs::data_dir() {
-        return Some(dir.join("spark"));
-    }
-    Some(super::default_spark_config_dir())
-}
-
-fn now_unix_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|dur| i64::try_from(dur.as_millis()).ok())
-        .unwrap_or(0)
-}
-
-fn init_schema(conn: &Connection, wal: bool) -> anyhow::Result<()> {
-    if wal {
-        conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA busy_timeout = 2000;",
-        )
-        .context("failed to configure frecency SQLite pragmas")?;
-    }
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS frecency (
-             item_id TEXT NOT NULL,
-             query_norm TEXT NOT NULL,
-             launch_count INTEGER NOT NULL DEFAULT 0,
-             consecutive_count INTEGER NOT NULL DEFAULT 0,
-             last_used_ms INTEGER NOT NULL DEFAULT 0,
-             PRIMARY KEY (item_id, query_norm)
-         );
-         CREATE INDEX IF NOT EXISTS idx_frecency_query ON frecency(query_norm);
-         CREATE INDEX IF NOT EXISTS idx_frecency_last_used ON frecency(last_used_ms DESC);",
-    )
-    .context("failed to initialize frecency SQLite schema")?;
-    Ok(())
-}
-
-fn load_all_rows(conn: &Connection) -> anyhow::Result<HashMap<(String, String), FrecencyEntry>> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT item_id, query_norm, launch_count, consecutive_count, last_used_ms
-             FROM frecency",
-        )
-        .context("failed to prepare frecency load")?;
-    let iter = stmt
-        .query_map([], |row| {
-            let launch_raw: i64 = row.get(2)?;
-            let consec_raw: i64 = row.get(3)?;
-            Ok(FrecencyEntry {
-                item_id: row.get(0)?,
-                query_norm: row.get(1)?,
-                launch_count: u32::try_from(launch_raw.max(0)).unwrap_or(u32::MAX),
-                consecutive_count: u32::try_from(consec_raw.max(0)).unwrap_or(u32::MAX),
-                last_used_ms: row.get(4)?,
-            })
-        })
-        .context("failed to read frecency rows")?;
-    let mut map = HashMap::new();
-    for row in iter {
-        let entry = row.context("failed to decode frecency row")?;
-        map.insert((entry.item_id.clone(), entry.query_norm.clone()), entry);
-    }
-    Ok(map)
-}
-
-fn persist_activation(conn: &mut Connection, entry: &FrecencyEntry) -> anyhow::Result<()> {
-    let tx = conn
-        .transaction()
-        .context("begin frecency activation transaction")?;
-    if !entry.query_norm.is_empty() {
-        tx.execute(
-            "UPDATE frecency
-             SET consecutive_count = 0
-             WHERE query_norm = ?1 AND item_id != ?2 AND consecutive_count != 0",
-            params![entry.query_norm, entry.item_id],
-        )
-        .context("reset competing consecutive counts")?;
-    }
-    tx.execute(
-        "INSERT INTO frecency (item_id, query_norm, launch_count, consecutive_count, last_used_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(item_id, query_norm) DO UPDATE SET
-             launch_count = excluded.launch_count,
-             consecutive_count = excluded.consecutive_count,
-             last_used_ms = excluded.last_used_ms",
-        params![
-            entry.item_id,
-            entry.query_norm,
-            i64::from(entry.launch_count),
-            i64::from(entry.consecutive_count),
-            entry.last_used_ms,
-        ],
-    )
-    .context("upsert frecency entry")?;
-    tx.commit().context("commit frecency transaction")?;
-    Ok(())
 }
