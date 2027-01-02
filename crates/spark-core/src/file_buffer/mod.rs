@@ -29,6 +29,7 @@ mod archive;
 mod batch;
 mod model;
 mod platform;
+mod platform_cmd;
 #[cfg(test)]
 mod tests_1;
 #[cfg(test)]
@@ -56,4 +57,5 @@ use batch::*;
 #[allow(unused_imports)]
 use model::*;
 use platform::*;
+use platform_cmd::*;
 use transfer::*;

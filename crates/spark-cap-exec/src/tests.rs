@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
-use crate::{ExecPolicy, ExecRequest, MAX_TIMEOUT_MS, exec_command, spawn_detached};
+#[cfg(unix)]
+use crate::spawn_detached;
+use crate::{ExecPolicy, ExecRequest, MAX_TIMEOUT_MS, exec_command};
 
 #[test]
 fn rejects_empty_shell_and_path_separators() {

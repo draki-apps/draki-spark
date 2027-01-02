@@ -5,7 +5,8 @@ use std::time::Duration;
 use std::time::Instant;
 
 use crate::linux::{
-    APPLICATION_ID, SECRET_TOOL_TIMEOUT, build_clear_args, build_lookup_args, build_store_args,
+    APPLICATION_ID, ENCODED_SECRET_PREFIX, SECRET_TOOL_TIMEOUT, build_clear_args,
+    build_lookup_args, build_store_args, decode_secret_payload, encode_secret_payload,
     format_item_label, validate_secret_tool_attr,
 };
 #[cfg(unix)]
@@ -40,6 +41,16 @@ fn windows_target_key_formatting_and_wide_encoding() {
         String::from_utf16(&unicode_wide[..unicode_wide.len() - 1]).unwrap(),
         "dev.draki.spark:plugin.notes:工作密钥"
     );
+
+    // Percent-encoding `%` and `:` prevents delimiter collisions across service/account boundaries.
+    let colon_svc = format_target_name("a:b", "c").unwrap();
+    let colon_acc = format_target_name("a", "b:c").unwrap();
+    let literal_pct = format_target_name("a%3Ab", "c").unwrap();
+    assert_eq!(colon_svc, "dev.draki.spark:a%3Ab:c");
+    assert_eq!(colon_acc, "dev.draki.spark:a:b%3Ac");
+    assert_eq!(literal_pct, "dev.draki.spark:a%253Ab:c");
+    assert_ne!(colon_svc, colon_acc);
+    assert_ne!(colon_svc, literal_pct);
 }
 
 #[test]
@@ -161,16 +172,67 @@ fn linux_rejects_flag_injection_control_chars_and_oversized_attributes() {
     assert!(validate_secret_tool_attr("service", &too_long).is_err());
 }
 
+#[test]
+fn linux_spark_b64v1_round_trips_binary_nul_and_preserves_legacy_plain_secrets() {
+    let cases: &[&[u8]] = &[
+        b"",
+        b"\x00",
+        b"\x00\xff",
+        b"\x00\xff\xfe",
+        b"sk-live-secret\nwith-second-line\x00\xff\xfe-aes-256-key\r\n",
+        b"spark-b64v1:literal-user-secret-with-prefix",
+    ];
+    for &raw in cases {
+        let wire = encode_secret_payload(raw);
+        assert!(wire.as_slice().starts_with(ENCODED_SECRET_PREFIX));
+        assert!(
+            !wire.as_slice().contains(&0),
+            "wire payload must be C-string safe"
+        );
+        assert!(std::str::from_utf8(wire.as_slice()).is_ok());
+        let decoded = decode_secret_payload(wire).unwrap();
+        assert_eq!(decoded.as_slice(), raw);
+    }
+
+    let legacy = SecretBytes::new(b"legacy-plain-utf8-token\nline2".to_vec());
+    assert_eq!(
+        decode_secret_payload(legacy).unwrap().as_slice(),
+        b"legacy-plain-utf8-token\nline2"
+    );
+    assert!(decode_secret_payload(SecretBytes::new(b"spark-b64v1:!!!".to_vec())).is_err());
+    assert!(decode_secret_payload(SecretBytes::new(b"spark-b64v1:abc".to_vec())).is_err());
+}
+
 #[cfg(unix)]
 #[test]
 fn linux_secret_runner_pipes_stdin_enforces_timeout_and_parses_lookup() {
-    // 1. Secret piped over stdin (never in argv!) round-trips exact bytes without newline mangling.
-    let raw_secret = b"sk-live-secret\nwith-second-line\x00binary";
+    // 1a. Binary/NUL/newline secret encoded with `spark-b64v1:` contains no NUL bytes on the wire
+    // and decodes transparently through `parse_lookup_output` (even if trailing newline is added).
+    let raw_secret = b"sk-live-secret\nwith-second-line\x00\xffbinary-key";
+    let wire_secret = encode_secret_payload(raw_secret);
+    assert!(!wire_secret.as_slice().contains(&0));
     let args = Vec::<String>::new();
-    let echoed = run_secret_command("/bin/cat", &args, Some(raw_secret), Duration::from_secs(2))
-        .expect("cat stdin roundtrip");
+    let echoed = run_secret_command(
+        "/bin/cat",
+        &args,
+        Some(wire_secret.as_slice()),
+        Duration::from_secs(2),
+    )
+    .expect("cat encoded stdin roundtrip");
     let parsed = parse_lookup_output(echoed).unwrap();
     assert_eq!(parsed.as_deref(), Some(raw_secret.as_slice()));
+
+    // 1b. Legacy plain UTF-8 secret stored without `spark-b64v1:` prefix still resolves verbatim.
+    let legacy_plain = b"legacy-keyring-password\nsecond-line";
+    let legacy_echoed = run_secret_command(
+        "/bin/cat",
+        &args,
+        Some(legacy_plain),
+        Duration::from_secs(2),
+    )
+    .expect("cat legacy plain lookup");
+    let legacy_parsed = parse_lookup_output(legacy_echoed).unwrap();
+    assert_eq!(legacy_parsed.as_deref(), Some(legacy_plain.as_slice()));
 
     // 2. Exit status 1 with empty stderr maps cleanly to Ok(None) (missing item in secret-tool).
     let false_bin = if std::path::Path::new("/usr/bin/false").exists() {

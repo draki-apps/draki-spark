@@ -77,12 +77,21 @@ pub fn resolve_freedesktop_icon(icon: &str) -> Option<PathBuf> {
 /// Resolves a Freedesktop `Icon=` name or path within explicit `icon_roots`.
 pub fn resolve_freedesktop_icon_in(icon: &str, icon_roots: &[PathBuf]) -> Option<PathBuf> {
     let icon = icon.trim();
-    if icon.is_empty() {
+    if icon.is_empty() || icon.chars().any(char::is_control) {
         return None;
     }
     let direct = Path::new(icon);
-    if (direct.is_absolute() || icon.contains('/')) && direct.is_file() {
-        return Some(direct.to_path_buf());
+    if direct.is_absolute() {
+        if direct
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return None;
+        }
+        return direct.is_file().then(|| direct.to_path_buf());
+    }
+    if icon == "." || icon.contains("..") || icon.contains('/') || icon.contains('\\') {
+        return None;
     }
     let names = icon_filename_candidates(icon);
     for root in icon_roots {

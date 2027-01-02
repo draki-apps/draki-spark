@@ -238,6 +238,9 @@ pub(super) fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> bool {
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) const MAX_SUBPROCESS_STDOUT_BYTES: u64 = 64 * 1024;
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) fn run_stdout_with_timeout(cmd: &mut Command, timeout: Duration) -> Option<String> {
     let mut child = cmd
         .stdin(Stdio::null())
@@ -245,12 +248,33 @@ pub(super) fn run_stdout_with_timeout(cmd: &mut Command, timeout: Duration) -> O
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    if !wait_child(&mut child, timeout) {
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = (&mut stdout)
+            .take(MAX_SUBPROCESS_STDOUT_BYTES)
+            .read_to_end(&mut buf);
+        let mut sink = [0_u8; 4096];
+        while matches!(stdout.read(&mut sink), Ok(n) if n > 0) {}
+        buf
+    });
+    let ok = wait_child(&mut child, timeout);
+    let mut bytes = reader.join().ok()?;
+    if !ok {
         return None;
     }
-    let mut out = String::new();
-    child.stdout.take()?.read_to_string(&mut out).ok()?;
-    Some(out)
+    match String::from_utf8(bytes) {
+        Ok(text) => Some(text),
+        Err(err) => {
+            let valid = err.utf8_error().valid_up_to();
+            bytes = err.into_bytes();
+            if bytes.len() as u64 == MAX_SUBPROCESS_STDOUT_BYTES && valid + 4 >= bytes.len() {
+                bytes.truncate(valid);
+                return String::from_utf8(bytes).ok();
+            }
+            None
+        }
+    }
 }
 
 fn wait_child(child: &mut std::process::Child, timeout: Duration) -> bool {

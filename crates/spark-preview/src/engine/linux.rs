@@ -82,6 +82,58 @@ pub(super) fn pdf_preview(path: &Path, page: u32) -> Option<(u32, u32, String, u
     ))
 }
 
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn pdftoppm_scaled_args<'a>(
+    page_text: &'a str,
+    scale_text: &'a str,
+    path_text: &'a str,
+    prefix_text: &'a str,
+) -> [&'a str; 11] {
+    [
+        "-png",
+        "-f",
+        page_text,
+        "-l",
+        page_text,
+        "-singlefile",
+        "-scale-to",
+        scale_text,
+        "--",
+        path_text,
+        prefix_text,
+    ]
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn rsvg_convert_preview_args<'a>(
+    edge: &'a str,
+    dest_text: &'a str,
+    path_text: &'a str,
+) -> [&'a str; 11] {
+    [
+        "-w",
+        edge,
+        "-h",
+        edge,
+        "--keep-aspect-ratio",
+        "-f",
+        "png",
+        "-o",
+        dest_text,
+        "--",
+        path_text,
+    ]
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn gdk_pixbuf_thumbnailer_args<'a>(
+    edge: &'a str,
+    path_text: &'a str,
+    dest_text: &'a str,
+) -> [&'a str; 5] {
+    ["-s", edge, "--", path_text, dest_text]
+}
+
 #[cfg(target_os = "linux")]
 fn pdftoppm_scaled_page(path: &Path, page: u32) -> Option<Vec<u8>> {
     let dest = temp_preview_path("png");
@@ -90,22 +142,13 @@ fn pdftoppm_scaled_page(path: &Path, page: u32) -> Option<Vec<u8>> {
     let scale_text = PREVIEW_EDGE.to_string();
     let prefix_text = prefix.to_string_lossy();
     let path_text = path.to_string_lossy();
-    let output = run_command(
-        "pdftoppm",
-        &[
-            "-png",
-            "-f",
-            page_text.as_str(),
-            "-l",
-            page_text.as_str(),
-            "-singlefile",
-            "-scale-to",
-            scale_text.as_str(),
-            path_text.as_ref(),
-            prefix_text.as_ref(),
-        ],
-        RENDER_TIMEOUT,
+    let args = pdftoppm_scaled_args(
+        page_text.as_str(),
+        scale_text.as_str(),
+        path_text.as_ref(),
+        prefix_text.as_ref(),
     );
+    let output = run_command("pdftoppm", &args, RENDER_TIMEOUT);
     let png_path = prefix.with_extension("png");
     let bytes = read_png_file(&png_path);
     let _ = std::fs::remove_file(&png_path);
@@ -138,22 +181,8 @@ fn rsvg_convert_png(path: &Path) -> Option<Vec<u8>> {
     let edge = PREVIEW_EDGE.to_string();
     let dest_text = dest.to_string_lossy();
     let path_text = path.to_string_lossy();
-    let output = run_command(
-        "rsvg-convert",
-        &[
-            "-w",
-            edge.as_str(),
-            "-h",
-            edge.as_str(),
-            "--keep-aspect-ratio",
-            "-f",
-            "png",
-            "-o",
-            dest_text.as_ref(),
-            path_text.as_ref(),
-        ],
-        RENDER_TIMEOUT,
-    );
+    let args = rsvg_convert_preview_args(edge.as_str(), dest_text.as_ref(), path_text.as_ref());
+    let output = run_command("rsvg-convert", &args, RENDER_TIMEOUT);
     let bytes = read_png_file(&dest);
     let _ = std::fs::remove_file(&dest);
     output
@@ -168,11 +197,8 @@ fn gdk_pixbuf_thumbnailer_png(path: &Path) -> Option<Vec<u8>> {
     let edge = PREVIEW_EDGE.to_string();
     let dest_text = dest.to_string_lossy();
     let path_text = path.to_string_lossy();
-    let output = run_command(
-        "gdk-pixbuf-thumbnailer",
-        &["-s", edge.as_str(), path_text.as_ref(), dest_text.as_ref()],
-        RENDER_TIMEOUT,
-    );
+    let args = gdk_pixbuf_thumbnailer_args(edge.as_str(), path_text.as_ref(), dest_text.as_ref());
+    let output = run_command("gdk-pixbuf-thumbnailer", &args, RENDER_TIMEOUT);
     let bytes = read_png_file(&dest);
     let _ = std::fs::remove_file(&dest);
     output

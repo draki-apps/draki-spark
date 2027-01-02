@@ -101,15 +101,90 @@ pub(super) fn pdf_preview(path: &Path, page: u32) -> Option<(u32, u32, String, u
     ))
 }
 
+#[cfg(any(target_os = "windows", test))]
+pub(crate) const MAX_SHELL_THUMBNAIL_THREADS: usize = 4;
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) struct ShellThumbnailLimiter {
+    active: std::sync::Mutex<usize>,
+    available: std::sync::Condvar,
+    limit: usize,
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) struct ShellThumbnailPermit {
+    limiter: std::sync::Arc<ShellThumbnailLimiter>,
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl ShellThumbnailLimiter {
+    pub(crate) fn new(limit: usize) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            active: std::sync::Mutex::new(0),
+            available: std::sync::Condvar::new(),
+            limit: limit.max(1),
+        })
+    }
+
+    pub(crate) fn acquire(
+        self: &std::sync::Arc<Self>,
+        timeout: std::time::Duration,
+    ) -> Option<ShellThumbnailPermit> {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        while *guard >= self.limit {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            let (next, res) = self
+                .available
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = next;
+            if res.timed_out() && *guard >= self.limit {
+                return None;
+            }
+        }
+        *guard += 1;
+        Some(ShellThumbnailPermit {
+            limiter: std::sync::Arc::clone(self),
+        })
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl Drop for ShellThumbnailPermit {
+    fn drop(&mut self) {
+        let mut guard = self
+            .limiter
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = guard.saturating_sub(1);
+        self.limiter.available.notify_one();
+    }
+}
+
 #[cfg(target_os = "windows")]
 pub(super) fn shell_thumbnail_png(path: &Path) -> Option<Vec<u8>> {
+    static LIMITER: std::sync::OnceLock<std::sync::Arc<ShellThumbnailLimiter>> =
+        std::sync::OnceLock::new();
+    let limiter = LIMITER.get_or_init(|| ShellThumbnailLimiter::new(MAX_SHELL_THUMBNAIL_THREADS));
+    let started = std::time::Instant::now();
+    let permit = limiter.acquire(RENDER_TIMEOUT)?;
+    let remaining = RENDER_TIMEOUT.saturating_sub(started.elapsed());
+    if remaining.is_zero() {
+        return None;
+    }
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("spark-win-thumb".to_string())
         .spawn(move || {
+            let _permit = permit;
             let _ = tx.send(windows_com::extract_shell_thumbnail(&target, PREVIEW_EDGE));
         })
         .ok()?;
-    rx.recv_timeout(RENDER_TIMEOUT).ok().flatten()
+    rx.recv_timeout(remaining).ok().flatten()
 }

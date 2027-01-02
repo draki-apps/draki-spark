@@ -84,7 +84,9 @@ fn action_icons_memoize_lock_free_and_preserve_fallbacks() {
 #[cfg(unix)]
 #[test]
 fn subprocess_runners_kill_timed_out_children_and_capture_stdout() {
-    use super::{SUBPROCESS_TIMEOUT, run_stdout_with_timeout, run_with_timeout};
+    use super::{
+        MAX_SUBPROCESS_STDOUT_BYTES, SUBPROCESS_TIMEOUT, run_stdout_with_timeout, run_with_timeout,
+    };
     use std::process::Command;
     use std::time::Duration;
     assert!(run_with_timeout(
@@ -95,6 +97,19 @@ fn subprocess_runners_kill_timed_out_children_and_capture_stdout() {
     echo.args(["-c", "printf \"'Yaru-dark'\\n\""]);
     let out = run_stdout_with_timeout(&mut echo, SUBPROCESS_TIMEOUT).expect("stdout");
     assert_eq!(parse_gsettings_theme(&out).as_deref(), Some("Yaru-dark"));
+
+    let mut flood = Command::new("sh");
+    flood.args([
+        "-c",
+        "dd if=/dev/zero bs=1024 count=200 2>/dev/null | tr '\\0' 'x'",
+    ]);
+    let flood_start = Instant::now();
+    let capped = run_stdout_with_timeout(&mut flood, Duration::from_secs(2)).expect("flood stdout");
+    assert_eq!(capped.len() as u64, MAX_SUBPROCESS_STDOUT_BYTES);
+    assert!(flood_start.elapsed() < Duration::from_secs(2));
+
+    let rsvg = super::linux::rsvg_convert_args(Path::new("/tmp/o.png"), Path::new("--evil.svg"));
+    assert_eq!(&rsvg[rsvg.len() - 2..], ["--", "--evil.svg"]);
 
     let start = Instant::now();
     let mut slow = Command::new("sleep");

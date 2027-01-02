@@ -130,3 +130,51 @@ fn windows_path_normalization_utf16_and_bgra_bitmap_conversion_work_on_all_oses(
     assert!(bgra_bitmap_to_rgba_png(5000, 1, &vec![0; 5000 * 4]).is_none());
     assert!(bgra_bitmap_to_rgba_png(2, 2, &[0; 12]).is_none());
 }
+
+#[test]
+fn linux_cli_thumbnailers_insert_double_dash_before_positional_paths() {
+    use super::linux::{
+        gdk_pixbuf_thumbnailer_args, pdftoppm_scaled_args, rsvg_convert_preview_args,
+    };
+
+    let pdf_args = pdftoppm_scaled_args("1", "1024", "-evil.pdf", "/tmp/out");
+    assert_eq!(
+        &pdf_args[pdf_args.len() - 3..],
+        ["--", "-evil.pdf", "/tmp/out"]
+    );
+
+    let svg_args = rsvg_convert_preview_args("1024", "/tmp/out.png", "--evil.svg");
+    assert_eq!(&svg_args[svg_args.len() - 2..], ["--", "--evil.svg"]);
+
+    let pixbuf_args = gdk_pixbuf_thumbnailer_args("1024", "--evil.png", "/tmp/out.png");
+    assert_eq!(
+        pixbuf_args,
+        ["-s", "1024", "--", "--evil.png", "/tmp/out.png"]
+    );
+}
+
+#[test]
+fn windows_shell_thumbnail_limiter_caps_concurrent_slots_and_releases_on_drop() {
+    use super::windows::{MAX_SHELL_THUMBNAIL_THREADS, ShellThumbnailLimiter};
+    use std::time::Duration;
+
+    assert_eq!(MAX_SHELL_THUMBNAIL_THREADS, 4);
+    let limiter = ShellThumbnailLimiter::new(MAX_SHELL_THUMBNAIL_THREADS);
+    let mut held = Vec::new();
+    for _ in 0..MAX_SHELL_THUMBNAIL_THREADS {
+        held.push(
+            limiter
+                .acquire(Duration::from_millis(50))
+                .expect("slot available"),
+        );
+    }
+    assert!(
+        limiter.acquire(Duration::from_millis(20)).is_none(),
+        "5th concurrent slot must time out while 4 threads are busy"
+    );
+    held.pop();
+    assert!(
+        limiter.acquire(Duration::from_millis(50)).is_some(),
+        "slot must become available once a worker finishes"
+    );
+}

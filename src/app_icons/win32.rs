@@ -16,6 +16,7 @@ struct Size {
     cy: i32,
 }
 
+#[allow(dead_code)]
 #[repr(C)]
 #[derive(Default)]
 struct Bitmap {
@@ -44,6 +45,14 @@ struct BitmapInfoHeader {
     bi_clr_important: u32,
 }
 
+#[repr(C)]
+#[derive(Default)]
+struct BitmapInfo {
+    header: BitmapInfoHeader,
+    colors: [u32; 3],
+}
+
+#[allow(dead_code)]
 #[repr(C)]
 struct FactoryVtbl {
     query_interface: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
@@ -92,7 +101,7 @@ unsafe extern "system" {
         start: u32,
         lines: u32,
         bits: *mut c_void,
-        bmi: *mut BitmapInfoHeader,
+        bmi: *mut BitmapInfo,
         usage: u32,
     ) -> i32;
 }
@@ -138,29 +147,33 @@ unsafe fn hbitmap_to_png(hbm: *mut c_void) -> Option<Vec<u8>> {
     if unsafe { GetObjectW(hbm, sz, (&raw mut bm).cast()) } == 0 {
         return None;
     }
-    let (w, h) = (
-        u32::try_from(bm.bm_width).ok()?,
-        u32::try_from(bm.bm_height.abs()).ok()?,
-    );
+    let w = u32::try_from(bm.bm_width).ok()?;
+    let h = bm.bm_height.unsigned_abs();
     if w == 0 || h == 0 || w > 1024 || h > 1024 {
         return None;
     }
+    let h_i32 = i32::try_from(h).ok()?;
     let mut pixels = vec![0_u8; (w as usize) * (h as usize) * 4];
-    let mut bmi = BitmapInfoHeader {
-        bi_size: u32::try_from(std::mem::size_of::<BitmapInfoHeader>()).ok()?,
-        bi_width: bm.bm_width,
-        bi_height: -bm.bm_height.abs(),
-        bi_planes: 1,
-        bi_bit_count: 32,
-        ..BitmapInfoHeader::default()
+    let mut bmi = BitmapInfo {
+        header: BitmapInfoHeader {
+            bi_size: u32::try_from(std::mem::size_of::<BitmapInfoHeader>()).ok()?,
+            bi_width: bm.bm_width,
+            bi_height: -h_i32,
+            bi_planes: 1,
+            bi_bit_count: 32,
+            ..BitmapInfoHeader::default()
+        },
+        colors: [0; 3],
     };
     let hdc = unsafe { CreateCompatibleDC(null_mut()) };
     if hdc.is_null() {
         return None;
     }
-    let ok = unsafe { GetDIBits(hdc, hbm, 0, h, pixels.as_mut_ptr().cast(), &raw mut bmi, 0) };
+    let copied = unsafe { GetDIBits(hdc, hbm, 0, h, pixels.as_mut_ptr().cast(), &raw mut bmi, 0) };
     let _ = unsafe { DeleteDC(hdc) };
-    (ok != 0).then_some(())?;
+    if u32::try_from(copied).ok() != Some(h) {
+        return None;
+    }
     bgra_to_rgba_in_place(&mut pixels);
     encode_rgba_png(w, h, &pixels)
 }

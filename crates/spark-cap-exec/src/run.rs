@@ -91,6 +91,14 @@ fn truncate_utf8(text: String, limit: usize) -> (String, bool) {
     (text[..end].to_owned(), true)
 }
 
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn windows_creation_flags(capture: bool) -> Option<u32> {
+    capture.then_some(CREATE_NO_WINDOW)
+}
+
 fn spawn_child(
     program: &std::path::Path,
     req: &ExecRequest,
@@ -112,6 +120,10 @@ fn spawn_child(
     }
     if let Some(cwd) = &req.cwd {
         command.current_dir(cwd);
+    }
+    #[cfg(windows)]
+    if let Some(flags) = windows_creation_flags(capture) {
+        command.creation_flags(flags);
     }
     #[cfg(unix)]
     if !capture {
@@ -178,4 +190,16 @@ fn take_chunk(dst: &mut Vec<u8>, buf: &[u8], n: usize, limit: usize, done: &mut 
 #[cfg(test)]
 pub(crate) fn timeout_is_capped(requested: Option<u64>) -> std::time::Duration {
     timeout_duration(requested)
+}
+
+#[cfg(test)]
+mod run_win_flag_tests {
+    use super::{CREATE_NO_WINDOW, windows_creation_flags};
+
+    #[test]
+    fn captured_commands_set_create_no_window_while_detached_commands_keep_visible_window() {
+        assert_eq!(windows_creation_flags(true), Some(CREATE_NO_WINDOW));
+        assert_eq!(windows_creation_flags(true), Some(0x0800_0000));
+        assert_eq!(windows_creation_flags(false), None);
+    }
 }

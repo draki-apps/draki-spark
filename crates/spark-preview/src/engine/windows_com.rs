@@ -35,6 +35,7 @@ struct Size {
     cy: i32,
 }
 
+#[allow(dead_code)]
 #[repr(C)]
 struct IShellItemImageFactoryVtbl {
     query_interface: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
@@ -48,6 +49,7 @@ struct IShellItemImageFactory {
     lp_vtbl: *const IShellItemImageFactoryVtbl,
 }
 
+#[allow(dead_code)]
 #[repr(C)]
 #[derive(Default)]
 struct Bitmap {
@@ -78,7 +80,7 @@ struct BitmapInfoHeader {
 #[repr(C)]
 struct BitmapInfo {
     bmi_header: BitmapInfoHeader,
-    bmi_colors: [u32; 1],
+    bmi_colors: [u32; 3],
 }
 
 #[link(name = "ole32")]
@@ -259,7 +261,7 @@ fn hbitmap_to_png(hbm: *mut c_void) -> Option<Vec<u8>> {
             bi_clr_used: 0,
             bi_clr_important: 0,
         },
-        bmi_colors: [0],
+        bmi_colors: [0; 3],
     };
     let byte_len = usize::try_from(width)
         .ok()?

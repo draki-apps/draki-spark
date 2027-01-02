@@ -10,6 +10,8 @@ mod xdg;
 mod xdg_icons;
 
 #[cfg(test)]
+mod hardening_tests;
+#[cfg(test)]
 mod index_tests;
 #[cfg(test)]
 mod localize_tests;

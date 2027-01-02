@@ -180,6 +180,21 @@ fn linux_cache_is_fresh(dest: &Path, source: &Path, desktop_path: Option<&Path>)
     modified(source).is_some_and(|t| t <= dest_time)
 }
 
+pub(super) fn rsvg_convert_args(tmp: &Path, source: &Path) -> Vec<std::ffi::OsString> {
+    vec![
+        "-w".into(),
+        ICON_PX.into(),
+        "-h".into(),
+        ICON_PX.into(),
+        "-f".into(),
+        "png".into(),
+        "-o".into(),
+        tmp.as_os_str().to_os_string(),
+        "--".into(),
+        source.as_os_str().to_os_string(),
+    ]
+}
+
 pub(super) fn rsvg_to_png(source: &Path, dest: &Path) -> bool {
     let Some(parent) = dest.parent().filter(|_| source.is_file()) else {
         return false;
@@ -189,9 +204,7 @@ pub(super) fn rsvg_to_png(source: &Path, dest: &Path) -> bool {
     }
     let tmp = unique_temp_path(dest, "svg");
     let mut cmd = Command::new("rsvg-convert");
-    cmd.args(["-w", ICON_PX, "-h", ICON_PX, "-f", "png", "-o"])
-        .arg(&tmp)
-        .arg(source);
+    cmd.args(rsvg_convert_args(&tmp, source));
     let ok = run_with_timeout(&mut cmd, SUBPROCESS_TIMEOUT)
         && is_png_file(&tmp)
         && std::fs::rename(&tmp, dest).is_ok();

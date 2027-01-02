@@ -17,14 +17,14 @@ pub(crate) const CRED_MAX_GENERIC_TARGET_NAME_LENGTH: usize = 32_767;
 #[cfg(target_os = "windows")]
 const ERROR_NOT_FOUND: u32 = 1168;
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[allow(dead_code)]
 #[repr(C)]
 pub(crate) struct FileTime {
     pub(crate) low_date_time: u32,
     pub(crate) high_date_time: u32,
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[allow(dead_code)]
 #[repr(C)]
 pub(crate) struct CredentialW {
     pub(crate) flags: u32,
@@ -61,11 +61,14 @@ unsafe extern "system" {
     fn GetLastError() -> u32;
 }
 
-/// Formats the canonical Windows Credential Manager target key `dev.draki.spark:<service>:<account>`.
+/// Formats the canonical Windows Credential Manager target key `dev.draki.spark:<service>:<account>`,
+/// percent-encoding `%` (`%25`) and `:` (`%3A`) in `service` and `account` to prevent delimiter collisions.
 pub(crate) fn format_target_name(service: &str, account: &str) -> anyhow::Result<String> {
     validate_target_part("service", service)?;
     validate_target_part("account", account)?;
-    let target = format!("{TARGET_PREFIX}:{service}:{account}");
+    let encoded_service = encode_target_part(service);
+    let encoded_account = encode_target_part(account);
+    let target = format!("{TARGET_PREFIX}:{encoded_service}:{encoded_account}");
     let utf16_len = target.encode_utf16().count();
     if utf16_len > CRED_MAX_GENERIC_TARGET_NAME_LENGTH {
         anyhow::bail!(
@@ -73,6 +76,18 @@ pub(crate) fn format_target_name(service: &str, account: &str) -> anyhow::Result
         );
     }
     Ok(target)
+}
+
+fn encode_target_part(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '%' => out.push_str("%25"),
+            ':' => out.push_str("%3A"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 /// Encodes a validated UTF-8 string as a NUL-terminated UTF-16 buffer for Win32 `W` APIs.

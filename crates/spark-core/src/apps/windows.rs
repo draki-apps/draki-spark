@@ -1,4 +1,6 @@
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::index::AppEntry;
@@ -7,6 +9,7 @@ use super::windows_parse::{parse_appx_manifest, parse_lnk_target, windows_file_s
 
 const MAX_START_MENU_DEPTH: u8 = 4;
 const MAX_EXE_SCAN_DEPTH: u8 = 2;
+pub(super) const MAX_APP_METADATA_BYTES: u64 = 1024 * 1024;
 
 const IGNORED_EXE_PREFIXES: &[&str] = &[
     "unins",
@@ -132,6 +135,31 @@ pub(super) fn windows_appx_dirs(
     dirs
 }
 
+pub(super) fn read_capped_bytes(path: &Path) -> Option<Vec<u8>> {
+    let file = File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(MAX_APP_METADATA_BYTES)
+        .read_to_end(&mut buf)
+        .ok()?;
+    Some(buf)
+}
+
+pub(super) fn read_capped_utf8(path: &Path) -> Option<String> {
+    let bytes = read_capped_bytes(path)?;
+    match String::from_utf8(bytes) {
+        Ok(text) => Some(text),
+        Err(err) => {
+            let valid = err.utf8_error().valid_up_to();
+            let mut raw = err.into_bytes();
+            if raw.len() as u64 == MAX_APP_METADATA_BYTES && valid + 4 >= raw.len() {
+                raw.truncate(valid);
+                return String::from_utf8(raw).ok();
+            }
+            None
+        }
+    }
+}
+
 pub(super) fn collect_windows_apps_from_roots(
     start_menu_dirs: &[PathBuf],
     exe_dirs: &[PathBuf],
@@ -144,7 +172,7 @@ pub(super) fn collect_windows_apps_from_roots(
     }
     for dir in appx_dirs {
         for pkg_dir in sorted_dir_paths(dir) {
-            if let Ok(xml) = std::fs::read_to_string(pkg_dir.join("AppxManifest.xml")) {
+            if let Some(xml) = read_capped_utf8(&pkg_dir.join("AppxManifest.xml")) {
                 for (entry, stem) in parse_appx_manifest(&pkg_dir, &xml) {
                     if seen.claim(&entry.name, stem.as_deref()) {
                         entries.push(entry);
@@ -210,7 +238,7 @@ fn load_shortcut_entry(path: &Path) -> Option<(AppEntry, Option<String>)> {
     if stem.is_empty() || is_uninstaller_label(&stem) {
         return None;
     }
-    let target = std::fs::read(path).ok().and_then(|b| parse_lnk_target(&b));
+    let target = read_capped_bytes(path).and_then(|b| parse_lnk_target(&b));
     let target_stem = target
         .as_deref()
         .and_then(windows_file_stem)

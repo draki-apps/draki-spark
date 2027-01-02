@@ -151,12 +151,14 @@ pub(in crate::runtime_bridge) fn dispatch_buffer_action(
     payload: &str,
 ) -> anyhow::Result<file_buffer::BatchOutcome> {
     let action = file_buffer::parse_batch_action(action_id, payload)?;
-    let guard = lock_mutex(buffer);
-    guard.prune_missing();
-    let paths = guard.paths();
+    let paths = {
+        let guard = lock_mutex(buffer);
+        guard.prune_missing();
+        guard.paths()
+    };
     let outcome = file_buffer::execute_batch_action(&paths, action)?;
     if outcome.should_clear_buffer {
-        guard.clear();
+        lock_mutex(buffer).clear();
     }
     Ok(outcome)
 }
@@ -256,5 +258,41 @@ mod buffer_sequence_tests {
         assert!(pasteboard_image_changed(s1, s2));
         assert!(!clipboard_image_due(s1, s1, CLIPBOARD_IMAGE_FALLBACK * 2));
         assert!(clipboard_image_due(s1, s2, Duration::ZERO));
+    }
+
+    #[test]
+    fn dispatch_buffer_action_releases_lock_and_clears_when_requested() {
+        use spark_core::file_buffer::{BufferChange, FileBuffer};
+        use std::sync::Mutex;
+
+        let dir = std::env::temp_dir().join(format!(
+            "spark-runtime-buffer-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("queued.txt");
+        std::fs::write(&file, b"ok").unwrap();
+
+        let buffer = Mutex::new(FileBuffer::new());
+        assert!(matches!(
+            buffer.lock().unwrap().add(file.clone()),
+            BufferChange::Added(1)
+        ));
+
+        let copied = super::dispatch_buffer_action(&buffer, "copy_absolute_paths", "").unwrap();
+        assert_eq!(
+            copied.copy_text.as_deref(),
+            Some(file.to_string_lossy().as_ref())
+        );
+        assert_eq!(buffer.lock().unwrap().len(), 1);
+
+        let cleared = super::dispatch_buffer_action(&buffer, "clear_buffer", "").unwrap();
+        assert!(cleared.should_clear_buffer);
+        assert!(buffer.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

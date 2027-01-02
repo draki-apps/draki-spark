@@ -1,37 +1,15 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
 use std::collections::HashSet;
-
 use std::env;
-
-use std::ffi::OsString;
-
-use std::fs::{self, File, OpenOptions};
-
-use std::io::{self, ErrorKind};
-
-use std::path::{Component, Path, PathBuf};
-
-use std::process::{Command, Output, Stdio};
-
-use std::sync::Mutex;
-
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, OpenOptions};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-
 use std::time::{SystemTime, UNIX_EPOCH};
-
-#[cfg(target_os = "macos")]
-use std::ffi::{CString, c_char};
 
 use anyhow::{Context, Result, bail};
 
-use serde::{Deserialize, Serialize};
-
-use crate::files::shorten_home_path;
-
-use crate::model::{ItemAction, ItemKind, SearchItem};
-
-#[allow(unused_imports)]
 use super::*;
 
 pub(super) fn archive_paths(
@@ -70,6 +48,7 @@ pub(super) fn stage_sources(paths: &[PathBuf], staging: &Path) -> Result<()> {
 pub(super) fn stage_one(src: &Path, dest: &Path) -> Result<()> {
     if Path::new(DITTO_BIN).is_file() {
         let output = Command::new(DITTO_BIN)
+            .arg("--")
             .arg(src)
             .arg(dest)
             .stdin(Stdio::null())
@@ -86,6 +65,7 @@ pub(super) fn write_archive(staging: &Path, destination: &Path) -> Result<()> {
             .arg("-c")
             .arg("-k")
             .arg("--sequesterRsrc")
+            .arg("--")
             .arg(staging)
             .arg(destination)
             .stdin(Stdio::null())
@@ -93,33 +73,96 @@ pub(super) fn write_archive(staging: &Path, destination: &Path) -> Result<()> {
             .with_context(|| format!("failed to run {DITTO_BIN}"))?;
         return ensure_success("ditto", &output);
     }
-    if Path::new(ZIP_BIN).is_file() {
-        return run_zip(staging, destination);
+    if cfg!(target_os = "windows") {
+        return run_windows_tar_zip(staging, destination);
     }
-    bail!("neither {DITTO_BIN} nor {ZIP_BIN} is available");
+    run_zip(staging, destination)
+}
+
+pub(super) fn resolve_zip_bin(path_env: Option<&OsStr>) -> Option<PathBuf> {
+    let default = Path::new(ZIP_BIN);
+    if default.is_file() {
+        return Some(default.to_path_buf());
+    }
+    resolve_zip_in_path(path_env)
+}
+
+pub(super) fn resolve_zip_in_path(path_env: Option<&OsStr>) -> Option<PathBuf> {
+    let path_env = path_env?;
+    let bin_name = if cfg!(windows) { "zip.exe" } else { "zip" };
+    env::split_paths(path_env)
+        .map(|dir| dir.join(bin_name))
+        .find(|candidate| candidate.is_file())
+}
+
+pub(super) fn zip_command_args(destination: &Path, names: &[OsString]) -> Vec<OsString> {
+    let mut args = vec![
+        OsString::from("-r"),
+        OsString::from("-X"),
+        OsString::from("-y"),
+        OsString::from("-q"),
+        destination.as_os_str().to_os_string(),
+        OsString::from("--"),
+    ];
+    args.extend(names.iter().cloned());
+    args
+}
+
+pub(super) fn windows_tar_program(system_root: Option<&OsStr>) -> PathBuf {
+    if let Some(root) = system_root {
+        let sys_tar = PathBuf::from(root).join("System32").join("tar.exe");
+        if sys_tar.is_file() {
+            return sys_tar;
+        }
+    }
+    PathBuf::from("tar.exe")
+}
+
+pub(super) fn windows_tar_zip_args(destination: &Path, names: &[OsString]) -> Vec<OsString> {
+    let mut args = vec![
+        OsString::from("-a"),
+        OsString::from("-cf"),
+        destination.as_os_str().to_os_string(),
+        OsString::from("--"),
+    ];
+    args.extend(names.iter().cloned());
+    args
+}
+
+pub(super) fn run_windows_tar_zip(staging: &Path, destination: &Path) -> Result<()> {
+    let dest_abs = lexical_absolute(destination).unwrap_or_else(|| destination.to_path_buf());
+    let names = staging_names(staging)?;
+    let tar_bin = windows_tar_program(env::var_os("SystemRoot").as_deref());
+    let mut cmd = Command::new(&tar_bin);
+    cmd.current_dir(staging)
+        .args(windows_tar_zip_args(&dest_abs, &names))
+        .stdin(Stdio::null());
+    apply_no_window(&mut cmd);
+    let output = cmd
+        .output()
+        .with_context(|| format!("failed to run {}", tar_bin.display()))?;
+    ensure_success("tar.exe", &output)
 }
 
 pub(super) fn run_zip(staging: &Path, destination: &Path) -> Result<()> {
-    if path_occupied(destination) {
-        fs::remove_file(destination).with_context(|| {
-            format!(
-                "failed to replace reserved archive {}",
-                destination.display()
-            )
+    let Some(zip_bin) = resolve_zip_bin(env::var_os("PATH").as_deref()) else {
+        bail!("neither {DITTO_BIN} nor zip is available");
+    };
+    let dest_abs = lexical_absolute(destination).unwrap_or_else(|| destination.to_path_buf());
+    if path_occupied(&dest_abs) {
+        fs::remove_file(&dest_abs).with_context(|| {
+            format!("failed to replace reserved archive {}", dest_abs.display())
         })?;
     }
     let names = staging_names(staging)?;
-    let output = Command::new(ZIP_BIN)
-        .current_dir(staging)
-        .arg("-r")
-        .arg("-X")
-        .arg("-y")
-        .arg("-q")
-        .arg(destination)
-        .args(&names)
-        .stdin(Stdio::null())
+    let mut cmd = Command::new(&zip_bin);
+    cmd.current_dir(staging)
+        .args(zip_command_args(&dest_abs, &names))
+        .stdin(Stdio::null());
+    apply_no_window(&mut cmd);
+    let output = cmd
         .output()
-        .with_context(|| format!("failed to run {ZIP_BIN}"))?;
+        .with_context(|| format!("failed to run {}", zip_bin.display()))?;
     ensure_success("zip", &output)
 }
 

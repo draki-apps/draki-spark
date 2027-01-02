@@ -77,7 +77,7 @@ pub(super) fn parse_appx_manifest(pkg_dir: &Path, xml: &str) -> Vec<(AppEntry, O
     let prop_name = xml_element_text(xml, "DisplayName").filter(|v| !is_ms_resource(v));
     let mut out = Vec::new();
     let mut rest = xml;
-    while let Some(start) = rest.find("<Application ") {
+    while let Some(start) = find_open_tag(rest, "Application") {
         let after = &rest[start..];
         let Some(end) = after.find("</Application>") else {
             break;
@@ -87,7 +87,9 @@ pub(super) fn parse_appx_manifest(pkg_dir: &Path, xml: &str) -> Vec<(AppEntry, O
         if xml_attr_in_tag(block, "AppListEntry").is_some_and(|v| v.eq_ignore_ascii_case("none")) {
             continue;
         }
-        let Some(exe_rel) = xml_tag_attr(block, "Application", "Executable") else {
+        let Some(exe_rel) = xml_tag_attr(block, "Application", "Executable")
+            .filter(|exe| is_safe_appx_executable(exe))
+        else {
             continue;
         };
         let vis_name = xml_attr_in_tag(block, "DisplayName").filter(|v| !is_ms_resource(v));
@@ -100,7 +102,11 @@ pub(super) fn parse_appx_manifest(pkg_dir: &Path, xml: &str) -> Vec<(AppEntry, O
         let name = vis_name
             .or_else(|| prop_name.clone())
             .unwrap_or_else(|| fallback.to_string());
-        let exe_path = pkg_dir.join(exe_rel.replace('\\', std::path::MAIN_SEPARATOR_STR));
+        let exe_path = pkg_dir.join(
+            exe_rel
+                .trim()
+                .replace(['\\', '/'], std::path::MAIN_SEPARATOR_STR),
+        );
         let mut keywords = Vec::new();
         let mut aliases = Vec::new();
         if let Some(id) = &identity {
@@ -142,15 +148,62 @@ fn xml_element_text(xml: &str, tag: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
+pub(super) fn is_safe_appx_executable(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with(['/', '\\'])
+        || trimmed.contains(':')
+        || trimmed.chars().any(char::is_control)
+        || Path::new(trimmed).is_absolute()
+    {
+        return false;
+    }
+    let mut has_segment = false;
+    for seg in trimmed.split(['/', '\\']) {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return false;
+        }
+        has_segment = true;
+    }
+    has_segment
+}
+
+fn find_open_tag(xml: &str, tag: &str) -> Option<usize> {
+    let prefix = format!("<{tag}");
+    let mut offset = 0;
+    while let Some(rel) = xml[offset..].find(&prefix) {
+        let idx = offset + rel;
+        let after_tag = idx + prefix.len();
+        if xml
+            .as_bytes()
+            .get(after_tag)
+            .is_some_and(u8::is_ascii_whitespace)
+        {
+            return Some(idx);
+        }
+        offset = after_tag;
+    }
+    None
+}
+
 fn xml_tag_attr(xml: &str, tag: &str, attr: &str) -> Option<String> {
-    let start = xml.find(&format!("<{tag} "))?;
+    let start = find_open_tag(xml, tag)?;
     let tag_body = &xml[start..];
     xml_attr_in_tag(&tag_body[..tag_body.find('>')?], attr)
 }
 
-fn xml_attr_in_tag(fragment: &str, attr: &str) -> Option<String> {
+pub(super) fn xml_attr_in_tag(fragment: &str, attr: &str) -> Option<String> {
     let pattern = format!("{attr}=\"");
-    let start = fragment.find(&pattern)? + pattern.len();
-    let val = fragment[start..start + fragment[start..].find('"')?].trim();
-    (!val.is_empty()).then(|| val.to_string())
+    let mut offset = 0;
+    while let Some(rel) = fragment[offset..].find(&pattern) {
+        let idx = offset + rel;
+        let val_start = idx + pattern.len();
+        let end = fragment[val_start..].find('"')?;
+        if idx > 0 && fragment.as_bytes()[idx - 1].is_ascii_whitespace() {
+            let val = fragment[val_start..val_start + end].trim();
+            return (!val.is_empty()).then(|| val.to_string());
+        }
+        offset = val_start + end + 1;
+    }
+    None
 }

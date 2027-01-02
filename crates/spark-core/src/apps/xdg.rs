@@ -184,18 +184,36 @@ pub(super) fn normalize_desktop_exec(raw: &str) -> Option<String> {
     if base == "flatpak" && args.first().is_some_and(|a| a == "run") {
         let mut command_override = None;
         let mut app_id = None;
-        for arg in args.iter().skip(1) {
+        let mut trailing_args = Vec::new();
+        let mut rest = args.iter().skip(1);
+        while let Some(arg) = rest.next() {
+            if app_id.is_some() {
+                trailing_args.push(arg.as_str());
+                continue;
+            }
             if let Some(cmd) = arg.strip_prefix("--command=") {
                 command_override = Some(cmd.to_string());
-            } else if !arg.starts_with('-') && app_id.is_none() {
+            } else if arg == "--command" {
+                command_override = rest.next().cloned();
+            } else if matches!(
+                arg.as_str(),
+                "--branch" | "--arch" | "--installation" | "--commit"
+            ) {
+                let _ = rest.next();
+            } else if !arg.starts_with('-') {
                 app_id = Some(arg.clone());
             }
         }
         if let Some(app_id) = app_id {
-            return Some(match command_override {
+            let mut key = match command_override {
                 Some(cmd) => format!("flatpak:{app_id}:{cmd}"),
                 None => format!("flatpak:{app_id}"),
-            });
+            };
+            if !trailing_args.is_empty() {
+                key.push('\0');
+                key.push_str(&trailing_args.join("\0"));
+            }
+            return Some(key);
         }
     }
     Some(if args.is_empty() {

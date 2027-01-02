@@ -49,11 +49,59 @@ fn zip_fallback_writes_a_real_archive_over_a_reserved_file() {
     let dir = tempfile::tempdir().unwrap();
     let staging = dir.path().join("stage");
     touch(&staging.join("a.txt"), b"hi");
+    touch(&staging.join("-TT"), b"flag-like-entry");
     let dest = dir.path().join("out.zip");
     touch(&dest, b"");
     run_zip(&staging, &dest).unwrap();
     assert_zip(&dest);
-    assert!(unzip_list(&dest).contains("a.txt"));
+    let listing = unzip_list(&dest);
+    assert!(listing.contains("a.txt"), "{listing}");
+    assert!(listing.contains("-TT"), "{listing}");
+}
+
+#[test]
+fn archive_argv_builders_terminate_flags_and_resolve_path_binaries() {
+    let dest = Path::new("/tmp/archive.zip");
+    let names = vec![OsString::from("-TT"), OsString::from("notes.txt")];
+    let zip_args = zip_command_args(dest, &names);
+    assert_eq!(
+        zip_args,
+        vec![
+            OsString::from("-r"),
+            OsString::from("-X"),
+            OsString::from("-y"),
+            OsString::from("-q"),
+            OsString::from("/tmp/archive.zip"),
+            OsString::from("--"),
+            OsString::from("-TT"),
+            OsString::from("notes.txt"),
+        ]
+    );
+
+    let win_dest = Path::new(r"C:\Temp\Spark Archive.zip");
+    let tar_args = windows_tar_zip_args(win_dest, &names);
+    assert_eq!(
+        tar_args,
+        vec![
+            OsString::from("-a"),
+            OsString::from("-cf"),
+            OsString::from(r"C:\Temp\Spark Archive.zip"),
+            OsString::from("--"),
+            OsString::from("-TT"),
+            OsString::from("notes.txt"),
+        ]
+    );
+    assert_eq!(windows_tar_program(None), PathBuf::from("tar.exe"));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let custom_bin = tmp.path().join("custom-bin");
+    fs::create_dir_all(&custom_bin).unwrap();
+    let fake_zip = custom_bin.join(if cfg!(windows) { "zip.exe" } else { "zip" });
+    touch(&fake_zip, b"stub");
+    assert_eq!(
+        resolve_zip_in_path(Some(custom_bin.as_os_str())),
+        Some(fake_zip)
+    );
 }
 
 #[test]

@@ -13,16 +13,24 @@ pub(crate) const CLR_INVALID: u32 = 0xFFFF_FFFF;
 
 #[cfg(target_os = "windows")]
 const POLL_INTERVAL: Duration = Duration::from_millis(12);
-#[cfg(target_os = "windows")]
-const VK_LBUTTON: i32 = 0x01;
-#[cfg(target_os = "windows")]
-const VK_RBUTTON: i32 = 0x02;
+pub(crate) const VK_LBUTTON: i32 = 0x01;
+pub(crate) const VK_RBUTTON: i32 = 0x02;
 #[cfg(target_os = "windows")]
 const VK_ESCAPE: i32 = 0x1B;
+pub(crate) const SM_SWAPBUTTON: i32 = 23;
 #[cfg(target_os = "windows")]
 const SRCCOPY: u32 = 0x00CC_0020;
 #[cfg(target_os = "windows")]
 const CAPTUREBLT: u32 = 0x4000_0000;
+
+/// Maps `(pick_vkey, cancel_vkey)` respecting Windows left-handed mouse setting (`SM_SWAPBUTTON`).
+pub(crate) fn picker_button_vkeys(swap_buttons: bool) -> (i32, i32) {
+    if swap_buttons {
+        (VK_RBUTTON, VK_LBUTTON)
+    } else {
+        (VK_LBUTTON, VK_RBUTTON)
+    }
+}
 
 /// Converts a Win32 `COLORREF` (`0x00BBGGRR`) into uppercase `#RRGGBB`, or `None` on `CLR_INVALID`.
 pub(crate) fn colorref_to_hex(colorref: u32) -> Option<String> {
@@ -88,6 +96,7 @@ struct Point {
 unsafe extern "system" {
     fn GetCursorPos(point: *mut Point) -> i32;
     fn GetAsyncKeyState(vkey: i32) -> i16;
+    fn GetSystemMetrics(index: i32) -> i32;
     fn GetDC(hwnd: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
     fn ReleaseDC(hwnd: *mut std::ffi::c_void, hdc: *mut std::ffi::c_void) -> i32;
 }
@@ -203,20 +212,28 @@ fn read_cursor_pixel_hex() -> anyhow::Result<String> {
 }
 
 #[cfg(target_os = "windows")]
+fn current_button_vkeys() -> (i32, i32) {
+    // SAFETY: `GetSystemMetrics(SM_SWAPBUTTON)` is thread-safe and queries button-swap state.
+    picker_button_vkeys(unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0)
+}
+
+#[cfg(target_os = "windows")]
 pub(super) async fn sample_screen_color() -> anyhow::Result<Option<String>> {
     let deadline = tokio::time::Instant::now() + PICKER_TIMEOUT;
+    let (pick_vk, cancel_vk) = current_button_vkeys();
     let mut state = ClickPollState::new(
-        is_vkey_down(VK_LBUTTON),
-        is_vkey_down(VK_ESCAPE) || is_vkey_down(VK_RBUTTON),
+        is_vkey_down(pick_vk),
+        is_vkey_down(VK_ESCAPE) || is_vkey_down(cancel_vk),
     );
 
     loop {
         if tokio::time::Instant::now() >= deadline {
             return Ok(None);
         }
-        let lbutton = is_vkey_down(VK_LBUTTON);
-        let cancel = is_vkey_down(VK_ESCAPE) || is_vkey_down(VK_RBUTTON);
-        match state.step(lbutton, cancel) {
+        let (pick_vk, cancel_vk) = current_button_vkeys();
+        let pick_down = is_vkey_down(pick_vk);
+        let cancel_down = is_vkey_down(VK_ESCAPE) || is_vkey_down(cancel_vk);
+        match state.step(pick_down, cancel_down) {
             PollAction::Cancel => return Ok(None),
             PollAction::Pick => return read_cursor_pixel_hex().map(Some),
             PollAction::Pending => tokio::time::sleep(POLL_INTERVAL).await,
@@ -242,6 +259,10 @@ mod tests {
 
     #[test]
     fn click_poll_state_waits_for_initial_release_and_handles_esc_cancel() {
+        assert_eq!(SM_SWAPBUTTON, 23);
+        assert_eq!(picker_button_vkeys(false), (VK_LBUTTON, VK_RBUTTON));
+        assert_eq!(picker_button_vkeys(true), (VK_RBUTTON, VK_LBUTTON));
+
         // Initial left button held down from clicking launcher item must NOT trigger immediately.
         let mut state = ClickPollState::new(true, false);
         assert_eq!(state.step(true, false), PollAction::Pending);

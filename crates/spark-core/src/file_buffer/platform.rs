@@ -9,15 +9,35 @@ use anyhow::{Context, Result, bail};
 
 use super::*;
 
-pub(super) const WIN_RECYCLE_BIN_PS: &str = "Add-Type -AssemblyName Microsoft.VisualBasic; \
+/// Silent non-interactive Win32 `SHFileOperationW` (`FO_DELETE = 3`, `FOF_ALLOWUNDO | FOF_NO_UI = 0x0654`)
+/// so locked files or non-recyclable drives return an immediate error instead of popping a hidden modal dialog.
+pub(super) const WIN_RECYCLE_BIN_PS: &str = "\
+Add-Type -TypeDefinition '\
+using System; using System.Runtime.InteropServices; \
+public static class SparkRecycle { \
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] \
+  struct SHFILEOPSTRUCT64 { public IntPtr hwnd; public uint wFunc; public string pFrom; public string pTo; public ushort fFlags; public int fAborted; public IntPtr hMap; public string lpszTitle; } \
+  [StructLayout(LayoutKind.Sequential, Pack = 1, CharSet = CharSet.Unicode)] \
+  struct SHFILEOPSTRUCT32 { public IntPtr hwnd; public uint wFunc; public string pFrom; public string pTo; public ushort fFlags; public int fAborted; public IntPtr hMap; public string lpszTitle; } \
+  [DllImport(\"shell32.dll\", EntryPoint = \"SHFileOperationW\", CharSet = CharSet.Unicode)] static extern int SHFileOp64(ref SHFILEOPSTRUCT64 op); \
+  [DllImport(\"shell32.dll\", EntryPoint = \"SHFileOperationW\", CharSet = CharSet.Unicode)] static extern int SHFileOp32(ref SHFILEOPSTRUCT32 op); \
+  public static void Recycle(string full) { \
+    int rc; int aborted; \
+    if (IntPtr.Size == 4) { var op = new SHFILEOPSTRUCT32 { wFunc = 3, pFrom = full + \"\\0\\0\", fFlags = 0x0654 }; rc = SHFileOp32(ref op); aborted = op.fAborted; } \
+    else { var op = new SHFILEOPSTRUCT64 { wFunc = 3, pFrom = full + \"\\0\\0\", fFlags = 0x0654 }; rc = SHFileOp64(ref op); aborted = op.fAborted; } \
+    if (rc != 0 || aborted != 0) { throw new InvalidOperationException(\"SHFileOperationW failed: 0x\" + rc.ToString(\"X\")); } \
+  } \
+}'; \
 $n = [int]$env:SPARK_PATH_COUNT; \
 for ($i = 0; $i -lt $n; $i++) { \
   $p = [Environment]::GetEnvironmentVariable(\"SPARK_PATH_$i\"); \
-  if ([System.IO.Directory]::Exists($p)) { \
-    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') \
-  } elseif ([System.IO.File]::Exists($p)) { \
-    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') \
-  } else { throw \"Path not found: $p\" } \
+  if ([string]::IsNullOrWhiteSpace($p)) { throw 'Empty path' }; \
+  $full = [System.IO.Path]::GetFullPath($p); \
+  if ($full.StartsWith('\\\\?\\UNC\\')) { $full = '\\\\' + $full.Substring(8) } elseif ($full.StartsWith('\\\\?\\')) { $full = $full.Substring(4) }; \
+  $root = [System.IO.Path]::GetPathRoot($full); \
+  if ($full.Length -gt $root.Length) { $full = $full.TrimEnd('\\', '/') }; \
+  try { $null = [System.IO.File]::GetAttributes($full) } catch { throw \"Path not found: $full\" }; \
+  [SparkRecycle]::Recycle($full) \
 }";
 
 const MACOS_TRASH_APPLESCRIPT: &str = "on run argv\n\
@@ -40,15 +60,17 @@ pub(super) fn open_paths(paths: &[PathBuf]) -> Result<()> {
         return Ok(());
     }
     let (gio, gio_args) = linux_gio_open_argv(paths);
-    match Command::new(gio)
-        .args(&gio_args)
-        .stdin(Stdio::null())
-        .output()
-    {
+    let mut cmd = Command::new(gio);
+    cmd.args(&gio_args);
+    match output_with_timeout(&mut cmd, PLATFORM_CMD_TIMEOUT, "gio open") {
         Ok(output) => ensure_success(gio, &output),
         Err(err) if err.kind() == ErrorKind::NotFound => {
             for path in paths {
-                run_checked_cmd("xdg-open", "xdg-open", &[path.as_os_str().to_os_string()])?;
+                run_checked_cmd(
+                    "xdg-open",
+                    "xdg-open",
+                    &[OsString::from("--"), path.as_os_str().to_os_string()],
+                )?;
             }
             Ok(())
         }
@@ -90,19 +112,26 @@ pub(super) fn reveal_paths(paths: &[PathBuf]) -> Result<()> {
     }
     if cfg!(target_os = "windows") {
         for path in paths {
-            let (prog, args) = windows_reveal_argv(path);
-            run_explorer_command(prog, &args)?;
+            let (prog, raw_arg) = windows_reveal_raw_arg(path);
+            run_explorer_select_command(prog, &raw_arg)?;
         }
         return Ok(());
     }
-    if let Ok((prog, args)) = linux_show_items_argv(paths)
-        && let Ok(output) = Command::new(prog).args(&args).stdin(Stdio::null()).output()
-        && output.status.success()
-    {
-        return Ok(());
+    if let Ok((prog, args)) = linux_show_items_argv(paths) {
+        let mut cmd = Command::new(prog);
+        cmd.args(&args);
+        if let Ok(output) = output_with_timeout(&mut cmd, PLATFORM_CMD_TIMEOUT, prog)
+            && output.status.success()
+        {
+            return Ok(());
+        }
     }
     for dir in linux_reveal_fallback_dirs(paths) {
-        run_checked_cmd("xdg-open", "xdg-open", &[dir.into_os_string()])?;
+        run_checked_cmd(
+            "xdg-open",
+            "xdg-open",
+            &[OsString::from("--"), dir.into_os_string()],
+        )?;
     }
     Ok(())
 }
@@ -124,13 +153,16 @@ pub(super) fn trash_paths(paths: &[PathBuf]) -> Result<()> {
     if cfg!(target_os = "windows") {
         let (prog, args, envs) = windows_recycle_bin_invocation(paths);
         let mut cmd = Command::new(prog);
-        cmd.args(&args).envs(envs).stdin(Stdio::null());
+        cmd.args(&args).envs(envs);
         apply_no_window(&mut cmd);
-        let out = cmd.output().context("failed to invoke Recycle Bin")?;
+        let out = output_with_timeout(&mut cmd, PLATFORM_CMD_TIMEOUT, "Recycle Bin")
+            .context("failed to invoke Recycle Bin")?;
         return ensure_success(prog, &out);
     }
     let (prog, args) = linux_trash_argv(paths);
-    match Command::new(prog).args(&args).stdin(Stdio::null()).output() {
+    let mut cmd = Command::new(prog);
+    cmd.args(&args);
+    match output_with_timeout(&mut cmd, PLATFORM_CMD_TIMEOUT, "gio trash") {
         Ok(out) => ensure_success(prog, &out),
         Err(err) if err.kind() == ErrorKind::NotFound => {
             let trash_dir = dirs::data_local_dir()
@@ -159,10 +191,21 @@ pub(super) fn windows_open_argv(path: &Path) -> (&'static str, Vec<OsString>) {
     ("explorer.exe", vec![windows_native_path_arg(path)])
 }
 
-pub(super) fn windows_reveal_argv(path: &Path) -> (&'static str, Vec<OsString>) {
-    let mut select = OsString::from("/select,");
-    select.push(windows_native_path_arg(path));
-    ("explorer.exe", vec![select])
+/// Formats `/select,"<native_path>"` for `CommandExt::raw_arg` so `explorer.exe` handles
+/// filenames containing commas `,` without spaces (e.g. `C:\Docs\a,b.txt`) without splitting.
+pub(super) fn windows_reveal_raw_arg(path: &Path) -> (&'static str, OsString) {
+    let native = windows_native_path_arg(path);
+    if let Some(text) = native.to_str() {
+        let sanitized = text.replace('"', "");
+        return (
+            "explorer.exe",
+            OsString::from(format!("/select,\"{sanitized}\"")),
+        );
+    }
+    let mut raw = OsString::from("/select,\"");
+    raw.push(native);
+    raw.push("\"");
+    ("explorer.exe", raw)
 }
 
 fn windows_native_path_arg(path: &Path) -> OsString {
@@ -175,69 +218,9 @@ fn windows_native_path_arg(path: &Path) -> OsString {
 }
 
 pub(super) fn linux_gio_open_argv(paths: &[PathBuf]) -> (&'static str, Vec<OsString>) {
-    let mut args = vec![OsString::from("open")];
+    let mut args = vec![OsString::from("open"), OsString::from("--")];
     args.extend(paths.iter().map(|p| p.as_os_str().to_os_string()));
     ("gio", args)
-}
-
-pub(super) fn linux_show_items_argv(paths: &[PathBuf]) -> Result<(&'static str, Vec<OsString>)> {
-    ensure_nonempty(paths)?;
-    let uris: Vec<String> = paths
-        .iter()
-        .map(|p| Ok(format!("'{}'", file_uri_for_dbus(p)?)))
-        .collect::<Result<_>>()?;
-    let array_arg = format!("[{}]", uris.join(", "));
-    let args = [
-        "call",
-        "--session",
-        "--dest",
-        "org.freedesktop.FileManager1",
-        "--object-path",
-        "/org/freedesktop/FileManager1",
-        "--method",
-        "org.freedesktop.FileManager1.ShowItems",
-        &array_arg,
-        "",
-    ]
-    .into_iter()
-    .map(OsString::from)
-    .collect();
-    Ok(("gdbus", args))
-}
-
-pub(super) fn file_uri_for_dbus(path: &Path) -> Result<String> {
-    let abs = lexical_absolute(path).unwrap_or_else(|| path.to_path_buf());
-    if let Ok(url) = url::Url::from_file_path(&abs) {
-        return Ok(url.as_str().replace('\'', "%27"));
-    }
-    let raw = abs.to_string_lossy().replace('\\', "/");
-    let mut encoded = String::from("file://");
-    if !raw.starts_with('/') {
-        encoded.push('/');
-    }
-    for byte in raw.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~' | b':') {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    Ok(encoded)
-}
-
-pub(super) fn linux_reveal_fallback_dirs(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    for path in paths {
-        let dir = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(path)
-            .to_path_buf();
-        if !dirs.contains(&dir) {
-            dirs.push(dir);
-        }
-    }
-    dirs
 }
 
 pub(super) fn linux_trash_argv(paths: &[PathBuf]) -> (&'static str, Vec<OsString>) {
@@ -281,17 +264,63 @@ pub(super) fn windows_recycle_bin_invocation(
     ("powershell.exe", args, envs)
 }
 
+/// Formats Unix seconds into Freedesktop Trash `YYYY-MM-DDTHH:MM:SS` UTC via Howard Hinnant's civil-from-days.
+pub(super) fn format_utc_trash_timestamp(unix_secs: u64) -> String {
+    let days = i64::try_from(unix_secs / 86_400).unwrap_or(0);
+    let rem = unix_secs % 86_400;
+    let (hour, minute, second) = (rem / 3_600, (rem % 3_600) / 60, rem % 60);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}")
+}
+
+/// Percent-encodes all bytes outside `[A-Za-z0-9._~/-]` for Freedesktop `.trashinfo` `Path=`.
+pub(super) fn encode_trashinfo_path_bytes(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    for &byte in bytes {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'~' | b'/' | b'-') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+pub(super) fn encode_trashinfo_path(src: &Path) -> String {
+    let abs = lexical_absolute(src).unwrap_or_else(|| src.to_path_buf());
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        encode_trashinfo_path_bytes(abs.as_os_str().as_bytes())
+    }
+    #[cfg(not(unix))]
+    {
+        encode_trashinfo_path_bytes(abs.to_string_lossy().as_bytes())
+    }
+}
+
 pub(super) fn xdg_trash_fallback(paths: &[PathBuf], trash_root: &Path) -> Result<()> {
     let files_dir = trash_root.join("files");
     let info_dir = trash_root.join("info");
     fs::create_dir_all(&files_dir).context("failed to create XDG Trash/files")?;
     fs::create_dir_all(&info_dir).context("failed to create XDG Trash/info")?;
-    let epoch = SystemTime::now()
+    let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    let deletion_date = format_utc_trash_timestamp(now_secs);
     for src in paths {
         let base = display_name(src);
+        let encoded_path = encode_trashinfo_path(src);
         let mut chosen = None;
         for attempt in 1..10_000usize {
             let name = if attempt == 1 {
@@ -311,8 +340,7 @@ pub(super) fn xdg_trash_fallback(paths: &[PathBuf], trash_root: &Path) -> Result
             {
                 Ok(mut file) => {
                     let body = format!(
-                        "[Trash Info]\nPath={}\nDeletionDate=1970-01-01T00:00:00\n# epoch={epoch}\n",
-                        src.to_string_lossy()
+                        "[Trash Info]\nPath={encoded_path}\nDeletionDate={deletion_date}\n"
                     );
                     file.write_all(body.as_bytes())?;
                     chosen = Some((dest_path, info_path));
@@ -331,62 +359,4 @@ pub(super) fn xdg_trash_fallback(paths: &[PathBuf], trash_root: &Path) -> Result
         }
     }
     Ok(())
-}
-
-pub(super) fn resolve_linux_app_command(app: &str) -> String {
-    if app.eq_ignore_ascii_case(VS_CODE_APP_NAME) {
-        "code".to_string()
-    } else {
-        app.to_string()
-    }
-}
-
-pub(super) fn resolve_windows_app_command(app: &str) -> PathBuf {
-    if app.eq_ignore_ascii_case(VS_CODE_APP_NAME) {
-        for (var, sub) in [
-            ("LOCALAPPDATA", r"Programs\Microsoft VS Code\Code.exe"),
-            ("ProgramFiles", r"Microsoft VS Code\Code.exe"),
-        ] {
-            if let Some(base) = std::env::var_os(var) {
-                let candidate = PathBuf::from(base).join(sub);
-                if candidate.is_file() {
-                    return candidate;
-                }
-            }
-        }
-        return PathBuf::from("code.cmd");
-    }
-    PathBuf::from(app)
-}
-
-fn run_checked_cmd(bin: &str, label: &str, args: &[OsString]) -> Result<()> {
-    let output = Command::new(bin)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .with_context(|| format!("failed to run {bin}"))?;
-    ensure_success(label, &output)
-}
-
-fn run_explorer_command(program: &str, args: &[OsString]) -> Result<()> {
-    let mut cmd = Command::new(program);
-    cmd.args(args).stdin(Stdio::null());
-    apply_no_window(&mut cmd);
-    let output = cmd
-        .output()
-        .with_context(|| format!("failed to run {program}"))?;
-    if output.status.success() || (output.status.code() == Some(1) && output.stderr.is_empty()) {
-        return Ok(());
-    }
-    ensure_success(program, &output)
-}
-
-fn apply_no_window(cmd: &mut Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    #[cfg(not(windows))]
-    let _ = cmd;
 }
