@@ -3,7 +3,7 @@ id: github
 title: GitHub
 trigger: gh
 category: wasm
-summary: Search GitHub repositories, issues, and pull requests or jump directly to owner/repo
+summary: Search GitHub repositories, issues, and pull requests with Keychain-backed PAT auth and HTTPS-only API access
 ---
 
 import { Callout } from '../mdx-components.tsx';
@@ -38,11 +38,12 @@ gh pr:repo:rust-lang/rust
 | Repository / `owner/repo` | Opens repo in browser | Copy URL, Copy `git clone` command |
 | Issue / Pull Request | Opens issue or PR in browser | Copy URL |
 
-<Callout kind="tip" title="Higher Rate Limits & Private Repos">
-  Save a Personal Access Token under **Settings → Plugins → GitHub Token** to send `Authorization: Bearer <token>`, increasing API rate limits and unlocking private repository search.
+<Callout kind="tip" title="Higher Rate Limits, Private Repos & Keychain Storage">
+  Save a Personal Access Token under **Settings → Plugins → GitHub Token** to send `Authorization: Bearer <token>`, increasing API rate limits and unlocking private repository search. The token is stored only in your OS Keychain/credential store (`dev.draki.spark.plugin.github:github_token`) and is never echoed back to the UI or written to plugin KV; legacy plaintext tokens are migrated automatically. Requests are HTTPS-only to `api.github.com`—plain `http://`, embedded credentials, private/link-local/metadata hosts, and other domains are rejected—and raw tokens are never logged.
 </Callout>
 
 ## Permissions
 
-- Capabilities: `http`
-- Allowed domains: `api.github.com`
+- Capabilities: `http`, `secrets`
+- Allowed domains: `api.github.com` (HTTPS-only; plain `http://`, embedded credentials, and SSRF/private/metadata hosts are rejected)
+- Secret slot: `dev.draki.spark.plugin.github:github_token` (macOS Keychain, Windows Credential Manager, or GNOME Keyring / Secret Service)

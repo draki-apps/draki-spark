@@ -3,7 +3,7 @@ id: hotkeys
 title: Hotkeys, Vim Mode & General Settings
 trigger: Alt+Space
 category: feature
-summary: Global summon shortcuts, macOS Spotlight replacement, plugin hotkeys, Vim/Leap navigation, Launch at Login, and differential updates
+summary: Global summon shortcuts, macOS Spotlight replacement, plugin hotkeys, cross-OS launcher bindings, opt-in Vim/Leap navigation, Launch at Login, and differential updates
 ---
 
 import { Callout } from '../mdx-components.tsx';
@@ -48,21 +48,35 @@ Configured in `<config_dir>/plugin_hotkeys.json` to jump straight into a plugin 
 | Shortcut | Action |
 | :--- | :--- |
 | `↑` / `↓` | Move selection up / down |
-| `↩` / `⌘↩` | Execute primary action |
-| `→` / `⌘→` | Preview selected item or drill into folder |
-| `←` / `⌘←` | Step back to parent folder / close preview / leave trigger |
-| `Tab` / `⇧Tab` | Cycle directory ring tools (`Files` / `rg` / `crate` / `npm`) or view modes |
+| `↩` / `CmdOrCtrl+↩` | Execute primary action |
+| `→` / `CmdOrCtrl+→` | Preview selected item or drill into folder |
+| `←` / `CmdOrCtrl+←` | Step back to parent folder / close preview / leave trigger |
+| `CmdOrCtrl+P` | Toggle split preview open/close on macOS, Windows, and Linux |
+| `CmdOrCtrl+K` | Toggle the Action Drawer |
+| `Tab` / `Shift+Tab` | Cycle the stacked context switcher (active tool ring / view modes; `Shift+Tab` reverses) |
 | `Alt+1` … `Alt+5` | Run secondary footer actions 1–5 |
-| `⌘K` | Toggle Action Drawer |
 | `⌘Y` | macOS Quick Look on selected or previewed file |
-| `⌘⇧B` / `Alt+B` | Toggle file/folder in **File Buffer** (`buf`) |
-| `⌘R` / `Ctrl+R` / `⇧↩` | Reveal selected item in Finder / File Explorer / GNOME Files |
-| `⌘⇧C` | Copy selected path or item text |
-| `⌘,` / `Ctrl+,` | Open Spark Settings (`Esc` or `⌘W` closes) |
+| `CmdOrCtrl+Shift+B` / `Alt+B` | Toggle file/folder in **File Buffer** (`buf`) |
+| `CmdOrCtrl+R` / `Shift+↩` | Reveal selected item in Finder / File Explorer / GNOME Files |
+| `CmdOrCtrl+Shift+C` | Copy selected path or item text |
+| `CmdOrCtrl+,` | Open Spark Settings (`Esc` or `CmdOrCtrl+W` closes) |
+
+`CmdOrCtrl+...` renders as `⌘` on macOS and `Ctrl+` on Windows/Linux. `CmdOrCtrl+P` and `CmdOrCtrl+K` are registered after Vim Insert's Emacs `Ctrl+P` / `Ctrl+K` bindings, so they always toggle Preview and the Action Drawer on every OS. `Tab` also moves between fields in the snippet Fill overlay, where `Shift+Tab` moves backward.
+
+### Escape Tiers
+
+With Vim / Leap mode **off**, `Esc` walks up one layer at a time:
+
+| Tier | What `Esc` closes |
+| :--- | :--- |
+| 1 | Any open overlay: Mark Set/Jump mode, Action Drawer, snippet Fill overlay, cheatsheet, or onboarding |
+| 2 | The open preview pane (query and launcher stay visible) |
+| 3 | The current query / active trigger, returning to the root launcher |
+| 4 | The launcher window itself |
 
 ## Vim / Leap Mode
 
-Enabled by default (`vim_mode` in `preferences.json`; toggle under **Settings → General**). Press `Shift+/` (`?`) in Normal mode anytime to view the in-launcher cheatsheet.
+Opt-in via `vim_mode` in `preferences.json` (toggle under **Settings → General → Vim / Leap Mode**). When disabled, Spark uses standard non-modal navigation and the tiered `Esc` behavior above. When enabled, press `Shift+/` (`?`) in Normal mode anytime to view the in-launcher cheatsheet; `Esc` or `Ctrl+[` enters Normal mode, and `Esc` again at Normal with no overlays hides the launcher.
 
 ### Insert Mode
 
@@ -70,7 +84,7 @@ Enabled by default (`vim_mode` in `preferences.json`; toggle under **Settings �
 | :--- | :--- |
 | `Esc` / `Ctrl+[` | Enter Normal mode |
 | `Ctrl+N` / `Ctrl+J` | Move selection down |
-| `Ctrl+P` / `Ctrl+K` | Move selection up |
+| `Ctrl+P` / `Ctrl+K` | Move selection up (macOS Insert mode; `CmdOrCtrl+P` still toggles Preview and `CmdOrCtrl+K` still toggles the Action Drawer) |
 | `Ctrl+U` / `⌘⌫` | Clear query |
 
 ### Normal Mode
@@ -92,3 +106,16 @@ Enabled by default (`vim_mode` in `preferences.json`; toggle under **Settings �
 | `Shift+J` / `Shift+K` | Scroll preview pane down / up |
 | `m` / `'` | Enter Mark Set / Mark Jump mode |
 | `Q` `W` `E` `R` | Toggle Live Grep (`rg`) flags (`Aa`, `\b`, `.*`, `.git`) |
+
+### Action Drawer (`CmdOrCtrl+K`)
+
+| Context | Shortcut | Action |
+| :--- | :--- | :--- |
+| Drawer | `↑` / `↓`, `Ctrl+N` / `Ctrl+J`, `Ctrl+P` / `Ctrl+K` (macOS Insert) | Move between actions |
+| Drawer | `↩` | Run the selected action |
+| Drawer while filtering | `Alt+1`–`Alt+9` / `CmdOrCtrl+1`–`CmdOrCtrl+9` | Run action slot 1–9 |
+| Vim Drawer Normal | `1`–`9`, `j` / `k`, `0` / `Shift+G` | Run slot or navigate the list |
+| Vim Drawer Normal | `i` / `/` | Enter drawer Insert (filter) mode |
+| Vim Drawer Normal | `Space` / `l` / `↩` | Run the selected action |
+| Vim Drawer Normal | `h` / `q` | Close the drawer |
+| Drawer | `Esc` / `CmdOrCtrl+K` | `Esc` leaves Vim Insert → Normal, then closes; `CmdOrCtrl+K` toggles the drawer |

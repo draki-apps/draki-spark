@@ -3,20 +3,56 @@ id: ai
 title: AI Chat & Models
 trigger: gpt
 category: wasm
-summary: Launch ChatGPT, Grok, Claude, Gemini, or Perplexity sessions with @model selection
+summary: Stream Quick AI answers with BYOK or local Ollama, or launch ChatGPT, Grok, Claude, Gemini, and Perplexity sessions
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # AI Chat & Models
 
+Run **Quick AI** inline with your own API keys or a local Ollama model, and launch chat sessions directly in **ChatGPT**, **Grok**, **Claude**, **Gemini**, or **Perplexity**—all from the `gpt` trigger.
+
+## Quick AI (BYOK & Local Streaming)
+
+Quick AI streams responses directly inside Spark with cancellation support. Type a prompt or preset after `gpt` / `ai`; the **Quick AI** row appears first, while browser chat sessions remain available below it.
+
+| Input | Behavior |
+| :--- | :--- |
+| `gpt <prompt>` / `ai <prompt>` | Freeform Quick AI prompt |
+| `gpt fix <text>` | Fix grammar, spelling, and phrasing |
+| `gpt summarize <text>` | Summarize into crisp bullet points |
+| `gpt explain <text>` | Explain code or a technical concept step by step |
+| `gpt translate <text>` | Translate between English and Chinese, or specify another target language |
+| `gpt concise <text>` | Tighten wording without losing facts |
+| `<custom keyword> <text>` | Run a user-defined Quick AI command |
+
+Presets with no inline text fall back to the current selection or clipboard. Custom commands are managed in the **Quick AI Provider** settings and stored in `<config_dir>/ai.json`.
+
+### Providers & Configuration
+
+| Provider | Default endpoint | Key / Transport |
+| :--- | :--- | :--- |
+| OpenAI | `https://api.openai.com/v1` | API key required (OS Keychain) |
+| Anthropic | `https://api.anthropic.com/v1` | API key required |
+| Gemini | `https://generativelanguage.googleapis.com/v1beta` | API key required |
+| OpenRouter | `https://openrouter.ai/api/v1` | API key required |
+| Ollama | `http://127.0.0.1:11434` | Local, no API key; NDJSON streaming |
+| OpenAI-Compatible | `http://127.0.0.1:1234/v1` | Optional API key; use `https://` for remote servers |
+
+- Non-secret Quick AI settings (`provider`, `base_url`, `model`, `temperature`, `max_tokens`, and custom commands) live in `<config_dir>/ai.json`.
+- **API keys are stored only in your OS Keychain** (`dev.draki.spark.ai:<provider>` — macOS Keychain, Windows Credential Manager, GNOME Keyring / Secret Service), shown only as a masked preview, and never written to `ai.json`.
+- Remote providers enforce `https://`. Plain `http://` is allowed only on loopback hosts (`localhost`, `127.0.0.1`, `[::1]`) with Ollama or OpenAI-Compatible; cloud metadata and link-local targets are rejected, credentials cannot be embedded in the base URL, and redirects are disabled.
+- The **Quick AI Provider** settings let you switch provider, edit the base URL/model, save or clear the API key, run **Test Connection**, and manage **Custom AI Commands** (keyword, system prompt, and prompt template).
+
+## Web Chat Sessions & @model Selection
+
 Start a new chat session directly in **ChatGPT**, **Grok**, **Claude**, **Gemini**, or **Perplexity** from the launcher without needing API keys.
 
-## Triggers & Provider Scoping
+### Triggers & Provider Scoping
 
 | Trigger | Scope |
 | :--- | :--- |
-| `gpt` / `ai` | All providers (your default model appears first) |
+| `gpt` / `ai` | Quick AI rows + all providers (your default model appears first) |
 | `claude` | Claude models (`claude-sonnet`, `claude-opus`) |
 | `grok` | Grok models (`grok-4.7`, `grok-4.6`) |
 | `gemini` | Gemini models (`gemini-2.5-pro`, `gemini-2.5-flash`) |
@@ -24,27 +60,30 @@ Start a new chat session directly in **ChatGPT**, **Grok**, **Claude**, **Gemini
 
 Prefix your prompt with `@<model>` to target a specific model, such as `@gpt-5`, `@gpt-4o`, `@o3`, `@o4-mini`, `@grok-4.7`, `@sonnet`, `@opus`, `@gemini-pro`, `@flash`, or `@pplx`.
 
-## Examples
+### Examples
 
 ```text
 gpt explain rust lifetimes
+gpt fix teh typo
 gpt @o3 prove sqrt(2) is irrational
 claude @opus review this diff
 pplx latest rust release notes
 ```
 
-## Actions
+### Actions
 
 | Action | Shortcut | Behavior |
 | :--- | :--- | :--- |
-| Open Session | `↩` | Opens the selected provider in your browser with the prompt pre-filled |
+| Ask Quick AI | `↩` on a Quick AI row | Streams the prompt inline in Spark |
+| Open Session | `↩` on a browser model row | Opens the selected provider in your browser with the prompt pre-filled |
 | Set as Default AI Model | Action drawer | Pins the selected model first (stored in plugin KV `default_model`) |
-| Copy Prompt | Action drawer | Available on Gemini rows (Gemini web does not accept URL prompt params) |
+| Copy Prompt | Action drawer | Copies the prompt to the clipboard (Gemini web does not accept URL prompt params) |
 
-<Callout kind="tip" title="Autocomplete with Tab">
-  Type `gpt` with no prompt to browse featured models, then press `Tab` on any row to insert `<trigger> @<model> ` into the query bar.
+<Callout kind="tip" title="Autocomplete & Context Cycling">
+  Type `gpt` with no prompt to browse featured models, then press `→` / `CmdOrCtrl+→` on any row to insert `<trigger> @<model> ` into the query bar. Where a trigger exposes multiple views or directory tools, `Tab` / `Shift+Tab` cycles the stacked context switcher.
 </Callout>
 
 ## Permissions
 
-- Capabilities: `http` (no API keys required; launches web sessions)
+- Plugin capabilities: `http` (web session rows; no API keys required)
+- Quick AI streaming runs in the native host with OS Keychain key storage and an HTTPS/loopback URL guard; API keys are never stored in the plugin or `ai.json`.

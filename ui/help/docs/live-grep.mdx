@@ -10,7 +10,7 @@ import { Callout } from '../mdx-components.tsx';
 
 # Live Grep
 
-Search source code and text files in the active directory—captured automatically from Finder, Windows File Explorer (`Shell.Application`), GNOME Files / Nautilus (`org.freedesktop.FileManager1`), your frontmost terminal (`proc_pidinfo`, Windows PEB CWD, or `/proc/<pid>/cwd`), or a focused `tmux` pane—using `ripgrep` (`rg`) with syntax-highlighted inline match previews.
+Search source code and text files in the active directory—captured automatically from Finder, Windows File Explorer (`Shell.Application`), GNOME Files / Nautilus (`org.freedesktop.FileManager1`), your frontmost terminal (`proc_pidinfo`, Windows PEB CWD, or `/proc/<pid>/cwd`), or a focused `tmux` pane—using `ripgrep` (`rg`) with syntax-highlighted inline match previews. Every matched span is highlighted, including multiple matches per line for regex, case-insensitive, and whole-word searches.
 
 ## Trigger & Syntax
 
@@ -45,6 +45,7 @@ rg ~/projects/app --hidden unwrap
 | Action | Shortcut | Behavior |
 | :--- | :--- | :--- |
 | Open File | `↩` | Opens the matched file |
+| Toggle Preview | `CmdOrCtrl+P` | Opens or closes the split preview |
 | Copy Path | `⌘C` / `Ctrl+C` | Copies the full file path |
 | Copy `file:line` | `⇧⌘C` | Copies `<path>:<line>` for quick editor jumps |
 | Reveal in File Manager | Action drawer | Reveals the file in Finder, File Explorer, or GNOME Files |

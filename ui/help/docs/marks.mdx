@@ -12,7 +12,7 @@ import { Callout } from '../mdx-components.tsx';
 
 Inspired by `marks.nvim` and Harpoon, **Marks** let you pin up to **26** frequently visited folders, files, apps, or URLs to single-letter slots (`'a` through `'z'`) and jump back to them in two keystrokes—from anywhere in Spark.
 
-> **Example:** Pin your main monorepo to `'w`, your notes folder to `'n`, and your CI dashboard to `'c`. Later, press `Esc` then `'w` to browse your monorepo immediately inside Spark.
+> **Example:** Pin your main monorepo to `'w`, your notes folder to `'n`, and your CI dashboard to `'c`. Later, press `Esc` then `'w` (with Vim / Leap mode enabled) to browse your monorepo immediately inside Spark.
 
 ## What You Can Pin
 
@@ -34,15 +34,15 @@ Spark automatically infers the target kind whenever you pin a selected launcher 
 ### 1. Pin a Mark (`m` + `a–z`)
 
 1. Search for or browse to any folder, file, app, or URL in Spark.
-2. Press `Esc` (or `Ctrl+[`) to enter **Vim Normal mode**.
+2. With Vim / Leap mode enabled, press `Esc` (or `Ctrl+[`) to enter **Vim Normal mode**.
 3. Press `m` — the query bar displays an amber **`MARK · a-z`** badge.
 4. Press any letter `a`–`z` (uppercase is normalized to lowercase) to assign that slot.
 
-You can also open the **Action Drawer** (`⌘K`) on any pinnable item and choose **Pin to Mark (m + a-z)**. Re-pinning an existing mark row lets you copy or move it to a different letter slot; assigning an occupied slot overwrites it.
+You can also open the **Action Drawer** (`CmdOrCtrl+K` — `⌘K` on macOS, `Ctrl+K` on Windows/Linux) on any pinnable item and choose **Pin to Mark (m + a-z)**. Re-pinning an existing mark row lets you copy or move it to a different letter slot; assigning an occupied slot overwrites it.
 
 ### 2. Instant Jump Mode (`'` + `a–z`)
 
-1. Press `Esc` to enter **Vim Normal mode**.
+1. With Vim / Leap mode enabled, press `Esc` to enter **Vim Normal mode**.
 2. Press `'` — Spark displays a purple **`MARKS · 'a-z`** badge and snapshots your current list.
 3. Press any letter `a`–`z` to jump immediately, or navigate with `↑` / `↓` and press `↩`.
 4. Press `⌫` (`Backspace` / `Delete`) on a highlighted row to remove that mark in place.
@@ -89,8 +89,10 @@ Hover any chip to see `<label> · <target>`, or click it directly to jump withou
 | Mark Jump Mode | `⌫` / `Delete` | Remove the highlighted mark |
 | Mark Set / Jump | `Esc` / `Ctrl+[` | Cancel and restore previous view |
 | Insert Mode | `mk [filter]` / `'[filter]` | Filter pinned marks in the result list |
-| Action Drawer (`⌘K`) | **Pin to Mark** / **Remove Mark** | Pin or unpin the selected item |
+| Action Drawer (`CmdOrCtrl+K`) | **Pin to Mark** / **Remove Mark** | Pin or unpin the selected item |
 | After Folder Jump | `Ctrl+O` (Normal) | Return to your previous query via jump list |
+
+`Esc` and `Ctrl+[` enter Vim Normal mode only when `vim_mode` is enabled in **Settings → General**; with Vim mode off, use `mk`, `'`, Mark chips, or the Action Drawer instead.
 
 ## Concrete Workflows
 
@@ -104,7 +106,7 @@ Hover any chip to see `<label> · <target>`, or click it directly to jump withou
 ### Pin a Live Browser Tab or Bookmark URL
 
 1. Search open tabs (`tab `) or bookmarks (`bm `) for a frequently visited dashboard URL.
-2. Press `⌘K`, choose **Pin to Mark (m + a-z)**, and press `g`.
+2. Press `CmdOrCtrl+K`, choose **Pin to Mark (m + a-z)**, and press `g`.
 3. Jump straight to that dashboard anytime with `Esc` then `'g`, `'g` + `↩`, or by clicking the `'g` chip.
 
 ## Storage & `marks.json`
@@ -141,7 +143,7 @@ Marks are stored atomically (temp file + rename) in `marks.json` inside your Spa
 ### Pressing `m` or `'` types into the search box?
 - Make sure **Vim / Leap Mode** is enabled in **Settings → General**.
 - Press `Esc` (or `Ctrl+[`) first so Spark switches from **Insert** to **Normal** mode before pressing `m` or `'`.
-- Even with Vim Mode off, you can always use `mk`, `'`, clickable query-bar chips, and the Action Drawer (`⌘K`).
+- Even with Vim Mode off, you can always use `mk`, `'`, clickable query-bar chips, and the Action Drawer (`CmdOrCtrl+K`).
 
 ### Toast says "Select a file, folder, app, or URL to pin"?
 - The currently highlighted item is a non-pinnable row (such as a calculator result, clipboard entry, or notice row). Select a file, directory, `.app`, bookmark, or URL instead.

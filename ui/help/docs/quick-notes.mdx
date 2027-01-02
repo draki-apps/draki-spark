@@ -3,14 +3,14 @@ id: quick-notes
 title: Quick Notes
 trigger: note
 category: wasm
-summary: Capture timestamped Markdown scratchpad notes, search #tags, and manage $CONFIG/notes
+summary: Capture timestamped Markdown scratchpad notes, search #tags, and sync $CONFIG/notes over WebDAV with conflict protection
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # Quick Notes (`note`)
 
-Quick Notes (`note`, aliases: `notes`, `memo`) gives you an instant, capability-sandboxed Markdown scratchpad and note manager stored as plain `.md` files inside `$CONFIG/notes` across **macOS**, **Windows**, and **Linux** (**速记便签 / Markdown 草稿本**).
+Quick Notes (`note`, aliases: `notes`, `memo`) gives you an instant, capability-sandboxed Markdown scratchpad and note manager stored as plain `.md` files inside `$CONFIG/notes` across **macOS**, **Windows**, and **Linux**, with bidirectional WebDAV sync and non-destructive conflict protection (**速记便签 / Markdown 草稿本**).
 
 ## Triggers & Daily Workflows / 触发词与日常用法
 
@@ -34,13 +34,27 @@ memo standup
 
 ## Actions / 快捷操作
 
-| Action | Shortcut | Behavior / 说明 |
+| Action | Access / 入口 | Behavior / 说明 |
 | :--- | :--- | :--- |
 | **Copy Note** | `↩` | Copies full Markdown note content (or saves & refreshes on capture rows with instant Copy/Open access) / 复制完整 Markdown 内容 |
-| **Open in Editor** | `⌘O` / `Ctrl+O` | Opens the `.md` file in your default Markdown or code editor / 在默认编辑器中打开 `.md` 文件 |
-| **Pin / Unpin Note** | `⌘P` / `Ctrl+P` | Pins or unpins the note at the top of `note` results / 置顶或取消置顶便签 |
-| **Append Clipboard as Note** | `⌘⇧V` / `Ctrl+Shift+V` | Appends clipboard text as a timestamped entry in `scratchpad.md` or the selected note / 将剪贴板文本追加为带时间戳条目 |
-| **Delete Note** | `⌘⌫` / `Ctrl+Backspace` | Wipes and removes the note from `$CONFIG/notes` / 清空并移除该便签 |
+| **Open in Editor** | Action Drawer (`CmdOrCtrl+K`) / `Alt+1` | Opens the `.md` file in your default Markdown or code editor / 在默认编辑器中打开 `.md` 文件 |
+| **Pin / Unpin Note** | Action Drawer (`CmdOrCtrl+K`) / `Alt+2` | Pins or unpins the note at the top of `note` results / 置顶或取消置顶便签 |
+| **Append Clipboard as Note** | Action Drawer (`CmdOrCtrl+K`) / `Alt+3` | Appends clipboard text as a timestamped entry in `scratchpad.md` or the selected note / 将剪贴板文本追加为带时间戳条目 |
+| **Delete Note** | Action Drawer (`CmdOrCtrl+K`) / `Alt+4` | Wipes and removes the note from `$CONFIG/notes` / 清空并移除该便签 |
+
+<Callout kind="tip" title="Preview Toggle vs. Note Actions / 预览与便签操作">
+  `CmdOrCtrl+P` (`⌘P` on macOS, `Ctrl+P` on Windows/Linux) toggles the split preview globally while Quick Notes is active. Use the Action Drawer (`CmdOrCtrl+K`) or `Alt+1`–`Alt+4` to run note actions such as Pin, Append Clipboard, and Delete.
+</Callout>
+
+## WebDAV Sync & Conflict Protection / WebDAV 同步与冲突保护
+
+Quick Notes sync **bidirectionally** inside the same WebDAV snapshot as your settings when **Settings → Sync → Sync Quick Notes** (`sync_notes` in `webdav.json`) is enabled:
+
+- **What syncs / 同步内容**: every `$CONFIG/notes/*.md` file plus `.notes-meta.json` (note pins, soft-delete tombstones, and per-note revision metadata). Hidden dotfiles and non-`.md` files are ignored. Local saves are coalesced into a **15-second debounced auto-push** after the last edit when **Auto-sync in background** is on; clean clients pull periodically (default `300s`, clamped to `60`–`3600s` via `sync_interval_secs` in `webdav.json`), with exponential failure backoff from 30 seconds up to the sync interval.
+- **ETag / `If-Match` guard / 乐观并发保护**: Spark records the remote `ETag` and per-note base digests in local-only `webdav_state.json` (never uploaded). Each `PUT` sends `If-Match`; if the remote bundle changed concurrently (`HTTP 412 Precondition Failed`), Spark pulls, runs a three-way merge, and retries the upload once instead of overwriting remote edits.
+- **Non-destructive conflicts / 无损冲突副本**: when both sides changed the same note since the last shared sync, your local note is kept in place and the remote version is saved as `<stem>.conflict-<YYYYMMDD-HHMMSS>.md` (UTC, with `-2`, `-3` suffixes on name collisions). Conflict copies live in `notes/` and sync like any other note; **Settings → Sync** shows a conflict banner.
+- **Deletes & backups / 删除与备份**: tombstones propagate deletions for 30 days (re-creating or editing a note after deletion wins), and existing local notes are copied to `<config_dir>/.webdav-backup/notes/` before any merge. Symlinked notes directories are rejected.
+- **Security / 安全**: WebDAV credentials are stored in your OS Keychain (macOS Keychain, Windows Credential Manager, GNOME Keyring) and never written to `webdav.json` or the snapshot. HTTPS is enforced by default; plain `http://` is only permitted for localhost or RFC1918 private LAN hosts with explicit `allow_insecure_http` opt-in.
 
 <Callout kind="info" title="Plain Markdown & WebDAV Sync / 纯 Markdown 与跨端同步">
   Every note is a standard UTF-8 `.md` file inside `$CONFIG/notes/` (including `scratchpad.md`), safe for external editors like VS Code or Obsidian and compatible with **Settings → Sync (WebDAV)**. All filenames are strictly sanitized against path traversal (`..`, `/`, `\`, NUL).

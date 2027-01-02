@@ -10,7 +10,7 @@ import { Callout } from '../mdx-components.tsx';
 
 # Devtools
 
-Fast, zero-network developer utilities accessible under the `dev` trigger. Type `dev` alone to browse all subcommands and press `Tab` to autocomplete.
+Fast, zero-network developer utilities accessible under the `dev` trigger. Type `dev` alone to browse all subcommands, then press `→` / `CmdOrCtrl+→` to autocomplete the selected subcommand.
 
 ## Subcommands
 
@@ -38,7 +38,8 @@ dev json {"a":1,"b":[2,3]}
 ## Actions
 
 - **`↩`**: Copies the computed value to your clipboard.
-- **`Tab`** (on command list): Autocompletes the selected subcommand.
+- **`→` / `CmdOrCtrl+→`** (on command list): Autocompletes the selected subcommand into the query bar.
+- **`Tab`**: Opens the rich split preview for the selected row.
 
 <Callout kind="tip" title="Completely Offline">
   Devtools runs inside the WASI sandbox with **no host permissions**—safe for sensitive tokens, payloads, and JSON snippets.

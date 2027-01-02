@@ -3,18 +3,18 @@ id: sync
 title: WebDAV Config Sync
 trigger: Settings → Sync
 category: feature
-summary: Push and pull Spark settings, snippets, quicklinks, and encrypted TOTP vault snapshots over WebDAV
+summary: Bidirectional WebDAV sync for Spark settings, Quick Notes, and encrypted TOTP vault snapshots with ETag conflict protection, auto-sync, and Keychain credentials
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
 # WebDAV Config Sync
 
-Back up and restore your Spark configuration across macOS, Windows, and Linux machines using any standard WebDAV server (Nextcloud, OwnCloud, Nutstore, Synology, Caddy, etc.).
+Back up and restore your Spark configuration—and keep Quick Notes in sync—across macOS, Windows, and Linux machines using any standard WebDAV server (Nextcloud, OwnCloud, Nutstore, Synology, Caddy, etc.).
 
 ## What Gets Synced
 
-Spark bundles an explicit allowlist of **9** configuration files into a single JSON snapshot (`schema_version: 1`, default remote path `spark/spark-config.json`):
+Spark bundles an explicit allowlist of **9** configuration files—plus Quick Notes when enabled—into a single JSON snapshot (`schema_version: 1`, default remote path `spark/spark-config.json`):
 
 | File | Contents |
 | :--- | :--- |
@@ -28,23 +28,36 @@ Spark bundles an explicit allowlist of **9** configuration files into a single J
 | `preferences.json` | Theme, language, Vim mode, auto-update check, and `launch_at_login` preferences |
 | `totp_vault.enc.json` | Encrypted TOTP vault (synced strictly as ciphertext; restored `0o600` on Unix) |
 
+When **Settings → Sync → Sync Quick Notes** (`sync_notes`, on by default) is enabled, the snapshot also carries every `$CONFIG/notes/*.md` file and `.notes-meta.json` (pins, tombstones, and per-note revisions) inside the same snapshot.
+
 <Callout kind="info" title="Excluded Local-Only Files">
-  `webdav.json` (credentials, stored `0o600` locally on Unix), `clipboard.sqlite`, `clipboard-images/`, OS secret-store entries (macOS Keychain, Windows Credential Manager, GNOME Keyring), updater baseline caches, and `marks.json` are **never** uploaded.
+  `webdav.json` (non-secret account settings; the password lives in your OS Keychain under `dev.draki.spark.core:webdav_password`), `webdav_state.json` (local-only ETag and per-note base digests), `clipboard.sqlite`, `clipboard-images/`, `.webdav-backup/`, OS secret-store entries (macOS Keychain, Windows Credential Manager, GNOME Keyring), updater baseline caches, and `marks.json` are **never** uploaded.
 </Callout>
 
 ## Setup & Operations
 
-1. Enter your **Server URL** (`https://...`, no embedded credentials or query string), **Username**, **Password**, and **Remote Path** (e.g. `spark/spark-config.json`).
-2. Click **Save**, then **Test Connection** (`PROPFIND` with `OPTIONS`/`HEAD` fallback).
-3. Click **Push Now** to create missing parent folders (`MKCOL`) and upload your snapshot (`PUT`).
-4. On another device, click **Pull & Restore** (`GET`) to restore and hot-reload plugins, hotkeys, theme, language, and preferences (live OS Launch at Login status reconciles automatically when **Settings → General** opens).
+1. Enter your **Server URL** (`https://...`, no embedded credentials, dot segments, query string, or fragment), **Username**, **Password**, and **Remote Path** (e.g. `spark/spark-config.json`). Plain `http://` is rejected unless it targets localhost or an RFC1918 private LAN host **and** you explicitly enable **Allow Insecure HTTP** (`allow_insecure_http`).
+2. Click **Save**. The password is written to your OS Keychain (macOS Keychain / Windows Credential Manager / GNOME Keyring) rather than `webdav.json`; leaving the password field empty on a later save keeps the stored secret, and the panel shows **Saved in Keychain**. Then click **Test Connection** (`PROPFIND` with `OPTIONS`/`HEAD` fallback).
+3. Click **Push Now** to create missing parent folders (`MKCOL`) and upload your snapshot (`PUT`). When a remote `ETag` is known, Spark sends `If-Match`; on `412 Precondition Failed` it pulls, three-way merges, and retries the `PUT` once instead of clobbering concurrent remote edits.
+4. On another device, click **Pull & Restore** (`GET`) to merge/restore settings and hot-reload plugins, hotkeys, theme, language, and preferences (live OS Launch at Login status reconciles automatically when **Settings → General** opens).
+5. Use the **Sync Quick Notes**, **Auto-sync in background**, and **Allow Insecure HTTP** switches to control what syncs and how strictly transport security is enforced.
 
 <Callout kind="tip" title="Automatic Local Backup on Pull">
-  Before overwriting any local file during **Pull & Restore**, Spark backs up existing allowlisted files to `<config_dir>/.webdav-backup/` and writes restored files atomically. Passwords are redacted as `[REDACTED]` in status messages.
+  Before overwriting any local allowlisted file during **Pull & Restore**, Spark backs up existing files to `<config_dir>/.webdav-backup/` and writes restored files atomically. Quick Notes are backed up to `<config_dir>/.webdav-backup/notes/` before merge. Passwords are redacted as `[REDACTED]` in status messages.
 </Callout>
+
+## Quick Notes Sync & Conflict Protection
+
+Quick Notes sync **bidirectionally** inside the same WebDAV snapshot whenever **Sync Quick Notes** is enabled:
+
+- **15-second debounced auto-sync**: with **Auto-sync in background** on, local note edits coalesce into one push after 15 seconds of quiet time. Clean clients pull periodically on the configured interval (default `300s`, clamped to `60`–`3600s` via `sync_interval_secs` in `webdav.json`); failures back off exponentially from 30 seconds up to the sync interval.
+- **ETag / `If-Match` guard**: Spark stores the last remote `ETag` and per-note base digests in local-only `webdav_state.json` (never uploaded). Pushes send `If-Match`, and concurrent remote edits trigger a pull + three-way merge + single retry rather than an overwrite.
+- **Non-destructive conflicts**: if both local and remote changed the same note since the last shared sync, the local edit stays in place and the remote version is saved as `<stem>.conflict-<YYYYMMDD-HHMMSS>.md` (UTC; `-2`, `-3` suffixes on collisions). Conflict copies live in `notes/`, sync normally, and surface a conflict banner in **Settings → Sync**.
+- **Deletes & validation**: tombstones propagate note deletions for 30 days (a local edit after deletion wins); symlinked notes directories are rejected; filenames are validated and sanitized; only non-hidden `*.md` files are synced.
 
 ## Validation & Limits
 
-- Each local config file must be valid JSON and `<= 8 MiB` (symlinks are rejected).
+- Each local config file must be valid JSON and `<= 8 MiB` (symlinks are rejected). A present allowlisted file with invalid JSON is a hard error so a partial snapshot cannot replace a good remote copy.
 - Remote snapshots are capped at `16 MiB` with a `10s` connect / `15s` request timeout.
 - Missing allowlisted files are skipped cleanly; local files absent from a remote snapshot are left untouched.
+- WebDAV credentials never travel in the URL or snapshot; the password is stored only in the OS keychain and status messages redact it.

@@ -35,16 +35,18 @@ Summoning Spark from **Finder** (macOS), **File Explorer** (`Shell.Application` 
 
 | Shortcut | Action |
 | :--- | :--- |
-| `→` / `⌘→` / Normal `l` | Open split preview, then drill into the selected folder |
-| `←` / `⌘←` / Normal `h` | Step up to parent directory or close preview |
-| `Tab` / `⇧Tab` | Cycle active directory tools (`Files` → `rg` → `crate` / `npm`) |
+| `→` / `CmdOrCtrl+→` / Normal `l` | Open split preview, then drill into the selected folder |
+| `←` / `CmdOrCtrl+←` / Normal `h` | Step up to parent directory or close preview |
+| `CmdOrCtrl+P` | Toggle split preview open/close on macOS, Windows, and Linux |
+| `Tab` / `Shift+Tab` | Cycle the stacked context switcher (`Files` → `rg` → `crate` / `npm` or view modes) |
+| `Esc` | Tiered dismiss when Vim mode is off: overlay/Action Drawer → preview → query/trigger → hide |
 | `⌘Y` | macOS Quick Look (`QLPreviewPanel`) on selected or previewed file |
-| `⌘R` / `Ctrl+R` / `⇧↩` | Reveal in Finder, `explorer.exe /select,`, or `org.freedesktop.FileManager1.ShowItems` |
-| `⌘⇧C` | Copy `~`-shortened path |
-| `⌘⇧B` / `Alt+B` | Add or remove the selected file/folder in **File Buffer** |
+| `CmdOrCtrl+R` / `Shift+↩` | Reveal in Finder, `explorer.exe /select,`, or `org.freedesktop.FileManager1.ShowItems` |
+| `CmdOrCtrl+Shift+C` | Copy `~`-shortened path |
+| `CmdOrCtrl+Shift+B` / `Alt+B` | Add or remove the selected file/folder in **File Buffer** |
 
 <Callout kind="info" title="Cross-Platform Split Previews">
-  Alongside syntax-highlighted code, fonts, Office/EPUB text, and bomb-checked ZIP listings, Spark renders rich thumbnails natively via Quick Look / PDFKit on macOS, `IShellItemImageFactory` COM shell thumbnails on Windows, and the Freedesktop thumbnail cache (`~/.cache/thumbnails`) with `pdftoppm` (PDF), `rsvg-convert` (SVG), and `gdk-pixbuf-thumbnailer` on Linux.
+  Alongside syntax-highlighted code, fonts, Office/EPUB text, and bomb-checked ZIP listings, Spark renders rich thumbnails natively via Quick Look / PDFKit on macOS, `IShellItemImageFactory` COM shell thumbnails on Windows, and the Freedesktop thumbnail cache (`~/.cache/thumbnails`) with `pdftoppm` (PDF), `rsvg-convert` (SVG), and `gdk-pixbuf-thumbnailer` on Linux. Non-file rows (clipboard entries, snippets, bookmarks, browser history, devtools, JWT/cert, and AI results) open rich split previews with syntax highlighting, stats, and metadata; every preview has a Close button and toggles with `CmdOrCtrl+P`.
 </Callout>
 
 ## File Buffer (`buf`)
