@@ -137,10 +137,96 @@ impl State {
             .map(|(index, action)| LeapActionDisplay {
                 letter: LEAP_LETTERS[index].to_string(),
                 label: action.label.clone(),
-                hint: format!("⌥{}", index + 1),
+                hint: alt_slot_hint(index + 1),
                 test_id: format!("spark-secondary-{}", index + 1),
                 action: "secondary".to_string(),
             })
             .collect();
+    }
+}
+
+pub(crate) fn alt_slot_hint_for_os(os: &str, slot_one_based: usize) -> String {
+    if os == "macos" {
+        format!("⌥{slot_one_based}")
+    } else {
+        format!("Alt+{slot_one_based}")
+    }
+}
+
+pub(crate) fn alt_slot_hint(slot_one_based: usize) -> String {
+    alt_slot_hint_for_os(std::env::consts::OS, slot_one_based)
+}
+
+pub(crate) fn reveal_label_for_os(os: &str) -> &'static str {
+    match os {
+        "macos" => "Reveal in Finder",
+        "windows" => "Reveal in File Explorer",
+        _ => "Reveal in Files",
+    }
+}
+
+pub(crate) fn revealed_toast_for_os(os: &str) -> &'static str {
+    match os {
+        "macos" => "Revealed in Finder",
+        "windows" => "Revealed in File Explorer",
+        _ => "Revealed in Files",
+    }
+}
+
+pub(crate) fn normalize_action_label_for_os(os: &str, label: &str) -> String {
+    if label == "Reveal in Finder" {
+        reveal_label_for_os(os).to_string()
+    } else {
+        label.to_string()
+    }
+}
+
+pub(crate) fn format_shortcut_for_os(os: &str, raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || os == "macos" || !trimmed.contains(['⌘', '⌥', '⇧', '⌃']) {
+        return trimmed.to_string();
+    }
+    let mut has_ctrl = false;
+    let mut has_alt = false;
+    let mut has_shift = false;
+    let mut key = String::new();
+    for ch in trimmed.chars() {
+        match ch {
+            '⌘' | '⌃' => has_ctrl = true,
+            '⌥' => has_alt = true,
+            '⇧' => has_shift = true,
+            other => key.push(other),
+        }
+    }
+    let mut parts: Vec<&str> = Vec::with_capacity(4);
+    if has_ctrl {
+        parts.push("Ctrl");
+    }
+    if has_alt {
+        parts.push("Alt");
+    }
+    if has_shift {
+        parts.push("Shift");
+    }
+    let key_trimmed = key.trim();
+    if !key_trimmed.is_empty() {
+        parts.push(key_trimmed);
+    }
+    parts.join("+")
+}
+
+pub(crate) fn format_secondary_tooltip_for_os(
+    os: &str,
+    label: &str,
+    slot_one_based: usize,
+    shortcut_hint: &str,
+) -> String {
+    let norm_label = normalize_action_label_for_os(os, label);
+    let slot = alt_slot_hint_for_os(os, slot_one_based);
+    let norm_shortcut = format_shortcut_for_os(os, shortcut_hint);
+    if norm_shortcut.is_empty() {
+        format!("{norm_label} · {slot}")
+    } else {
+        format!("{norm_label} · {slot} · {norm_shortcut}")
     }
 }

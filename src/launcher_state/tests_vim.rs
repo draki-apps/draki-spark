@@ -3,6 +3,9 @@ use super::super::*;
 use super::tests_support::*;
 use super::*;
 
+#[path = "tests_cross_os.rs"]
+mod tests_cross_os;
+
 #[test]
 fn leap_letters_follow_the_selected_secondary_slots() {
     let _guard = crate::runtime_bridge::launcher_test_guard();
@@ -37,10 +40,11 @@ fn leap_letters_follow_the_selected_secondary_slots() {
             )
         })
         .collect();
+    let expected_reveal = reveal_label_for_os(std::env::consts::OS);
     assert_eq!(
         slots,
         vec![
-            ("A", "secondary", "spark-secondary-1", "Reveal in Finder"),
+            ("A", "secondary", "spark-secondary-1", expected_reveal),
             ("S", "secondary", "spark-secondary-2", "Copy Path"),
             ("D", "secondary", "spark-secondary-3", "Copy Name"),
         ]
@@ -50,12 +54,12 @@ fn leap_letters_follow_the_selected_secondary_slots() {
         state.internal.leap_actions.len()
     );
     assert_eq!(state.selected_actions[0].letter, "A");
-    assert_eq!(state.selected_actions[0].slot_hint, "⌥1");
-    assert_eq!(state.selected_actions[1].slot_hint, "⌥2");
-    assert_eq!(state.selected_actions[2].slot_hint, "⌥3");
+    assert_eq!(state.selected_actions[0].slot_hint, alt_slot_hint(1));
+    assert_eq!(state.selected_actions[1].slot_hint, alt_slot_hint(2));
+    assert_eq!(state.selected_actions[2].slot_hint, alt_slot_hint(3));
     assert_eq!(
         state.selected_actions[0].tooltip,
-        "Reveal in Finder · ⌥1 · ⌘R"
+        format_secondary_tooltip_for_os(std::env::consts::OS, "Reveal in Finder", 1, "⌘R")
     );
     state.selected_index = 1;
     state.sync_selection();

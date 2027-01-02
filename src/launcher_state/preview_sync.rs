@@ -28,6 +28,10 @@ impl State {
                 .items
                 .get(self.selected_index)
                 .is_some_and(|item| item.icon_key == "qrcode");
+        if !self.selected_can_preview && !auto_preview {
+            self.clear_preview();
+            return crate::runtime_bridge::stale_preview();
+        }
         let should_preview = force
             || self.preview_open
             || self.trigger_kind == "files"
@@ -246,7 +250,7 @@ impl State {
     pub(crate) fn sync_nav_flags(&mut self) {
         let has_path = !self.selected_path.is_empty();
         let preview_matches = self.preview_open && self.preview_path == self.selected_path;
-        self.can_preview_right = has_path && !preview_matches;
+        self.can_preview_right = self.selected_can_preview && !preview_matches;
         self.can_drill_right = (has_path
             && matches!(self.selected_kind.as_str(), "folder" | "directory")
             && preview_matches
@@ -257,8 +261,16 @@ impl State {
         self.can_step_left = self.preview_open
             || (self.trigger_kind == "files" && parent_browse_query(&self.query).is_some())
             || (self.query_input.is_empty() && self.trigger_kind != "none");
-        self.can_quick_look =
-            self.preview_open && std::path::Path::new(self.preview_path.trim()).is_file();
+        self.can_quick_look = cfg!(target_os = "macos")
+            && quick_look_supported_on_os(
+                std::env::consts::OS,
+                self.preview_open,
+                std::path::Path::new(self.preview_path.trim()).is_file(),
+            );
         self.rebuild_leap_actions();
     }
+}
+
+pub(crate) fn quick_look_supported_on_os(os: &str, preview_open: bool, is_file: bool) -> bool {
+    os == "macos" && preview_open && is_file
 }

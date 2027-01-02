@@ -248,22 +248,45 @@ pub(crate) fn map_items(items: Vec<crate::runtime_bridge::SnapshotItem>) -> Vec<
         .collect()
 }
 
+#[allow(unused_imports)]
+pub(crate) use super::vim::{
+    alt_slot_hint, alt_slot_hint_for_os, format_secondary_tooltip_for_os, format_shortcut_for_os,
+    normalize_action_label_for_os, reveal_label_for_os, revealed_toast_for_os,
+};
+
 pub(crate) fn map_secondary_displays(
+    actions: Vec<crate::runtime_bridge::SecondaryActionSnapshot>,
+) -> Vec<SecondaryActionDisplay> {
+    map_secondary_displays_for_os(std::env::consts::OS, actions)
+}
+
+pub(crate) fn map_secondary_displays_for_os(
+    os: &str,
     actions: Vec<crate::runtime_bridge::SecondaryActionSnapshot>,
 ) -> Vec<SecondaryActionDisplay> {
     actions
         .into_iter()
         .take(LEAP_LETTERS.len())
         .enumerate()
-        .map(|(index, action)| SecondaryActionDisplay {
-            letter: LEAP_LETTERS[index].to_string(),
-            slot_hint: format!("⌥{}", index + 1),
-            id: action.id,
-            label: action.label,
-            shortcut_hint: action.shortcut_hint,
-            icon_key: action.icon_key,
-            icon_path: action.icon_path,
-            tooltip: action.tooltip,
+        .map(|(index, action)| {
+            let slot_one_based = index + 1;
+            let label = normalize_action_label_for_os(os, &action.label);
+            let shortcut_hint = format_shortcut_for_os(os, &action.shortcut_hint);
+            let tooltip = if os == "macos" && !action.tooltip.is_empty() {
+                action.tooltip
+            } else {
+                format_secondary_tooltip_for_os(os, &label, slot_one_based, &shortcut_hint)
+            };
+            SecondaryActionDisplay {
+                letter: LEAP_LETTERS[index].to_string(),
+                slot_hint: alt_slot_hint_for_os(os, slot_one_based),
+                id: action.id,
+                label,
+                shortcut_hint,
+                icon_key: action.icon_key,
+                icon_path: action.icon_path,
+                tooltip,
+            }
         })
         .collect()
 }

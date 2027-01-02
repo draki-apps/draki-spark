@@ -1,8 +1,10 @@
 import {
   type BoolExpr,
   Button,
+  batch,
   Column,
   Container,
+  focus,
   Row,
   Text,
 } from '@draki/core';
@@ -13,7 +15,7 @@ import { actions, model } from '../../app/.draki/page.gen';
 import { geist } from '../../app/fonts.ts';
 import { secondaryChip } from './glyphs';
 import { PreviewPane } from './preview-pane';
-import { footerHint, resultRow } from './rows';
+import { footerHint, osCmdOrCtrl, resultRow } from './rows';
 import { resultsScroll } from './scrolls';
 import { HINT } from './styles';
 
@@ -32,6 +34,11 @@ export function LauncherResults({
   showSplitPreview: BoolExpr;
   showRichPreview: BoolExpr;
 }) {
+  const rightNavHint = model.query_input
+    .isEmpty()
+    .select('→', osCmdOrCtrl('→'));
+  const leftNavHint = model.query_input.isEmpty().select('←', osCmdOrCtrl('←'));
+
   return (
     <>
       {model.items.isEmpty().branch(
@@ -169,13 +176,28 @@ export function LauncherResults({
           )}
         </Container>
         <Row class="shrink-0 gap-1.5 items-center">
-          <Button
-            data-testid="spark-actions-pill"
-            class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
-            onClick={actions.drawerMode('open')}
-          >
-            {footerHint(tx('Actions', '操作'), '⌘K')}
-          </Button>
+          {model.show_action_drawer.branch(
+            <Button
+              data-testid="spark-actions-pill"
+              class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
+              onClick={batch(
+                actions.drawerMode('close'),
+                focus('spark-query'),
+              )}
+            >
+              {footerHint(tx('Actions', '操作'), osCmdOrCtrl('K'))}
+            </Button>,
+            <Button
+              data-testid="spark-actions-pill"
+              class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
+              onClick={batch(
+                actions.drawerMode('open'),
+                focus('spark-drawer-query'),
+              )}
+            >
+              {footerHint(tx('Actions', '操作'), osCmdOrCtrl('K'))}
+            </Button>,
+          )}
           {model.selected_actions.each(
             (action, idx) =>
               secondaryChip(action, idx, actions.activateSecondary(idx)),
@@ -187,7 +209,7 @@ export function LauncherResults({
               class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
               onClick={actions.previewSelected}
             >
-              {footerHint(tx('Preview', '预览'), '→')}
+              {footerHint(tx('Preview', '预览'), rightNavHint)}
             </Button>,
           )}
           {model.can_drill_right
@@ -203,7 +225,7 @@ export function LauncherResults({
                 class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
                 onClick={actions.drillIntoSelected}
               >
-                {footerHint(tx('Browse', '浏览'), '→')}
+                {footerHint(tx('Browse', '浏览'), rightNavHint)}
               </Button>,
             )}
           {model.can_drill_right.and(model.selected_path.isEmpty()).branch(
@@ -212,7 +234,7 @@ export function LauncherResults({
               class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
               onClick={actions.drillIntoSelected}
             >
-              {footerHint(tx('Drill', '进入'), '→')}
+              {footerHint(tx('Drill', '进入'), rightNavHint)}
             </Button>,
           )}
           {model.selected_can_preview
@@ -226,7 +248,7 @@ export function LauncherResults({
                 class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
                 onClick={actions.stepBack}
               >
-                {footerHint(tx('Close', '关闭'), '←')}
+                {footerHint(tx('Close', '关闭'), leftNavHint)}
               </Button>,
             )}
           {model.selected_primary_label.isEmpty().branch(
@@ -235,7 +257,7 @@ export function LauncherResults({
               class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
               onClick={actions.runCommand('settings')}
             >
-              {footerHint(tx('Settings', '设置'), '⌘,')}
+              {footerHint(tx('Settings', '设置'), osCmdOrCtrl(','))}
             </Button>,
           )}
         </Row>

@@ -15,6 +15,7 @@ import { actions, model } from '../../app/.draki/page.gen';
 import { geist, geistMono } from '../../app/fonts.ts';
 import { MarksChips } from './marks-chips';
 import { ModePills, QueryPathPill, QueryToggles } from './query-chrome';
+import { osCmdOrCtrl } from './rows';
 import { ICON_BTN, INK_ICON, MUTED_ICON } from './styles';
 import { TriggerPills } from './trigger-pills';
 
@@ -201,7 +202,12 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
               whileTap={{ scale: 0.92 }}
               transition={springs.snappy}
             >
-              <Tooltip content={tx('Settings (⌘,)', '设置 (⌘,)')}>
+              <Tooltip
+                content={tx(
+                  `Settings (${osCmdOrCtrl(',')})`,
+                  `设置 (${osCmdOrCtrl(',')})`,
+                )}
+              >
                 <KitButton
                   data-testid="spark-settings-btn"
                   variant="ghost"

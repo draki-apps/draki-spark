@@ -54,7 +54,7 @@ pub(crate) fn default_state() -> super::super::State {
         hotkey_guidance: String::new(),
         effective_locale: "en".to_string(),
         buffer_count: 0,
-        vim_mode: true,
+        vim_mode: false,
         vim_normal: false,
         show_cheatsheet: false,
         visible_first_index: 0,

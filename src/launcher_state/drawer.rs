@@ -20,6 +20,13 @@ impl State {
         match mode.as_str() {
             "open" => self.do_open_action_drawer(),
             "close" => self.do_close_action_drawer(),
+            "toggle" => {
+                if self.show_action_drawer {
+                    self.do_close_action_drawer();
+                } else {
+                    self.do_open_action_drawer();
+                }
+            }
             "normal" if self.show_action_drawer && self.vim_mode => {
                 self.action_drawer_normal = true;
             }
@@ -138,7 +145,7 @@ impl State {
                 kind: "secondary".to_string(),
                 plugin_id: String::new(),
                 action_id: action.id.clone(),
-                payload: String::new(),
+                payload: action.shortcut_hint.clone(),
                 entry_id: index.to_string(),
             });
         }

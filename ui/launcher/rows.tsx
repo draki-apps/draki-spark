@@ -4,6 +4,7 @@ import {
   batch,
   Column,
   Container,
+  MouseArea,
   type NumExpr,
   Row,
   type StrExpr,
@@ -22,7 +23,18 @@ import { geist, geistMono } from '../../app/fonts.ts';
 import { resultIconWithLeap } from './glyphs';
 import { HINT, KBD_CHIP, KBD_TEXT, ROW_CLS } from './styles';
 
-export function footerHint(label: StrInput, hint: string) {
+export const IS_MAC = globalThis.process?.platform === 'darwin';
+export const OS_ALT_PREFIX = IS_MAC ? '⌥' : 'Alt+';
+
+export function osCmdOrCtrl(key: string): string {
+  return IS_MAC ? `⌘${key}` : `Ctrl+${key}`;
+}
+
+export function osAlt(key: string): string {
+  return `${OS_ALT_PREFIX}${key}`;
+}
+
+export function footerHint(label: StrInput, hint: StrInput) {
   return (
     <Row class="shrink-0 gap-1 items-center">
       <Container class={KBD_CHIP}>
@@ -83,43 +95,52 @@ export function resultRow(
 ) {
   return (
     <Row class="w-full gap-1 items-center">
-      <KitButton
-        variant="ghost"
-        data-active={model.selected_index.eq(idx)}
-        className={ROW_CLS}
-        onClick={batch(
-          actions.selectIndex(idx),
-          actions.activateSelected(true),
-        )}
-      >
-        <Row class={rowClass}>
-          {resultIconWithLeap(
-            item.icon_key,
-            item.icon_path,
-            item.icon_category,
-            item.swatch,
-            idx,
+      <Container class="flex-1 min-w-0">
+        <MouseArea
+          class="cursor-pointer"
+          onClick={batch(actions.selectIndex(idx), actions.previewSelected)}
+          onDoubleClick={batch(
+            actions.selectIndex(idx),
+            actions.activateSelected(true),
           )}
-          <Column class="flex-1 min-w-0 gap-0">
-            <Text
-              data-testid="spark-result-title"
-              style={{ fontFamily: geist }}
+        >
+          <Row class="w-full items-center">
+            <KitButton
+              variant="ghost"
               data-active={model.selected_index.eq(idx)}
-              class={`${titleClass} truncate data-[active]:font-semibold`}
+              className={ROW_CLS}
             >
-              {item.title}
-            </Text>
-            <Text
-              data-testid="spark-result-subtitle"
-              style={{ fontFamily: geist }}
-              class={`${HINT} truncate`}
-            >
-              {item.subtitle}
-            </Text>
-          </Column>
-          {resultTrailing(item.badge, model.selected_index.eq(idx))}
-        </Row>
-      </KitButton>
+              <Row class={rowClass}>
+                {resultIconWithLeap(
+                  item.icon_key,
+                  item.icon_path,
+                  item.icon_category,
+                  item.swatch,
+                  idx,
+                )}
+                <Column class="flex-1 min-w-0 gap-0">
+                  <Text
+                    data-testid="spark-result-title"
+                    style={{ fontFamily: geist }}
+                    data-active={model.selected_index.eq(idx)}
+                    class={`${titleClass} truncate data-[active]:font-semibold`}
+                  >
+                    {item.title}
+                  </Text>
+                  <Text
+                    data-testid="spark-result-subtitle"
+                    style={{ fontFamily: geist }}
+                    class={`${HINT} truncate`}
+                  >
+                    {item.subtitle}
+                  </Text>
+                </Column>
+                {resultTrailing(item.badge, model.selected_index.eq(idx))}
+              </Row>
+            </KitButton>
+          </Row>
+        </MouseArea>
+      </Container>
       {item.control_kind.isEmpty().not().branch(inlineControl(item))}
     </Row>
   );

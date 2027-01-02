@@ -122,7 +122,7 @@ impl State {
             return;
         }
         match crate::runtime_bridge::reveal_path(&target) {
-            Ok(()) => self.status_toast = "Revealed in Finder".to_string(),
+            Ok(()) => self.status_toast = revealed_toast_for_os(std::env::consts::OS).to_string(),
             Err(err) => self.status_toast = format!("Reveal failed: {err}"),
         }
     }
@@ -173,6 +173,7 @@ impl State {
     pub(crate) fn do_run_command(&mut self, cmd: String) {
         match cmd.as_str() {
             "quick-look" => self.do_quick_look_selected(),
+            "close-preview" => self.clear_preview(),
             "reveal" => self.do_reveal_selected_in_finder(),
             "buffer" => self.do_toggle_buffer_selected(),
             "copy-path" => self.do_copy_selected_path(),
@@ -228,6 +229,21 @@ impl State {
             self.vim_normal = true;
             self.capture_visible_origin();
             return crate::runtime_bridge::stale_search();
+        }
+        if !self.vim_mode {
+            if self.preview_open {
+                self.clear_preview();
+                return crate::runtime_bridge::stale_search();
+            }
+            if !self.query.is_empty()
+                || !self.query_input.is_empty()
+                || self.trigger_kind != "none"
+            {
+                self.clear_preview();
+                self.internal.ring_dir.clear();
+                self.internal.keyword_expanded = false;
+                return self.commit_query(String::new());
+            }
         }
         self.vim_normal = false;
         self.show_cheatsheet = false;

@@ -29,6 +29,38 @@ use crate::pinyin::{MatchClass, MatchMode};
 #[allow(unused_imports)]
 use super::*;
 
+pub(crate) fn reveal_action_label_for_os(os: &str) -> &'static str {
+    match os {
+        "macos" => "Reveal in Finder",
+        "windows" => "Reveal in File Explorer",
+        _ => "Reveal in Files",
+    }
+}
+
+pub(crate) fn reveal_shortcut_hint_for_os(os: &str) -> &'static str {
+    if os == "macos" { "⌘R" } else { "Ctrl+R" }
+}
+
+pub(crate) fn copy_path_shortcut_hint_for_os(os: &str) -> &'static str {
+    if os == "macos" {
+        "⇧⌘C"
+    } else {
+        "Ctrl+Shift+C"
+    }
+}
+
+pub(super) fn reveal_action_label() -> &'static str {
+    reveal_action_label_for_os(std::env::consts::OS)
+}
+
+pub(super) fn reveal_shortcut_hint() -> &'static str {
+    reveal_shortcut_hint_for_os(std::env::consts::OS)
+}
+
+pub(super) fn copy_path_shortcut_hint() -> &'static str {
+    copy_path_shortcut_hint_for_os(std::env::consts::OS)
+}
+
 pub(super) fn path_actions(path: &str) -> Vec<NamedAction> {
     if app_bundle_target(path).is_some() {
         return bundle_path_actions(path);
@@ -42,8 +74,8 @@ pub(super) fn bundle_path_actions(path: &str) -> Vec<NamedAction> {
     vec![
         footer_action(
             "reveal-in-finder",
-            "Reveal in Finder",
-            "⌘R",
+            reveal_action_label(),
+            reveal_shortcut_hint(),
             "finder",
             ItemAction::RevealInFinder {
                 path: path.to_owned(),
@@ -52,7 +84,7 @@ pub(super) fn bundle_path_actions(path: &str) -> Vec<NamedAction> {
         footer_action(
             "copy-path",
             "Copy Path",
-            "⇧⌘C",
+            copy_path_shortcut_hint(),
             "copy",
             ItemAction::CopyPath {
                 path: path.to_owned(),
@@ -69,8 +101,8 @@ pub(crate) fn path_actions_with_editors(
     let mut actions = Vec::with_capacity(5);
     actions.push(footer_action(
         "reveal-in-finder",
-        "Reveal in Finder",
-        "⌘R",
+        reveal_action_label(),
+        reveal_shortcut_hint(),
         "finder",
         ItemAction::RevealInFinder {
             path: path.to_owned(),
@@ -100,7 +132,7 @@ pub(crate) fn path_actions_with_editors(
             footer_action(
                 "copy-path",
                 "Copy Path",
-                "⇧⌘C",
+                copy_path_shortcut_hint(),
                 "copy",
                 ItemAction::CopyText { text: short },
             ),
@@ -123,7 +155,7 @@ pub(crate) fn path_actions_with_editors(
             footer_action(
                 "copy-path",
                 "Copy Path",
-                "⇧⌘C",
+                copy_path_shortcut_hint(),
                 "copy",
                 ItemAction::CopyPath {
                     path: path.to_owned(),
@@ -151,7 +183,7 @@ pub(crate) fn path_actions_with_editors(
 }
 
 pub(super) fn push_slot(actions: &mut Vec<NamedAction>, action: NamedAction) {
-    if !(actions.len() < 5) {
+    if actions.len() >= 5 {
         return;
     }
     actions.push(action);
@@ -260,5 +292,38 @@ pub(super) fn is_executable_file(path: &Path) -> bool {
     #[cfg(not(unix))]
     {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reveal_labels_and_shortcuts_adapt_per_target_os() {
+        assert_eq!(reveal_action_label_for_os("macos"), "Reveal in Finder");
+        assert_eq!(
+            reveal_action_label_for_os("windows"),
+            "Reveal in File Explorer"
+        );
+        assert_eq!(reveal_action_label_for_os("linux"), "Reveal in Files");
+
+        assert_eq!(reveal_shortcut_hint_for_os("macos"), "⌘R");
+        assert_eq!(reveal_shortcut_hint_for_os("windows"), "Ctrl+R");
+        assert_eq!(reveal_shortcut_hint_for_os("linux"), "Ctrl+R");
+
+        assert_eq!(copy_path_shortcut_hint_for_os("macos"), "⇧⌘C");
+        assert_eq!(copy_path_shortcut_hint_for_os("windows"), "Ctrl+Shift+C");
+        assert_eq!(copy_path_shortcut_hint_for_os("linux"), "Ctrl+Shift+C");
+
+        let actions = path_actions_with_editors("/tmp/notes.txt", false, None);
+        assert_eq!(actions[0].label, reveal_action_label());
+        assert_eq!(actions[0].shortcut_hint, reveal_shortcut_hint());
+        assert_eq!(actions[1].shortcut_hint, copy_path_shortcut_hint());
+
+        let bundle = bundle_path_actions("/tmp/Demo.app");
+        assert_eq!(bundle[0].label, reveal_action_label());
+        assert_eq!(bundle[0].shortcut_hint, reveal_shortcut_hint());
+        assert_eq!(bundle[1].shortcut_hint, copy_path_shortcut_hint());
     }
 }

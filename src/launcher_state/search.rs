@@ -31,24 +31,11 @@ impl State {
         self.apply_search_snapshot(snapshot.search);
     }
     pub(crate) fn do_open_clipboard(&mut self) -> crate::runtime_bridge::SearchFuture {
+        self.do_enter_insert();
         self.show_onboarding = false;
         self.clear_preview();
         self.set_query("cb ".to_string())
     }
-    /// Search-field edits. A collapsed alias only receives the text after the pill.
-    /// Backspace on an empty collapsed field restores the alias, including its trailing space.
-    /// Explicitly opens the right-hand preview pane (folder contents or syntax-highlighted file)
-    /// when pressing `→` / `⌘→` / `⌘P` on a file or directory.
-    /// Opens a directory clicked inside the folder preview pane, or previews a clicked file.
-    /// Opens an ancestor from the path bar. Directories (trailing `/`) are browsed.
-    /// A final file segment is selected when it is on screen, otherwise previewed.
-    /// Right-arrow drill handler (`→` / `⌘→`):
-    /// Drills into an already-previewed directory (`~/Downloads/`) or a lazy sub-list
-    /// (`Clipboard History →`, `Snippets →`, `AI Chat →`).
-    /// Left-arrow handler (`←` / `⌘←`):
-    /// - Steps up one directory when browsing `/` or `~`
-    /// - Or closes the preview pane if opened on a global search
-    /// - Or returns from a sub-list (`cb `) back to the empty quick actions.
     pub(crate) fn do_refresh_summon(&mut self) -> crate::runtime_bridge::SearchFuture {
         let explicit = crate::runtime_bridge::pending_summon_is_explicit();
         if !self.prepare_summon(explicit) {
@@ -75,6 +62,9 @@ impl State {
         true
     }
     pub(crate) fn do_set_query(&mut self, next: String) -> crate::runtime_bridge::SearchFuture {
+        if next.is_empty() || next == "buf " {
+            self.do_enter_insert();
+        }
         if self.vim_normal {
             return crate::runtime_bridge::stale_search();
         }
@@ -109,6 +99,7 @@ impl State {
         clear_all: bool,
     ) -> crate::runtime_bridge::SearchFuture {
         if clear_all {
+            self.do_enter_insert();
             self.do_clear_trigger()
         } else {
             self.do_exit_trigger()
@@ -235,6 +226,7 @@ impl State {
         self.maybe_load_selected_preview(false)
     }
     pub(crate) fn do_clear_trigger(&mut self) -> crate::runtime_bridge::SearchFuture {
+        self.do_enter_insert();
         if self.trigger_kind == "none" {
             return crate::runtime_bridge::stale_search();
         }
