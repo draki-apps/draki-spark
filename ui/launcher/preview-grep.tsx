@@ -20,45 +20,30 @@ export function GrepPreviewBody() {
                 {line.line_no}
               </Text>
               <Row class="flex-1 min-w-0 gap-0 items-center overflow-hidden">
-                {line.before
-                  .isEmpty()
-                  .not()
-                  .branch(
-                    <Text
-                      style={{ fontFamily: geistMono }}
-                      class="text-[11px] whitespace-nowrap text-[#3f4248] dark:text-[#c7cad1]"
-                    >
-                      {line.before}
-                    </Text>,
-                  )}
-                {line.matched
-                  .isEmpty()
-                  .not()
-                  .branch(
-                    <Container
-                      data-testid="spark-grep-highlight"
-                      class="px-0.5 rounded-[3px] bg-[#fde047]/80 dark:bg-[#f59e0b]/40"
-                    >
-                      <Text
-                        data-testid="spark-grep-highlight-text"
-                        style={{ fontFamily: geistMono }}
-                        class="text-[11px] font-semibold whitespace-nowrap text-[#1c1403] dark:text-[#fef3c7]"
+                {line.segments.each(
+                  seg =>
+                    seg.is_match.branch(
+                      <Container
+                        data-testid="spark-grep-highlight"
+                        class="px-0.5 rounded-[3px] bg-[#fde047]/80 dark:bg-[#f59e0b]/40"
                       >
-                        {line.matched}
-                      </Text>
-                    </Container>,
-                  )}
-                {line.after
-                  .isEmpty()
-                  .not()
-                  .branch(
-                    <Text
-                      style={{ fontFamily: geistMono }}
-                      class="text-[11px] whitespace-nowrap text-[#3f4248] dark:text-[#c7cad1]"
-                    >
-                      {line.after}
-                    </Text>,
-                  )}
+                        <Text
+                          data-testid="spark-grep-highlight-text"
+                          style={{ fontFamily: geistMono }}
+                          class="text-[11px] font-semibold whitespace-nowrap text-[#1c1403] dark:text-[#fef3c7]"
+                        >
+                          {seg.text}
+                        </Text>
+                      </Container>,
+                      <Text
+                        style={{ fontFamily: geistMono }}
+                        class="text-[11px] whitespace-nowrap text-[#3f4248] dark:text-[#c7cad1]"
+                      >
+                        {seg.text}
+                      </Text>,
+                    ),
+                  { key: seg => seg.key },
+                )}
               </Row>
             </Row>
           </Container>

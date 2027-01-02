@@ -16,8 +16,7 @@ impl State {
         force: bool,
     ) -> crate::runtime_bridge::PreviewFuture {
         if self.selected_path.is_empty() {
-            self.clear_preview();
-            return crate::runtime_bridge::stale_preview();
+            return self.maybe_load_rich_text_preview(force);
         }
         let grep_target = self
             .items
@@ -44,8 +43,11 @@ impl State {
         self.preview_open = true;
         let focus_key = match &grep_target {
             Some((path, line, col)) => format!(
-                "grep:{path}#{line}:{col}:{}:{}",
-                self.query_input, self.internal.grep_case
+                "grep:{path}#{line}:{col}:{}:{}:{}:{}",
+                self.query_input,
+                self.internal.grep_case,
+                self.internal.grep_word,
+                self.internal.grep_regex
             ),
             None => self.selected_path.clone(),
         };
@@ -101,7 +103,11 @@ impl State {
                 line,
                 col,
                 self.query_input.clone(),
-                self.internal.grep_case,
+                crate::runtime_bridge::GrepMatchOptions::new(
+                    self.internal.grep_case,
+                    self.internal.grep_word,
+                    self.internal.grep_regex,
+                ),
             );
         }
         crate::runtime_bridge::load_preview_async(self.selected_path.clone())

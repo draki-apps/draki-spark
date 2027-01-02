@@ -57,7 +57,7 @@ pub use catalog::{
     plugin_directories, request_os_permission, restore_spotlight_hotkey, save_github_token,
     save_snippet, save_vim_mode, toggle_browser_source, toggle_plugin, toggle_plugin_hotkey,
 };
-pub use grep_preview::{load_grep_preview_async, parse_grep_item_id};
+pub use grep_preview::{GrepMatchOptions, load_grep_preview_async, parse_grep_item_id};
 #[cfg(test)]
 pub(crate) use launcher::{LauncherVisibilityGuard, clear_file_buffer_for_test};
 pub use launcher::{
@@ -88,8 +88,9 @@ pub use types::{
     ActionFeedback, ActionFuture, BootstrapFuture, BootstrapSnapshot, BrowserSourceCard,
     ControlChoiceSnapshot, FilePreviewSnapshot, HotkeyView, LeapFuture, LeapOutcome,
     PluginHotkeyCard, PreviewDirEntrySnapshot, PreviewFuture, PreviewGrepLineSnapshot,
-    PreviewSnapshot, SearchFuture, SearchSnapshot, SecondaryActionSnapshot, SnapshotItem,
-    SnippetCard, SnippetFillField, leap_action, leap_idle, leap_preview,
+    PreviewGrepSpanSnapshot, PreviewSnapshot, SearchFuture, SearchSnapshot,
+    SecondaryActionSnapshot, SnapshotItem, SnippetCard, SnippetFillField, leap_action, leap_idle,
+    leap_preview,
 };
 
 #[cfg(test)]

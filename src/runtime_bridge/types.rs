@@ -79,12 +79,18 @@ pub struct PreviewDirEntrySnapshot {
     pub is_dir: bool,
     pub meta: String,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewGrepSpanSnapshot {
+    pub text: String,
+    pub is_match: bool,
+}
 #[derive(Debug, Clone)]
 pub struct PreviewGrepLineSnapshot {
     pub line_no: String,
     pub before: String,
     pub matched: String,
     pub after: String,
+    pub segments: Vec<PreviewGrepSpanSnapshot>,
     pub is_match: bool,
 }
 #[derive(Debug, Clone)]

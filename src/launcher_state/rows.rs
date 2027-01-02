@@ -201,9 +201,10 @@ pub(crate) fn selection_footer(item: &DisplayItem) -> SelectionFooter {
         primary_action: item.primary_action.clone(),
         primary_label: primary_action_label(kind, action).to_string(),
         can_reveal: !setting && (item.can_reveal || (path_kind && has_path)),
-        can_preview: has_path
+        can_preview: (has_path
             && (matches!(kind, "file" | "folder" | "directory")
-                || clipboard_image_on_disk(kind, &item.path)),
+                || clipboard_image_on_disk(kind, &item.path)))
+            || super::preview::preview_rich::can_rich_preview_item(item),
         can_copy_path: !setting && (item.can_copy_path || (path_kind && has_path)),
     }
 }

@@ -22,7 +22,11 @@ export default function SparkPage() {
 
   const backgroundScrollEnabled = model.show_onboarding.not();
   const showSplitPreview = model.preview_open.and(
-    model.selected_path.isEmpty().not().or(model.preview_path.isEmpty().not()),
+    model.selected_path
+      .isEmpty()
+      .not()
+      .or(model.preview_path.isEmpty().not())
+      .or(model.preview_kind.isEmpty().not()),
   );
   const showRichPreview = model.preview_image_path
     .isEmpty()

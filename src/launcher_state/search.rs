@@ -160,6 +160,7 @@ impl State {
         } else {
             resolved.tone
         };
+        let same_trigger = kind == self.trigger_kind && kind != "none";
         if kind != self.trigger_kind {
             self.remember_current();
         }
@@ -174,7 +175,7 @@ impl State {
                 tone: &tone,
             },
         );
-        if self.trigger_kind != "files" && self.trigger_kind != "live-grep" {
+        if self.trigger_kind != "files" && self.trigger_kind != "live-grep" && !same_trigger {
             self.preview_open = false;
         }
         self.sync_nav_flags();
@@ -355,13 +356,7 @@ impl State {
                 self.selected_index,
             );
         }
-        if matches!(self.trigger_kind.as_str(), "files" | "live-grep")
-            && !self.selected_path.is_empty()
-        {
-            self.preview_open = true;
-        } else if self.selected_path.is_empty() {
-            self.clear_preview();
-        }
+        self.sync_post_search_preview();
         self.sync_nav_flags();
         if self.internal.summon_jump_armed {
             self.internal.summon_jump_armed = false;

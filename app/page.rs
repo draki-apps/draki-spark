@@ -27,7 +27,6 @@ pub struct DisplayItem {
     pub control_value: String,
     pub control_options: Vec<ControlChoiceDisplay>,
 }
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SecondaryActionDisplay {
     pub id: String,
@@ -39,19 +38,16 @@ pub struct SecondaryActionDisplay {
     pub tooltip: String,
     pub letter: String,
 }
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ControlChoiceDisplay {
     pub value: String,
     pub label: String,
 }
-
 #[derive(Debug, Clone, Default)]
 pub struct PathBreadcrumbDisplay {
     pub label: String,
     pub path: String,
 }
-
 #[derive(Debug, Clone, Default)]
 pub struct PreviewDirEntryDisplay {
     pub name: String,
@@ -61,23 +57,27 @@ pub struct PreviewDirEntryDisplay {
     pub icon_category: String,
     pub leap_key: String,
 }
-
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreviewGrepSpanDisplay {
+    pub key: String,
+    pub text: String,
+    pub is_match: bool,
+}
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PreviewGrepLineDisplay {
     pub line_no: String,
     pub before: String,
     pub matched: String,
     pub after: String,
+    pub segments: Vec<PreviewGrepSpanDisplay>,
     pub is_match: bool,
 }
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModePillDisplay {
     pub id: String,
     pub label: String,
     pub active: bool,
 }
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QueryToggleDisplay {
     pub id: String,
@@ -86,7 +86,6 @@ pub struct QueryToggleDisplay {
     pub leap_key: String,
     pub enabled: bool,
 }
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DrawerActionDisplay {
     pub label: String,
@@ -97,7 +96,6 @@ pub struct DrawerActionDisplay {
     pub payload: String,
     pub entry_id: String,
 }
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MarkChipDisplay {
     pub slot: String,
@@ -252,8 +250,8 @@ impl State {
     pub fn jump_preview_entry(&mut self, index: usize) -> rb::SearchFuture {
         self.do_jump_preview_entry(index)
     }
-    #[draki(then = "apply_search_results")]
-    pub fn open_breadcrumb_path(&mut self, path: String) -> rb::SearchFuture {
+    #[draki(then = "apply_leap")]
+    pub fn open_breadcrumb_path(&mut self, path: String) -> rb::LeapFuture {
         self.do_open_breadcrumb_path(path)
     }
     #[draki(then = "apply_action_feedback")]

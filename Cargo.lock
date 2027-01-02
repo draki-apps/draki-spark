@@ -7969,6 +7969,7 @@ dependencies = [
  "libmimalloc-sys",
  "mimalloc",
  "raw-window-handle",
+ "regex",
  "reqwest",
  "semver",
  "serde",

@@ -227,7 +227,6 @@ export function LauncherResults({
             .and(model.preview_open)
             .and(model.can_preview_right.not())
             .and(model.trigger_kind.eq('files').not())
-            .and(model.selected_kind.eq('file'))
             .branch(
               <Button
                 data-testid="spark-close-preview-btn"

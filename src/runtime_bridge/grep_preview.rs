@@ -1,8 +1,15 @@
-//! Focused file-context preview with matched-span highlighting for Live Grep rows.
+//! Focused file-context preview with regex- and word-aware matched-span highlighting for Live Grep rows.
 
 use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::Ordering;
+
+#[path = "grep_match.rs"]
+mod grep_match;
+
+pub use grep_match::GrepMatchOptions;
+#[cfg(test)]
+pub(in crate::runtime_bridge) use grep_match::{MATCH_LEFT_CONTEXT, MAX_LINE_CHARS};
 
 use super::launcher::install;
 use super::runtime::PREVIEW_GEN;
@@ -12,8 +19,6 @@ use super::types::{PreviewFuture, PreviewGrepLineSnapshot, PreviewSnapshot};
 const MAX_GREP_PREVIEW_BYTES: u64 = 2 * 1024 * 1024;
 pub(super) const CONTEXT_BEFORE: usize = 10;
 pub(super) const CONTEXT_AFTER: usize = 18;
-pub(super) const MAX_LINE_CHARS: usize = 46;
-pub(super) const MATCH_LEFT_CONTEXT: usize = 12;
 
 /// Parses a `live-grep:<abs_path>:<line>:<col>` item ID from the right so Windows
 /// drive letters (`C:\...`) and paths containing colons still parse cleanly.
@@ -29,14 +34,14 @@ pub fn parse_grep_item_id(id: &str) -> Option<(String, u32, u32)> {
     Some((path.to_string(), line, col))
 }
 
-/// Asynchronously loads a syntax-aware context window centered on `line` with the
-/// matched text highlighted, sharing cancellation with [`super::load_preview_async`].
+/// Asynchronously loads a syntax-aware context window centered on `line` with all
+/// regex/word-matched spans highlighted, sharing cancellation with [`super::load_preview_async`].
 pub fn load_grep_preview_async(
     path: String,
     line: u32,
     col: u32,
     needle: String,
-    case_sensitive: bool,
+    options: GrepMatchOptions,
 ) -> PreviewFuture {
     let trimmed = path.trim().to_string();
     if trimmed.is_empty() || line == 0 {
@@ -58,7 +63,7 @@ pub fn load_grep_preview_async(
                 if cancel_task.is_cancelled() {
                     return None;
                 }
-                build_grep_preview(Path::new(&trimmed), line, col, &needle, case_sensitive)
+                build_grep_preview_with_options(Path::new(&trimmed), line, col, &needle, options)
             })
             .await
             .ok()
@@ -72,12 +77,29 @@ pub fn load_grep_preview_async(
     })
 }
 
+#[cfg(test)]
 pub(super) fn build_grep_preview(
     path: &Path,
     line: u32,
     col: u32,
     needle: &str,
     case_sensitive: bool,
+) -> Option<PreviewSnapshot> {
+    build_grep_preview_with_options(
+        path,
+        line,
+        col,
+        needle,
+        GrepMatchOptions::new(case_sensitive, false, true),
+    )
+}
+
+pub(super) fn build_grep_preview_with_options(
+    path: &Path,
+    line: u32,
+    col: u32,
+    needle: &str,
+    options: GrepMatchOptions,
 ) -> Option<PreviewSnapshot> {
     let file = std::fs::File::open(path).ok()?;
     let mut raw = Vec::new();
@@ -91,7 +113,7 @@ pub(super) fn build_grep_preview(
     let content = String::from_utf8_lossy(&raw);
     let lines: Vec<&str> = content.lines().collect();
     let total = lines.len();
-    let grep_lines = build_grep_lines(&lines, line, col, needle, case_sensitive);
+    let grep_lines = build_grep_lines_with_options(&lines, line, col, needle, options);
     let file_name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -119,12 +141,29 @@ pub(super) fn build_grep_preview(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn build_grep_lines(
     lines: &[&str],
     target_line: u32,
     target_col: u32,
     needle: &str,
     case_sensitive: bool,
+) -> Vec<PreviewGrepLineSnapshot> {
+    build_grep_lines_with_options(
+        lines,
+        target_line,
+        target_col,
+        needle,
+        GrepMatchOptions::new(case_sensitive, false, true),
+    )
+}
+
+pub(crate) fn build_grep_lines_with_options(
+    lines: &[&str],
+    target_line: u32,
+    target_col: u32,
+    needle: &str,
+    options: GrepMatchOptions,
 ) -> Vec<PreviewGrepLineSnapshot> {
     if lines.is_empty() {
         return Vec::new();
@@ -136,7 +175,7 @@ pub(crate) fn build_grep_lines(
     let end = (idx + CONTEXT_AFTER + 1).min(lines.len());
     let slice = &lines[start..end];
     let dedent = common_indent(slice);
-    let clean_needle = needle.trim();
+    let matcher = grep_match::compile_grep_matcher(needle, options);
     slice
         .iter()
         .enumerate()
@@ -155,18 +194,14 @@ pub(crate) fn build_grep_lines(
             } else {
                 None
             };
-            let (before, matched, after) = split_highlight(
-                &dedented,
-                clean_needle,
-                case_sensitive,
-                adjusted_col,
-                is_match,
-            );
+            let highlighted =
+                grep_match::highlight_grep_line(&dedented, &matcher, adjusted_col, is_match);
             PreviewGrepLineSnapshot {
                 line_no: (line_idx + 1).to_string(),
-                before: preserve_leading_spaces(&before),
-                matched,
-                after,
+                before: highlighted.before,
+                matched: highlighted.matched,
+                after: highlighted.after,
+                segments: highlighted.segments,
                 is_match,
             }
         })
@@ -195,124 +230,6 @@ fn strip_leading_spaces(text: &str, count: usize) -> String {
         .take_while(|byte| *byte == b' ')
         .count();
     text[drop..].to_string()
-}
-
-fn preserve_leading_spaces(text: &str) -> String {
-    let leading = text.bytes().take_while(|byte| *byte == b' ').count();
-    if leading == 0 {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len() + leading);
-    for _ in 0..leading {
-        out.push('\u{00A0}');
-    }
-    out.push_str(&text[leading..]);
-    out
-}
-
-fn split_highlight(
-    line: &str,
-    needle: &str,
-    case_sensitive: bool,
-    preferred_col: Option<usize>,
-    fallback_col: bool,
-) -> (String, String, String) {
-    let span = find_match_char_span(line, needle, case_sensitive, preferred_col).or_else(|| {
-        if fallback_col {
-            preferred_col.and_then(|col| fallback_token_span(line, col))
-        } else {
-            None
-        }
-    });
-    let chars: Vec<char> = line.chars().collect();
-    let Some((start, end)) = span else {
-        return (clip_plain(&chars), String::new(), String::new());
-    };
-    let (win_start, prefix) =
-        if start > MATCH_LEFT_CONTEXT && (chars.len() > MAX_LINE_CHARS || end > MAX_LINE_CHARS) {
-            (start.saturating_sub(MATCH_LEFT_CONTEXT), "…")
-        } else {
-            (0, "")
-        };
-    let win_end = (win_start + MAX_LINE_CHARS).min(chars.len());
-    let before: String = std::iter::once(prefix)
-        .flat_map(str::chars)
-        .chain(chars[win_start..start.min(win_end)].iter().copied())
-        .collect();
-    let matched: String = chars[start.min(win_end)..end.min(win_end)].iter().collect();
-    let mut after: String = chars[end.min(win_end)..win_end].iter().collect();
-    if win_end < chars.len() {
-        after.push('…');
-    }
-    (before, matched, after)
-}
-
-fn clip_plain(chars: &[char]) -> String {
-    if chars.len() <= MAX_LINE_CHARS {
-        return chars.iter().collect();
-    }
-    let mut out: String = chars[..MAX_LINE_CHARS - 1].iter().collect();
-    out.push('…');
-    out
-}
-
-fn find_match_char_span(
-    line: &str,
-    needle: &str,
-    case_sensitive: bool,
-    preferred_col: Option<usize>,
-) -> Option<(usize, usize)> {
-    if needle.is_empty() {
-        return None;
-    }
-    let hay: Vec<char> = if case_sensitive {
-        line.chars().collect()
-    } else {
-        line.chars().flat_map(char::to_lowercase).collect()
-    };
-    let pat: Vec<char> = if case_sensitive {
-        needle.chars().collect()
-    } else {
-        needle.chars().flat_map(char::to_lowercase).collect()
-    };
-    if pat.is_empty() || pat.len() > hay.len() {
-        return None;
-    }
-    let mut hits = Vec::new();
-    for pos in 0..=hay.len() - pat.len() {
-        if hay[pos..pos + pat.len()] == pat[..] {
-            hits.push((pos, pos + pat.len()));
-        }
-    }
-    if hits.is_empty() {
-        return None;
-    }
-    // Map lowercase char index back safely when lengths differ (rare Unicode folds).
-    let line_len = line.chars().count();
-    let chosen = match preferred_col {
-        Some(col) => hits
-            .into_iter()
-            .min_by_key(|(start, _)| start.abs_diff(col))
-            .unwrap(),
-        None => hits[0],
-    };
-    if chosen.1 <= line_len {
-        Some(chosen)
-    } else {
-        None
-    }
-}
-
-fn fallback_token_span(line: &str, col: usize) -> Option<(usize, usize)> {
-    let chars: Vec<char> = line.chars().collect();
-    if col >= chars.len() {
-        return None;
-    }
-    let mut end = col + 1;
-    while end < chars.len() && end - col < 32 && !chars[end].is_whitespace() {
-        end += 1;
-    }
-    Some((col, end))
 }
 
 fn language_for_path(path: &Path) -> String {

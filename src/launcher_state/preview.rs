@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use super::super::{
     ControlChoiceDisplay, DisplayItem, PathBreadcrumbDisplay, PreviewDirEntryDisplay,
-    PreviewGrepLineDisplay, SecondaryActionDisplay, State,
+    PreviewGrepLineDisplay, PreviewGrepSpanDisplay, SecondaryActionDisplay, State,
 };
 #[allow(unused_imports)]
 use super::rows::*;
@@ -9,6 +9,61 @@ use super::rows::*;
 use super::triggers::*;
 #[allow(unused_imports)]
 use super::types::*;
+
+#[path = "preview_rich.rs"]
+pub(crate) mod preview_rich;
+
+#[cfg(test)]
+#[path = "tests_preview_rich.rs"]
+mod tests_preview_rich;
+
+fn map_grep_line_display(
+    line: crate::runtime_bridge::PreviewGrepLineSnapshot,
+) -> PreviewGrepLineDisplay {
+    let segments = if line.segments.is_empty() {
+        fallback_grep_segments(&line.line_no, &line.before, &line.matched, &line.after)
+    } else {
+        line.segments
+            .into_iter()
+            .enumerate()
+            .map(|(idx, seg)| PreviewGrepSpanDisplay {
+                key: format!("{}:{idx}", line.line_no),
+                text: seg.text,
+                is_match: seg.is_match,
+            })
+            .collect()
+    };
+    PreviewGrepLineDisplay {
+        line_no: line.line_no,
+        before: line.before,
+        matched: line.matched,
+        after: line.after,
+        segments,
+        is_match: line.is_match,
+    }
+}
+
+fn fallback_grep_segments(
+    line_no: &str,
+    before: &str,
+    matched: &str,
+    after: &str,
+) -> Vec<PreviewGrepSpanDisplay> {
+    let mut out = Vec::new();
+    for (idx, (text, is_match)) in [(before, false), (matched, true), (after, false)]
+        .into_iter()
+        .enumerate()
+    {
+        if !text.is_empty() {
+            out.push(PreviewGrepSpanDisplay {
+                key: format!("{line_no}:{idx}"),
+                text: text.to_string(),
+                is_match,
+            });
+        }
+    }
+    out
+}
 
 impl State {
     pub(crate) fn do_apply_preview(&mut self, snapshot: crate::runtime_bridge::PreviewSnapshot) {
@@ -19,8 +74,12 @@ impl State {
         self.preview_path = snapshot.path;
         self.preview_name = snapshot.name;
         self.preview_kind = snapshot.kind;
-        self.preview_icon_category =
-            file_icon_category(&self.preview_name, self.preview_kind == "directory").to_string();
+        self.preview_icon_category = match self.preview_kind.as_str() {
+            "detail-code" | "detail-markdown" => "code".to_string(),
+            "detail-text" => "text".to_string(),
+            _ => file_icon_category(&self.preview_name, self.preview_kind == "directory")
+                .to_string(),
+        };
         self.preview_language = snapshot.language;
         self.preview_summary = snapshot.summary;
         self.preview_markdown = snapshot.markdown;
@@ -29,13 +88,7 @@ impl State {
         self.preview_grep_lines = snapshot
             .grep_lines
             .into_iter()
-            .map(|line| PreviewGrepLineDisplay {
-                line_no: line.line_no,
-                before: line.before,
-                matched: line.matched,
-                after: line.after,
-                is_match: line.is_match,
-            })
+            .map(map_grep_line_display)
             .collect();
         self.preview_image_path = snapshot.image_path;
         self.preview_width = snapshot.width;
@@ -47,6 +100,66 @@ impl State {
         self.overlay_clipboard_image();
         self.sync_nav_flags();
         self.refresh_path_breadcrumbs();
+    }
+    pub(crate) fn sync_post_search_preview(&mut self) {
+        if matches!(self.trigger_kind.as_str(), "files" | "live-grep")
+            && !self.selected_path.is_empty()
+        {
+            self.preview_open = true;
+            return;
+        }
+        if self.selected_path.is_empty() {
+            let auto_rich = self
+                .items
+                .get(self.selected_index)
+                .is_some_and(|item| preview_rich::should_auto_open_rich_preview(&self.trigger_kind, item));
+            if auto_rich {
+                self.preview_open = true;
+                drop(self.maybe_load_rich_text_preview(false));
+            } else if !self.preview_open
+                || !self
+                    .items
+                    .get(self.selected_index)
+                    .is_some_and(preview_rich::can_rich_preview_item)
+            {
+                self.clear_preview();
+            } else {
+                drop(self.maybe_load_rich_text_preview(false));
+            }
+        }
+    }
+    pub(crate) fn maybe_load_rich_text_preview(
+        &mut self,
+        force: bool,
+    ) -> crate::runtime_bridge::PreviewFuture {
+        let Some(item) = self.items.get(self.selected_index).cloned() else {
+            self.clear_preview();
+            return crate::runtime_bridge::stale_preview();
+        };
+        if !preview_rich::can_rich_preview_item(&item) {
+            self.clear_preview();
+            return crate::runtime_bridge::stale_preview();
+        }
+        if !force && !self.preview_open {
+            self.sync_nav_flags();
+            return crate::runtime_bridge::stale_preview();
+        }
+        self.preview_open = true;
+        let focus_key = format!(
+            "rich:{}:{}:{}",
+            item.id,
+            item.preview_text.len(),
+            item.subtitle.len()
+        );
+        if !force && self.internal.preview_focus_key == focus_key && !self.preview_kind.is_empty() {
+            self.sync_nav_flags();
+            return crate::runtime_bridge::stale_preview();
+        }
+        self.internal.preview_focus_key = focus_key;
+        if let Some(snapshot) = preview_rich::build_rich_item_preview(&item) {
+            self.do_apply_preview(snapshot);
+        }
+        crate::runtime_bridge::stale_preview()
     }
     pub(crate) fn do_step_preview_page(
         &mut self,
@@ -130,10 +243,10 @@ impl State {
         }
         crate::runtime_bridge::stale_preview()
     }
-    /// Explicitly opens the right-hand preview pane (folder contents or syntax-highlighted file)
-    /// when pressing `→` / `⌘→` / `⌘P` on a file or directory.
+    /// Explicitly opens the right-hand preview pane (folder contents, syntax-highlighted file,
+    /// or rich full-content detail view) when pressing `→` / `⌘→` / `⌘P`.
     pub(crate) fn do_preview_selected(&mut self) -> crate::runtime_bridge::PreviewFuture {
-        if self.selected_path.is_empty() {
+        if self.selected_path.is_empty() && !self.selected_can_preview {
             return crate::runtime_bridge::stale_preview();
         }
         self.preview_open = true;
@@ -211,19 +324,20 @@ impl State {
         self.preview_open = true;
         self.preview_loading = true;
         self.preview_path = path.clone();
+        self.internal.preview_focus_key = path.clone();
         self.sync_nav_flags();
         self.refresh_path_breadcrumbs();
         crate::runtime_bridge::load_preview_async(path)
     }
     /// Opens an ancestor from the path bar. Directories (trailing `/`) are browsed.
-    /// A final file segment is selected when it is on screen, otherwise previewed.
+    /// A final file segment is selected and reloaded when on screen, otherwise previewed directly.
     pub(crate) fn do_open_breadcrumb_path(
         &mut self,
         path: String,
-    ) -> crate::runtime_bridge::SearchFuture {
+    ) -> crate::runtime_bridge::LeapFuture {
         let trimmed = path.trim();
         if trimmed.is_empty() {
-            return crate::runtime_bridge::stale_search();
+            return crate::runtime_bridge::leap_idle();
         }
         let directory = trimmed == "/"
             || trimmed == "~"
@@ -239,7 +353,10 @@ impl State {
             self.remember_current();
             self.preview_open = true;
             self.internal.keyword_expanded = false;
-            return self.commit_query(next);
+            let future = self.commit_query(next);
+            return Box::pin(
+                async move { crate::runtime_bridge::LeapOutcome::Search(future.await) },
+            );
         }
         if let Some(index) = self.items.iter().position(|item| {
             !item.path.is_empty() && spark_core::files::equivalent_paths(&item.path, trimmed)
@@ -247,15 +364,22 @@ impl State {
             if index != self.selected_index {
                 self.remember_current();
                 self.selected_index = index;
-                self.sync_selection();
             }
+            self.sync_selection();
             self.preview_open = true;
-            self.sync_nav_flags();
-            return crate::runtime_bridge::stale_search();
+            let future = self.maybe_load_selected_preview(true);
+            return crate::runtime_bridge::leap_preview(future);
+        }
+        let expanded = crate::runtime_bridge::expand_context_path(trimmed);
+        if expanded.is_file() || spark_core::files::equivalent_paths(&self.preview_path, trimmed) {
+            let target = expanded.to_string_lossy().into_owned();
+            let future = self.do_preview_specific_file(target);
+            return crate::runtime_bridge::leap_preview(future);
         }
         self.remember_current();
         self.preview_open = true;
         self.internal.keyword_expanded = false;
-        self.commit_query(trimmed.to_string())
+        let future = self.commit_query(trimmed.to_string());
+        Box::pin(async move { crate::runtime_bridge::LeapOutcome::Search(future.await) })
     }
 }

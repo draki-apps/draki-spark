@@ -37,6 +37,7 @@ image = { version = "0.25", default-features = false, features = [
 ] }
 nucleo-matcher = "0.3"
 numbat = "1.24"
+regex = "1"
 reqwest = { version = "0.13", default-features = false, features = [
   "rustls",
   "json",
@@ -118,6 +119,7 @@ devtools = ["devtools-release", "draki-gpui-core/devtools-capture"]
 anyhow.workspace = true
 dirs.workspace = true
 flume = { version = "0.12", default-features = false, features = ["select"] }
+regex.workspace = true
 reqwest.workspace = true
 semver = "1"
 serde.workspace = true
