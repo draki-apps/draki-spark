@@ -1,4 +1,4 @@
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 
 use super::{AxCallError, PlatformAccess};
 
@@ -57,22 +57,22 @@ pub(super) struct AxNames {
 impl AxNames {
     pub(super) fn new() -> Option<Self> {
         Some(Self {
-            role: cfstr("AXRole")?,
-            subrole: cfstr("AXSubrole")?,
-            title: cfstr("AXTitle")?,
-            enabled: cfstr("AXEnabled")?,
-            children: cfstr("AXChildren")?,
-            menu_bar: cfstr("AXMenuBar")?,
-            windows: cfstr("AXWindows")?,
-            minimized: cfstr("AXMinimized")?,
-            main_attr: cfstr("AXMain")?,
-            focused: cfstr("AXFocused")?,
-            cmd_char: cfstr("AXMenuItemCmdChar")?,
-            cmd_mods: cfstr("AXMenuItemCmdModifiers")?,
-            cmd_glyph: cfstr("AXMenuItemCmdGlyph")?,
-            cmd_virtual: cfstr("AXMenuItemCmdVirtualKey")?,
-            press: cfstr("AXPress")?,
-            raise: cfstr("AXRaise")?,
+            role: cfstr(c"AXRole")?,
+            subrole: cfstr(c"AXSubrole")?,
+            title: cfstr(c"AXTitle")?,
+            enabled: cfstr(c"AXEnabled")?,
+            children: cfstr(c"AXChildren")?,
+            menu_bar: cfstr(c"AXMenuBar")?,
+            windows: cfstr(c"AXWindows")?,
+            minimized: cfstr(c"AXMinimized")?,
+            main_attr: cfstr(c"AXMain")?,
+            focused: cfstr(c"AXFocused")?,
+            cmd_char: cfstr(c"AXMenuItemCmdChar")?,
+            cmd_mods: cfstr(c"AXMenuItemCmdModifiers")?,
+            cmd_glyph: cfstr(c"AXMenuItemCmdGlyph")?,
+            cmd_virtual: cfstr(c"AXMenuItemCmdVirtualKey")?,
+            press: cfstr(c"AXPress")?,
+            raise: cfstr(c"AXRaise")?,
         })
     }
 }
@@ -192,6 +192,9 @@ impl Drop for AutoreleasePool {
 }
 
 pub(super) fn activate_pid(pid: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
     let _pool = AutoreleasePool::push();
     unsafe {
         let class = objc_getClass(c"NSRunningApplication".as_ptr());
@@ -243,6 +246,9 @@ unsafe fn msg_usize(recv: *mut c_void, selector: *const c_void, arg: usize) {
 }
 
 pub(super) fn create_app(pid: i32) -> Option<CfRef> {
+    if pid <= 0 {
+        return None;
+    }
     CfRef::from_owned(unsafe { AXUIElementCreateApplication(pid) })
 }
 
@@ -253,10 +259,9 @@ pub(super) fn set_timeout(element: *mut c_void, seconds: f32) {
     let _ = unsafe { AXUIElementSetMessagingTimeout(element, seconds) };
 }
 
-fn cfstr(text: &str) -> Option<CfRef> {
-    let cstr = CString::new(text).ok()?;
+fn cfstr(text: &CStr) -> Option<CfRef> {
     CfRef::from_owned(unsafe {
-        CFStringCreateWithCString(std::ptr::null(), cstr.as_ptr(), CF_STRING_UTF8)
+        CFStringCreateWithCString(std::ptr::null(), text.as_ptr(), CF_STRING_UTF8)
     })
 }
 
@@ -311,6 +316,9 @@ pub(super) fn copy_element(element: *mut c_void, attribute: &CfRef) -> Option<Cf
 }
 
 pub(super) fn set_bool(element: *mut c_void, attribute: &CfRef, value: bool) -> i32 {
+    if element.is_null() {
+        return AX_INVALID_ELEMENT;
+    }
     let flag = if value {
         unsafe { kCFBooleanTrue }
     } else {
@@ -320,6 +328,9 @@ pub(super) fn set_bool(element: *mut c_void, attribute: &CfRef, value: bool) -> 
 }
 
 pub(super) fn perform(element: *mut c_void, action: &CfRef) -> i32 {
+    if element.is_null() {
+        return AX_INVALID_ELEMENT;
+    }
     unsafe { AXUIElementPerformAction(element, action.as_ptr().cast()) }
 }
 

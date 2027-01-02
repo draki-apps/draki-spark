@@ -1,5 +1,7 @@
 //! Shared on/off switches for the browsers bookmarks and history are allowed to read.
 
+use std::fmt;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -18,6 +20,8 @@ pub use installs::{
 };
 
 const FILE_NAME: &str = "browser_sources.json";
+const MAX_CONFIG_BYTES: usize = 64 * 1024;
+const UTF8_BOM: &[u8; 3] = &[0xEF, 0xBB, 0xBF];
 
 const BROWSERS: &[(&str, &str)] = &[
     ("chrome", "Chrome"),
@@ -37,7 +41,7 @@ pub struct BrowserSourceCard {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChromiumInstall {
     pub id: &'static str,
     pub name: &'static str,
@@ -56,8 +60,14 @@ pub struct EnabledBrowsers {
     firefox: bool,
 }
 
+impl Default for EnabledBrowsers {
+    fn default() -> Self {
+        Self::all_on(0)
+    }
+}
+
 impl EnabledBrowsers {
-    fn all_on(generation: u64) -> Self {
+    pub const fn all_on(generation: u64) -> Self {
         Self {
             generation,
             chrome: true,
@@ -79,7 +89,16 @@ impl EnabledBrowsers {
             "vivaldi" => self.vivaldi,
             "safari" => self.safari,
             "firefox" => self.firefox,
-            _ => false,
+            _ => match canonical_id(id) {
+                Some("chrome") => self.chrome,
+                Some("arc") => self.arc,
+                Some("brave") => self.brave,
+                Some("edge") => self.edge,
+                Some("vivaldi") => self.vivaldi,
+                Some("safari") => self.safari,
+                Some("firefox") => self.firefox,
+                _ => false,
+            },
         }
     }
 
@@ -115,7 +134,7 @@ struct BrowserSourceFile {
     firefox: bool,
 }
 
-fn default_true() -> bool {
+const fn default_true() -> bool {
     true
 }
 
@@ -135,11 +154,20 @@ impl From<EnabledBrowsers> for BrowserSourceFile {
 
 type Listener = Arc<dyn Fn() + Send + Sync>;
 
-/// Persisted browser source switches. Missing or corrupt files fall back to every browser on.
+/// Persisted browser source switches. Missing, oversized, or corrupt files fall back to every browser on.
 pub struct BrowserSourceStore {
     path: PathBuf,
     state: Mutex<EnabledBrowsers>,
     listeners: Mutex<Vec<Listener>>,
+}
+
+impl fmt::Debug for BrowserSourceStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BrowserSourceStore")
+            .field("path", &util::shorten_path(&self.path))
+            .field("state", &self.snapshot())
+            .finish_non_exhaustive()
+    }
 }
 
 impl BrowserSourceStore {
@@ -166,7 +194,10 @@ impl BrowserSourceStore {
 
     pub fn set_enabled(&self, id: &str, enabled: bool) -> anyhow::Result<Vec<BrowserSourceCard>> {
         let Some(canonical) = canonical_id(id) else {
-            anyhow::bail!("unknown browser source `{id}`");
+            anyhow::bail!(
+                "unknown browser source `{}`",
+                util::truncate_chars_cow(id.trim(), 64)
+            );
         };
         let mut state = util::lock(&self.state);
         if state.allows(canonical) == enabled {
@@ -195,6 +226,9 @@ impl BrowserSourceStore {
 
 fn canonical_id(id: &str) -> Option<&'static str> {
     let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
     BROWSERS
         .iter()
         .find(|(browser_id, _)| browser_id.eq_ignore_ascii_case(trimmed))
@@ -213,14 +247,20 @@ fn cards(enabled: EnabledBrowsers) -> Vec<BrowserSourceCard> {
 }
 
 fn load_enabled(path: &Path) -> EnabledBrowsers {
-    let Ok(bytes) = std::fs::read(path) else {
+    let Ok(file) = std::fs::File::open(path) else {
         return EnabledBrowsers::all_on(0);
     };
+    let mut bytes = Vec::new();
+    let cap = (MAX_CONFIG_BYTES as u64) + 1;
+    if file.take(cap).read_to_end(&mut bytes).is_err() || bytes.len() > MAX_CONFIG_BYTES {
+        return EnabledBrowsers::all_on(0);
+    }
     parse_enabled(&bytes).unwrap_or_else(|| EnabledBrowsers::all_on(0))
 }
 
 fn parse_enabled(bytes: &[u8]) -> Option<EnabledBrowsers> {
-    let file = serde_json::from_slice::<BrowserSourceFile>(bytes).ok()?;
+    let payload = bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes);
+    let file = serde_json::from_slice::<BrowserSourceFile>(payload).ok()?;
     Some(EnabledBrowsers {
         generation: 0,
         chrome: file.chrome,

@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn missing_partial_and_corrupt_files() {
+fn missing_partial_bom_oversized_and_corrupt_files() {
     let dir = tempfile::tempdir().unwrap();
     let store = BrowserSourceStore::new(dir.path());
     assert!(store.list().iter().all(|card| card.enabled));
@@ -22,6 +22,26 @@ fn missing_partial_and_corrupt_files() {
         ]
     );
 
+    // UTF-8 BOM-prefixed config written by Windows editors must parse cleanly.
+    let mut with_bom = UTF8_BOM.to_vec();
+    with_bom.extend_from_slice(br#"{"firefox":false}"#);
+    std::fs::write(dir.path().join(FILE_NAME), &with_bom).unwrap();
+    let bom_store = BrowserSourceStore::new(dir.path());
+    assert!(!bom_store.snapshot().allows("firefox"));
+    assert!(!bom_store.snapshot().allows("  FiReFoX "));
+    assert!(bom_store.snapshot().allows("Chrome"));
+    assert!(!bom_store.snapshot().allows("unknown"));
+
+    // Oversized file (> MAX_CONFIG_BYTES) falls back without unbound allocation.
+    let oversized = vec![b' '; MAX_CONFIG_BYTES + 128];
+    std::fs::write(dir.path().join(FILE_NAME), &oversized).unwrap();
+    assert!(
+        BrowserSourceStore::new(dir.path())
+            .list()
+            .iter()
+            .all(|card| card.enabled)
+    );
+
     for corrupt in [b"{".as_slice(), b"[]".as_slice(), br#"{"chrome":"no"}"#] {
         std::fs::write(dir.path().join(FILE_NAME), corrupt).unwrap();
         let store = BrowserSourceStore::new(dir.path());
@@ -33,11 +53,12 @@ fn missing_partial_and_corrupt_files() {
 }
 
 #[test]
-fn set_enabled_round_trips_and_rejects_unknown_ids() {
+fn set_enabled_round_trips_serializes_cards_and_rejects_unknown_ids() {
     let dir = tempfile::tempdir().unwrap();
     let store = BrowserSourceStore::new(dir.path());
-    let err = store.set_enabled("opera", false).unwrap_err();
+    let err = store.set_enabled("opera-浏览器🚀", false).unwrap_err();
     assert!(err.to_string().contains("unknown browser source"));
+    assert!(store.set_enabled("   ", true).is_err());
     assert!(!dir.path().join(FILE_NAME).exists());
 
     let updated = store.set_enabled("  SaFaRi ", false).unwrap();
@@ -51,6 +72,11 @@ fn set_enabled_round_trips_and_rejects_unknown_ids() {
             .iter()
             .any(|card| card.id == "firefox" && card.enabled)
     );
+
+    let json = serde_json::to_string(&updated).unwrap();
+    let round_trip: Vec<BrowserSourceCard> = serde_json::from_str(&json).unwrap();
+    assert_eq!(round_trip, updated);
+
     let reloaded = BrowserSourceStore::new(dir.path());
     assert!(!reloaded.snapshot().allows("safari"));
     assert!(reloaded.snapshot().allows("chrome"));

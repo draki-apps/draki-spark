@@ -3,6 +3,7 @@
 //! Owned CoreFoundation values are wrapped in `CfRef` and released exactly once.
 //! Other platforms compile the same Rust API and report [`PlatformAccess::Unsupported`].
 
+use std::fmt;
 use std::time::{Duration, Instant};
 
 use spark_core::{ItemAction, ItemKind, SearchItem};
@@ -22,13 +23,12 @@ mod tests;
 pub const ACCESSIBILITY_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 
-#[cfg(target_os = "macos")]
 pub const MENU_WALK_TIMEOUT: Duration = Duration::from_millis(250);
 pub const MENU_MAX_DEPTH: usize = 5;
 pub const MENU_MAX_NODES: usize = 800;
 pub const WINDOW_SCAN_BUDGET: Duration = Duration::from_millis(800);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PlatformAccess {
     Ready,
     Untrusted,
@@ -41,6 +41,28 @@ pub enum AxCallError {
     Untrusted,
     Failed(String),
 }
+
+impl fmt::Display for AxCallError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported => f.write_str("Accessibility is only supported on macOS"),
+            Self::Untrusted => write!(
+                f,
+                "Accessibility permission is required. Open {ACCESSIBILITY_SETTINGS_URL}"
+            ),
+            Self::Failed(detail) => {
+                let trimmed = detail.trim();
+                if trimmed.is_empty() {
+                    f.write_str("Accessibility call failed")
+                } else {
+                    f.write_str(&util::truncate_chars_cow(trimmed, 180))
+                }
+            }
+        }
+    }
+}
+
+impl std::error::Error for AxCallError {}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CgWindow {
@@ -102,6 +124,7 @@ pub struct MenuCollect {
     pub hit_node_limit: bool,
 }
 
+#[inline]
 pub fn walk_expired(started: Instant, timeout: Duration, now: Instant) -> bool {
     now.saturating_duration_since(started) >= timeout
 }
@@ -208,10 +231,14 @@ pub fn ax_error_message(err: &AxCallError, action: &str) -> String {
             format!("Accessibility permission is required. Open {ACCESSIBILITY_SETTINGS_URL}")
         }
         AxCallError::Failed(detail) => {
-            if detail.trim().is_empty() {
+            let trimmed = detail.trim();
+            if trimmed.is_empty() {
                 format!("{action} failed")
             } else {
-                format!("{action} failed: {detail}")
+                format!(
+                    "{action} failed: {}",
+                    util::truncate_chars_cow(trimmed, 180)
+                )
             }
         }
     }
@@ -221,19 +248,24 @@ pub fn ax_error_message(err: &AxCallError, action: &str) -> String {
 ///
 /// Title wins when the list shifts. The original index is used only when that slot
 /// is still non-empty. Empty titles never count as a match.
-pub fn pick_window_index(titles: &[&str], index: usize, title: &str) -> Option<usize> {
+pub fn pick_window_index<S: AsRef<str>>(titles: &[S], index: usize, title: &str) -> Option<usize> {
     let wanted = title.trim();
-    if !wanted.is_empty() && index < titles.len() && titles[index].trim() == wanted {
+    if !wanted.is_empty()
+        && let Some(current) = titles.get(index)
+        && current.as_ref().trim() == wanted
+    {
         return Some(index);
     }
     if !wanted.is_empty()
         && let Some(found) = titles
             .iter()
-            .position(|candidate| candidate.trim() == wanted)
+            .position(|candidate| candidate.as_ref().trim() == wanted)
     {
         return Some(found);
     }
-    if index < titles.len() && !titles[index].trim().is_empty() {
+    if let Some(current) = titles.get(index)
+        && !current.as_ref().trim().is_empty()
+    {
         return Some(index);
     }
     None

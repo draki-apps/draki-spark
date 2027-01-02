@@ -7,6 +7,9 @@ use super::ffi::{
 };
 use super::{AxApp, AxCallError, AxWindow, CgWindow, pick_window_index};
 
+const MAX_CG_WINDOWS: usize = 10_000;
+const MAX_APP_WINDOWS: usize = 200;
+
 pub(super) fn copy_cg_windows() -> Vec<CgWindow> {
     // Exclude desktop elements. Off-screen (minimized / other Space) windows stay.
     let list_ptr = copy_raw_window_list();
@@ -16,7 +19,7 @@ pub(super) fn copy_cg_windows() -> Vec<CgWindow> {
     if !is_type(list.as_ptr(), array_type()) {
         return Vec::new();
     }
-    let count = array_len(list.as_ptr()).min(10_000);
+    let count = array_len(list.as_ptr()).min(MAX_CG_WINDOWS);
     let mut windows = Vec::with_capacity(count);
     for index in 0..count {
         let dict = array_at(list.as_ptr(), index);
@@ -59,7 +62,7 @@ pub(super) fn copy_ax_app(pid: i32) -> AxApp {
             windows: Vec::new(),
         };
     };
-    let count = array_len(windows.as_ptr()).min(200);
+    let count = array_len(windows.as_ptr()).min(MAX_APP_WINDOWS);
     let mut listed = Vec::with_capacity(count);
     for index in 0..count {
         let element = array_at(windows.as_ptr(), index);
@@ -107,7 +110,7 @@ pub(super) fn focus_window(pid: i32, index: usize, title: &str) -> Result<String
             "couldn't find windows for that app".to_owned(),
         ));
     };
-    let count = array_len(windows.as_ptr());
+    let count = array_len(windows.as_ptr()).min(MAX_APP_WINDOWS);
     let mut titles = Vec::with_capacity(count);
     for slot in 0..count {
         let element = array_at(windows.as_ptr(), slot);
@@ -118,8 +121,7 @@ pub(super) fn focus_window(pid: i32, index: usize, title: &str) -> Result<String
         set_timeout(element, 0.08);
         titles.push(copy_string(element, &names.title));
     }
-    let refs: Vec<&str> = titles.iter().map(String::as_str).collect();
-    let Some(chosen) = pick_window_index(&refs, index, title) else {
+    let Some(chosen) = pick_window_index(&titles, index, title) else {
         return Err(AxCallError::Failed(
             "that window is no longer open".to_owned(),
         ));

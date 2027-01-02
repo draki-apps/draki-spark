@@ -3,20 +3,26 @@ use std::time::{Duration, Instant};
 use spark_core::{ItemAction, ItemKind};
 
 use super::{
-    ACCESSIBILITY_SETTINGS_URL, AxCallError, UiNode, accessibility_permission_item,
-    ax_error_message, pick_window_index, walk_expired,
+    ACCESSIBILITY_SETTINGS_URL, AxCallError, MENU_WALK_TIMEOUT, UiNode,
+    accessibility_permission_item, ax_error_message, pick_window_index, walk_expired,
 };
 
 #[test]
-fn walk_expired_is_inclusive() {
+fn walk_expired_is_inclusive_and_handles_clock_skew() {
     let started = Instant::now();
-    let now = started + Duration::from_millis(250);
-    assert!(walk_expired(started, Duration::from_millis(250), now));
-    assert!(!walk_expired(started, Duration::from_millis(251), now));
+    let now = started + MENU_WALK_TIMEOUT;
+    assert!(walk_expired(started, MENU_WALK_TIMEOUT, now));
+    assert!(!walk_expired(
+        started,
+        MENU_WALK_TIMEOUT + Duration::from_millis(1),
+        now
+    ));
+    // Earlier `now` saturates to zero without underflow panic.
+    assert!(!walk_expired(now, Duration::from_millis(1), started));
 }
 
 #[test]
-fn ax_errors_name_the_action() {
+fn ax_errors_name_the_action_trim_and_bound_utf8_details() {
     assert_eq!(
         ax_error_message(&AxCallError::Unsupported, "Focus"),
         "Focus is only supported on macOS"
@@ -25,20 +31,26 @@ fn ax_errors_name_the_action() {
         ax_error_message(&AxCallError::Untrusted, "Focus").contains(ACCESSIBILITY_SETTINGS_URL)
     );
     assert_eq!(
-        ax_error_message(&AxCallError::Failed(String::new()), "Press"),
+        ax_error_message(&AxCallError::Failed("   ".to_owned()), "Press"),
         "Press failed"
     );
     assert_eq!(
-        ax_error_message(&AxCallError::Failed("busy".to_owned()), "Press"),
+        ax_error_message(&AxCallError::Failed("  busy  ".to_owned()), "Press"),
         "Press failed: busy"
     );
+
+    let oversized_cjk = AxCallError::Failed("窗口无响应🚀".repeat(60));
+    let rendered = ax_error_message(&oversized_cjk, "Focus");
+    assert!(rendered.starts_with("Focus failed: 窗口无响应🚀"));
+    assert!(rendered.ends_with('…'));
+    assert!(oversized_cjk.to_string().ends_with('…'));
 }
 
 #[test]
 fn permission_item_opens_accessibility_settings() {
-    let item = accessibility_permission_item("menu-bar", "menu", "needed");
+    let item = accessibility_permission_item("menu-bar", "menu", "需要辅助功能权限");
     assert_eq!(item.title, "Grant Accessibility Permission");
-    assert_eq!(item.subtitle, "needed");
+    assert_eq!(item.subtitle, "需要辅助功能权限");
     assert_eq!(item.kind, ItemKind::SystemSetting);
     assert_eq!(item.icon_key, "menu");
     assert_eq!(item.id, "menu-bar:accessibility");
@@ -50,9 +62,9 @@ fn permission_item_opens_accessibility_settings() {
 
 #[test]
 fn ui_node_starts_enabled() {
-    let node = UiNode::new("AXMenuItem", "Copy");
+    let node = UiNode::new("AXMenuItem", "复制 ⌘C");
     assert_eq!(node.role, "AXMenuItem");
-    assert_eq!(node.title, "Copy");
+    assert_eq!(node.title, "复制 ⌘C");
     assert!(node.enabled);
     assert!(!node.separator);
     assert!(node.children.is_empty());
@@ -60,12 +72,21 @@ fn ui_node_starts_enabled() {
 }
 
 #[test]
-fn pick_window_prefers_title_when_indices_shift() {
-    let titles = ["main.rs — spark", "README", "fastnet — notes"];
-    assert_eq!(pick_window_index(&titles, 0, "fastnet — notes"), Some(2));
+fn pick_window_prefers_title_on_slices_and_owned_strings() {
+    let titles = ["main.rs — spark", "README", "文档 — 笔记 🚀"];
+    assert_eq!(pick_window_index(&titles, 0, "文档 — 笔记 🚀"), Some(2));
     assert_eq!(pick_window_index(&titles, 1, "README"), Some(1));
     assert_eq!(pick_window_index(&titles, 0, "missing"), Some(0));
     assert_eq!(pick_window_index(&["", ""], 3, ""), None);
+
+    let owned = vec![
+        String::new(),
+        "  终端 — zsh  ".to_owned(),
+        "浏览器".to_owned(),
+    ];
+    assert_eq!(pick_window_index(&owned, 0, "终端 — zsh"), Some(1));
+    assert_eq!(pick_window_index(&owned, 0, "missing"), None);
+    assert_eq!(pick_window_index(&owned, 2, ""), Some(2));
 }
 
 #[cfg(not(target_os = "macos"))]

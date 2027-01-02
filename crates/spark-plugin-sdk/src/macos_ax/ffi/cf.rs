@@ -12,6 +12,7 @@ const CF_NUMBER_SINT32: isize = 3;
 const CF_NUMBER_SINT64: isize = 4;
 const CF_NUMBER_FLOAT32: isize = 5;
 const CF_NUMBER_FLOAT64: isize = 6;
+const STACK_UTF8_BUF_LEN: usize = 256;
 
 pub fn string_from_cf(value: *mut c_void) -> String {
     if value.is_null() || !is_type(value, string_type()) {
@@ -30,7 +31,23 @@ pub fn string_from_cf(value: *mut c_void) -> String {
         if max <= 0 || max > 65_536 {
             return String::new();
         }
-        let mut buffer = vec![0u8; (max as usize).saturating_add(1)];
+        let needed = (max as usize).saturating_add(1);
+        if needed <= STACK_UTF8_BUF_LEN {
+            let mut stack_buf = [0u8; STACK_UTF8_BUF_LEN];
+            let ok = CFStringGetCString(
+                value.cast(),
+                stack_buf.as_mut_ptr().cast(),
+                needed as isize,
+                CF_STRING_UTF8,
+            );
+            if ok == 0 {
+                return String::new();
+            }
+            return CStr::from_ptr(stack_buf.as_ptr().cast())
+                .to_string_lossy()
+                .into_owned();
+        }
+        let mut buffer = vec![0u8; needed];
         let ok = CFStringGetCString(
             value.cast(),
             buffer.as_mut_ptr().cast(),
@@ -90,11 +107,14 @@ fn f64_from_cf(value: *const c_void) -> Option<f64> {
         return None;
     }
     let mut wide = 0f64;
-    if unsafe { CFNumberGetValue(value, CF_NUMBER_FLOAT64, (&mut wide as *mut f64).cast()) } != 0 {
+    if unsafe { CFNumberGetValue(value, CF_NUMBER_FLOAT64, (&mut wide as *mut f64).cast()) } != 0
+        && wide.is_finite()
+    {
         return Some(wide);
     }
     let mut narrow = 0f32;
     if unsafe { CFNumberGetValue(value, CF_NUMBER_FLOAT32, (&mut narrow as *mut f32).cast()) } != 0
+        && narrow.is_finite()
     {
         return Some(f64::from(narrow));
     }
@@ -134,10 +154,13 @@ pub fn array_len(array: *mut c_void) -> usize {
 }
 
 pub fn array_at(array: *mut c_void, index: usize) -> *mut c_void {
-    if array.is_null() {
+    if array.is_null() || index >= array_len(array) {
         return std::ptr::null_mut();
     }
-    unsafe { CFArrayGetValueAtIndex(array.cast(), index as isize) as *mut c_void }
+    let Ok(cf_index) = isize::try_from(index) else {
+        return std::ptr::null_mut();
+    };
+    unsafe { CFArrayGetValueAtIndex(array.cast(), cf_index) as *mut c_void }
 }
 
 pub fn is_type(value: *mut c_void, type_id: usize) -> bool {

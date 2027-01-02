@@ -1,6 +1,8 @@
 use std::ffi::c_void;
 use std::time::Instant;
 
+use crate::util::contains_ascii_case_insensitive;
+
 use super::ffi::{
     AX_API_DISABLED, AxNames, activate_pid, array_at, array_len, copy_array, copy_bool,
     copy_element, copy_i64, copy_string, create_app, ensure_access, map_ax_error, perform, retain,
@@ -10,6 +12,8 @@ use super::{
     AxCallError, MENU_MAX_DEPTH, MENU_MAX_NODES, MENU_WALK_TIMEOUT, MenuCollect, UiNode,
     walk_expired,
 };
+
+const MAX_CHILDREN_PER_NODE: usize = 400;
 
 struct WalkState {
     nodes: usize,
@@ -57,7 +61,7 @@ pub(super) fn collect_menu(pid: i32) -> Result<MenuCollect, AxCallError> {
 
 pub(super) fn press_menu_path(pid: i32, path: &[usize]) -> Result<String, AxCallError> {
     ensure_access()?;
-    if pid <= 0 || path.is_empty() {
+    if pid <= 0 || path.is_empty() || path.len() > MENU_MAX_DEPTH {
         return Err(AxCallError::Failed("invalid menu path".to_owned()));
     }
     let _ = activate_pid(pid);
@@ -75,42 +79,45 @@ pub(super) fn press_menu_path(pid: i32, path: &[usize]) -> Result<String, AxCall
     let Some(menu_bar) = copy_element(app.as_ptr(), &names.menu_bar) else {
         return Err(AxCallError::Failed("that app has no menu bar".to_owned()));
     };
-    let mut held = vec![menu_bar];
-    for index in path {
-        let parent = held.last().expect("menu walk keeps a parent").as_ptr();
-        set_timeout(parent, 0.05);
-        let Some(children) = copy_array(parent, &names.children) else {
+    let mut current_ptr = menu_bar.as_ptr();
+    let mut held = Vec::with_capacity(path.len() + 1);
+    held.push(menu_bar);
+    for &index in path {
+        set_timeout(current_ptr, 0.05);
+        let Some(children) = copy_array(current_ptr, &names.children) else {
             return Err(AxCallError::Failed(
                 "that menu item is no longer available".to_owned(),
             ));
         };
-        if *index >= array_len(children.as_ptr()) {
+        if index >= array_len(children.as_ptr()) {
             return Err(AxCallError::Failed(
                 "that menu item is no longer available".to_owned(),
             ));
         }
-        let child = array_at(children.as_ptr(), *index);
+        let child = array_at(children.as_ptr(), index);
         let Some(retained) = retain(child) else {
             return Err(AxCallError::Failed(
                 "that menu item is no longer available".to_owned(),
             ));
         };
+        current_ptr = retained.as_ptr();
         held.push(retained);
     }
-    let target = held.last().expect("menu path is non-empty").as_ptr();
-    set_timeout(target, 0.08);
-    let title = copy_string(target, &names.title);
-    let pressed = perform(target, &names.press);
+    set_timeout(current_ptr, 0.08);
+    let title = copy_string(current_ptr, &names.title);
+    let pressed = perform(current_ptr, &names.press);
+    drop(held);
     if pressed == AX_API_DISABLED {
         return Err(AxCallError::Untrusted);
     }
     if pressed != 0 {
         return Err(map_ax_error(pressed, "couldn't run that menu command"));
     }
-    if title.trim().is_empty() {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
         Ok("menu command".to_owned())
     } else {
-        Ok(title.trim().to_owned())
+        Ok(trimmed.to_owned())
     }
 }
 
@@ -150,7 +157,8 @@ fn read_node(element: *mut c_void, names: &AxNames, depth: usize, state: &mut Wa
         && !state.timed_out
         && !state.hit_node_limit;
     if can_descend && let Some(array) = copy_array(element, &names.children) {
-        let count = array_len(array.as_ptr()).min(400);
+        let count = array_len(array.as_ptr()).min(MAX_CHILDREN_PER_NODE);
+        children.reserve(count.min(32));
         for index in 0..count {
             if state.nodes >= MENU_MAX_NODES {
                 state.hit_node_limit = true;
@@ -182,9 +190,7 @@ fn read_node(element: *mut c_void, names: &AxNames, depth: usize, state: &mut Wa
 }
 
 fn is_separator(role: &str, subrole: &str, title: &str) -> bool {
-    let role_lower = role.to_ascii_lowercase();
-    let sub_lower = subrole.to_ascii_lowercase();
-    role_lower.contains("separator")
-        || sub_lower.contains("separator")
+    contains_ascii_case_insensitive(role, "separator")
+        || contains_ascii_case_insensitive(subrole, "separator")
         || (role == "AXMenuItem" && title.trim().is_empty())
 }
