@@ -151,7 +151,7 @@ pub(in crate::updater) async fn fetch_artifact(
                 }));
             }
             Ok(None) => return Ok(body),
-            Err(err) => return Err(UpdaterError::Transport(err.to_string())),
+            Err(err) => return Err(map_reqwest_error(&err, config.read_timeout)),
         }
     }
 }
@@ -173,10 +173,21 @@ pub(in crate::updater) async fn send_get(
                 config.read_timeout.as_millis()
             ))
         })?
-        .map_err(|err| UpdaterError::Transport(err.to_string()))?;
+        .map_err(|err| map_reqwest_error(&err, config.read_timeout))?;
     release_url_allowed(response.url(), config.allow_insecure_http)
         .map_err(UpdaterError::Transport)?;
     Ok(response)
+}
+
+fn map_reqwest_error(err: &reqwest::Error, read_timeout: Duration) -> UpdaterError {
+    if err.is_timeout() {
+        UpdaterError::Transport(format!(
+            "update response read timed out after {}ms: {err}",
+            read_timeout.as_millis()
+        ))
+    } else {
+        UpdaterError::Transport(err.to_string())
+    }
 }
 
 pub(in crate::updater) fn ensure_success(
@@ -224,7 +235,7 @@ pub(in crate::updater) async fn read_capped(
                 body.extend_from_slice(&chunk);
             }
             Ok(None) => return Ok(body),
-            Err(err) => return Err(UpdaterError::Transport(err.to_string())),
+            Err(err) => return Err(map_reqwest_error(&err, read_timeout)),
         }
     }
 }

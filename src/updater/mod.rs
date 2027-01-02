@@ -6,7 +6,9 @@
 //! `updates/baseline/` for future FastCDC differential updates, and launches or
 //! swaps packages with direct argument vectors — never a shell.
 
+mod archive_guard;
 mod baseline;
+mod differential;
 mod engine;
 mod fs_util;
 mod http;
@@ -19,6 +21,8 @@ mod transport;
 
 #[allow(unused_imports)]
 pub use baseline::{BaselineCache, BaselineMetadata};
+#[allow(unused_imports)]
+pub use differential::MAX_BLOCKMAP_JSON_BYTES;
 #[allow(unused_imports)]
 pub use engine::{SparkUpdater, SparkUpdaterSettings};
 #[allow(unused_imports)]
@@ -49,3 +53,5 @@ mod tests_part5;
 mod tests_part6;
 #[cfg(test)]
 mod tests_part7;
+#[cfg(test)]
+mod tests_part8;

@@ -1,8 +1,9 @@
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use draki_plugin_updater::UpdaterError;
 
+use super::archive_guard::{ArchiveLimits, validate_link_target};
 use super::fs_util::install_io;
 
 /// Refuses symlinked `.app` bundles, non-directory targets, or symlinked
@@ -67,6 +68,14 @@ pub(in crate::updater) fn verify_extracted_bundle_tree(
     stage_dir: &Path,
     bundle_name: &str,
 ) -> Result<PathBuf, UpdaterError> {
+    verify_extracted_bundle_tree_with_limits(stage_dir, bundle_name, ArchiveLimits::DEFAULT)
+}
+
+pub(in crate::updater) fn verify_extracted_bundle_tree_with_limits(
+    stage_dir: &Path,
+    bundle_name: &str,
+    limits: ArchiveLimits,
+) -> Result<PathBuf, UpdaterError> {
     let mut top_entries = Vec::new();
     for entry in fs::read_dir(stage_dir).map_err(install_io)? {
         let entry = entry.map_err(install_io)?;
@@ -102,74 +111,79 @@ pub(in crate::updater) fn verify_extracted_bundle_tree(
         ));
     }
     verify_macos_exec_dir_non_symlink(&contents_dir.join("MacOS"))?;
-    verify_directory_symlinks(&bundle_path, &bundle_path)?;
+
+    let canonical_root = fs::canonicalize(&bundle_path).map_err(install_io)?;
+    let mut walk = BundleWalkState {
+        canonical_root,
+        limits,
+        entries_seen: 0,
+        total_bytes: 0,
+    };
+    walk_extracted_bundle(&mut walk, &bundle_path, Path::new(bundle_name))?;
     Ok(bundle_path)
 }
 
-fn verify_directory_symlinks(bundle_root: &Path, current: &Path) -> Result<(), UpdaterError> {
+struct BundleWalkState {
+    canonical_root: PathBuf,
+    limits: ArchiveLimits,
+    entries_seen: usize,
+    total_bytes: u64,
+}
+
+fn walk_extracted_bundle(
+    state: &mut BundleWalkState,
+    current: &Path,
+    rel_from_top: &Path,
+) -> Result<(), UpdaterError> {
     for entry in fs::read_dir(current).map_err(install_io)? {
         let entry = entry.map_err(install_io)?;
+        state.entries_seen += 1;
+        if state.entries_seen > state.limits.max_entries {
+            return Err(UpdaterError::InstallFailed(format!(
+                "extracted macOS bundle exceeds maximum allowed {} entries",
+                state.limits.max_entries
+            )));
+        }
+
         let path = entry.path();
+        let child_rel = rel_from_top.join(entry.file_name());
         let meta = fs::symlink_metadata(&path).map_err(install_io)?;
         let file_type = meta.file_type();
         if file_type.is_symlink() {
             let target = fs::read_link(&path).map_err(install_io)?;
-            ensure_symlink_stays_inside_bundle(bundle_root, &path, &target)?;
+            validate_link_target(&child_rel, &target, false, true)?;
+            if let Ok(resolved) = fs::canonicalize(&path)
+                && (!resolved.starts_with(&state.canonical_root)
+                    || resolved == state.canonical_root)
+            {
+                return Err(UpdaterError::InstallFailed(format!(
+                    "extracted symlink `{}` resolves outside macOS bundle root",
+                    child_rel.display()
+                )));
+            }
         } else if file_type.is_dir() {
-            verify_directory_symlinks(bundle_root, &path)?;
-        } else if !file_type.is_file() {
+            walk_extracted_bundle(state, &path, &child_rel)?;
+        } else if file_type.is_file() {
+            let file_len = meta.len();
+            if file_len > state.limits.max_single_file_bytes {
+                return Err(UpdaterError::InstallFailed(format!(
+                    "extracted file `{}` of {file_len} bytes exceeds limit {}",
+                    child_rel.display(),
+                    state.limits.max_single_file_bytes
+                )));
+            }
+            state.total_bytes = state.total_bytes.saturating_add(file_len);
+            if state.total_bytes > state.limits.max_total_bytes {
+                return Err(UpdaterError::InstallFailed(format!(
+                    "extracted macOS bundle exceeds maximum allowed {} bytes",
+                    state.limits.max_total_bytes
+                )));
+            }
+        } else {
             return Err(UpdaterError::InstallFailed(format!(
                 "refusing special file `{}` inside macOS bundle",
                 path.display()
             )));
-        }
-    }
-    Ok(())
-}
-
-fn ensure_symlink_stays_inside_bundle(
-    bundle_root: &Path,
-    link_path: &Path,
-    target: &Path,
-) -> Result<(), UpdaterError> {
-    let target_str = target.to_string_lossy();
-    if target.is_absolute() || target_str.contains('\\') {
-        return Err(UpdaterError::InstallFailed(format!(
-            "refusing unsafe symlink target `{}` in macOS bundle",
-            target.display()
-        )));
-    }
-    let rel_parent = link_path
-        .parent()
-        .and_then(|parent| parent.strip_prefix(bundle_root).ok())
-        .ok_or_else(|| {
-            UpdaterError::InstallFailed("symlink escaped macOS bundle root".to_owned())
-        })?;
-    let mut depth: Vec<std::ffi::OsString> = rel_parent
-        .components()
-        .filter_map(|comp| match comp {
-            Component::Normal(seg) => Some(seg.to_os_string()),
-            _ => None,
-        })
-        .collect();
-    for comp in target.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::Normal(seg) => depth.push(seg.to_os_string()),
-            Component::ParentDir => {
-                if depth.pop().is_none() {
-                    return Err(UpdaterError::InstallFailed(format!(
-                        "refusing symlink `{}` escaping macOS bundle root",
-                        target.display()
-                    )));
-                }
-            }
-            _ => {
-                return Err(UpdaterError::InstallFailed(format!(
-                    "refusing unsupported symlink component in `{}`",
-                    target.display()
-                )));
-            }
         }
     }
     Ok(())

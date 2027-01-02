@@ -4,7 +4,8 @@ use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
-use draki_plugin_updater::{BlockMap, ChunkerConfig, UpdateInstaller, compute_sha256_hex};
+use draki_plugin_updater::{UpdateInstaller, compute_sha256_hex};
+use updater_plus::{BlockMap, ChunkerConfig};
 
 use super::baseline::{
     BASELINE_METADATA_FILE, BaselineCache, resolve_default_updates_root, resolve_updates_root_from,

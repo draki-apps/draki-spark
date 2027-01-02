@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Cursor;
 
-use draki_plugin_updater::{BlockMap, ChunkerConfig, InstallSummary, compute_sha256_hex};
+use draki_plugin_updater::{InstallSummary, compute_sha256_hex};
 #[cfg(unix)]
 use draki_plugin_updater::{UpdateInstaller, UpdaterError};
+use updater_plus::{BlockMap, ChunkerConfig};
 
 use super::baseline::BaselineCache;
 use super::engine::{SparkUpdater, SparkUpdaterSettings};

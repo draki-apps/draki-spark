@@ -8,13 +8,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use draki_plugin_updater::{
-    AvailableUpdate, BlockMap, ByteRange, ChunkerConfig, InstallSummary, PlatformRelease,
-    UpdateCheckResult, UpdateInstaller, UpdateListener, UpdateProgress, UpdateTransport,
-    UpdaterConfig, UpdaterEngine, UpdaterError, UpdaterPlugin, compute_sha256_hex,
+    AvailableUpdate, InstallSummary, PlatformRelease, UpdateCheckResult, UpdateInstaller,
+    UpdateListener, UpdateProgress, UpdateTransport, UpdaterConfig, UpdaterEngine, UpdaterError,
+    UpdaterPlugin, compute_sha256_hex,
 };
 use draki_runtime::{AppCommand, AppLifecycle, DrakiPlugin, EngineKind};
 use semver::Version;
 use serde_json::json;
+use updater_plus::{BlockMap, ByteRange, ChunkerConfig};
 
 use super::engine::*;
 use super::http::*;

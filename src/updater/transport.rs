@@ -3,10 +3,13 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use draki_plugin_updater::{
-    ByteRange, DEFAULT_MAX_ARTIFACT_BYTES, UpdateProgress, UpdateTransport, UpdaterError,
+    ByteRange as PluginByteRange, DEFAULT_MAX_ARTIFACT_BYTES, UpdateProgress, UpdateTransport,
+    UpdaterError,
 };
+use updater_plus::ByteRange as UpdaterByteRange;
 use url::Url;
 
+use super::differential::MAX_BLOCKMAP_JSON_BYTES;
 use super::engine::{RejectedReleaseUrl, release_url_allowed};
 use super::http::{ArtifactEvent, HttpJob, HttpWorkerConfig, http_worker, usize_to_u64};
 
@@ -16,7 +19,7 @@ pub const DEFAULT_RELEASE_BASE_URL: &str =
 pub(in crate::updater) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(in crate::updater) const READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(in crate::updater) const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
-pub(in crate::updater) const MAX_BLOCKMAP_BYTES: u64 = 8 * 1024 * 1024;
+pub(in crate::updater) const MAX_BLOCKMAP_BYTES: u64 = MAX_BLOCKMAP_JSON_BYTES;
 pub(in crate::updater) const MAX_REDIRECT_HOPS: usize = 10;
 
 /// Maps an operating system and CPU architecture to a Spark manifest platform id.
@@ -174,6 +177,54 @@ impl ReqwestUpdateTransport {
         rx.recv()
             .map_err(|_| UpdaterError::Transport("updater HTTP worker stopped".to_owned()))?
     }
+
+    pub(in crate::updater) fn download_updater_ranges(
+        &self,
+        url: &Url,
+        ranges: &[UpdaterByteRange],
+    ) -> Result<Vec<Vec<u8>>, UpdaterError> {
+        self.download_byte_spans(
+            url,
+            ranges.iter().map(|range| (range.start, range.end)),
+            ranges.len(),
+        )
+    }
+
+    fn download_byte_spans(
+        &self,
+        url: &Url,
+        spans: impl Iterator<Item = (u64, u64)>,
+        capacity: usize,
+    ) -> Result<Vec<Vec<u8>>, UpdaterError> {
+        self.ensure_url(url)?;
+        let mut bodies = Vec::with_capacity(capacity);
+        let mut total_downloaded = 0u64;
+        for (start, end) in spans {
+            if end < start {
+                return Err(UpdaterError::Transport(format!(
+                    "invalid byte range {start}-{end}"
+                )));
+            }
+            let expected = (end - start).checked_add(1).ok_or_else(|| {
+                UpdaterError::Transport(format!("byte range {start}-{end} overflows u64"))
+            })?;
+            total_downloaded = total_downloaded.saturating_add(expected);
+            if total_downloaded > DEFAULT_MAX_ARTIFACT_BYTES {
+                return Err(UpdaterError::Transport(
+                    "differential range download exceeds the configured limit".to_owned(),
+                ));
+            }
+            let bytes = self.fetch_limited(url, Some((start, end)), DEFAULT_MAX_ARTIFACT_BYTES)?;
+            if usize_to_u64(bytes.len()) != expected {
+                return Err(UpdaterError::Transport(format!(
+                    "range {start}-{end} returned {} bytes, expected {expected}",
+                    bytes.len()
+                )));
+            }
+            bodies.push(bytes);
+        }
+        Ok(bodies)
+    }
 }
 
 impl Drop for ReqwestUpdateTransport {
@@ -221,40 +272,12 @@ impl UpdateTransport for ReqwestUpdateTransport {
     fn download_ranges(
         &self,
         url: &Url,
-        ranges: &[ByteRange],
+        ranges: &[PluginByteRange],
     ) -> Result<Vec<Vec<u8>>, UpdaterError> {
-        self.ensure_url(url)?;
-        let mut bodies = Vec::with_capacity(ranges.len());
-        let mut total_downloaded = 0u64;
-        for range in ranges {
-            if range.end < range.start {
-                return Err(UpdaterError::Transport(format!(
-                    "invalid byte range {}-{}",
-                    range.start, range.end
-                )));
-            }
-            let expected = range.len();
-            total_downloaded = total_downloaded.saturating_add(expected);
-            if total_downloaded > DEFAULT_MAX_ARTIFACT_BYTES {
-                return Err(UpdaterError::Transport(
-                    "differential range download exceeds the configured limit".to_owned(),
-                ));
-            }
-            let bytes = self.fetch_limited(
-                url,
-                Some((range.start, range.end)),
-                DEFAULT_MAX_ARTIFACT_BYTES,
-            )?;
-            if usize_to_u64(bytes.len()) != expected {
-                return Err(UpdaterError::Transport(format!(
-                    "range {}-{} returned {} bytes, expected {expected}",
-                    range.start,
-                    range.end,
-                    bytes.len()
-                )));
-            }
-            bodies.push(bytes);
-        }
-        Ok(bodies)
+        self.download_byte_spans(
+            url,
+            ranges.iter().map(|range| (range.start, range.end)),
+            ranges.len(),
+        )
     }
 }

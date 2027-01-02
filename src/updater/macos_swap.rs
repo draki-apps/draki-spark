@@ -1,10 +1,15 @@
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use draki_plugin_updater::UpdaterError;
 
+use super::archive_guard::{
+    ArchiveLimits, MAX_ARCHIVE_LISTING_BYTES, copy_bounded, decompress_zstd_to_tar_bounded,
+    is_zstd_archive_file,
+};
 use super::fs_util::{install_io, sweep_orphaned_entries_in_dir};
 use super::macos_bundle::{
     resolve_running_macos_app_bundle, validate_macos_app_archive_entries, verify_codesign_if_needed,
@@ -29,21 +34,24 @@ pub(in crate::updater) fn install_macos_app_archive(
     post_swap_launch: impl FnOnce(&MacosInstallOutcome) -> Result<(), UpdaterError>,
 ) -> Result<MacosInstallOutcome, UpdaterError> {
     let tar_bin = tar_binary();
-    let listing = Command::new(tar_bin)
-        .arg("-tzf")
-        .arg(request.archive_path)
-        .output()
-        .map_err(|err| UpdaterError::InstallFailed(format!("failed to invoke tar -tzf: {err}")))?;
-    if !listing.status.success() {
-        let stderr = String::from_utf8_lossy(&listing.stderr);
-        return Err(UpdaterError::InstallFailed(format!(
-            "failed to list macOS .app.tar.gz entries: {}",
-            stderr.trim()
-        )));
-    }
-    let listing_text = std::str::from_utf8(&listing.stdout).map_err(|_| {
-        UpdaterError::InstallFailed("macOS .app.tar.gz contains non-UTF-8 entry paths".to_owned())
-    })?;
+    let is_zstd = is_zstd_archive_file(request.archive_path)?;
+    let mut zstd_stage = None;
+    let (tar_source, list_flag, extract_flag) = if is_zstd {
+        let guard = TempDirGuard::create_in(request.version_dir, ".spark-app-stage")?;
+        let plain_tar = guard.path().join("payload.tar");
+        decompress_zstd_to_tar_bounded(
+            request.archive_path,
+            &plain_tar,
+            ArchiveLimits::DEFAULT.max_total_bytes,
+        )?;
+        zstd_stage = Some(guard);
+        (plain_tar, "-tf", "-xf")
+    } else {
+        (request.archive_path.to_path_buf(), "-tzf", "-xzf")
+    };
+
+    let listing_text =
+        list_tar_entries_bounded(tar_bin, list_flag, &tar_source, MAX_ARCHIVE_LISTING_BYTES)?;
     let bundle_name = validate_macos_app_archive_entries(listing_text.lines())?;
 
     let (dest_app, in_place) = resolve_target_app_destination(
@@ -66,17 +74,20 @@ pub(in crate::updater) fn install_macos_app_archive(
     let stage = TempDirGuard::create_in(dest_parent, ".spark-app-stage")
         .or_else(|_| TempDirGuard::create_in(request.version_dir, ".spark-app-stage"))?;
     let extract = Command::new(tar_bin)
-        .arg("-xzf")
-        .arg(request.archive_path)
+        .arg(extract_flag)
+        .arg(&tar_source)
         .arg("-o")
         .arg("-C")
         .arg(stage.path())
         .output()
-        .map_err(|err| UpdaterError::InstallFailed(format!("failed to invoke tar -xzf: {err}")))?;
+        .map_err(|err| {
+            UpdaterError::InstallFailed(format!("failed to invoke tar {extract_flag}: {err}"))
+        })?;
+    drop(zstd_stage);
     if !extract.status.success() {
         let stderr = String::from_utf8_lossy(&extract.stderr);
         return Err(UpdaterError::InstallFailed(format!(
-            "failed to extract macOS .app.tar.gz: {}",
+            "failed to extract macOS .app archive: {}",
             stderr.trim()
         )));
     }
@@ -100,6 +111,59 @@ pub(in crate::updater) fn install_macos_app_archive(
         let _ = Command::new("/usr/bin/touch").arg(&dest_app).status();
     }
     Ok(outcome)
+}
+
+fn list_tar_entries_bounded(
+    tar_bin: &str,
+    list_flag: &str,
+    archive_path: &Path,
+    max_listing_bytes: u64,
+) -> Result<String, UpdaterError> {
+    let mut child = Command::new(tar_bin)
+        .arg(list_flag)
+        .arg(archive_path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| {
+            UpdaterError::InstallFailed(format!("failed to invoke tar {list_flag}: {err}"))
+        })?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| UpdaterError::InstallFailed("missing tar stdout pipe".to_owned()))?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| UpdaterError::InstallFailed("missing tar stderr pipe".to_owned()))?;
+
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = (&mut stderr).take(64 * 1024).read_to_end(&mut buf);
+        buf
+    });
+
+    let mut listing_bytes = Vec::new();
+    let copy_res = copy_bounded(&mut stdout, &mut listing_bytes, max_listing_bytes);
+    if let Err(err) = copy_res {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = stderr_handle.join();
+        return Err(err);
+    }
+
+    let status = child.wait().map_err(install_io)?;
+    let stderr_bytes = stderr_handle.join().unwrap_or_default();
+    if !status.success() {
+        let stderr_text = String::from_utf8_lossy(&stderr_bytes);
+        return Err(UpdaterError::InstallFailed(format!(
+            "failed to list macOS .app archive entries: {}",
+            stderr_text.trim()
+        )));
+    }
+    String::from_utf8(listing_bytes).map_err(|_| {
+        UpdaterError::InstallFailed("macOS .app archive contains non-UTF-8 entry paths".to_owned())
+    })
 }
 
 fn resolve_target_app_destination(
@@ -191,10 +255,9 @@ impl SwapTransaction {
 
 impl Drop for SwapTransaction {
     fn drop(&mut self) {
-        if !(!self.committed) {
-            return;
+        if !self.committed {
+            let _ = self.rollback();
         }
-        let _ = self.rollback();
     }
 }
 

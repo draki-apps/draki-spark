@@ -59,13 +59,14 @@ pub fn detect_package_format(path: &Path, os: &str) -> Result<PackageFormat, Upd
         .to_ascii_lowercase();
     match os {
         "macos" => {
-            let is_app_targz = lower_name
-                .strip_suffix(".app.tar.gz")
-                .is_some_and(|stem| !stem.is_empty())
-                || lower_name
-                    .strip_suffix(".app.tgz")
-                    .is_some_and(|stem| !stem.is_empty());
-            if is_app_targz {
+            let is_app_archive = [".app.tar.gz", ".app.tgz", ".app.tar.zst", ".app.tzst"]
+                .iter()
+                .any(|suffix| {
+                    lower_name
+                        .strip_suffix(suffix)
+                        .is_some_and(|stem| !stem.is_empty())
+                });
+            if is_app_archive {
                 return Ok(PackageFormat::MacosAppArchive);
             }
             match ext.as_str() {
@@ -140,8 +141,8 @@ pub(in crate::updater) fn unsupported_package(path: &Path, os: &str) -> UpdaterE
 }
 
 /// Writes a verified package under the Spark update cache, atomically extracts
-/// macOS `.app.tar.gz` bundles, persists the bounded baseline package cache,
-/// and launches installer packages without a shell.
+/// macOS `.app.tar.gz` / `.app.tar.zst` bundles, persists the bounded baseline
+/// package cache, and launches installer packages without a shell.
 pub struct SparkPackageInstaller {
     root: Option<PathBuf>,
     default_root: OnceLock<DefaultUpdatesRoot>,
@@ -178,7 +179,7 @@ impl SparkPackageInstaller {
         }
     }
 
-    /// Overrides the macOS `.app` bundle path replaced by `.app.tar.gz` installs.
+    /// Overrides the macOS `.app` bundle path replaced by `.app.tar.gz` / `.app.tar.zst` installs.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn with_macos_target_app(mut self, target_app: impl Into<PathBuf>) -> Self {
         self.macos_target_app = Some(target_app.into());

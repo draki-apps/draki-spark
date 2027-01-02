@@ -2220,7 +2220,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.31",
- "updater-plus",
+ "updater-plus 0.7.0",
  "url",
 ]
 
@@ -7982,6 +7982,7 @@ dependencies = [
  "thiserror 2.0.31",
  "tokio",
  "tokio-util",
+ "updater-plus 0.8.1",
  "url",
 ]
 
@@ -9077,6 +9078,33 @@ dependencies = [
  "thiserror 2.0.31",
  "time",
  "tokio",
+ "tracing",
+ "url",
+ "windows-sys 0.60.2",
+ "zip",
+]
+
+[[package]]
+name = "updater-plus"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "098fd544993258e0d47e7ef1ec7b97c361101a2e6a6e70c4b59f367607798b1a"
+dependencies = [
+ "base64 0.22.1",
+ "crown 0.31.1",
+ "document-features",
+ "flate2",
+ "infer",
+ "lazy-regex",
+ "osakit",
+ "ruzstd",
+ "semver",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.31",
+ "time",
  "tracing",
  "url",
  "windows-sys 0.60.2",

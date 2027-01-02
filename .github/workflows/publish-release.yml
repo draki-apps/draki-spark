@@ -72,7 +72,9 @@ jobs:
       - name: Ensure blockmap-gen
         run: |
           set -euo pipefail
-          command -v blockmap-gen >/dev/null 2>&1 || cargo install updater-plus --version 0.7.0 --locked --no-default-features --features cli --bin blockmap-gen
+          if ! command -v blockmap-gen >/dev/null 2>&1 || [ "$(blockmap-gen --version 2>/dev/null || true)" != "blockmap-gen 0.8.1" ]; then
+            cargo install updater-plus --version 0.8.1 --locked --force --no-default-features --features cli --bin blockmap-gen
+          fi
       - name: Compile WASM plugins
         run: just build-wasm
       - name: Stage plugin archive
@@ -111,7 +113,7 @@ jobs:
           case "$tag" in *[/\\]*) echo "::error::invalid release tag: ${tag}"; exit 1 ;; esac
           archive="dist/spark-wasm-plugins-${tag}.tar.gz"
           if command -v blockmap-gen >/dev/null 2>&1; then
-            blockmap-gen pack-targz --dir "$stage" --output "$archive"
+            blockmap-gen pack-targz --changing-last --dir "$stage" --output "$archive"
           else
             tar -czf "$archive" -C "$stage" "${names[@]}"
           fi
@@ -192,7 +194,9 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           set -euo pipefail
-          command -v blockmap-gen >/dev/null 2>&1 || cargo install updater-plus --version 0.7.0 --locked --no-default-features --features cli --bin blockmap-gen
+          if ! command -v blockmap-gen >/dev/null 2>&1 || [ "$(blockmap-gen --version 2>/dev/null || true)" != "blockmap-gen 0.8.1" ]; then
+            cargo install updater-plus --version 0.8.1 --locked --force --no-default-features --features cli --bin blockmap-gen
+          fi
       - name: Download WASM plugin archive
         uses: actions/download-artifact@v8
         with:
@@ -409,7 +413,7 @@ jobs:
           if [ "${RUNNER_OS}" = "Windows" ]; then
             tar -a -cf "${upload_dir}/spark-${platform}.zip" -C "$stage" "$bin_file"
           elif command -v blockmap-gen >/dev/null 2>&1; then
-            blockmap-gen pack-targz --dir "$stage" --output "${upload_dir}/spark-${platform}.tar.gz"
+            blockmap-gen pack-targz --changing-last --dir "$stage" --output "${upload_dir}/spark-${platform}.tar.gz"
           else
             tar -czf "${upload_dir}/spark-${platform}.tar.gz" -C "$stage" "$bin_file"
           fi

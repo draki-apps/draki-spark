@@ -2,11 +2,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use draki_plugin_updater::{
-    UpdateCheckResult, UpdateInstaller, UpdaterConfig, UpdaterEngine, UpdaterError, UpdaterPlugin,
+    UpdateCheckResult, UpdateInstaller, UpdateTransport, UpdaterConfig, UpdaterEngine,
+    UpdaterError, UpdaterPlugin,
 };
 use draki_runtime::AppHandle;
+use semver::Version;
 use url::{Host, Url};
 
+use super::differential::{DifferentialContext, install_update_with_updater_plus};
 use super::package::{LaunchRequest, SparkPackageInstaller};
 use super::state::{HubListener, PendingUpdate, SparkUpdateState, UpdateHub, pending_or_check};
 use super::transport::{ReqwestUpdateTransport, current_manifest_platform, default_manifest_url};
@@ -63,12 +66,16 @@ impl SparkUpdaterSettings {
     }
 }
 
-/// Spark facade over [`UpdaterEngine`].
+/// Spark facade over [`UpdaterEngine`] and `updater-plus` `0.8.1`.
 pub struct SparkUpdater {
     engine: Arc<UpdaterEngine>,
     hub: Arc<UpdateHub>,
-    #[cfg_attr(not(test), allow(dead_code))]
+    transport: Arc<ReqwestUpdateTransport>,
     installer: Arc<SparkPackageInstaller>,
+    endpoint: Url,
+    current_version: Version,
+    allow_loopback_http: bool,
+    verifying_key: Option<[u8; 32]>,
 }
 
 impl SparkUpdater {
@@ -98,11 +105,12 @@ impl SparkUpdater {
             config = config.with_verifying_key(key);
         }
         config.validate()?;
+        let current_semver = config.current_version().clone();
         settings.installer.cleanup_startup_staging();
-        let transport = ReqwestUpdateTransport::with_https_only(
+        let transport = Arc::new(ReqwestUpdateTransport::with_https_only(
             &settings.current_version,
             !allow_loopback_http,
-        )?;
+        )?);
         let baseline_cache = settings.installer.baseline_cache().ok();
         let hub = Arc::new(UpdateHub::new(
             settings.app_handle,
@@ -116,7 +124,7 @@ impl SparkUpdater {
         let installer = Arc::new(settings.installer);
         let engine = Arc::new(UpdaterEngine::new(
             config,
-            Arc::new(transport),
+            Arc::clone(&transport) as Arc<dyn UpdateTransport>,
             Arc::clone(&installer) as Arc<dyn UpdateInstaller>,
             Arc::new(HubListener {
                 hub: Arc::clone(&hub),
@@ -125,7 +133,12 @@ impl SparkUpdater {
         Ok(Self {
             engine,
             hub,
+            transport,
             installer,
+            endpoint: parsed_manifest,
+            current_version: current_semver,
+            allow_loopback_http,
+            verifying_key: settings.verifying_key,
         })
     }
 
@@ -165,11 +178,19 @@ impl SparkUpdater {
         self.snapshot()
     }
 
-    /// Downloads the newest manifest entry, preferring a differential patch
-    /// against the cached baseline package when a blockmap is published.
+    /// Downloads the newest manifest entry, preferring a `updater-plus` `0.8.1`
+    /// differential patch against the cached baseline package when a blockmap
+    /// is published.
     pub async fn download_and_install_latest(&self) -> SparkUpdateState {
         let engine = Arc::clone(&self.engine);
         let hub = Arc::clone(&self.hub);
+        let transport = Arc::clone(&self.transport);
+        let installer = Arc::clone(&self.installer);
+        let endpoint = self.endpoint.clone();
+        let current_version = self.current_version.clone();
+        let allow_loopback_http = self.allow_loopback_http;
+        let verifying_key = self.verifying_key;
+
         let joined = tokio::task::spawn_blocking(move || {
             let PendingUpdate::Ready(update) = pending_or_check(&engine, &hub) else {
                 return;
@@ -181,8 +202,20 @@ impl SparkUpdater {
                 None
             };
             let had_baseline = baseline.is_some();
+            let listener = HubListener {
+                hub: Arc::clone(&hub),
+            };
+            let ctx = DifferentialContext {
+                endpoint: &endpoint,
+                current_version: &current_version,
+                allow_insecure_http: allow_loopback_http,
+                verifying_key,
+                transport: &transport,
+                installer: installer.as_ref(),
+                listener: &listener,
+            };
             if let Ok(summary) =
-                engine.download_and_install_differential(&update, baseline.as_deref())
+                install_update_with_updater_plus(&ctx, &update, baseline.as_deref())
             {
                 hub.note_install_summary(&summary, had_blockmap, had_baseline);
             }

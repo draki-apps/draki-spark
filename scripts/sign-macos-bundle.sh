@@ -273,7 +273,7 @@ rm -f "$APP_TARGZ" "$APP_BLOCKMAP" "${APP_TARGZ}.sha256" "${APP_BLOCKMAP}.sha256
 
 echo "=== Packing signed rsyncable ${APP_TARGZ} + ${APP_BLOCKMAP} ==="
 if command -v blockmap-gen >/dev/null 2>&1; then
-  blockmap-gen pack-targz --dir "$APP_PATH" --output "$APP_TARGZ"
+  blockmap-gen pack-targz --changing-last --dir "$APP_PATH" --output "$APP_TARGZ"
   blockmap-gen generate --input "$APP_TARGZ" --output "$APP_BLOCKMAP"
 else
   python3 "${SCRIPT_DIR}/pack_macos_updater.py" pack \

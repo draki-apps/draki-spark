@@ -58,6 +58,9 @@ tokio = { version = "1", features = [
 tokio-util = { version = "0.7", features = ["rt"] }
 toml = "0.8"
 ttf-parser = "0.25"
+updater-plus = { version = "0.8.1", default-features = false, features = [
+  "native-installer",
+] }
 url = "2"
 wasmtime = { version = "52", default-features = false, features = [
   "async",
@@ -127,6 +130,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
+updater-plus.workspace = true
 url.workspace = true
 gpui.workspace = true
 gpui-component.workspace = true

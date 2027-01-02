@@ -1,21 +1,31 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
 use draki_plugin_updater::UpdaterError;
-
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::updater) enum MacosSigningRequirement {
-    Unsigned,
-    AdHoc,
-    Designated(String),
+pub(in crate::updater) use updater_plus::{MacosCodeSignVerifier, MacosSigningRequirement};
+
+use super::archive_guard::{ArchiveLimits, validate_relative_archive_str};
+
+/// Validates every tar entry in a macOS `.app.tar.gz` or `.app.tar.zst` archive
+/// before extraction, rejecting traversal (`..`), absolute paths, backslashes,
+/// Windows drive prefixes, control characters, entry-count bombs, APFS
+/// case-folding collisions, sibling root entries, or bundles missing
+/// `<Name>.app/Contents/Info.plist`.
+pub fn validate_macos_app_archive_entries<I, S>(entries: I) -> Result<String, UpdaterError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    validate_macos_app_archive_entries_with_limits(entries, ArchiveLimits::DEFAULT)
 }
 
-/// Validates every tar entry in a macOS `.app.tar.gz` archive before extraction,
-/// rejecting traversal (`..`), absolute paths, backslashes, control characters,
-/// sibling root entries, or bundles missing `<Name>.app/Contents/Info.plist`.
-pub fn validate_macos_app_archive_entries<I, S>(entries: I) -> Result<String, UpdaterError>
+pub(in crate::updater) fn validate_macos_app_archive_entries_with_limits<I, S>(
+    entries: I,
+    limits: ArchiveLimits,
+) -> Result<String, UpdaterError>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
@@ -23,6 +33,7 @@ where
     let mut bundle_root: Option<String> = None;
     let mut saw_info_plist = false;
     let mut entry_count = 0usize;
+    let mut seen_ci: HashSet<PathBuf> = HashSet::new();
 
     for raw_entry in entries {
         let line = raw_entry.as_ref().trim_end_matches('\r');
@@ -30,26 +41,25 @@ where
             continue;
         }
         entry_count += 1;
-        if line.starts_with('/')
-            || line.contains('\\')
-            || line.contains(':')
-            || line.chars().any(char::is_control)
-        {
-            return Err(invalid_archive_entry(line));
+        if entry_count > limits.max_entries {
+            return Err(UpdaterError::InstallFailed(format!(
+                "macOS archive exceeds maximum allowed {} entries",
+                limits.max_entries
+            )));
         }
 
-        let trimmed = line.trim_end_matches('/');
-        if trimmed.is_empty() {
-            return Err(invalid_archive_entry(line));
-        }
-        let segments: Vec<&str> = trimmed.split('/').collect();
-        if segments
+        let rel = validate_relative_archive_str(line)?;
+        let rel_ci: PathBuf = rel
             .iter()
-            .any(|seg| seg.is_empty() || *seg == "." || *seg == "..")
-        {
-            return Err(invalid_archive_entry(line));
+            .map(|part| part.to_string_lossy().to_lowercase())
+            .collect();
+        if !seen_ci.insert(rel_ci) {
+            return Err(UpdaterError::InstallFailed(format!(
+                "macOS archive entry `{line}` collides with an earlier case-insensitive path"
+            )));
         }
 
+        let segments: Vec<&str> = rel.iter().filter_map(|part| part.to_str()).collect();
         let root = segments[0];
         if !is_valid_app_bundle_name(root) {
             return Err(UpdaterError::InstallFailed(format!(
@@ -73,12 +83,12 @@ where
 
     if entry_count == 0 {
         return Err(UpdaterError::InstallFailed(
-            "macOS .app.tar.gz archive is empty".to_owned(),
+            "macOS .app archive is empty".to_owned(),
         ));
     }
     let Some(root) = bundle_root else {
         return Err(UpdaterError::InstallFailed(
-            "macOS .app.tar.gz archive has no .app root".to_owned(),
+            "macOS .app archive has no .app root".to_owned(),
         ));
     };
     if !saw_info_plist {
@@ -96,10 +106,6 @@ pub(in crate::updater) fn is_valid_app_bundle_name(name: &str) -> bool {
             .extension()
             .and_then(|ext| ext.to_str())
             .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
-}
-
-fn invalid_archive_entry(entry: &str) -> UpdaterError {
-    UpdaterError::InstallFailed(format!("refusing unsafe macOS archive entry `{entry}`"))
 }
 
 /// Locates `<Bundle>.app` when `exe_path` is `<Bundle>.app/Contents/MacOS/<bin>`.
@@ -122,48 +128,8 @@ pub(in crate::updater) fn parse_designated_requirement(
     stdout: &str,
     stderr: &str,
 ) -> Result<MacosSigningRequirement, UpdaterError> {
-    if stderr.contains("code object is not signed at all") {
-        return Ok(MacosSigningRequirement::Unsigned);
-    }
-    for line in stdout.lines().chain(stderr.lines()) {
-        let trimmed = line.trim();
-        let without_hash = trimmed.strip_prefix('#').map_or(trimmed, str::trim_start);
-        let Some(rest) = without_hash.strip_prefix("designated") else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        let Some(requirement) = rest.strip_prefix("=>").map(str::trim) else {
-            continue;
-        };
-        if requirement.is_empty() {
-            continue;
-        }
-        if is_adhoc_cdhash_requirement(requirement) {
-            return Ok(MacosSigningRequirement::AdHoc);
-        }
-        return Ok(MacosSigningRequirement::Designated(requirement.to_owned()));
-    }
-    Err(UpdaterError::InstallFailed(format!(
-        "failed to extract macOS codesign designated requirement: {}",
-        stderr.trim()
-    )))
-}
-
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
-fn is_adhoc_cdhash_requirement(requirement: &str) -> bool {
-    requirement.split(" or ").all(|clause| {
-        let Some(hex_quoted) = clause.trim().strip_prefix("cdhash ") else {
-            return false;
-        };
-        let Some(hex) = hex_quoted
-            .trim()
-            .strip_prefix("H\"")
-            .and_then(|s| s.strip_suffix('"'))
-        else {
-            return false;
-        };
-        !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())
-    })
+    MacosCodeSignVerifier::parse_designated_requirement(stdout, stderr)
+        .map_err(|err| UpdaterError::InstallFailed(err.to_string()))
 }
 
 #[cfg(target_os = "macos")]
