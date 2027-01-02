@@ -21,15 +21,8 @@
       "settings": "Settings"
     }
   },
-  "triggers": {
-    "googleLabel": "Google",
-    "ddgLabel": "DuckDuckGo",
-    "filesLabel": "Files"
-  },
-  "actionDrawer": {
-    "title": "Actions",
-    "filterPlaceholder": "Filter actions"
-  },
+  "triggers": { "googleLabel": "Google", "ddgLabel": "DuckDuckGo", "filesLabel": "Files" },
+  "actionDrawer": { "title": "Actions", "filterPlaceholder": "Filter actions" },
   "preview": {
     "title": "Preview",
     "loading": "Loading preview…",
@@ -200,20 +193,26 @@
     "sync": {
       "cardTitle": "WebDAV Config Sync",
       "vaultHint": "Encrypted totp_vault.enc.json syncs as ciphertext.",
+      "notesSyncOn": "Quick Notes Sync On",
+      "notesPaused": "Quick Notes Paused",
       "serverUrl": "Server URL",
       "urlPlaceholder": "https://dav.example.com/remote.php/dav/files/user/",
       "username": "Username",
       "password": "Password",
       "remotePath": "Remote Path",
-      "auto": "Auto-Sync",
-      "autoHint": "Push local changes and pull remote changes in the background",
+      "syncNotes": "Sync Quick Notes",
+      "syncNotesHint": "Sync Markdown notes, pins, tombstones, and conflict-safe copies across devices",
+      "auto": "Auto-sync in background",
+      "autoHint": "Debounce note saves (15s) and periodically sync with ETag conflict protection",
       "allowInsecureHttp": "Allow Insecure HTTP (Localhost / Private LAN)",
       "allowInsecureHttpHint": "HTTPS is enforced by default; only enable for trusted loopback or RFC1918 LAN hosts",
       "save": "Save",
       "test": "Test Connection",
       "pushNow": "Push Now",
       "pullRestore": "Pull & Restore",
-      "clearDisconnect": "Clear / Disconnect"
+      "clearDisconnect": "Clear / Disconnect",
+      "conflictNotice": "Conflict copies (.conflict-*.md) preserved safely in notes/ — no edits were overwritten",
+      "etagProtected": "ETag Protected"
     },
     "aiTitle": "Quick AI Provider",
     "aiBaseUrl": "Base URL (https:// or localhost)",

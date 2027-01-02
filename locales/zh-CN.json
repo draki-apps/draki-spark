@@ -21,15 +21,8 @@
       "settings": "设置"
     }
   },
-  "triggers": {
-    "googleLabel": "谷歌",
-    "ddgLabel": "DuckDuckGo",
-    "filesLabel": "文件"
-  },
-  "actionDrawer": {
-    "title": "操作",
-    "filterPlaceholder": "筛选操作"
-  },
+  "triggers": { "googleLabel": "谷歌", "ddgLabel": "DuckDuckGo", "filesLabel": "文件" },
+  "actionDrawer": { "title": "操作", "filterPlaceholder": "筛选操作" },
   "preview": {
     "title": "预览",
     "loading": "正在加载预览…",
@@ -200,20 +193,26 @@
     "sync": {
       "cardTitle": "WebDAV 配置同步",
       "vaultHint": "加密的 totp_vault.enc.json 会以密文同步。",
+      "notesSyncOn": "速记同步已开启",
+      "notesPaused": "速记同步已暂停",
       "serverUrl": "服务器 URL",
       "urlPlaceholder": "https://dav.example.com/remote.php/dav/files/user/",
       "username": "用户名",
       "password": "密码",
       "remotePath": "远程路径",
-      "auto": "自动同步",
-      "autoHint": "在后台推送本地更改并拉取远程更改",
+      "syncNotes": "同步速记笔记",
+      "syncNotesHint": "跨设备同步 Markdown 速记、置顶与删除记录，并发冲突时无损保留双份笔记",
+      "auto": "后台自动同步",
+      "autoHint": "笔记编辑 15 秒防抖自动推送，并基于 ETag 乐观锁安全拉取远端更新",
       "allowInsecureHttp": "允许非加密 HTTP（本地 / 局域网）",
       "allowInsecureHttpHint": "默认强制使用 HTTPS；仅对受信任的本地回环或 RFC1918 局域网主机开启",
       "save": "保存",
       "test": "测试连接",
       "pushNow": "立即推送",
       "pullRestore": "拉取并恢复",
-      "clearDisconnect": "清除并断开"
+      "clearDisconnect": "清除并断开",
+      "conflictNotice": "已在 notes/ 目录无损保留 .conflict-*.md 冲突副本，未覆盖任何本地编辑",
+      "etagProtected": "ETag 冲突保护"
     },
     "aiTitle": "Quick AI 模型服务",
     "aiBaseUrl": "接口地址 (https:// 或 localhost)",

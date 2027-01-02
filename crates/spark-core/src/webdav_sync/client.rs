@@ -10,12 +10,13 @@ use anyhow::{Context, anyhow, bail};
 
 use super::config::{WEBDAV_CONFIG_FILE, WebDavConfig, WebDavSecretStore};
 use super::dav::{
-    ConnectionReport, SyncOutcome, download_snapshot, ensure_remote_dirs_async, files_phrase,
-    probe_connection, push_snapshot,
+    ConnectionReport, PutOutcome, SyncOutcome, download_snapshot, ensure_remote_dirs_async,
+    format_sync_message, probe_connection, push_snapshot,
 };
 use super::fsutil::unix_now_ms;
 use super::http::build_http_client;
-use super::snapshot::{apply_snapshot_to_local, collect_local_snapshot};
+use super::snapshot::{apply_snapshot_for, collect_local_snapshot_for};
+use super::state::WebDavSyncState;
 
 type Job = Box<dyn FnOnce(&reqwest::Client, &tokio::runtime::Runtime) + Send>;
 
@@ -81,46 +82,140 @@ impl WebDavClient {
     }
 
     /// `PROPFIND` with `Depth: 0`. Basic auth is sent when a username or password is set.
-    ///
-    /// `405` and `501` fall back to `OPTIONS`, then `HEAD`. `200`, `204`, and `207`
-    /// are success. `401`, `403`, and `404` are returned as actionable errors.
     pub fn test_connection(&self) -> anyhow::Result<ConnectionReport> {
         let endpoint = self.config.endpoint()?;
         self.execute(move |http| async move { probe_connection(http, endpoint).await })
     }
 
     /// `MKCOL` for every parent of `remote_path`.
-    ///
-    /// `200`, `201`, `204`, `405`, `301`, and `302` mean the directory can be used.
     pub fn ensure_remote_dirs(&self) -> anyhow::Result<()> {
         let endpoint = self.config.endpoint()?;
         self.execute(move |http| async move { ensure_remote_dirs_async(&http, &endpoint).await })
     }
 
-    /// Uploads the local allowlisted snapshot. The remote `ETag` is returned when present.
+    /// Uploads the local allowlisted snapshot (and Quick Notes when `sync_notes` is enabled).
+    ///
+    /// Sends `If-Match` when a remote `ETag` is known in `webdav_state.json` (or `webdav.json`),
+    /// and recovers from HTTP `412 Precondition Failed` by pulling, three-way merging, and
+    /// retrying `PUT` once instead of clobbering concurrent remote edits.
     pub fn push_config(&self, config_dir: &Path) -> anyhow::Result<SyncOutcome> {
+        let mut sync_state = WebDavSyncState::load_or_default(config_dir);
+        let if_match = sync_state
+            .last_etag
+            .clone()
+            .or_else(|| self.config.last_etag.clone());
+        let snapshot = collect_local_snapshot_for(config_dir, self.config.sync_notes)?;
         let endpoint = self.config.endpoint()?;
-        let snapshot = collect_local_snapshot(config_dir)?;
-        self.execute(move |http| async move { push_snapshot(http, endpoint, snapshot).await })
+        let snapshot_for_put = snapshot.clone();
+        match self.execute(move |http| async move {
+            push_snapshot(http, endpoint, snapshot_for_put, if_match).await
+        })? {
+            PutOutcome::Saved(outcome) => {
+                sync_state.last_etag = outcome.etag.clone();
+                sync_state.last_sync_ms = Some(outcome.updated_at_ms);
+                sync_state.last_conflict_count = 0;
+                if self.config.sync_notes {
+                    sync_state.record_bundle_notes(snapshot.notes.as_ref());
+                }
+                sync_state.save(config_dir)?;
+                Ok(outcome)
+            }
+            PutOutcome::PreconditionFailed => {
+                self.recover_from_precondition_failed(config_dir, &mut sync_state)
+            }
+        }
     }
 
-    /// Downloads the remote snapshot and restores it locally.
-    ///
-    /// HTTP 404 is reported as "No remote config found yet; push first".
+    /// Downloads the remote snapshot and merges/restores it locally.
     pub fn pull_config(&self, config_dir: &Path) -> anyhow::Result<SyncOutcome> {
         let endpoint = self.config.endpoint()?;
         let (snapshot, etag) =
             self.execute(move |http| async move { download_snapshot(&http, &endpoint).await })?;
+        let mut sync_state = WebDavSyncState::load_or_default(config_dir);
         let updated_at_ms = snapshot.updated_at_ms;
-        let files = apply_snapshot_to_local(config_dir, &snapshot)?;
+        let (files, notes_report, next_base) = apply_snapshot_for(
+            config_dir,
+            &snapshot,
+            self.config.sync_notes,
+            &sync_state.synced_notes,
+        )?;
+        sync_state.last_etag = etag.clone();
+        sync_state.last_sync_ms = Some(unix_now_ms()?);
+        sync_state.last_conflict_count = notes_report.conflict_count;
+        if self.config.sync_notes {
+            sync_state.synced_notes = next_base;
+        }
+        sync_state.save(config_dir)?;
+
         let file_count = files.len();
         Ok(SyncOutcome {
             file_count,
             files,
+            note_count: notes_report.note_count,
+            conflict_count: notes_report.conflict_count,
+            conflict_files: notes_report.conflict_files,
             updated_at_ms,
             etag,
-            message: format!("Pulled {} from WebDAV", files_phrase(file_count)),
+            message: format_sync_message(
+                "Pulled",
+                "from WebDAV",
+                file_count,
+                notes_report.note_count,
+                notes_report.conflict_count,
+            ),
         })
+    }
+
+    fn recover_from_precondition_failed(
+        &self,
+        config_dir: &Path,
+        sync_state: &mut WebDavSyncState,
+    ) -> anyhow::Result<SyncOutcome> {
+        let pull_endpoint = self.config.endpoint()?;
+        let (remote_snapshot, remote_etag) = self
+            .execute(move |http| async move { download_snapshot(&http, &pull_endpoint).await })?;
+        let (_, merge_report, next_base) = apply_snapshot_for(
+            config_dir,
+            &remote_snapshot,
+            self.config.sync_notes,
+            &sync_state.synced_notes,
+        )?;
+        sync_state.last_etag = remote_etag.clone();
+        sync_state.last_sync_ms = Some(unix_now_ms()?);
+        sync_state.last_conflict_count = merge_report.conflict_count;
+        if self.config.sync_notes {
+            sync_state.synced_notes = next_base;
+        }
+        sync_state.save(config_dir)?;
+
+        let merged_snapshot = collect_local_snapshot_for(config_dir, self.config.sync_notes)?;
+        let push_endpoint = self.config.endpoint()?;
+        let merged_for_put = merged_snapshot.clone();
+        match self.execute(move |http| async move {
+            push_snapshot(http, push_endpoint, merged_for_put, remote_etag).await
+        })? {
+            PutOutcome::Saved(mut outcome) => {
+                outcome.conflict_count = merge_report.conflict_count;
+                outcome.conflict_files = merge_report.conflict_files;
+                outcome.message = format_sync_message(
+                    "Merged and pushed",
+                    "to WebDAV",
+                    outcome.file_count,
+                    outcome.note_count,
+                    outcome.conflict_count,
+                );
+                sync_state.last_etag = outcome.etag.clone();
+                sync_state.last_sync_ms = Some(outcome.updated_at_ms);
+                if self.config.sync_notes {
+                    sync_state.record_bundle_notes(merged_snapshot.notes.as_ref());
+                }
+                sync_state.save(config_dir)?;
+                Ok(outcome)
+            }
+            PutOutcome::PreconditionFailed => bail!(
+                "Remote WebDAV bundle changed concurrently during conflict recovery (HTTP 412); remote changes were safely merged locally — retry push"
+            ),
+        }
     }
 
     fn execute<T, Make, Fut>(&self, make: Make) -> anyhow::Result<T>
@@ -147,10 +242,6 @@ impl WebDavClient {
 }
 
 /// Pushes the local snapshot and records the outcome in `webdav.json`.
-///
-/// On success, `last_etag` becomes the remote tag. On failure the previous tag
-/// is kept and `last_sync_status` starts with `error:`. A corrupt `webdav.json`
-/// is never overwritten.
 pub fn push_and_record(config_dir: &Path) -> anyhow::Result<SyncOutcome> {
     let config = WebDavConfig::load_or_default(config_dir);
     run_with_config_and_record(config_dir, config, |client, dir| client.push_config(dir))

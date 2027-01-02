@@ -1,14 +1,31 @@
 import { Column, Container, Row, Switch, Text } from '@draki/core';
 import { KitButton, KitInput } from '@draki/gpui-kit';
-import { CheckCircleIcon } from '@phosphor-icons/react/ssr';
-import { geist } from '../../app/fonts.ts';
+import {
+  CheckCircleIcon,
+  PencilSimpleIcon,
+  WarningCircleIcon,
+} from '@phosphor-icons/react/ssr';
+import { geist, geistMono } from '../../app/fonts.ts';
 import { useSparkI18n } from '../../app/i18n.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
 import { helpButton } from './bits';
 import { CARD, FIELD, HINT, TITLE } from './styles';
 
+const TOGGLE_SYNC_NOTES_ACTION = '__spark_toggle_sync_notes__';
+
 export function SyncPanel() {
   const { t } = useSparkI18n();
+  const syncNotesEnabled = model.webdav_last_status
+    .contains('Quick Notes: paused')
+    .not();
+  const hasConflicts = model.webdav_last_sync
+    .contains('conflict')
+    .or(model.webdav_last_status.contains('conflict'));
+  const hasSyncError = model.webdav_last_status.contains('error:');
+  const hasNotesSummary = model.webdav_last_sync
+    .contains('note')
+    .or(model.webdav_last_status.contains('note'));
+
   return (
     <Column class="w-full gap-3.5">
       <Container class={CARD}>
@@ -21,6 +38,21 @@ export function SyncPanel() {
               >
                 {t('settings.sync.cardTitle')}
               </Text>
+              <Container class="shrink-0 px-2 py-0.5 rounded-full bg-[#eef2f6] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10">
+                <Row class="gap-1 items-center">
+                  <PencilSimpleIcon className="size-3 text-[#0059c5] dark:text-[#60a5fa]" />
+                  <Text
+                    data-testid="spark-webdav-notes-badge"
+                    style={{ fontFamily: geist }}
+                    class="text-[11px] font-medium text-[#1d2025] dark:text-[#e6e8ee]"
+                  >
+                    {syncNotesEnabled.select(
+                      t('settings.sync.notesSyncOn'),
+                      t('settings.sync.notesPaused'),
+                    )}
+                  </Text>
+                </Row>
+              </Container>
               {helpButton(
                 'spark-sync-help-btn',
                 t('settings.nav.help'),
@@ -106,6 +138,23 @@ export function SyncPanel() {
           <Row class="w-full gap-4 pt-1 items-center">
             <Column class="flex-1 min-w-0 gap-1">
               <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
+                {t('settings.sync.syncNotes')}
+              </Text>
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {t('settings.sync.syncNotesHint')}
+              </Text>
+            </Column>
+            <Container class="shrink-0">
+              <Switch
+                data-testid="spark-webdav-sync-notes"
+                checked={syncNotesEnabled}
+                onToggle={actions.setWebdavRemotePath(TOGGLE_SYNC_NOTES_ACTION)}
+              />
+            </Container>
+          </Row>
+          <Row class="w-full gap-4 pt-1 items-center">
+            <Column class="flex-1 min-w-0 gap-1">
+              <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
                 {t('settings.sync.auto')}
               </Text>
               <Text style={{ fontFamily: geist }} class={HINT}>
@@ -114,6 +163,7 @@ export function SyncPanel() {
             </Column>
             <Container class="shrink-0">
               <Switch
+                data-testid="spark-webdav-auto-sync"
                 checked={model.webdav_auto_sync}
                 onToggle={actions.toggleWebdavAutoSync}
               />
@@ -206,25 +256,66 @@ export function SyncPanel() {
               </Text>
             </KitButton>
           </Row>
+          {hasConflicts.branch(
+            <Container
+              data-testid="spark-webdav-conflict-badge"
+              class="w-full px-3 py-2 rounded-lg bg-[#fff7ed] dark:bg-[#f59e0b]/12 border border-[#f59e0b]/30"
+            >
+              <Row class="w-full gap-2 items-center">
+                <WarningCircleIcon className="size-3.5 shrink-0 text-[#c46a00] dark:text-[#f5a756]" />
+                <Text
+                  style={{ fontFamily: geist }}
+                  class="flex-1 min-w-0 text-[11px] font-medium text-[#8a4b00] dark:text-[#f5a756]"
+                >
+                  {t('settings.sync.conflictNotice')}
+                </Text>
+              </Row>
+            </Container>,
+          )}
           {model.webdav_last_status
             .isEmpty()
             .not()
             .branch(
-              <Text
-                data-testid="spark-webdav-status"
-                style={{ fontFamily: geist }}
-                class={HINT}
-              >
-                {model.webdav_last_status}
-              </Text>,
+              <Row class="w-full gap-1.5 items-center">
+                {hasSyncError.branch(
+                  <WarningCircleIcon className="size-3.5 shrink-0 text-[#c46a00] dark:text-[#f5a756]" />,
+                  <CheckCircleIcon
+                    weight="fill"
+                    className="size-3.5 shrink-0 text-[#1e8241]"
+                  />,
+                )}
+                <Text
+                  data-testid="spark-webdav-status"
+                  style={{ fontFamily: geist }}
+                  class={`${HINT} flex-1 min-w-0`}
+                >
+                  {model.webdav_last_status}
+                </Text>
+              </Row>,
             )}
           {model.webdav_last_sync
             .isEmpty()
             .not()
             .branch(
-              <Text style={{ fontFamily: geist }} class={HINT}>
-                {model.webdav_last_sync}
-              </Text>,
+              <Row class="w-full gap-2 items-center">
+                <Text
+                  data-testid="spark-webdav-last-sync"
+                  style={{ fontFamily: geistMono }}
+                  class={HINT}
+                >
+                  {model.webdav_last_sync}
+                </Text>
+                {hasNotesSummary.branch(
+                  <Container class="shrink-0 px-2 py-0.5 rounded-full bg-[#e6f4ea] dark:bg-[#1e8241]/20">
+                    <Text
+                      style={{ fontFamily: geist }}
+                      class="text-[10px] font-medium text-[#1e8241] dark:text-[#6ee7b7]"
+                    >
+                      {t('settings.sync.etagProtected')}
+                    </Text>
+                  </Container>,
+                )}
+              </Row>,
             )}
         </Column>
       </Container>

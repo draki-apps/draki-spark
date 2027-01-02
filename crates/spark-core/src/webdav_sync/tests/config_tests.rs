@@ -2,7 +2,7 @@ use super::super::*;
 use super::mock::{PASSWORD, USERNAME};
 
 #[test]
-fn allowlist_rejects_secrets_and_traversal() {
+fn allowlist_rejects_secrets_and_traversal_with_distinct_error_reasons() {
     assert_eq!(
         SYNCABLE_CONFIG_FILES,
         [
@@ -18,13 +18,24 @@ fn allowlist_rejects_secrets_and_traversal() {
         ]
     );
     assert!(!SYNCABLE_CONFIG_FILES.contains(&WEBDAV_CONFIG_FILE));
+    assert!(!SYNCABLE_CONFIG_FILES.contains(&WEBDAV_STATE_FILE));
     for name in SYNCABLE_CONFIG_FILES {
         validate_syncable_filename(name).unwrap();
         assert!(is_syncable_config_file(name));
     }
-    for name in [
-        "webdav.json",
-        "secrets.json",
+
+    for disallowed in ["webdav.json", "webdav_state.json", "secrets.json"] {
+        let err = validate_syncable_filename(disallowed)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("not an allowlisted"),
+            "{disallowed} should fail allowlist check, got: {err}"
+        );
+        assert!(!is_syncable_config_file(disallowed));
+    }
+
+    for unsafe_name in [
         "../evil.json",
         "..\\evil.json",
         "hotkey.json/../../evil.json",
@@ -35,32 +46,52 @@ fn allowlist_rejects_secrets_and_traversal() {
         "",
         "hotkey.json\0",
     ] {
-        let err = validate_syncable_filename(name).unwrap_err().to_string();
+        let err = validate_syncable_filename(unsafe_name)
+            .unwrap_err()
+            .to_string();
         assert!(
-            err.contains("rejected unsafe") || err.contains("not an allowlisted"),
-            "{name}: {err}"
+            err.contains("rejected unsafe"),
+            "{unsafe_name:?} should fail safety check, got: {err}"
         );
-        assert!(!is_syncable_config_file(name));
+        assert!(!is_syncable_config_file(unsafe_name));
     }
 }
 
 #[test]
-fn load_falls_back_without_rewriting_corrupt_or_missing_files() {
+fn load_defaults_notes_and_auto_sync_and_clamps_interval_without_rewriting_corrupt_files() {
     let dir = tempfile::tempdir().unwrap();
     let loaded = WebDavConfig::load_or_default(dir.path());
     assert_eq!(loaded, WebDavConfig::default());
     assert_eq!(loaded.remote_path, DEFAULT_REMOTE_PATH);
-    assert!(!loaded.auto_sync);
+    assert!(loaded.auto_sync);
+    assert!(loaded.sync_notes);
+    assert_eq!(loaded.sync_interval_secs, DEFAULT_SYNC_INTERVAL_SECS);
     assert!(!dir.path().join(WEBDAV_CONFIG_FILE).exists());
 
     let partial = dir.path().join(WEBDAV_CONFIG_FILE);
-    std::fs::write(&partial, "{\"enabled\":true,\"username\":\"ada\"}\n").unwrap();
+    std::fs::write(
+        &partial,
+        "{\"enabled\":true,\"username\":\"ada\",\"sync_interval_secs\":12}\n",
+    )
+    .unwrap();
     let loaded = WebDavConfig::load_or_default(dir.path());
     assert!(loaded.enabled);
     assert_eq!(loaded.username, "ada");
     assert_eq!(loaded.password, "");
     assert_eq!(loaded.remote_path, DEFAULT_REMOTE_PATH);
-    assert!(!loaded.auto_sync);
+    assert!(loaded.auto_sync);
+    assert!(loaded.sync_notes);
+    assert_eq!(loaded.sync_interval_secs, MIN_SYNC_INTERVAL_SECS);
+
+    std::fs::write(
+        &partial,
+        "{\"enabled\":true,\"auto_sync\":false,\"sync_notes\":false,\"sync_interval_secs\":99999}\n",
+    )
+    .unwrap();
+    let explicit = WebDavConfig::load_or_default(dir.path());
+    assert!(!explicit.auto_sync);
+    assert!(!explicit.sync_notes);
+    assert_eq!(explicit.sync_interval_secs, MAX_SYNC_INTERVAL_SECS);
 
     std::fs::write(&partial, "{not-json").unwrap();
     let loaded = WebDavConfig::load_or_default(dir.path());
@@ -70,11 +101,10 @@ fn load_falls_back_without_rewriting_corrupt_or_missing_files() {
 }
 
 #[test]
-fn save_round_trips_and_debug_redacts_password() {
+fn save_round_trips_clamps_interval_clears_state_and_redacts_password() {
     let dir = tempfile::tempdir().unwrap();
-    let config = sample_config("https://dav.jianguoyun.com/dav/", "spark/spark-config.json");
+    let mut config = sample_config("https://dav.jianguoyun.com/dav/", "spark/spark-config.json");
     let secrets = MemoryWebDavSecretStore::new();
-    let mut config = config;
     config.save_with_secrets(dir.path(), &secrets).unwrap();
     let loaded = WebDavConfig::load_with_secrets(dir.path(), &secrets);
     assert_eq!(loaded, config);
@@ -105,6 +135,29 @@ fn save_round_trips_and_debug_redacts_password() {
             .mode();
         assert_eq!(mode_after_load & 0o777, 0o600);
     }
+
+    let mut unclamped = sample_config("https://dav.jianguoyun.com/dav/", "spark/spark-config.json");
+    unclamped.sync_interval_secs = 5;
+    unclamped.save_with_secrets(dir.path(), &secrets).unwrap();
+    assert_eq!(unclamped.sync_interval_secs, MIN_SYNC_INTERVAL_SECS);
+    assert_eq!(
+        WebDavConfig::load_or_default(dir.path()).sync_interval_secs,
+        MIN_SYNC_INTERVAL_SECS
+    );
+
+    WebDavSyncState {
+        last_etag: Some("\"stale-etag\"".to_string()),
+        last_sync_ms: Some(123),
+        last_conflict_count: 1,
+        synced_notes: Default::default(),
+    }
+    .save(dir.path())
+    .unwrap();
+    assert!(dir.path().join(WEBDAV_STATE_FILE).is_file());
+    WebDavConfig::clear_with_secrets(dir.path(), &secrets).unwrap();
+    assert!(!dir.path().join(WEBDAV_CONFIG_FILE).exists());
+    assert!(!dir.path().join(WEBDAV_STATE_FILE).exists());
+    assert_eq!(secrets.peek(), None);
 }
 
 #[test]
@@ -113,6 +166,7 @@ fn client_is_send_and_sync() {
     assert_send_sync::<WebDavClient>();
     assert_send_sync::<WebDavConfig>();
     assert_send_sync::<ConfigSnapshot>();
+    assert_send_sync::<AutoSyncCoordinator>();
 }
 
 #[test]
@@ -176,6 +230,8 @@ fn sample_config(server_url: &str, remote_path: &str) -> WebDavConfig {
         password: PASSWORD.to_string(),
         remote_path: remote_path.to_string(),
         auto_sync: true,
+        sync_notes: true,
+        sync_interval_secs: DEFAULT_SYNC_INTERVAL_SECS,
         allow_insecure_http: false,
         last_sync_ms: Some(42),
         last_sync_status: Some("ok".to_string()),

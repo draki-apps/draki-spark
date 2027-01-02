@@ -28,6 +28,7 @@ pub(super) fn snapshot_with(files: BTreeMap<String, serde_json::Value>) -> Confi
         updated_at_ms: 1_700_000_000_000,
         device_name: "test".to_string(),
         files,
+        notes: None,
     }
 }
 

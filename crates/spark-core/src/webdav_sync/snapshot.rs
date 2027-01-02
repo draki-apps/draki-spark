@@ -9,28 +9,42 @@ use serde_json::Value;
 
 use super::config::{SCHEMA_VERSION, SYNCABLE_CONFIG_FILES, validate_syncable_filename};
 use super::fsutil::{atomic_write, encode_pretty, unix_now_ms};
+use super::notes_io::collect_notes_bundle;
+use super::notes_sync::{NotesMergeReport, SyncedNotesBundle, merge_notes_bundle_to_local};
+use super::state::SyncedNoteBase;
 
 const MAX_CONFIG_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
-/// One portable config bundle.
+/// One portable config + Quick Notes bundle.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConfigSnapshot {
     pub schema_version: u32,
     pub updated_at_ms: i64,
     pub device_name: String,
     pub files: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<SyncedNotesBundle>,
 }
 
-/// Reads allowlisted JSON files from `config_dir`.
+/// Reads allowlisted JSON files and Quick Notes from `config_dir`.
 ///
 /// Missing files are skipped. Symlinks and non-files are rejected. A file that
 /// exists but is not valid JSON returns an error so sync cannot upload a
 /// partial bundle over a good remote copy. Files outside
-/// [`SYNCABLE_CONFIG_FILES`], including `webdav.json`, are ignored.
+/// [`SYNCABLE_CONFIG_FILES`], including `webdav.json` and `webdav_state.json`,
+/// are ignored.
 pub fn collect_local_snapshot(config_dir: &Path) -> anyhow::Result<ConfigSnapshot> {
+    collect_local_snapshot_for(config_dir, true)
+}
+
+pub(super) fn collect_local_snapshot_for(
+    config_dir: &Path,
+    sync_notes: bool,
+) -> anyhow::Result<ConfigSnapshot> {
     if !config_dir.is_dir() {
         bail!("config directory {} does not exist", config_dir.display());
     }
+    let updated_at_ms = unix_now_ms()?;
     let mut files = BTreeMap::new();
     for name in SYNCABLE_CONFIG_FILES {
         let path = config_dir.join(name);
@@ -51,11 +65,17 @@ pub fn collect_local_snapshot(config_dir: &Path) -> anyhow::Result<ConfigSnapsho
         })?;
         files.insert((*name).to_string(), value);
     }
+    let notes = if sync_notes {
+        collect_notes_bundle(config_dir, updated_at_ms)?
+    } else {
+        None
+    };
     Ok(ConfigSnapshot {
         schema_version: SCHEMA_VERSION,
-        updated_at_ms: unix_now_ms()?,
+        updated_at_ms,
         device_name: device_name(),
         files,
+        notes,
     })
 }
 
@@ -70,6 +90,20 @@ pub fn apply_snapshot_to_local(
     config_dir: &Path,
     snapshot: &ConfigSnapshot,
 ) -> anyhow::Result<Vec<String>> {
+    let (names, _, _) = apply_snapshot_for(config_dir, snapshot, true, &BTreeMap::new())?;
+    Ok(names)
+}
+
+pub(super) fn apply_snapshot_for(
+    config_dir: &Path,
+    snapshot: &ConfigSnapshot,
+    sync_notes: bool,
+    base_notes: &BTreeMap<String, SyncedNoteBase>,
+) -> anyhow::Result<(
+    Vec<String>,
+    NotesMergeReport,
+    BTreeMap<String, SyncedNoteBase>,
+)> {
     if snapshot.schema_version != SCHEMA_VERSION {
         bail!(
             "unsupported config snapshot schema_version {}; expected {SCHEMA_VERSION}",
@@ -82,6 +116,15 @@ pub fn apply_snapshot_to_local(
         names.push(name.clone());
     }
     names.sort();
+
+    let now_ms = unix_now_ms()?;
+    let (notes_report, next_base) = match (&snapshot.notes, sync_notes) {
+        (Some(remote_notes), true) => {
+            merge_notes_bundle_to_local(config_dir, remote_notes, base_notes, now_ms)?
+        }
+        _ => (NotesMergeReport::default(), base_notes.clone()),
+    };
+
     backup_allowlisted_files(config_dir)?;
     for name in &names {
         let value = snapshot
@@ -93,7 +136,7 @@ pub fn apply_snapshot_to_local(
         atomic_write(&config_dir.join(name), &bytes, private)
             .with_context(|| format!("write {name}"))?;
     }
-    Ok(names)
+    Ok((names, notes_report, next_base))
 }
 
 enum LocalFile {

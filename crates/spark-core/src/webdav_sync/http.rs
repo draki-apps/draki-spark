@@ -3,7 +3,7 @@ use std::time::Duration;
 use anyhow::{Context, anyhow, bail};
 use url::{Host, Url};
 
-use super::config::Endpoint;
+use super::endpoint::Endpoint;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 

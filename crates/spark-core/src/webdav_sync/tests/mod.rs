@@ -1,5 +1,8 @@
 mod config_tests;
+mod etag_autosync_tests;
 mod mock;
+mod notes_merge_tests;
+mod notes_sync_tests;
 mod probe_tests;
 mod secrets_https_tests;
 mod snapshot_tests;

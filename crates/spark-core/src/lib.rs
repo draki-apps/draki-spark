@@ -13,6 +13,7 @@ pub mod files;
 pub mod hotkey_setup;
 pub mod i18n;
 pub mod model;
+pub mod notes;
 pub mod ocr;
 pub mod permissions;
 mod pinyin;

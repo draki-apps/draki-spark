@@ -1,6 +1,6 @@
 use anyhow::{Context, anyhow, bail};
 
-use super::config::{Endpoint, remote_directory_urls, remote_file_url_with_policy};
+use super::endpoint::{Endpoint, remote_directory_urls, remote_file_url_with_policy};
 use super::fsutil::encode_pretty;
 use super::http::{DavCall, dav_method, send_dav};
 use super::snapshot::ConfigSnapshot;
@@ -22,9 +22,17 @@ pub struct ConnectionReport {
 pub struct SyncOutcome {
     pub file_count: usize,
     pub files: Vec<String>,
+    pub note_count: usize,
+    pub conflict_count: usize,
+    pub conflict_files: Vec<String>,
     pub updated_at_ms: i64,
     pub etag: Option<String>,
     pub message: String,
+}
+
+pub(super) enum PutOutcome {
+    Saved(SyncOutcome),
+    PreconditionFailed,
 }
 
 pub(super) async fn probe_connection(
@@ -143,7 +151,8 @@ pub(super) async fn push_snapshot(
     http: reqwest::Client,
     endpoint: Endpoint,
     snapshot: ConfigSnapshot,
-) -> anyhow::Result<SyncOutcome> {
+    if_match: Option<String>,
+) -> anyhow::Result<PutOutcome> {
     ensure_remote_dirs_async(&http, &endpoint).await?;
     let file_url = remote_file_url_with_policy(
         &endpoint.server_url,
@@ -151,6 +160,14 @@ pub(super) async fn push_snapshot(
         endpoint.allow_insecure_http,
     )?;
     let body = encode_pretty(&snapshot).context("encode config snapshot")?;
+    let if_match_header = if_match
+        .as_deref()
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty());
+    let mut headers = Vec::new();
+    if let Some(tag) = if_match_header {
+        headers.push(("If-Match", tag));
+    }
     let response = send_dav(
         &http,
         &endpoint,
@@ -159,11 +176,14 @@ pub(super) async fn push_snapshot(
             url: file_url.as_str(),
             body: Some(body),
             content_type: Some("application/json; charset=utf-8"),
-            extra_headers: &[],
+            extra_headers: &headers,
             action: "uploading the config snapshot",
         },
     )
     .await?;
+    if response.status == 412 {
+        return Ok(PutOutcome::PreconditionFailed);
+    }
     if !is_write_success(response.status) {
         return Err(http_status_error(
             response.status,
@@ -172,13 +192,17 @@ pub(super) async fn push_snapshot(
     }
     let files: Vec<String> = snapshot.files.keys().cloned().collect();
     let file_count = files.len();
-    Ok(SyncOutcome {
+    let note_count = snapshot.notes.as_ref().map_or(0, |b| b.files.len());
+    Ok(PutOutcome::Saved(SyncOutcome {
         file_count,
         files,
+        note_count,
+        conflict_count: 0,
+        conflict_files: Vec::new(),
         updated_at_ms: snapshot.updated_at_ms,
         etag: response.etag,
-        message: format!("Pushed {} to WebDAV", files_phrase(file_count)),
-    })
+        message: format_sync_message("Pushed", "to WebDAV", file_count, note_count, 0),
+    }))
 }
 
 pub(super) async fn download_snapshot(
@@ -238,13 +262,31 @@ fn http_status_error(status: u16, action: &str) -> anyhow::Error {
         404 => {
             anyhow!("Remote URL not found while {action}. Check the server URL and remote path.")
         }
+        412 => anyhow!("Remote WebDAV bundle changed concurrently (HTTP 412) while {action}."),
         _ => anyhow!("WebDAV request failed with HTTP {status} while {action}."),
     }
 }
 
-pub(super) fn files_phrase(count: usize) -> String {
-    match count {
+pub(super) fn format_sync_message(
+    verb: &str,
+    direction: &str,
+    file_count: usize,
+    note_count: usize,
+    conflict_count: usize,
+) -> String {
+    let files = match file_count {
         1 => "1 config file".to_string(),
         n => format!("{n} config files"),
-    }
+    };
+    let notes_clause = match note_count {
+        0 => String::new(),
+        1 => " and 1 note".to_string(),
+        n => format!(" and {n} notes"),
+    };
+    let conflicts_clause = match conflict_count {
+        0 => String::new(),
+        1 => " (1 conflict saved)".to_string(),
+        n => format!(" ({n} conflicts saved)"),
+    };
+    format!("{verb} {files}{notes_clause} {direction}{conflicts_clause}")
 }

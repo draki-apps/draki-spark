@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use spark_cap_secrets::{SecretBytes, SecretStore};
 
@@ -9,6 +9,10 @@ use super::{
     WebDavDraft, WebDavFeedback, WebDavFuture, WebDavView, effective_locale, install,
     load_theme_pref, set_theme_global,
 };
+
+const SYNC_NOTES_PAUSED_TAG: &str = "Quick Notes: paused";
+const SYNC_NOTES_ON_PREFIX: &str = "__sync_notes_on__:";
+const SYNC_NOTES_OFF_PREFIX: &str = "__sync_notes_off__:";
 
 /// Injectable host secret backend so unit tests never invoke the real OS keychain.
 pub trait HostSecretBackend: Send + Sync {
@@ -28,39 +32,27 @@ impl InMemoryHostSecretBackend {
     pub fn new() -> Self {
         Self::default()
     }
+    fn guard(&self) -> MutexGuard<'_, HashMap<(String, String), String>> {
+        self.entries
+            .lock()
+            .expect("in-memory host secret backend mutex poisoned")
+    }
 }
 
 impl HostSecretBackend for InMemoryHostSecretBackend {
     fn has_secret(&self, service: &str, account: &str) -> anyhow::Result<bool> {
-        Ok(self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains_key(&(service.to_string(), account.to_string())))
+        Ok(self.guard().contains_key(&(service.into(), account.into())))
     }
     fn get_secret(&self, service: &str, account: &str) -> anyhow::Result<Option<String>> {
-        Ok(self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&(service.to_string(), account.to_string()))
-            .cloned())
+        Ok(self.guard().get(&(service.into(), account.into())).cloned())
     }
     fn set_secret(&self, service: &str, account: &str, value: &str) -> anyhow::Result<()> {
-        self.entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(
-                (service.to_string(), account.to_string()),
-                value.to_string(),
-            );
+        self.guard()
+            .insert((service.into(), account.into()), value.into());
         Ok(())
     }
     fn delete_secret(&self, service: &str, account: &str) -> anyhow::Result<()> {
-        self.entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&(service.to_string(), account.to_string()));
+        self.guard().remove(&(service.into(), account.into()));
         Ok(())
     }
 }
@@ -165,14 +157,14 @@ pub(crate) fn load_webdav_config_with(
     dir: &Path,
     secrets: &dyn spark_core::webdav_sync::WebDavSecretStore,
 ) -> WebDavView {
-    let exists_on_disk = dir
+    let exists = dir
         .join(spark_core::webdav_sync::WEBDAV_CONFIG_FILE)
         .exists();
     let mut config = spark_core::WebDavConfig::load_with_secrets(dir, secrets);
-    if !exists_on_disk && crate::session_mode::SessionPolicy::from_env().headless_test {
+    if !exists && crate::session_mode::SessionPolicy::from_env().headless_test {
         config.allow_insecure_http = true;
     }
-    view_from_config(&config)
+    view_from_config_in(dir, &config)
 }
 
 pub fn load_webdav_config() -> WebDavView {
@@ -195,10 +187,14 @@ pub(crate) fn save_webdav_config_with(
             draft.allow_insecure_http,
         )?;
     }
+    let (sync_notes_override, raw_remote) = parse_remote_path_and_notes_pref(&draft.remote_path);
+    if let Some(sync_notes) = sync_notes_override {
+        config.sync_notes = sync_notes;
+    }
     config.server_url = trimmed_url.to_string();
     config.username = draft.username.trim().to_string();
     config.password = draft.password.clone();
-    let remote = draft.remote_path.trim();
+    let remote = raw_remote.trim();
     config.remote_path = if remote.is_empty() {
         spark_core::webdav_sync::DEFAULT_REMOTE_PATH.to_string()
     } else {
@@ -208,7 +204,17 @@ pub(crate) fn save_webdav_config_with(
     config.allow_insecure_http = draft.allow_insecure_http;
     config.enabled = !config.server_url.is_empty();
     config.save_with_secrets(dir, secrets)?;
-    Ok(view_from_config(&config))
+    Ok(view_from_config_in(dir, &config))
+}
+
+fn parse_remote_path_and_notes_pref(remote_path: &str) -> (Option<bool>, &str) {
+    if let Some(rest) = remote_path.strip_prefix(SYNC_NOTES_ON_PREFIX) {
+        (Some(true), rest)
+    } else if let Some(rest) = remote_path.strip_prefix(SYNC_NOTES_OFF_PREFIX) {
+        (Some(false), rest)
+    } else {
+        (None, remote_path)
+    }
 }
 
 pub fn save_webdav_config(draft: &WebDavDraft) -> anyhow::Result<WebDavView> {
@@ -223,7 +229,7 @@ pub(crate) fn clear_webdav_config_with(
     secrets: &dyn spark_core::webdav_sync::WebDavSecretStore,
 ) -> anyhow::Result<WebDavView> {
     let cleared = spark_core::WebDavConfig::clear_with_secrets(dir, secrets)?;
-    Ok(view_from_config(&cleared))
+    Ok(view_from_config_in(dir, &cleared))
 }
 
 pub fn clear_webdav_config() -> anyhow::Result<WebDavView> {
@@ -234,48 +240,23 @@ pub fn clear_webdav_config() -> anyhow::Result<WebDavView> {
 }
 
 pub fn webdav_test_async() -> WebDavFuture {
-    run_webdav(|dir| {
-        let secrets = HostWebDavSecrets::active();
-        let config = spark_core::WebDavConfig::load_with_secrets(&dir, &secrets);
-        let secret = config.password.clone();
-        let client = spark_core::WebDavClient::new(config)?;
-        let report = client.test_connection()?;
-        Ok(redact_secret(&report.message, &secret))
+    run_webdav(false, |dir, secrets| {
+        let config = spark_core::WebDavConfig::load_with_secrets(&dir, secrets);
+        Ok(spark_core::WebDavClient::new(config)?
+            .test_connection()?
+            .message)
     })
 }
 
 pub fn webdav_push_async() -> WebDavFuture {
-    run_webdav(|dir| {
-        let secrets = HostWebDavSecrets::active();
-        let secret = spark_core::WebDavConfig::load_with_secrets(&dir, &secrets).password;
-        let outcome = spark_core::webdav_sync::push_and_record_with_secrets(&dir, &secrets)?;
-        Ok(redact_secret(&outcome.message, &secret))
+    run_webdav(false, |dir, secrets| {
+        Ok(spark_core::webdav_sync::push_and_record_with_secrets(&dir, secrets)?.message)
     })
 }
 
 pub fn webdav_pull_async() -> WebDavFuture {
-    let runtime = install();
-    Box::pin(async move {
-        let joined = runtime.tokio.spawn_blocking(|| {
-            let dir = super::super::spark_config_dir();
-            let secrets = HostWebDavSecrets::active();
-            let secret = spark_core::WebDavConfig::load_with_secrets(&dir, &secrets).password;
-            match spark_core::webdav_sync::pull_and_record_with_secrets(&dir, &secrets) {
-                Ok(outcome) => (true, redact_secret(&outcome.message, &secret)),
-                Err(err) => (false, redact_secret(&format!("{err:#}"), &secret)),
-            }
-        });
-        let (ok, message) = joined
-            .await
-            .unwrap_or((false, "WebDAV task stopped".to_string()));
-        if ok {
-            reload_after_webdav_pull(&runtime);
-        }
-        WebDavFeedback {
-            ok,
-            message,
-            config: load_webdav_config(),
-        }
+    run_webdav(true, |dir, secrets| {
+        Ok(spark_core::webdav_sync::pull_and_record_with_secrets(&dir, secrets)?.message)
     })
 }
 
@@ -286,8 +267,7 @@ fn reload_after_webdav_pull(runtime: &super::super::SparkRuntime) {
         spark_core::HotkeySetupManager::load_or_default(&dir);
     *super::super::lock_mutex(&runtime.plugin_hotkeys) =
         spark_core::PluginHotkeyStore::load_or_default(&dir);
-    let theme = load_theme_pref();
-    let _ = set_theme_global(&theme);
+    let _ = set_theme_global(&load_theme_pref());
     let locale = effective_locale();
     spark_core::set_display_locale(&locale);
     super::super::emit_host_event("locale-changed", &locale);
@@ -298,10 +278,12 @@ pub fn reload_index_async() -> MessageFuture {
     let runtime = install();
     Box::pin(async move {
         let task = std::sync::Arc::clone(&runtime);
-        let joined = runtime.tokio.spawn_blocking(move || {
-            task.engine.reload_apps();
-        });
-        if joined.await.is_err() {
+        if runtime
+            .tokio
+            .spawn_blocking(move || task.engine.reload_apps())
+            .await
+            .is_err()
+        {
             return "Could not reload the application index".to_string();
         }
         super::super::emit_host_config_changed();
@@ -310,7 +292,13 @@ pub fn reload_index_async() -> MessageFuture {
 }
 
 fn run_webdav(
-    operation: impl FnOnce(std::path::PathBuf) -> anyhow::Result<String> + Send + 'static,
+    reload_on_ok: bool,
+    operation: impl FnOnce(
+        std::path::PathBuf,
+        &dyn spark_core::webdav_sync::WebDavSecretStore,
+    ) -> anyhow::Result<String>
+    + Send
+    + 'static,
 ) -> WebDavFuture {
     let runtime = install();
     Box::pin(async move {
@@ -318,7 +306,7 @@ fn run_webdav(
             let dir = super::super::spark_config_dir();
             let secrets = HostWebDavSecrets::active();
             let secret = spark_core::WebDavConfig::load_with_secrets(&dir, &secrets).password;
-            match operation(dir) {
+            match operation(dir, &secrets) {
                 Ok(message) => (true, redact_secret(&message, &secret)),
                 Err(err) => (false, redact_secret(&format!("{err:#}"), &secret)),
             }
@@ -326,6 +314,9 @@ fn run_webdav(
         let (ok, message) = joined
             .await
             .unwrap_or((false, "WebDAV task stopped".to_string()));
+        if ok && reload_on_ok {
+            reload_after_webdav_pull(&runtime);
+        }
         WebDavFeedback {
             ok,
             message,
@@ -334,7 +325,38 @@ fn run_webdav(
     })
 }
 
-fn view_from_config(config: &spark_core::WebDavConfig) -> WebDavView {
+fn view_from_config_in(dir: &Path, config: &spark_core::WebDavConfig) -> WebDavView {
+    let (regular_notes, conflict_notes) = spark_core::notes::NotesStore::new(dir).note_counts();
+    let state_conflicts =
+        spark_core::webdav_sync::WebDavSyncState::load_or_default(dir).last_conflict_count;
+    let total_notes = regular_notes + conflict_notes;
+    let active_conflicts = conflict_notes.max(state_conflicts);
+
+    let mut last_sync_label = config
+        .last_sync_ms
+        .map(format_unix_ms)
+        .unwrap_or_else(|| "Never".to_string());
+    if total_notes > 0 {
+        let noun = if total_notes == 1 { "note" } else { "notes" };
+        last_sync_label.push_str(&format!(" · {total_notes} {noun}"));
+    }
+    if active_conflicts > 0 {
+        let noun = if active_conflicts == 1 {
+            "conflict"
+        } else {
+            "conflicts"
+        };
+        last_sync_label.push_str(&format!(" · {active_conflicts} {noun}"));
+    }
+
+    let base_status = config.last_sync_status.clone().unwrap_or_default();
+    let last_sync_status = match (config.sync_notes, base_status.is_empty()) {
+        (true, _) => base_status,
+        (false, true) => SYNC_NOTES_PAUSED_TAG.to_string(),
+        (false, false) if base_status.contains(SYNC_NOTES_PAUSED_TAG) => base_status,
+        (false, false) => format!("{base_status} · {SYNC_NOTES_PAUSED_TAG}"),
+    };
+
     WebDavView {
         server_url: config.server_url.clone(),
         username: config.username.clone(),
@@ -343,11 +365,8 @@ fn view_from_config(config: &spark_core::WebDavConfig) -> WebDavView {
         remote_path: config.remote_path.clone(),
         auto_sync: config.auto_sync,
         allow_insecure_http: config.allow_insecure_http,
-        last_sync_status: config.last_sync_status.clone().unwrap_or_default(),
-        last_sync_label: config
-            .last_sync_ms
-            .map(format_unix_ms)
-            .unwrap_or_else(|| "Never".to_string()),
+        last_sync_status,
+        last_sync_label,
     }
 }
 
@@ -360,10 +379,8 @@ pub(super) fn redact_secret(message: &str, secret: &str) -> String {
 
 pub(super) fn format_unix_ms(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
-    let days = secs.div_euclid(86_400);
-    let tod = secs.rem_euclid(86_400) as u64;
-    let hour = tod / 3600;
-    let minute = (tod % 3600) / 60;
+    let (days, tod) = (secs.div_euclid(86_400), secs.rem_euclid(86_400) as u64);
+    let (hour, minute) = (tod / 3600, (tod % 3600) / 60);
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;
