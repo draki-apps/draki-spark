@@ -1,12 +1,12 @@
 id = "emoji"
 name = "Emoji"
 version = "0.3.1"
-description = "Search and copy Unicode emoji and symbols"
+description = "Search, paste, and copy Unicode emoji and symbols"
 entry = "spark_plugin_emoji.wasm"
 trigger = "em"
 icon_key = "sparkle"
 accent_hex = "#F59E0B"
-placeholder = "Search emoji, e.g. rocket or 火箭"
+placeholder = "Search emoji, e.g. rocket, wave tone:medium, or 火箭"
 debounce_ms = 0
 
 [permissions]

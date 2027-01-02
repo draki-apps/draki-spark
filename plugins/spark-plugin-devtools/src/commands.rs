@@ -1,8 +1,7 @@
 use crate::clock::uuid_hits;
-use crate::codec::{b64_encode, url_encode};
 use crate::hits::{
-    bounded_limit, color_hits, decode_b64_hit, decode_url_hit, encode_hit, json_hits, sha_hits,
-    split_command, timestamp_hits,
+    b64_hits, bounded_limit, color_hits, decode_b64_hit, decode_url_hit, json_hits, sha_hits,
+    split_command, timestamp_hits, url_hits,
 };
 
 pub(crate) struct DevHit {
@@ -29,14 +28,14 @@ pub(crate) const COMMANDS: &[CommandHelp] = &[
         id: "uuid",
         command: "uuid",
         usage: "dev uuid",
-        summary: "Random UUID v4, uppercase, and compact",
+        summary: "Generate UUID v4 (or inspect/normalize an existing UUID)",
         needs_arg: false,
     },
     CommandHelp {
         id: "b64",
         command: "b64",
         usage: "dev b64 <text>",
-        summary: "Base64-encode text",
+        summary: "Base64-encode text (or `dev b64 decode <b64>`)",
         needs_arg: true,
     },
     CommandHelp {
@@ -49,8 +48,8 @@ pub(crate) const COMMANDS: &[CommandHelp] = &[
     CommandHelp {
         id: "url",
         command: "url",
-        usage: "dev url <text>",
-        summary: "Percent-encode a URL component",
+        usage: "dev url [encode|decode] <text>",
+        summary: "Percent-encode or decode a URL component",
         needs_arg: true,
     },
     CommandHelp {
@@ -77,21 +76,75 @@ pub(crate) const COMMANDS: &[CommandHelp] = &[
     CommandHelp {
         id: "ts",
         command: "ts",
-        usage: "dev ts [epoch]",
-        summary: "Current time or Unix epoch as UTC ISO-8601",
+        usage: "dev ts [epoch|iso8601]",
+        summary: "Convert Unix timestamp ↔ UTC ISO-8601 (or current time)",
         needs_arg: false,
     },
     CommandHelp {
         id: "json",
         command: "json",
-        usage: "dev json <raw>",
-        summary: "Pretty-print and minify JSON",
+        usage: "dev json [format|minify|validate] <raw>",
+        summary: "Pretty-print, minify, and validate JSON",
         needs_arg: true,
     },
 ];
 
 pub(crate) fn command_is_uuid(terms: &str) -> bool {
-    split_command(terms).0 == "uuid"
+    let (cmd, rest) = split_command(terms);
+    matches!(cmd.as_str(), "uuid" | "uuid4" | "uuidv4")
+        && (rest.is_empty() || rest.eq_ignore_ascii_case("v4"))
+}
+
+/// Maps trigger/alias/global query input into canonical `run_dev` command text.
+/// Returns `None` for unmatched global queries so global searches never emit error noise.
+pub(crate) fn resolve_effective_terms(trigger: Option<&str>, terms: &str) -> Option<String> {
+    let trimmed = terms.trim();
+    match trigger.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(trig) => {
+            let lower = trig.to_ascii_lowercase();
+            let mapped_cmd = match lower.as_str() {
+                "dev" => return Some(trimmed.to_owned()),
+                "uuid" => "uuid",
+                "json" => "json",
+                "url" => "url",
+                "urld" => "urld",
+                "epoch" | "unix" | "timestamp" => "ts",
+                _ => return None,
+            };
+            if trimmed.is_empty() {
+                Some(mapped_cmd.to_owned())
+            } else {
+                let (head, _) = split_command(trimmed);
+                if head == mapped_cmd {
+                    Some(trimmed.to_owned())
+                } else {
+                    Some(format!("{mapped_cmd} {trimmed}"))
+                }
+            }
+        }
+        None => {
+            if trimmed.is_empty() {
+                return None;
+            }
+            let (head, rest) = split_command(trimmed);
+            match head.as_str() {
+                "uuid" | "uuid4" | "uuidv4" => Some(if rest.is_empty() {
+                    "uuid".into()
+                } else {
+                    format!("uuid {rest}")
+                }),
+                "timestamp" | "epoch" | "unix" => Some(if rest.is_empty() {
+                    "ts".into()
+                } else {
+                    format!("ts {rest}")
+                }),
+                "json" if !rest.is_empty() => Some(format!("json {rest}")),
+                "url" if !rest.is_empty() => Some(format!("url {rest}")),
+                "urld" if !rest.is_empty() => Some(format!("urld {rest}")),
+                _ => None,
+            }
+        }
+    }
 }
 
 pub(crate) fn run_dev(
@@ -107,30 +160,14 @@ pub(crate) fn run_dev(
         help_hits("", limit)
     } else {
         match command.as_str() {
-            "uuid" => uuid_hits(uuid_bytes),
-            "b64" => text_or_usage(&rest, "b64", |text| {
-                vec![encode_hit(
-                    "b64",
-                    "Base64",
-                    "B64",
-                    &b64_encode(text.as_bytes()),
-                    text.len(),
-                )]
-            }),
+            "uuid" | "uuid4" | "uuidv4" => uuid_hits(&rest, uuid_bytes),
+            "b64" => text_or_usage(&rest, "b64", b64_hits),
             "b64d" => text_or_usage(&rest, "b64d", |text| vec![decode_b64_hit(text)]),
-            "url" => text_or_usage(&rest, "url", |text| {
-                vec![encode_hit(
-                    "url",
-                    "URL encode",
-                    "URL",
-                    &url_encode(text),
-                    text.len(),
-                )]
-            }),
+            "url" => text_or_usage(&rest, "url", url_hits),
             "urld" => text_or_usage(&rest, "urld", |text| vec![decode_url_hit(text)]),
             "sha256" => text_or_usage(&rest, "sha256", sha_hits),
             "color" => text_or_usage(&rest, "color", color_hits),
-            "ts" => timestamp_hits(&rest, now_secs, now_millis),
+            "ts" | "timestamp" | "epoch" | "unix" => timestamp_hits(&rest, now_secs, now_millis),
             "json" => text_or_usage(&rest, "json", json_hits),
             _ => {
                 if rest.is_empty() && COMMANDS.iter().any(|cmd| cmd.command.starts_with(&command)) {
@@ -139,7 +176,7 @@ pub(crate) fn run_dev(
                     vec![error_hit(
                         "unknown",
                         format!("Unknown command `{command}`"),
-                        "Try dev uuid, dev b64, dev sha256, dev color, dev ts, or dev json",
+                        "Try dev uuid, dev ts, dev json, dev url, dev b64, dev sha256, or dev color",
                     )]
                 }
             }

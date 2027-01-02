@@ -1,11 +1,17 @@
-//! HTTP search and manifest audit.
+//! HTTP search and bounded, KV-cached manifest audit.
 
 use spark_plugin_guest::{
     HostApi, HttpRequest, ResultItem, action_copy, action_exec, action_open_url,
 };
 
+use super::cache::RegistryCache;
 use super::manifest::{RegistryKind, is_outdated, parse_manifest};
 use super::query::{hint, row};
+
+/// Strict per-query HTTP fan-out cap so synchronous WASI HTTP calls never stall on large manifests.
+pub(crate) const MAX_AUDIT_HTTP_FANOUT: usize = 6;
+const MAX_AUDIT_MANIFEST_DEPS: usize = 24;
+const AUDIT_HTTP_TIMEOUT_MS: u32 = 2_500;
 
 pub(super) fn search(
     host: &impl HostApi,
@@ -15,10 +21,10 @@ pub(super) fn search(
     let url = search_url(kind, query);
     let response = match host.http_fetch(&HttpRequest {
         method: "GET".into(),
-        url: url.clone(),
+        url,
         headers: Vec::new(),
         body: None,
-        timeout_ms: Some(8_000),
+        timeout_ms: Some(5_000),
     }) {
         Ok(response) => response,
         Err(_) => {
@@ -28,14 +34,18 @@ pub(super) fn search(
             )]);
         }
     };
-    if !(200..300).contains(&response.status) {
+    if response.status < 200 || response.status >= 300 {
         return Ok(vec![hint(
             "Registry search failed",
             &format!("HTTP {}", response.status),
         )]);
     }
     let body = String::from_utf8_lossy(&response.body);
-    parse_search(kind, &body)
+    let now_ms = host.now_unix_ms();
+    let mut cache = RegistryCache::load(host, kind);
+    let items = parse_search(kind, &body, &mut cache, now_ms)?;
+    cache.flush(host, now_ms);
+    Ok(items)
 }
 
 pub(super) fn audit_manifest(
@@ -69,42 +79,109 @@ pub(super) fn audit_manifest(
             &path,
         )]);
     }
+
+    let now_ms = host.now_unix_ms();
+    let mut cache = RegistryCache::load(host, kind);
+    let mut network_fetches = 0usize;
+    let mut deferred_count = 0usize;
     let mut outdated = Vec::new();
     let mut items = Vec::new();
-    for dep in deps.iter().take(12) {
+
+    for dep in deps.iter().take(MAX_AUDIT_MANIFEST_DEPS) {
         if host.is_canceled() {
+            cache.flush(host, now_ms);
             return Err("cancelled".into());
         }
-        let latest = fetch_latest(host, kind, &dep.name);
-        let stale = latest
-            .as_deref()
-            .is_some_and(|latest| is_outdated(&dep.version_req, latest));
-        if stale && let Some(latest) = latest.clone() {
+        let resolution = if let Some(cached) = cache.get_fresh(&dep.name, now_ms) {
+            DepResolution::Resolved(cached)
+        } else if network_fetches < MAX_AUDIT_HTTP_FANOUT {
+            network_fetches += 1;
+            match fetch_latest(host, kind, &dep.name) {
+                Some(latest) => {
+                    cache.insert(&dep.name, &latest, now_ms);
+                    DepResolution::Resolved(latest)
+                }
+                None => DepResolution::Failed,
+            }
+        } else {
+            deferred_count += 1;
+            DepResolution::Deferred
+        };
+
+        let (latest_opt, stale, subtitle) = match resolution {
+            DepResolution::Resolved(latest) => {
+                let is_stale = is_outdated(&dep.version_req, &latest);
+                let sub = if is_stale {
+                    format!("{} → {latest} · {}", dep.version_req, dep.section)
+                } else {
+                    format!("{} (latest {latest})", dep.version_req)
+                };
+                (Some(latest), is_stale, sub)
+            }
+            DepResolution::Failed => (None, false, format!("{} · lookup failed", dep.version_req)),
+            DepResolution::Deferred => (
+                None,
+                false,
+                format!(
+                    "{} · queued (capped at {MAX_AUDIT_HTTP_FANOUT} live lookups/query)",
+                    dep.version_req
+                ),
+            ),
+        };
+
+        if stale && let Some(latest) = latest_opt.clone() {
             outdated.push((dep.name.clone(), latest));
         }
-        let subtitle = match &latest {
-            Some(latest) if stale => format!("{} → {latest} · {}", dep.version_req, dep.section),
-            Some(latest) => format!("{} (latest {latest})", dep.version_req),
-            None => format!("{} · lookup failed", dep.version_req),
+        let primary = if stale {
+            let payload = serde_json::json!({
+                "manifest": path,
+                "updates": [{"name": dep.name, "version": latest_opt.unwrap_or_default()}]
+            })
+            .to_string();
+            action_exec("update-dep", "Update", payload)
+        } else if latest_opt.is_none() && deferred_count > 0 {
+            action_exec("audit-more", "Audit Next Batch", "{}")
+        } else {
+            action_copy("copy", dep.version_req.clone())
         };
-        let payload = serde_json::json!({"manifest": path, "updates": [{"name": dep.name, "version": latest.clone().unwrap_or_default()}]}).to_string();
-        let mut row = row(
+        let score = if stale { 1_600 } else { 1_400 };
+        let mut dep_row = row(
             &format!("pkg:{}", dep.name),
             dep.name.clone(),
             &subtitle,
             Some(dep.section.clone()),
-            1_400,
-            if stale {
-                action_exec("update-dep", "Update", payload)
-            } else {
-                action_copy("copy", dep.version_req.clone())
-            },
+            score,
+            primary,
         );
-        row.path = Some(path.clone());
-        items.push(row);
+        dep_row.path = Some(path.clone());
+        items.push(dep_row);
+    }
+    cache.flush(host, now_ms);
+
+    if deferred_count > 0 {
+        items.insert(
+            0,
+            row(
+                "pkg:audit-more",
+                format!("Audit {deferred_count} remaining dependencies"),
+                &format!(
+                    "Checked {MAX_AUDIT_HTTP_FANOUT} live + cached deps · Press ↩ to audit next batch"
+                ),
+                Some("Audit".into()),
+                1_900,
+                action_exec("audit-more", "Audit Next Batch", "{}"),
+            ),
+        );
     }
     if !outdated.is_empty() {
-        let payload = serde_json::json!({"manifest": path, "updates": outdated.iter().map(|(name, version)| serde_json::json!({"name": name, "version": version})).collect::<Vec<_>>()}).to_string();
+        let payload = serde_json::json!({
+            "manifest": path,
+            "updates": outdated
+                .iter()
+                .map(|(name, version)| serde_json::json!({"name": name, "version": version}))
+                .collect::<Vec<_>>()
+        })
+        .to_string();
         items.insert(
             0,
             row(
@@ -120,6 +197,12 @@ pub(super) fn audit_manifest(
     Ok(items)
 }
 
+enum DepResolution {
+    Resolved(String),
+    Failed,
+    Deferred,
+}
+
 fn fetch_latest(host: &impl HostApi, kind: RegistryKind, name: &str) -> Option<String> {
     let response = host
         .http_fetch(&HttpRequest {
@@ -127,10 +210,10 @@ fn fetch_latest(host: &impl HostApi, kind: RegistryKind, name: &str) -> Option<S
             url: latest_url(kind, name),
             headers: Vec::new(),
             body: None,
-            timeout_ms: Some(8_000),
+            timeout_ms: Some(AUDIT_HTTP_TIMEOUT_MS),
         })
         .ok()?;
-    if !(200..300).contains(&response.status) {
+    if response.status < 200 || response.status >= 300 {
         return None;
     }
     let body = String::from_utf8_lossy(&response.body);
@@ -157,7 +240,12 @@ fn fetch_latest(host: &impl HostApi, kind: RegistryKind, name: &str) -> Option<S
     }
 }
 
-fn parse_search(kind: RegistryKind, body: &str) -> Result<Vec<ResultItem>, String> {
+fn parse_search(
+    kind: RegistryKind,
+    body: &str,
+    cache: &mut RegistryCache,
+    now_ms: u64,
+) -> Result<Vec<ResultItem>, String> {
     let value: serde_json::Value =
         serde_json::from_str(body).map_err(|_| "invalid registry response".to_owned())?;
     let mut items = Vec::new();
@@ -179,6 +267,9 @@ fn parse_search(kind: RegistryKind, body: &str) -> Result<Vec<ResultItem>, Strin
                     .or_else(|| hit.get("newest_version"))
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
+                if !version.is_empty() {
+                    cache.insert(name, version, now_ms);
+                }
                 items.push(row(
                     &format!("crate:{name}"),
                     format!("{name} {version}"),
@@ -210,6 +301,9 @@ fn parse_search(kind: RegistryKind, body: &str) -> Result<Vec<ResultItem>, Strin
                     .get("version")
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
+                if !version.is_empty() {
+                    cache.insert(name, version, now_ms);
+                }
                 items.push(row(
                     &format!("npm:{name}"),
                     format!("{name} {version}"),

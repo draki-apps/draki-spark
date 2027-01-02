@@ -4,12 +4,18 @@ version = "0.3.1"
 description = "Offline developer utilities for UUID, encoding, hashes, color, time, and JSON"
 entry = "spark_plugin_devtools.wasm"
 trigger = "dev"
+aliases = ["uuid", "json", "url", "urld", "epoch", "unix"]
 icon_key = "plugin"
 accent_hex = "#06B6D4"
-placeholder = "uuid, b64, sha256, color, ts, json"
+placeholder = "uuid, ts, json, url, b64, sha256, color"
 debounce_ms = 0
+global = true
 
 [permissions]
 capabilities = []
 allowed_domains = []
 max_memory_mb = 32
+
+[global_match]
+exact_keywords = ["uuid", "uuid4", "uuidv4", "timestamp", "epoch", "unix"]
+prefixes = ["uuid ", "json ", "url ", "urld ", "timestamp ", "epoch ", "unix "]

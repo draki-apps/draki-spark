@@ -1,10 +1,14 @@
-//! Bitwarden search. Passwords are fetched only when a copy action runs.
+//! Bitwarden search. Passwords and TOTP seeds are fetched only when a copy action runs.
 
 use spark_plugin_guest::{
     ActionKind, ActionOutcome, ExecRequest, HostApi, ItemAction, PluginInfo, QueryInput,
     ResultItem, SparkGuestPlugin, WasmHost, action_open_url, outcome_copy, outcome_toast,
 };
 
+use super::hints::{
+    classify_cli_failure, install_cli_hint, login_hint, mentions_missing_session,
+    mentions_unauthenticated, missing_session_hint,
+};
 use super::r#match::{best_uri_match, boosted_score, parse_active_http_url};
 
 struct Bitwarden;
@@ -15,6 +19,7 @@ struct Login {
     name: String,
     username: String,
     uris: Vec<String>,
+    has_totp: bool,
 }
 
 pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultItem>, String> {
@@ -34,24 +39,45 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
     {
         return Ok(Vec::new());
     }
-    let status = exec(host, &["status"])?;
-    if status.exit_code != 0 {
-        return Ok(vec![hint(
-            "Bitwarden CLI not found — brew install bitwarden-cli",
-        )]);
-    }
-    let status_text = String::from_utf8_lossy(&status.stdout);
-    if status_text.contains("\"locked\"") {
-        return Ok(vec![hint(
-            "Bitwarden vault locked — run bw unlock and set BW_SESSION",
-        )]);
-    }
-    if status_text.contains("\"unauthenticated\"") {
-        return Ok(vec![hint("Bitwarden is not logged in — run bw login")]);
-    }
-    let listed = exec(host, &["list", "items", "--search", input.terms.trim()])?;
-    let logins = parse_items(&String::from_utf8_lossy(&listed.stdout));
     let context = host.get_context().ok();
+    let os = context.as_ref().map_or("macos", |ctx| ctx.os.as_str());
+
+    let status = match exec(host, &["status"]) {
+        Ok(res) => res,
+        Err(err) => return Ok(vec![classify_cli_failure(&err, os)]),
+    };
+    let status_stdout = String::from_utf8_lossy(&status.stdout);
+    let status_stderr = String::from_utf8_lossy(&status.stderr);
+    let status_blob = format!("{status_stdout}\n{status_stderr}");
+    if status_blob.contains("\"unauthenticated\"") || mentions_unauthenticated(&status_blob) {
+        return Ok(vec![login_hint()]);
+    }
+    if status_blob.contains("\"locked\"") || mentions_missing_session(&status_blob) {
+        return Ok(vec![missing_session_hint(os)]);
+    }
+    if status.exit_code != 0 {
+        return Ok(vec![install_cli_hint(os)]);
+    }
+
+    let search_term = input.terms.trim();
+    let listed = match exec(
+        host,
+        &["list", "items", "--search", search_term, "--nointeraction"],
+    ) {
+        Ok(res) => res,
+        Err(err) => return Ok(vec![classify_cli_failure(&err, os)]),
+    };
+    let listed_stdout = String::from_utf8_lossy(&listed.stdout);
+    let listed_stderr = String::from_utf8_lossy(&listed.stderr);
+    let listed_blob = format!("{listed_stdout}\n{listed_stderr}");
+    if listed.exit_code != 0 || !listed_stdout.trim_start().starts_with('[') {
+        if mentions_unauthenticated(&listed_blob) {
+            return Ok(vec![login_hint()]);
+        }
+        return Ok(vec![missing_session_hint(os)]);
+    }
+
+    let logins = parse_items(&listed_stdout);
     let active = context
         .as_ref()
         .and_then(|ctx| ctx.browser_url.as_deref())
@@ -61,52 +87,42 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
         let site = active
             .as_ref()
             .and_then(|active| best_uri_match(&login.uris, active));
-        let textual = if input.terms.trim().is_empty() {
-            Some(100)
-        } else if login
-            .name
-            .to_ascii_lowercase()
-            .contains(&input.terms.to_ascii_lowercase())
-        {
-            Some(200)
-        } else {
-            None
-        };
-        let Some(score) = boosted_score(
-            textual,
-            site,
-            input.terms.trim().eq_ignore_ascii_case("login"),
-        ) else {
+        let textual = score_login_text(&login, search_term);
+        let Some(score) = boosted_score(textual, site, search_term.eq_ignore_ascii_case("login"))
+        else {
             continue;
         };
-        let subtitle = if login.username.is_empty() {
-            login.uris.first().cloned().unwrap_or_default()
-        } else {
-            format!(
-                "{} · {}",
-                login.username,
-                login.uris.first().map(String::as_str).unwrap_or("")
-            )
-        };
-        let mut secondary = vec![plugin_action("copy_username", "Copy Username", &login.id)];
+        let subtitle = format_login_subtitle(&login);
+        let mut secondary = vec![plugin_action(
+            "copy_username",
+            "Copy Username",
+            "⌘U",
+            &login.id,
+        )];
+        if login.has_totp {
+            secondary.push(plugin_action("copy_totp", "Copy TOTP", "⌘T", &login.id));
+        }
         if let Some(uri) = login.uris.first() {
             secondary.push(action_open_url("open-url", uri));
         }
+        let badge = if site.is_some() {
+            "Current Site"
+        } else if login.has_totp {
+            "Bitwarden · 2FA"
+        } else {
+            "Bitwarden"
+        };
         items.push(ResultItem {
             id: format!("bitwarden:{}", login.id),
             title: login.name.clone(),
             subtitle,
             icon_key: "key".into(),
-            badge: Some(if site.is_some() {
-                "Current Site".into()
-            } else {
-                "Bitwarden".into()
-            }),
+            badge: Some(badge.into()),
             path: None,
             preview_text: None,
             autocomplete: None,
             score,
-            primary_action: plugin_action("copy_password", "Copy Password", &login.id),
+            primary_action: plugin_action("copy_password", "Copy Password", "↩", &login.id),
             secondary_actions: secondary,
             control: None,
         });
@@ -115,32 +131,57 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
     Ok(items)
 }
 
-fn plugin_action(id: &str, label: &str, payload: &str) -> ItemAction {
+fn score_login_text(login: &Login, terms: &str) -> Option<i64> {
+    if terms.is_empty() {
+        return Some(100);
+    }
+    let needle = terms.to_ascii_lowercase();
+    if matches!(needle.as_str(), "totp" | "2fa" | "otp") && login.has_totp {
+        return Some(240);
+    }
+    let name_lower = login.name.to_ascii_lowercase();
+    if name_lower == needle {
+        Some(260)
+    } else if name_lower.starts_with(&needle) {
+        Some(230)
+    } else if name_lower.contains(&needle) {
+        Some(200)
+    } else if login.username.to_ascii_lowercase().contains(&needle)
+        || login
+            .uris
+            .iter()
+            .any(|u| u.to_ascii_lowercase().contains(&needle))
+    {
+        Some(170)
+    } else {
+        None
+    }
+}
+
+fn format_login_subtitle(login: &Login) -> String {
+    let host = login.uris.first().map_or("", String::as_str);
+    let mut parts = Vec::new();
+    if !login.username.is_empty() {
+        parts.push(login.username.as_str());
+    }
+    if !host.is_empty() {
+        parts.push(host);
+    }
+    if login.has_totp {
+        parts.push("TOTP");
+    }
+    parts.join(" · ")
+}
+
+fn plugin_action(id: &str, label: &str, hint: &str, payload: &str) -> ItemAction {
     ItemAction {
         id: id.into(),
         label: label.into(),
-        shortcut_hint: "↩".into(),
+        shortcut_hint: hint.into(),
         icon_key: Some("key".into()),
         kind: ActionKind::PluginExecute,
         target: payload.into(),
         app_name: None,
-    }
-}
-
-fn hint(title: &str) -> ResultItem {
-    ResultItem {
-        id: format!("bitwarden:guide:{title}"),
-        title: title.into(),
-        subtitle: "Passwords are never shown in results".into(),
-        icon_key: "key".into(),
-        badge: Some("Bitwarden".into()),
-        path: None,
-        preview_text: None,
-        autocomplete: None,
-        score: 1,
-        primary_action: plugin_action("hint", "Hint", ""),
-        secondary_actions: Vec::new(),
-        control: None,
     }
 }
 
@@ -149,18 +190,31 @@ pub fn execute_with(
     action_id: &str,
     payload: &str,
 ) -> Result<ActionOutcome, String> {
-    if !valid_id(payload) && action_id != "hint" {
+    if action_id == "hint" {
+        return Ok(outcome_toast(
+            "Run `bw unlock --raw` in a terminal and export BW_SESSION for Spark",
+        ));
+    }
+    if !valid_id(payload) {
         return Err("refusing an unsafe item id".into());
     }
     let field = match action_id {
         "copy_password" => "password",
         "copy_username" => "username",
         "copy_totp" => "totp",
-        "hint" => return Ok(outcome_toast("Open a terminal and finish bw login")),
         other => return Err(format!("unsupported bitwarden action `{other}`")),
     };
-    let output = exec(host, &["get", field, payload])?;
+    let output = exec(host, &["get", field, payload, "--nointeraction"])?;
     if output.exit_code != 0 {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let combined = format!("{stdout}\n{stderr}");
+        if mentions_missing_session(&combined) {
+            return Err(
+                "Bitwarden vault locked or BW_SESSION missing — unlock and export BW_SESSION"
+                    .into(),
+            );
+        }
         return Err(format!("bw get {field} failed"));
     }
     let secret = String::from_utf8_lossy(&output.stdout).trim().to_owned();
@@ -213,6 +267,10 @@ fn parse_items(text: &str) -> Vec<Login> {
                 .unwrap_or("")
                 .trim()
                 .to_owned();
+            let has_totp = login
+                .and_then(|login| login.get("totp"))
+                .and_then(|totp| totp.as_str())
+                .is_some_and(|totp| !totp.trim().is_empty());
             let mut uris = Vec::new();
             if let Some(entries) = login
                 .and_then(|login| login.get("uris"))
@@ -235,6 +293,7 @@ fn parse_items(text: &str) -> Vec<Login> {
                 },
                 username,
                 uris,
+                has_totp,
             })
         })
         .collect()

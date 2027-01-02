@@ -47,6 +47,16 @@ pub fn execute_with(
     if host.is_canceled() {
         return Err("cancelled".into());
     }
+    if action_id == "audit-more" {
+        return Ok(ActionOutcome {
+            close_launcher: false,
+            toast: Some("Auditing next dependency batch…".into()),
+            copy_text: None,
+            open_url: None,
+            replace_query: None,
+            refresh_results: true,
+        });
+    }
     if action_id != "update-dep" && action_id != "update-all" {
         return Err(format!("unsupported registry action `{action_id}`"));
     }

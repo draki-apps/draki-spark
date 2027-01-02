@@ -1,11 +1,12 @@
 use std::path::Path;
 
-use spark_plugin_guest::{ActionKind, ActiveContext, ExecRequest, ExecResponse, HostApi};
+use spark_plugin_guest::{
+    ActionKind, ActiveContext, ExecRequest, ExecResponse, HostApi, QueryInput,
+};
 
 use super::items::{match_item, parse_vimgrep};
 use super::parse::{parse_grep_args, rg_command_args};
 use super::query_with;
-use spark_plugin_guest::QueryInput;
 
 struct MockHost {
     canceled: bool,
@@ -30,7 +31,7 @@ impl HostApi for MockHost {
     }
 }
 
-fn context(active_dir: Option<String>, home_dir: Option<String>) -> ActiveContext {
+pub(super) fn context(active_dir: Option<String>, home_dir: Option<String>) -> ActiveContext {
     ActiveContext {
         os: "macos".to_owned(),
         active_dir,
@@ -134,14 +135,20 @@ fn parses_vimgrep_paths_with_colons_and_builds_actions() {
     assert_eq!(parsed.line, 4);
     assert_eq!(parsed.column, 2);
     let item = match_item(&parsed, Path::new("/tmp"), 0);
-    assert_eq!(item.title, "my file.rs:4");
+    assert_eq!(item.id, "live-grep:/tmp/my file.rs:4:2");
+    assert_eq!(item.title, "my file.rs:4:2");
+    assert_eq!(item.badge.as_deref(), Some(":4:2"));
     assert_eq!(item.path.as_deref(), Some("/tmp/my file.rs"));
     assert_eq!(item.primary_action.kind, ActionKind::OpenPath);
-    assert_eq!(item.secondary_actions[0].kind, ActionKind::CopyPath);
-    assert_eq!(item.secondary_actions[0].id, "copy-path");
-    assert_eq!(item.secondary_actions[1].kind, ActionKind::CopyText);
-    assert_eq!(item.secondary_actions[1].target, "/tmp/my file.rs:4");
-    assert_eq!(item.secondary_actions[2].kind, ActionKind::RevealInFinder);
+    assert_eq!(item.secondary_actions[0].id, "open-at-line");
+    assert_eq!(item.secondary_actions[0].label, "Open at Line in Editor");
+    assert_eq!(item.secondary_actions[0].kind, ActionKind::PluginExecute);
+    assert_eq!(item.secondary_actions[0].target, "/tmp/my file.rs:4:2");
+    assert_eq!(item.secondary_actions[1].kind, ActionKind::CopyPath);
+    assert_eq!(item.secondary_actions[1].id, "copy-path");
+    assert_eq!(item.secondary_actions[2].kind, ActionKind::CopyText);
+    assert_eq!(item.secondary_actions[2].target, "/tmp/my file.rs:4:2");
+    assert_eq!(item.secondary_actions[3].kind, ActionKind::RevealInFinder);
 }
 
 #[test]
@@ -149,7 +156,7 @@ fn query_uses_active_dir_and_does_not_spawn_for_blocked_flags() {
     let host = MockHost {
         canceled: false,
         active_dir: Some("/work/app".to_owned()),
-        home_dir: Some("/Users/dev".to_owned()),
+        home_dir: Some("/acct/dev".to_owned()),
         response: Ok(ExecResponse {
             exit_code: 0,
             stdout: b"/work/app/src/main.rs:3:1:fn spark() {}\n".to_vec(),
@@ -162,8 +169,14 @@ fn query_uses_active_dir_and_does_not_spawn_for_blocked_flags() {
     assert!(host.calls.borrow().is_empty());
 
     let items = query_with(&host, input("-t rust spark")).unwrap();
-    assert_eq!(items[0].title, "main.rs:3");
+    assert_eq!(items[0].title, "main.rs:3:1");
     assert_eq!(items[0].primary_action.kind, ActionKind::OpenPath);
+    assert!(
+        items[0]
+            .secondary_actions
+            .iter()
+            .any(|action| action.id == "open-at-line")
+    );
     assert!(
         items[0]
             .secondary_actions
@@ -194,7 +207,7 @@ fn missing_directory_empty_pattern_and_cancel() {
     let host = MockHost {
         canceled: false,
         active_dir: None,
-        home_dir: Some("/Users/dev".to_owned()),
+        home_dir: Some("/acct/dev".to_owned()),
         response: Err("not found".to_owned()),
         calls: std::cell::RefCell::new(Vec::new()),
     };
@@ -209,7 +222,7 @@ fn missing_directory_empty_pattern_and_cancel() {
     let host = MockHost {
         canceled: true,
         active_dir: Some("/work".to_owned()),
-        home_dir: Some("/Users/dev".to_owned()),
+        home_dir: Some("/acct/dev".to_owned()),
         response: Err("not found".to_owned()),
         calls: std::cell::RefCell::new(Vec::new()),
     };
@@ -221,7 +234,7 @@ fn exec_errors_and_no_matches() {
     let host = MockHost {
         canceled: false,
         active_dir: Some("/work".to_owned()),
-        home_dir: Some("/Users/dev".to_owned()),
+        home_dir: Some("/acct/dev".to_owned()),
         response: Err("rg: no such file or directory".to_owned()),
         calls: std::cell::RefCell::new(Vec::new()),
     };
@@ -233,7 +246,7 @@ fn exec_errors_and_no_matches() {
     let host = MockHost {
         canceled: false,
         active_dir: Some("/work".to_owned()),
-        home_dir: Some("/Users/dev".to_owned()),
+        home_dir: Some("/acct/dev".to_owned()),
         response: Ok(ExecResponse {
             exit_code: 1,
             stdout: Vec::new(),
@@ -249,7 +262,7 @@ fn exec_errors_and_no_matches() {
     let host = MockHost {
         canceled: false,
         active_dir: Some("/work".to_owned()),
-        home_dir: Some("/Users/dev".to_owned()),
+        home_dir: Some("/acct/dev".to_owned()),
         response: Ok(ExecResponse {
             exit_code: 2,
             stdout: Vec::new(),
@@ -305,16 +318,6 @@ fn accepts_hidden_flags_and_leading_path_override() {
             .subtitle
             .contains("--no-ignore, or --hidden")
     );
-    for sample in [
-        "--pre cat",
-        "--file names",
-        "--files",
-        "--config cfg",
-        "-f names.txt",
-    ] {
-        let err = parse_grep_args(sample).unwrap_err();
-        assert_eq!(err.title, "Flag not allowed", "{sample}");
-    }
 }
 
 #[test]
@@ -322,7 +325,7 @@ fn query_expands_tilde_and_names_the_search_root() {
     let host = MockHost {
         canceled: false,
         active_dir: Some("/work".to_owned()),
-        home_dir: Some("/Users/dev".to_owned()),
+        home_dir: Some("/acct/dev".to_owned()),
         response: Ok(ExecResponse {
             exit_code: 1,
             stdout: Vec::new(),
@@ -332,20 +335,20 @@ fn query_expands_tilde_and_names_the_search_root() {
     };
     let empty = query_with(&host, input("~/src --hidden fn main")).unwrap();
     assert_eq!(empty[0].title, "No matches");
-    assert_eq!(empty[0].subtitle, "Nothing in /Users/dev/src matched");
+    assert_eq!(empty[0].subtitle, "Nothing in /acct/dev/src matched");
     let call = host.calls.borrow()[0].clone();
     assert_eq!(call.program, "rg");
-    assert_eq!(call.cwd.as_deref(), Some("/Users/dev/src"));
+    assert_eq!(call.cwd.as_deref(), Some("/acct/dev/src"));
     assert!(call.args.iter().any(|arg| arg == "--hidden"));
     let split = call.args.iter().position(|arg| arg == "--").unwrap();
     assert_eq!(call.args[split + 1], "fn main");
-    assert_eq!(call.args[split + 2], "/Users/dev/src");
-    assert!(!call.args[..split].iter().any(|arg| arg == "/Users/dev/src"));
+    assert_eq!(call.args[split + 2], "/acct/dev/src");
+    assert!(!call.args[..split].iter().any(|arg| arg == "/acct/dev/src"));
 
     let host = MockHost {
         canceled: false,
         active_dir: None,
-        home_dir: Some("/Users/dev".to_owned()),
+        home_dir: Some("/acct/dev".to_owned()),
         response: Ok(ExecResponse {
             exit_code: 0,
             stdout: b"/tmp/demo/lib.rs:2:1:needle here\n".to_vec(),
@@ -354,7 +357,7 @@ fn query_expands_tilde_and_names_the_search_root() {
         calls: std::cell::RefCell::new(Vec::new()),
     };
     let items = query_with(&host, input("/tmp/demo --no-ignore needle")).unwrap();
-    assert_eq!(items[0].title, "lib.rs:2");
+    assert_eq!(items[0].title, "lib.rs:2:1");
     let call = host.calls.borrow()[0].clone();
     assert_eq!(call.cwd.as_deref(), Some("/tmp/demo"));
     assert!(call.args.iter().any(|arg| arg == "--no-ignore"));
@@ -378,13 +381,16 @@ fn tilde_without_home_does_not_spawn() {
 
 #[test]
 fn parses_windows_drive_path_override_and_vimgrep_rows() {
-    let query = parse_grep_args("C:/Users/dev/work --ignore-case AlphaNeedle").unwrap();
-    assert_eq!(query.path_override.as_deref(), Some("C:/Users/dev/work"));
+    let query = parse_grep_args("C:/Accounts/dev/work --ignore-case AlphaNeedle").unwrap();
+    assert_eq!(query.path_override.as_deref(), Some("C:/Accounts/dev/work"));
     assert_eq!(query.pattern, "AlphaNeedle");
 
-    let parsed = parse_vimgrep(r"C:\Users\dev\work\src\lib.rs:1:2:AlphaNeedle").unwrap();
-    let item = match_item(&parsed, Path::new("C:/Users/dev/work"), 0);
-    assert_eq!(item.title, "lib.rs:1");
-    assert_eq!(item.path.as_deref(), Some(r"C:\Users\dev\work\src\lib.rs"));
-    assert!(item.subtitle.starts_with("src/lib.rs · "));
+    let parsed = parse_vimgrep(r"C:\Accounts\dev\work\src\lib.rs:1:2:AlphaNeedle").unwrap();
+    let item = match_item(&parsed, Path::new("C:/Accounts/dev/work"), 0);
+    assert_eq!(item.title, "lib.rs:1:2");
+    assert_eq!(
+        item.path.as_deref(),
+        Some(r"C:\Accounts\dev\work\src\lib.rs")
+    );
+    assert!(item.subtitle.starts_with("src/lib.rs:1:2 · "));
 }

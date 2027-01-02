@@ -3,6 +3,7 @@
 use spark_plugin_guest as _;
 
 mod guest;
+mod hints;
 mod r#match;
 
 #[cfg(test)]

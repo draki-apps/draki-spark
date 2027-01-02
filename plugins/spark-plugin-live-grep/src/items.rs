@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use spark_plugin_guest::{ActionKind, ResultItem, action_reveal, item_action};
+use spark_plugin_guest::{ActionKind, ItemAction, ResultItem, action_reveal, item_action};
 
 use super::parse::is_windows_drive_path;
 
@@ -69,6 +69,7 @@ pub fn match_item(parsed: &VimMatch, root: &Path, index: usize) -> ResultItem {
         root.join(&parsed.path)
     };
     let abs = absolute.display().to_string();
+    let col = parsed.column.max(1);
     let file_name = abs
         .rsplit(['/', '\\'])
         .find(|segment| !segment.is_empty())
@@ -76,23 +77,21 @@ pub fn match_item(parsed: &VimMatch, root: &Path, index: usize) -> ResultItem {
         .to_owned();
     let relative = display_relative(root, &absolute);
     let body = truncate_chars(parsed.text.trim(), 180);
-    let preview = truncate_chars(
-        &format!("{relative}:{}:{}\n{body}", parsed.line, parsed.column),
-        240,
-    );
-    let copy = format!("{abs}:{}", parsed.line);
+    let preview = truncate_chars(&format!("{relative}:{}:{col}\n{body}", parsed.line), 240);
+    let location = format!("{abs}:{}:{col}", parsed.line);
     ResultItem {
         id: format!("live-grep:{abs}:{}:{}", parsed.line, parsed.column),
-        title: format!("{file_name}:{}", parsed.line),
-        subtitle: format!("{relative} · {body}"),
+        title: format!("{file_name}:{}:{col}", parsed.line),
+        subtitle: format!("{relative}:{}:{col} · {body}", parsed.line),
         icon_key: "search".to_owned(),
-        badge: Some(format!(":{}", parsed.line)),
+        badge: Some(format!(":{}:{col}", parsed.line)),
         path: Some(abs.clone()),
         preview_text: Some(preview),
         autocomplete: None,
         score: 10_000 - index as i64,
         primary_action: item_action("open", "Open", "↩", ActionKind::OpenPath, abs.clone()),
         secondary_actions: vec![
+            open_at_line_action(&location),
             item_action(
                 "copy-path",
                 "Copy Path",
@@ -102,14 +101,26 @@ pub fn match_item(parsed: &VimMatch, root: &Path, index: usize) -> ResultItem {
             ),
             item_action(
                 "copy-line",
-                "Copy file:line",
+                "Copy file:line:col",
                 "⇧⌘C",
                 ActionKind::CopyText,
-                copy,
+                location,
             ),
             action_reveal("reveal", abs),
         ],
         control: None,
+    }
+}
+
+fn open_at_line_action(location: &str) -> ItemAction {
+    ItemAction {
+        id: "open-at-line".to_owned(),
+        label: "Open at Line in Editor".to_owned(),
+        shortcut_hint: "⌘↵".to_owned(),
+        icon_key: Some("code".to_owned()),
+        kind: ActionKind::PluginExecute,
+        target: location.to_owned(),
+        app_name: None,
     }
 }
 

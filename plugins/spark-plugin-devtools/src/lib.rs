@@ -6,10 +6,10 @@ mod clock;
 mod codec;
 mod color;
 mod commands;
-mod hits;
-
-#[cfg(target_arch = "wasm32")]
 mod guest;
+mod hits;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_intents;

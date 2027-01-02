@@ -24,8 +24,8 @@ fn help_lists_every_subcommand_with_autocomplete() {
     assert!(!hits[0].subtitle.is_empty());
     assert_eq!(hits[1].autocomplete.as_deref(), Some("dev b64 "));
     assert!(hits.iter().any(|hit| hit.title == "dev color #4285F4"));
-    assert!(hits.iter().any(|hit| hit.title == "dev ts [epoch]"));
-    assert!(hits.iter().any(|hit| hit.title == "dev json <raw>"));
+    assert!(hits.iter().any(|hit| hit.id == "dev-help-ts"));
+    assert!(hits.iter().any(|hit| hit.id == "dev-help-json"));
 }
 
 #[test]
@@ -73,6 +73,7 @@ fn base64_roundtrip_and_vectors() {
     assert!(b64_decode("@@@@").is_err());
     assert_eq!(titles("b64 hello"), vec!["aGVsbG8="]);
     assert_eq!(titles("b64d aGVsbG8="), vec!["hello"]);
+    assert_eq!(titles("b64 decode aGVsbG8="), vec!["hello"]);
     let usage = &run_dev("b64", 0, 0, None, 5)[0];
     assert_eq!(usage.badge.as_deref(), Some("USAGE"));
     assert_eq!(usage.autocomplete.as_deref(), Some("dev b64 "));
@@ -195,11 +196,13 @@ fn timestamps_are_utc() {
 }
 
 #[test]
-fn json_pretty_and_minified() {
+fn json_pretty_minified_and_validated() {
     let hits = run_dev(r#"json {"b":1,"a":[2,3]}"#, 0, 0, None, 5);
-    assert_eq!(hits.len(), 2);
+    assert_eq!(hits.len(), 3);
     assert!(hits[0].copy_text.contains('\n'));
     assert_eq!(hits[1].copy_text, r#"{"b":1,"a":[2,3]}"#);
+    assert_eq!(hits[2].title, "Valid JSON");
+    assert!(hits[2].subtitle.contains("object · 2 keys"));
     let parsed: serde_json::Value = serde_json::from_str(&hits[0].copy_text).unwrap();
     assert_eq!(parsed["b"], 1);
     assert_eq!(hits[0].title, "Pretty JSON");

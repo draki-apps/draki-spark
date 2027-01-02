@@ -3,10 +3,10 @@
 use spark_plugin_guest as _;
 
 mod catalog;
-mod search;
-
-#[cfg(target_arch = "wasm32")]
+mod frecency;
 mod guest;
+mod search;
+mod skin_tone;
 
 #[cfg(test)]
 mod tests;

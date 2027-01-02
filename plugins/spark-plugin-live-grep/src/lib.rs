@@ -1,10 +1,14 @@
-//! Live Grep: ripgrep in the active directory, with an allowlisted flag set.
+//! Live Grep: ripgrep in the active directory, with an allowlisted flag set
+//! and direct line/column jump support for VS Code, Cursor, and Zed.
 
+pub mod editor;
 mod items;
 mod parse;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_editor;
 
 use spark_plugin_guest::{
     ActionOutcome, ActiveContext, ExecRequest, HostApi, PluginInfo, QueryInput, ResultItem,
@@ -36,9 +40,17 @@ impl SparkGuestPlugin for LiveGrepPlugin {
         query_with(&WasmHost, input)
     }
 
-    fn execute(action_id: String, _payload: String) -> Result<ActionOutcome, String> {
-        Err(format!("unsupported live grep action `{action_id}`"))
+    fn execute(action_id: String, payload: String) -> Result<ActionOutcome, String> {
+        execute_with(&WasmHost, &action_id, &payload)
     }
+}
+
+pub fn execute_with(
+    host: &impl HostApi,
+    action_id: &str,
+    payload: &str,
+) -> Result<ActionOutcome, String> {
+    editor::execute_open_at_line(host, action_id, payload)
 }
 
 pub fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultItem>, String> {

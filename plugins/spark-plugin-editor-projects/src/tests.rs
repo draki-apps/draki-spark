@@ -1,16 +1,17 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use spark_plugin_guest::{ActiveContext, FsStat, HostApi, QueryInput};
+use spark_plugin_guest::{ActiveContext, FsDirEntry, FsStat, HostApi, QueryInput};
 
 use super::parse::{
     EditorKind, collect_storage_paths, parse_jetbrains, parse_zed_cell, projects_from_raw,
 };
 
-struct EditorHost {
-    files: HashMap<String, Vec<u8>>,
-    dirs: Vec<String>,
-    sql: String,
+pub(super) struct EditorHost {
+    pub files: HashMap<String, Vec<u8>>,
+    pub dirs: Vec<String>,
+    pub mtimes: HashMap<String, u64>,
+    pub sql: String,
 }
 
 impl HostApi for EditorHost {
@@ -27,7 +28,7 @@ impl HostApi for EditorHost {
             browser_title: None,
             config_dir: "/cfg".into(),
             cache_dir: "/cache".into(),
-            home_dir: Some("/Users/ada".into()),
+            home_dir: Some("/acct/ada".into()),
             desktop_dir: None,
         })
     }
@@ -39,12 +40,13 @@ impl HostApi for EditorHost {
     }
     fn fs_stat(&self, path: &str) -> Result<FsStat, String> {
         let exists = self.dirs.iter().any(|dir| dir == path);
+        let modified_ms = self.mtimes.get(path).copied().unwrap_or(0);
         Ok(FsStat {
             exists,
             is_dir: exists,
             is_file: false,
             size: 0,
-            modified_ms: 0,
+            modified_ms,
         })
     }
     fn fs_sqlite_query(&self, _db: &str, _sql: &str, _params: &str) -> Result<String, String> {
@@ -59,10 +61,17 @@ fn storage_json_and_jetbrains_and_zed_become_open_actions() {
     let idea = r#"{"recentPaths":[{"path":"/work/idea"}]}"#;
     let host = EditorHost {
         files: HashMap::from([
-            ("/Users/ada/Library/Application Support/Code/User/globalStorage/storage.json".into(), storage.into_bytes()),
-            ("/Users/ada/Library/Application Support/JetBrains/Idea/options/recentProjects.xml.json".into(), idea.into()),
+            (
+                "/acct/ada/Library/Application Support/Code/User/globalStorage/storage.json".into(),
+                storage.into_bytes(),
+            ),
+            (
+                "/acct/ada/Library/Application Support/JetBrains/Idea/options/recentProjects.xml.json".into(),
+                idea.into(),
+            ),
         ]),
         dirs: vec![alpha.into(), "/work/idea".into(), "/work/zed".into()],
+        mtimes: HashMap::new(),
         sql: r#"[["/work/zed"]]"#.into(),
     };
     let items = super::guest::query_with(
@@ -114,7 +123,6 @@ fn storage_json_and_jetbrains_and_zed_become_open_actions() {
 fn discovers_windows_and_linux_editor_workspaces_and_jetbrains_xml() {
     use super::guest::{HostOs, detect_os, jetbrains_base_dir, vscode_family_roots, zed_db_paths};
     use super::parse::{parse_jetbrains_with_home, resolve};
-    use spark_plugin_guest::FsDirEntry;
 
     assert_eq!(detect_os("windows"), HostOs::Windows);
     assert_eq!(detect_os("linux"), HostOs::Linux);
@@ -321,11 +329,11 @@ fn preserves_out_of_scope_user_workspaces_while_filtering_in_scope_missing_dirs(
             if path.starts_with("/io-broken/") {
                 return Err("input/output error".into());
             }
-            if !self
+            let in_allowed = self
                 .allowed_roots
                 .iter()
-                .any(|r| path == r || path.starts_with(&format!("{r}/")))
-            {
+                .any(|r| path == r || path.starts_with(&format!("{r}/")));
+            if !in_allowed {
                 return Err("outside the allowed scope".into());
             }
             let is_dir = self.in_scope_dirs.iter().any(|d| d == path);

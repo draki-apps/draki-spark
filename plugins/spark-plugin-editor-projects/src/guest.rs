@@ -8,9 +8,10 @@ use spark_plugin_guest::{
 };
 
 use super::parse::{
-    EditorKind, Project, collect_storage_paths, dedup, parse_jetbrains_with_home, parse_zed_cell,
-    projects_from_raw,
+    EditorKind, Project, collect_storage_paths, dedup, parse_jetbrains_timed_with_home,
+    parse_zed_cell, projects_from_timed,
 };
+use super::score::{compute_recency_boosts, score_workspace};
 
 struct EditorProjects;
 
@@ -95,37 +96,69 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
     let mut projects = Vec::new();
     for (root, editor) in vscode_family_roots(os, &home) {
         let storage = join_path(&root, "User/globalStorage/storage.json");
+        let storage_mtime = file_mtime(host, &storage);
         if let Ok(bytes) = host.fs_read_bytes(&storage) {
             let text = String::from_utf8_lossy(&bytes);
-            projects.extend(projects_from_raw(
-                editor,
-                &collect_storage_paths(&text),
-                |path| dir_exists(host, path),
-            ));
+            let timed: Vec<(String, u64)> = collect_storage_paths(&text)
+                .into_iter()
+                .enumerate()
+                .map(|(idx, p)| (p, storage_mtime.saturating_sub(idx as u64)))
+                .collect();
+            projects.extend(projects_from_timed(editor, &timed, |path| {
+                dir_mtime(host, path)
+            }));
         }
     }
     for zed_db in zed_db_paths(os, &home) {
-        if let Ok(rows) = host.fs_sqlite_query(&zed_db, "SELECT paths FROM workspaces", "[]") {
-            projects.extend(projects_from_raw(EditorKind::Zed, &cells(&rows), |path| {
-                dir_exists(host, path)
+        let db_mtime = file_mtime(host, &zed_db);
+        let rows = host
+            .fs_sqlite_query(
+                &zed_db,
+                "SELECT paths FROM workspaces ORDER BY timestamp DESC",
+                "[]",
+            )
+            .or_else(|_| host.fs_sqlite_query(&zed_db, "SELECT paths FROM workspaces", "[]"));
+        if let Ok(rows) = rows {
+            let timed: Vec<(String, u64)> = cells(&rows)
+                .into_iter()
+                .enumerate()
+                .map(|(idx, p)| (p, db_mtime.saturating_sub(idx as u64)))
+                .collect();
+            projects.extend(projects_from_timed(EditorKind::Zed, &timed, |path| {
+                dir_mtime(host, path)
             }));
         }
     }
     collect_jetbrains(host, os, &home, &mut projects);
 
     let projects = dedup(projects);
-    let needle = input.terms.trim().to_ascii_lowercase();
+    let recency_boosts = compute_recency_boosts(&projects);
     let mut items = Vec::new();
-    for project in projects {
+    for (project, recency_boost) in projects.iter().zip(recency_boosts) {
         let path_str = project.path.display().to_string();
         let title = project_title(&path_str);
-        if !needle.is_empty()
-            && !title.to_ascii_lowercase().contains(&needle)
-            && !path_str.to_ascii_lowercase().contains(&needle)
-        {
+        let Some(score) = score_workspace(
+            &input.terms,
+            &title,
+            &path_str,
+            project.editor.badge(),
+            recency_boost,
+        ) else {
             continue;
-        }
-        items.push(item(&project, &title));
+        };
+        items.push(item(project, &title, score));
+    }
+    items.sort_by(|left, right| {
+        right
+            .score
+            .cmp(&left.score)
+            .then_with(|| left.title.cmp(&right.title))
+    });
+    if input.limit > 0
+        && let Ok(cap) = usize::try_from(input.limit)
+        && items.len() > cap
+    {
+        items.truncate(cap);
     }
     Ok(items)
 }
@@ -145,11 +178,22 @@ fn collect_jetbrains(host: &impl HostApi, os: HostOs, home: &str, out: &mut Vec<
         candidate_files.push(join_path(&jb_base, "Idea/options/recentProjects.xml.json"));
     }
     for file in candidate_files {
+        let xml_mtime = file_mtime(host, &file);
         if let Ok(bytes) = host.fs_read_bytes(&file) {
-            let parsed = parse_jetbrains_with_home(&String::from_utf8_lossy(&bytes), Some(home));
-            out.extend(projects_from_raw(EditorKind::JetBrains, &parsed, |path| {
-                dir_exists(host, path)
-            }));
+            let parsed: Vec<(String, u64)> =
+                parse_jetbrains_timed_with_home(&String::from_utf8_lossy(&bytes), Some(home))
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, (p, ts))| {
+                        let fallback_ts = xml_mtime.saturating_sub(idx as u64);
+                        (p, if ts > 0 { ts } else { fallback_ts })
+                    })
+                    .collect();
+            out.extend(projects_from_timed(
+                EditorKind::JetBrains,
+                &parsed,
+                |path| dir_mtime(host, path),
+            ));
         }
     }
 }
@@ -162,7 +206,7 @@ fn project_title(path: &str) -> String {
         .to_owned()
 }
 
-fn item(project: &Project, title: &str) -> ResultItem {
+fn item(project: &Project, title: &str, score: i64) -> ResultItem {
     let path = project.path.display().to_string();
     ResultItem {
         id: format!("editor-projects:{}:{path}", project.editor.badge()),
@@ -173,7 +217,7 @@ fn item(project: &Project, title: &str) -> ResultItem {
         path: Some(path.clone()),
         preview_text: None,
         autocomplete: None,
-        score: 100,
+        score,
         primary_action: action_open_with_app("open", &path, project.editor.app_name()),
         secondary_actions: vec![
             action_reveal("reveal", &path),
@@ -207,10 +251,19 @@ fn is_scope_denial(msg: &str) -> bool {
     lower.contains("outside") || lower.contains("scope") || lower.contains("permission")
 }
 
-fn dir_exists(host: &impl HostApi, path: &Path) -> bool {
+fn file_mtime(host: &impl HostApi, path: &str) -> u64 {
+    match host.fs_stat(path) {
+        Ok(stat) if stat.exists => stat.modified_ms,
+        _ => 0,
+    }
+}
+
+fn dir_mtime(host: &impl HostApi, path: &Path) -> Option<u64> {
     match host.fs_stat(&path.display().to_string()) {
-        Ok(stat) => stat.exists && stat.is_dir,
-        Err(msg) => is_scope_denial(&msg),
+        Ok(stat) if stat.exists && stat.is_dir => Some(stat.modified_ms),
+        Ok(_) => None,
+        Err(msg) if is_scope_denial(&msg) => Some(0),
+        Err(_) => None,
     }
 }
 

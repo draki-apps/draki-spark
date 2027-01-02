@@ -5,7 +5,7 @@ use spark_plugin_guest::{
     item_action,
 };
 
-use super::commands::{DevHit, command_is_uuid, run_dev};
+use super::commands::{DevHit, command_is_uuid, resolve_effective_terms, run_dev};
 
 struct DevtoolsPlugin;
 
@@ -30,17 +30,31 @@ fn to_item(hit: DevHit) -> ResultItem {
     }
 }
 
-fn now_clock() -> (u64, u128) {
+fn now_clock(host: &impl HostApi) -> (u64, u128) {
+    let host_ms = host.now_unix_ms();
+    if host_ms > 0 {
+        return (host_ms / 1_000, u128::from(host_ms));
+    }
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(duration) => (duration.as_secs(), duration.as_millis()),
         Err(_) => (0, 0),
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn random_bytes() -> Result<[u8; 16], String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|err| format!("randomness unavailable: {err}"))?;
     Ok(bytes)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn random_bytes() -> Result<[u8; 16], String> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0x0123_4567_89ab_cdef);
+    Ok(nanos.to_le_bytes())
 }
 
 impl SparkGuestPlugin for DevtoolsPlugin {
@@ -55,7 +69,7 @@ impl SparkGuestPlugin for DevtoolsPlugin {
             default_trigger: "dev".into(),
             icon_key: "plugin".into(),
             accent_hex: "#06B6D4".into(),
-            placeholder: "uuid, b64, sha256, color, ts, json".into(),
+            placeholder: "uuid, ts, json, url, b64, sha256, color".into(),
         }
     }
 
@@ -71,12 +85,19 @@ impl SparkGuestPlugin for DevtoolsPlugin {
     }
 }
 
-fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultItem>, String> {
+pub(crate) fn query_with(
+    host: &impl HostApi,
+    input: QueryInput,
+) -> Result<Vec<ResultItem>, String> {
     if host.is_canceled() {
         return Ok(Vec::new());
     }
-    let (now_secs, now_millis) = now_clock();
-    let uuid_bytes = if command_is_uuid(&input.terms) {
+    let Some(effective_terms) = resolve_effective_terms(input.trigger.as_deref(), &input.terms)
+    else {
+        return Ok(Vec::new());
+    };
+    let (now_secs, now_millis) = now_clock(host);
+    let uuid_bytes = if command_is_uuid(&effective_terms) {
         match random_bytes() {
             Ok(bytes) => Some(bytes),
             Err(err) => {
@@ -90,12 +111,16 @@ fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultItem>,
     if host.is_canceled() {
         return Ok(Vec::new());
     }
-    Ok(
-        run_dev(&input.terms, now_secs, now_millis, uuid_bytes, input.limit)
-            .into_iter()
-            .map(to_item)
-            .collect(),
+    Ok(run_dev(
+        &effective_terms,
+        now_secs,
+        now_millis,
+        uuid_bytes,
+        input.limit,
     )
+    .into_iter()
+    .map(to_item)
+    .collect())
 }
 
 spark_plugin_guest::export_spark_plugin!(DevtoolsPlugin);
