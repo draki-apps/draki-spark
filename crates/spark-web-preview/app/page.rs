@@ -211,6 +211,9 @@ impl State {
     pub fn set_context(&mut self, app: String) {
         self.do_set_context(app);
     }
+    pub fn reset_preview(&mut self) {
+        self.do_reset_preview();
+    }
     pub fn select_mode(&mut self, mode_id: String) {
         self.do_select_mode(mode_id);
     }

@@ -4,12 +4,12 @@ import {
   Column,
   Container,
   focus,
+  Spacer,
   snapToEnd,
   useShortcut,
   useTheme,
 } from '@draki/core';
 import { GpuiGlass } from '@draki/gpui-core';
-import { ContextBar } from '../components/context-bar';
 import { HistoryDrawer } from '../components/history-drawer';
 import { LauncherView } from '../components/launcher-view';
 import { NotesDrawer } from '../components/notes-drawer';
@@ -233,9 +233,9 @@ export default function SparkPreviewPage() {
   useShortcut('g', actions.vimFooterLetter('4'), { when: inVimNormal });
 
   return (
-    <Container class="w-full h-full bg-[#e9edf5] dark:bg-[#090b10] p-4">
-      <Column class="w-full h-full items-center gap-3">
-        <ContextBar />
+    <Container class="w-full h-full bg-[#e9edf5] dark:bg-[#090b10]">
+      <Column class="w-full h-full items-center">
+        <Spacer />
         <GpuiGlass class="w-[820px] h-[516px] rounded-[22px] bg-[#f7f8fa]/88 dark:bg-[#0e1118]/92 border border-white/70 dark:border-white/14 shadow-2xl overflow-hidden">
           {model.show_settings.branch(
             <SettingsPanel />,
@@ -248,6 +248,7 @@ export default function SparkPreviewPage() {
             ),
           )}
         </GpuiGlass>
+        <Spacer />
       </Column>
     </Container>
   );

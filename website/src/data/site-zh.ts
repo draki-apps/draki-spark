@@ -1,3 +1,4 @@
+export { PLATFORM_DOWNLOADS_ZH } from './downloads';
 export {
   NATIVE_SCREENSHOTS_ZH,
   NATIVE_SHOWCASE_COPY_ZH,

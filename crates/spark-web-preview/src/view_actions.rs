@@ -32,14 +32,19 @@ impl State {
     }
 
     pub(super) fn do_set_context(&mut self, app: String) {
+        let normalized = match app.as_str() {
+            "browser" | "terminal" | "editor" => app.as_str(),
+            _ => "finder",
+        };
         self.show_settings = false;
         self.show_notes_drawer = false;
         self.show_history_search = false;
+        self.vim_normal = false;
         self.reset_history_nav();
-        self.context_app = app.clone();
+        self.context_app = normalized.to_string();
         self.query.clear();
         self.selected_idx = 0;
-        let label = match app.as_str() {
+        let label = match normalized {
             "browser" => "Browser (Active Tab: github.com/draki-apps/spark)",
             "terminal" => "Terminal (cwd: ~/projects/spark)",
             "editor" => "VS Code (Workspace: draki-spark)",
@@ -47,6 +52,10 @@ impl State {
         };
         self.toast = format!("Context -> {label}");
         self.refresh();
+    }
+
+    pub(super) fn do_reset_preview(&mut self) {
+        *self = Self::new_default();
     }
 
     pub(super) fn do_select_mode(&mut self, mode_id: String) {

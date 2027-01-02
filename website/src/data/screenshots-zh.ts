@@ -6,13 +6,9 @@ import {
 
 export const NATIVE_SHOWCASE_COPY_ZH: NativeShowcaseCopy = {
   showcaseHeading: 'macOS 原生 GPUI',
-  themeGroupLabel: '主题视图',
   lightLabel: '亮色',
-  splitLabel: '对比',
   darkLabel: '暗色',
   sliderAriaLabel: '对比亮色与暗色主题',
-  zoomLabel: '放大截图',
-  closeLabel: '关闭',
   prevLabel: '上一张',
   nextLabel: '下一张',
 };

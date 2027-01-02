@@ -1,9 +1,3 @@
-export const CTX_PILL =
-  'px-2.5 py-1 rounded-lg border border-black/10 dark:border-white/10 bg-white/60 dark:bg-white/6 hover:bg-white/90 dark:hover:bg-white/12 data-[active]:bg-[#2b8cff] data-[active]:border-[#2b8cff]';
-
-export const PRESET_CHIP =
-  'px-2 py-1 rounded-md border border-black/10 dark:border-white/10 bg-white/55 dark:bg-white/6 hover:bg-white/85 dark:hover:bg-white/14 data-[active]:bg-[#2b8cff]/20 data-[active]:border-[#2b8cff]/45';
-
 export const ACTIVE_MODE_PILL =
   'shrink-0 px-2.5 py-0.5 rounded-full border border-[#006cec]/45 bg-white shadow-xs dark:border-[#5ca9ff]/55 dark:bg-[#1e293b]';
 

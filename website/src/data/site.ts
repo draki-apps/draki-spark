@@ -4,8 +4,6 @@ export {
   type PlatformAsset,
   type PlatformDownload,
   SPARK_RELEASE,
-  WASM_PLUGIN_BUNDLE,
-  WASM_PLUGIN_BUNDLE_ZH,
 } from './downloads';
 export {
   NATIVE_SCREENSHOTS,

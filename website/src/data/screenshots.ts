@@ -31,13 +31,9 @@ export interface NativeScreenshotItem {
 
 export interface NativeShowcaseCopy {
   showcaseHeading: string;
-  themeGroupLabel: string;
   lightLabel: string;
-  splitLabel: string;
   darkLabel: string;
   sliderAriaLabel: string;
-  zoomLabel: string;
-  closeLabel: string;
   prevLabel: string;
   nextLabel: string;
 }
@@ -80,13 +76,9 @@ export function createScreenshotItem(
 
 export const NATIVE_SHOWCASE_COPY: NativeShowcaseCopy = {
   showcaseHeading: 'Native macOS GPUI',
-  themeGroupLabel: 'Theme view',
   lightLabel: 'Light',
-  splitLabel: 'Split',
   darkLabel: 'Dark',
   sliderAriaLabel: 'Compare Light and Dark theme',
-  zoomLabel: 'Expand screenshot',
-  closeLabel: 'Close',
   prevLabel: 'Previous slide',
   nextLabel: 'Next slide',
 };

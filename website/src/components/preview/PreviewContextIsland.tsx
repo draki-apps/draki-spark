@@ -17,53 +17,7 @@ export interface SimulatedContextOption {
   label: string;
   labelZh: string;
   detail: string;
-  canvasX: number;
-  canvasY: number;
 }
-
-export interface LauncherFooterAction {
-  key: string;
-  label: string;
-  canvasX: number;
-  feedback: string;
-}
-
-const action = (
-  key: string,
-  label: string,
-  canvasX: number,
-  feedback: string,
-): LauncherFooterAction => ({ key, label, canvasX, feedback });
-
-export const FOOTER_ACTIONS_BY_CONTEXT: Record<
-  SimulatedContextId,
-  readonly LauncherFooterAction[]
-> = {
-  finder: [
-    action('Alt+1', 'Reveal', 348, 'Revealed ~/projects/spark/app in Finder'),
-    action('Alt+2', 'VS Code', 454, 'Opened ~/projects/spark/app in VS Code'),
-    action('Alt+3', 'Copy Path', 569, 'Copied ~/projects/spark/app'),
-    action('Alt+4', 'Terminal', 683, 'Switched query to ssh'),
-    action('Alt+5', 'ZIP', 780, 'Switched query to zip archive'),
-  ],
-  browser: [
-    action('Alt+1', 'Copy', 569, 'Copied active 2FA code'),
-    action('Alt+2', 'QR Code', 672, 'Generated QR matrix in preview'),
-    action('Alt+3', 'Hash', 775, 'Computed cryptographic digests'),
-  ],
-  terminal: [
-    action('Alt+1', 'Copy', 569, 'Copied 127.0.0.1:3000'),
-    action('Alt+2', 'QR Code', 672, 'Generated QR matrix in preview'),
-    action('Alt+3', 'Hash', 775, 'Computed cryptographic digests'),
-  ],
-  editor: [
-    action('Alt+1', 'Reveal', 365, 'Revealed ~/projects/spark/Cargo.toml'),
-    action('Alt+2', 'VS Code', 471, 'Opened Cargo.toml in VS Code'),
-    action('Alt+3', 'Copy Path', 586, 'Copied ~/projects/spark/Cargo.toml'),
-    action('Alt+4', 'Hash', 692, 'Computed SHA-256 / BLAKE3 digests'),
-    action('Alt+5', 'ZIP', 780, 'Switched query to zip archive'),
-  ],
-};
 
 export const SIMULATED_CONTEXT_OPTIONS: readonly SimulatedContextOption[] = [
   {
@@ -71,32 +25,24 @@ export const SIMULATED_CONTEXT_OPTIONS: readonly SimulatedContextOption[] = [
     label: 'Finder',
     labelZh: 'Finder 文件',
     detail: '~/projects/spark/Cargo.toml',
-    canvasX: 103,
-    canvasY: 36,
   },
   {
     id: 'browser',
     label: 'Browser',
     labelZh: '浏览器标签',
     detail: 'github.com/draki-apps/spark',
-    canvasX: 168,
-    canvasY: 36,
   },
   {
     id: 'terminal',
     label: 'Terminal',
     labelZh: '终端目录',
     detail: 'cwd: ~/projects/spark',
-    canvasX: 239,
-    canvasY: 36,
   },
   {
     id: 'editor',
     label: 'VS Code',
     labelZh: 'VS Code',
     detail: 'Workspace: draki-spark',
-    canvasX: 310,
-    canvasY: 36,
   },
 ];
 
@@ -121,7 +67,7 @@ function ContextIcon({
 interface PreviewContextIslandProps {
   activeContext: SimulatedContextId;
   onSelectContext: (option: SimulatedContextOption) => void;
-  onReload: () => void;
+  onReset: () => void;
   fullscreenHref: string;
   status: 'idle' | 'loading' | 'ready' | 'error';
   locale?: 'en' | 'zh';
@@ -130,7 +76,7 @@ interface PreviewContextIslandProps {
 export function PreviewContextIsland({
   activeContext,
   onSelectContext,
-  onReload,
+  onReset,
   fullscreenHref,
   status,
   locale = 'en',
@@ -282,8 +228,12 @@ export function PreviewContextIsland({
         <button
           type="button"
           data-testid="preview-reload-btn"
-          onClick={onReload}
-          aria-label={zh ? '重新加载预览' : 'Reload preview'}
+          onClick={() => {
+            setOpen(false);
+            onReset();
+          }}
+          aria-label={zh ? '重置预览' : 'Reset preview'}
+          title={zh ? '重置预览' : 'Reset preview'}
           className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[#aeb7cc] transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-2 focus-visible:outline-[#60a5fa]"
         >
           <RotateCw
@@ -296,6 +246,7 @@ export function PreviewContextIsland({
           target="_blank"
           rel="noopener noreferrer"
           aria-label={zh ? '新窗口全屏打开' : 'Open fullscreen canvas'}
+          title={zh ? '新窗口全屏打开' : 'Open fullscreen canvas'}
           className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#aeb7cc] no-underline transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-2 focus-visible:outline-[#60a5fa]"
         >
           <ExternalLink className="h-3.5 w-3.5" />

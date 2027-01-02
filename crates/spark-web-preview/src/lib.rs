@@ -9,9 +9,111 @@ pub mod virtual_fs;
 use {getrandom as _, getrandom_02 as _};
 
 #[cfg(target_arch = "wasm32")]
+mod web_host {
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    use draki_runtime::{
+        AppCommand, AppHandle, AppLifecycle, EngineKind, PluginEvent, ThemeMessage, WindowCommand,
+    };
+
+    use crate::generated::{self, App, AppMessage, page_home_combined, page_home_msg};
+
+    const WEB_HOST_PLUGIN: &str = "spark-web-host";
+    static WEB_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+
+    pub(super) fn send_event(kind: &str, payload: &str) {
+        if let Some(handle) = WEB_APP_HANDLE.get() {
+            let _ = handle.send(AppCommand::Plugin(PluginEvent {
+                plugin: WEB_HOST_PLUGIN.to_string(),
+                kind: kind.to_string(),
+                payload: payload.to_string(),
+            }));
+        }
+    }
+
+    fn focus_query(app: &mut App, window: &mut gpui::Window, cx: &mut gpui::Context<App>) {
+        app.handle_host_command(
+            AppCommand::Window(WindowCommand::FocusInput {
+                id: "preview-query".to_string(),
+            }),
+            window,
+            cx,
+        );
+    }
+
+    fn handle_command(
+        app: &mut App,
+        cmd: AppCommand,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<App>,
+    ) {
+        if let AppCommand::Plugin(ref ev) = cmd
+            && ev.plugin == WEB_HOST_PLUGIN
+        {
+            match ev.kind.as_str() {
+                "set-context" => {
+                    let msg = AppMessage::PageHome(page_home_combined::Message::Data(
+                        page_home_msg::Message::SetContext(ev.payload.clone()),
+                    ));
+                    app.dispatch(msg, window, cx);
+                    focus_query(app, window, cx);
+                    return;
+                }
+                "reset-preview" => {
+                    let msg = AppMessage::Batch(vec![
+                        AppMessage::PageHome(page_home_combined::Message::Data(
+                            page_home_msg::Message::ResetPreview,
+                        )),
+                        AppMessage::Theme(ThemeMessage::SetDark),
+                    ]);
+                    app.dispatch(msg, window, cx);
+                    focus_query(app, window, cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        app.handle_host_command(cmd, window, cx);
+    }
+
+    pub(super) fn run() {
+        let config = App::builder().build_window_config();
+        let lifecycle = Arc::new(Mutex::new(AppLifecycle::new(
+            "Spark Web Preview",
+            "dev.draki.spark.web-preview",
+            EngineKind::Gpui,
+        )));
+        {
+            let guard = lifecycle
+                .lock()
+                .expect("web preview lifecycle mutex poisoned");
+            let _ = WEB_APP_HANDLE.set(guard.handle());
+        }
+        draki_gpui_core::run_multi_window_app(
+            config,
+            lifecycle,
+            |_open_ctx, window, cx| generated::App::new(window, cx),
+            handle_command,
+        );
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn wasm_main() {
-    generated::App::run();
+    web_host::run();
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn spark_set_context(context_id: &str) {
+    web_host::send_event("set-context", context_id);
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn spark_reset_preview() {
+    web_host::send_event("reset-preview", "");
 }
 
 #[cfg(test)]
@@ -222,5 +324,68 @@ mod tests {
         state.toggle_plugin("calc".to_string());
         state.set_query("2^16".to_string());
         assert!(!state.items.iter().any(|i| i.badge == "Calculator"));
+    }
+
+    #[test]
+    fn reset_preview_restores_dirty_query_overlays_theme_and_engine_mutations() {
+        let mut state = page_home::State::default();
+
+        state.set_context("browser".to_string());
+        state.run_preset("port 3000".to_string());
+        state.confirm_selected();
+        assert!(state.items.is_empty());
+
+        state.toggle_plugin("calc".to_string());
+        state.toggle_theme();
+        state.set_settings_tab("help".to_string());
+        state.create_demo_note();
+        state.toggle_notes_tag("#work".to_string());
+
+        state.set_query("gpt ".to_string());
+        state.history_prev();
+        state.move_down();
+        state.enter_normal();
+
+        assert_eq!(state.context_app, "browser");
+        assert!(!state.query.is_empty());
+        assert!(state.history_cycling);
+        assert_eq!(state.selected_idx, 1);
+        assert!(state.vim_normal);
+        assert!(!state.dark_mode);
+        assert_eq!(state.settings_tab, "help");
+        assert_eq!(state.notes_total_label, "5 notes");
+        assert_eq!(state.notes_active_tag, "#work");
+        assert_eq!(state.webdav_status, "pending");
+
+        state.reset_preview();
+
+        assert_eq!(state.context_app, "finder");
+        assert_eq!(state.query, "");
+        assert_eq!(state.selected_idx, 0);
+        assert!(state.dark_mode);
+        assert!(state.vim_mode);
+        assert!(!state.vim_normal);
+        assert!(!state.history_cycling);
+        assert!(state.history_pos_label.is_empty());
+        assert_eq!(state.settings_tab, "general");
+        assert_eq!(state.notes_total_label, "4 notes");
+        assert!(state.notes_active_tag.is_empty());
+        assert_eq!(state.webdav_status, "synced");
+
+        state.set_query("2^16".to_string());
+        assert!(state.items.iter().any(|i| i.badge == "Calculator"));
+        state.run_preset("port 3000".to_string());
+        assert_eq!(state.items.len(), 1);
+
+        state.toggle_vim_mode();
+        state.toggle_notes_drawer();
+        assert!(!state.vim_mode && state.show_notes_drawer);
+        state.reset_preview();
+        assert!(
+            state.vim_mode
+                && !state.show_notes_drawer
+                && !state.show_settings
+                && !state.show_history_search
+        );
     }
 }

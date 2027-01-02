@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Spark — Live GPUI 0.3 WebAssembly Preview</title>
+    <style>
+      :root { --spark-scale: 1; }
+      *, *::before, *::after { box-sizing: border-box; }
+      html, body {
+        margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+        background: #090b10; color: #f4f4f6; -webkit-font-smoothing: antialiased;
+        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      body[data-compact="1"] > canvas {
+        width: 852px !important; height: 548px !important; position: fixed !important;
+        left: 50% !important; top: calc(50% - 22px) !important;
+        transform: translate(-50%, -50%) scale(var(--spark-scale)) !important;
+        transform-origin: center center !important;
+      }
+      html[data-embed="1"] #spark-context-island { display: none !important; }
+      #spark-boot {
+        position: fixed; inset: 0; z-index: 20; background: #090b10;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 10px; transition: opacity 200ms ease;
+      }
+      #spark-boot.hidden { opacity: 0; pointer-events: none; }
+      .spinner {
+        width: 22px; height: 22px; border-radius: 9999px;
+        border: 2px solid rgba(255, 255, 255, 0.14); border-top-color: #2b8cff;
+        animation: spin 750ms linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @keyframes pulse { 50% { opacity: 0.45; } }
+      .status-title { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
+      .status-sub { font-size: 12px; color: #9ca3af; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .error-box {
+        max-width: 460px; margin: 0 16px; padding: 16px 18px; border-radius: 12px;
+        border: 1px solid rgba(43, 140, 255, 0.35); background: rgba(43, 140, 255, 0.1);
+        font-size: 12px; line-height: 1.55; color: #dbeafe; text-align: left;
+      }
+      #spark-context-island {
+        position: fixed; right: 16px; bottom: 16px; z-index: 30;
+        user-select: none; -webkit-user-select: none;
+      }
+      @media (max-width: 639px) { #spark-context-island { right: 12px; bottom: 12px; } }
+      .ctx-popover {
+        position: absolute; right: 0; bottom: calc(100% + 8px);
+        width: 276px; max-width: calc(100vw - 24px); padding: 6px; border-radius: 16px;
+        border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(18, 22, 33, 0.95);
+        backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 24px 56px -12px rgba(0, 0, 0, 0.84);
+        color: #f4f6fb;
+      }
+      .ctx-popover[hidden] { display: none; }
+      .ctx-popover-heading { padding: 4px 10px 6px; font-size: 11px; font-weight: 500; color: #8f98ae; }
+      .ctx-option {
+        display: flex; width: 100%; align-items: center; justify-content: space-between;
+        gap: 10px; padding: 6px 8px; border: 0; border-radius: 12px;
+        background: transparent; color: #dce2f0; cursor: pointer; text-align: left;
+        font-family: inherit; transition: background-color 140ms ease, color 140ms ease;
+      }
+      .ctx-option + .ctx-option { margin-top: 2px; }
+      .ctx-option:hover { background: rgba(255, 255, 255, 0.055); }
+      .ctx-option[aria-pressed="true"] {
+        background: rgba(255, 255, 255, 0.09);
+        color: #ffffff;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      }
+      .ctx-option:focus-visible, .ctx-trigger:focus-visible, .ctx-icon-btn:focus-visible {
+        outline: 2px solid #60a5fa;
+        outline-offset: 1px;
+      }
+      .ctx-opt-main { display: flex; min-width: 0; align-items: center; gap: 10px; }
+      .ctx-opt-badge {
+        display: inline-flex;
+        width: 28px;
+        height: 28px;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: rgba(255, 255, 255, 0.035);
+        color: #8f98ae;
+      }
+      .ctx-option[aria-pressed="true"] .ctx-opt-badge {
+        border-color: rgba(43, 140, 255, 0.35);
+        background: rgba(43, 140, 255, 0.2);
+        color: #7ab8ff;
+      }
+      .ctx-opt-copy { min-width: 0; }
+      .ctx-opt-label, .ctx-opt-detail {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        line-height: 1.25;
+      }
+      .ctx-opt-label { font-size: 12px; font-weight: 500; }
+      .ctx-opt-detail {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 10px;
+        color: #8f98ae;
+      }
+      .ctx-check { width: 14px; height: 14px; flex-shrink: 0; color: #7ab8ff; opacity: 0; }
+      .ctx-option[aria-pressed="true"] .ctx-check { opacity: 1; }
+      .ctx-capsule {
+        display: inline-flex;
+        height: 40px;
+        align-items: center;
+        gap: 2px;
+        padding: 4px;
+        border-radius: 9999px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(17, 21, 32, 0.88);
+        backdrop-filter: blur(20px);
+        -webkit-backdrop-filter: blur(20px);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 16px 38px -8px rgba(0, 0, 0, 0.72);
+        color: #dce2f0;
+      }
+      .ctx-trigger {
+        display: inline-flex;
+        height: 32px;
+        align-items: center;
+        gap: 6px;
+        padding: 0 12px;
+        border: 0;
+        border-radius: 9999px;
+        background: transparent;
+        color: #f4f6fb;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 140ms ease;
+      }
+      .ctx-trigger:hover, .ctx-icon-btn:hover { background: rgba(255, 255, 255, 0.08); color: #ffffff; }
+      .ctx-dot {
+        width: 6px;
+        height: 6px;
+        flex-shrink: 0;
+        border-radius: 9999px;
+        background: #60a5fa;
+        animation: pulse 1.4s ease-in-out infinite;
+      }
+      .ctx-dot[data-ready="1"] { background: #34d399; animation: none; }
+      .ctx-prefix { color: #8f98ae; }
+      @media (max-width: 480px) { .ctx-prefix { display: none; } }
+      .ctx-chevron { width: 14px; height: 14px; color: #8f98ae; transition: transform 150ms ease; }
+      .ctx-trigger[aria-expanded="true"] .ctx-chevron { transform: rotate(180deg); }
+      .ctx-sep { width: 1px; height: 16px; margin: 0 2px; background: rgba(255, 255, 255, 0.1); }
+      .ctx-icon-btn {
+        display: inline-flex;
+        width: 32px;
+        height: 32px;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        border-radius: 9999px;
+        background: transparent;
+        color: #aeb7cc;
+        cursor: pointer;
+        transition: background-color 140ms ease, color 140ms ease;
+      }
+      .ctx-svg { width: 14px; height: 14px; flex-shrink: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="spark-boot" role="status" aria-live="polite">
+      <div class="spinner" aria-hidden="true"></div>
+      <div class="status-title">Draki Spark · GPUI 0.3 WebAssembly</div>
+      <div class="status-sub" id="spark-boot-sub">Initializing WebGPU / WebGL2 canvas...</div>
+    </div>
+
+    <div id="spark-context-island" data-testid="preview-context-island">
+      <div id="spark-context-popover" class="ctx-popover" role="dialog" aria-label="Switch simulated context" data-testid="preview-context-popover" hidden>
+        <div class="ctx-popover-heading">Active app context</div>
+        <div id="spark-context-options"></div>
+      </div>
+
+      <div class="ctx-capsule" role="toolbar" aria-label="Preview controls">
+        <button type="button" id="spark-context-trigger" class="ctx-trigger" data-testid="preview-context-trigger" aria-expanded="false" aria-haspopup="dialog">
+          <span id="spark-context-dot" class="ctx-dot"></span>
+          <span id="spark-context-active-icon" style="display:inline-flex;color:#7ab8ff"></span>
+          <span class="ctx-prefix">Context</span>
+          <span id="spark-context-active-label" data-testid="preview-context-active-label">Finder</span>
+          <svg class="ctx-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6" /></svg>
+        </button>
+        <span class="ctx-sep" aria-hidden="true"></span>
+        <button type="button" id="spark-reset-btn" class="ctx-icon-btn" data-testid="preview-reload-btn" aria-label="Reset preview" title="Reset preview">
+          <svg class="ctx-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /></svg>
+        </button>
+      </div>
+    </div>
+
+    <script type="module">
+      try { delete window.ResizeObserverEntry?.prototype?.devicePixelContentBoxSize; } catch {}
+      import init, { spark_reset_preview, spark_set_context } from './app.js';
+
+      const isEmbed = new URLSearchParams(window.location.search).get('embed') === '1';
+      if (isEmbed) {
+        document.documentElement.dataset.embed = '1';
+        document.getElementById('spark-context-island')?.remove();
+      }
+
+      const ICONS = {
+        finder: '<svg class="ctx-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
+        browser: '<svg class="ctx-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>',
+        terminal: '<svg class="ctx-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>',
+        editor: '<svg class="ctx-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg>',
+      };
+      const CHECK_SVG = '<svg class="ctx-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+      const OPTIONS = [
+        { id: 'finder', label: 'Finder', detail: '~/projects/spark/Cargo.toml' },
+        { id: 'browser', label: 'Browser', detail: 'github.com/draki-apps/spark' },
+        { id: 'terminal', label: 'Terminal', detail: 'cwd: ~/projects/spark' },
+        { id: 'editor', label: 'VS Code', detail: 'Workspace: draki-spark' },
+      ];
+
+      let wasmReady = false;
+      let settled = false;
+      let activeCtx = 'finder';
+      let pendingCtx = null;
+
+      const syncStandaloneViewport = () => {
+        if (isEmbed) return;
+        const vw = window.innerWidth || 1440;
+        const vh = window.innerHeight || 900;
+        if (vw < 852 || vh < 580) {
+          const scale = Math.max(0.28, Math.min(1, (vw - 16) / 852, (vh - 76) / 548));
+          document.documentElement.style.setProperty('--spark-scale', scale.toFixed(4));
+          document.body.dataset.compact = '1';
+        } else {
+          delete document.body.dataset.compact;
+          document.documentElement.style.setProperty('--spark-scale', '1');
+        }
+      };
+      syncStandaloneViewport();
+      window.addEventListener('resize', syncStandaloneViewport);
+
+      const islandEl = document.getElementById('spark-context-island');
+      const popoverEl = document.getElementById('spark-context-popover');
+      const optionsEl = document.getElementById('spark-context-options');
+      const triggerEl = document.getElementById('spark-context-trigger');
+      const activeIconEl = document.getElementById('spark-context-active-icon');
+      const activeLabelEl = document.getElementById('spark-context-active-label');
+      const dotEl = document.getElementById('spark-context-dot');
+      const resetBtn = document.getElementById('spark-reset-btn');
+
+      const setPopoverOpen = (open) => {
+        if (!popoverEl || !triggerEl) return;
+        popoverEl.hidden = !open;
+        triggerEl.setAttribute('aria-expanded', open ? 'true' : 'false');
+      };
+
+      const syncIslandUi = () => {
+        if (!islandEl) return;
+        const current = OPTIONS.find((o) => o.id === activeCtx) || OPTIONS[0];
+        if (activeIconEl) activeIconEl.innerHTML = ICONS[current.id];
+        if (activeLabelEl) activeLabelEl.textContent = current.label;
+        if (optionsEl) {
+          for (const btn of optionsEl.querySelectorAll('button[data-ctx-id]')) {
+            btn.setAttribute('aria-pressed', btn.dataset.ctxId === current.id ? 'true' : 'false');
+          }
+        }
+      };
+
+      const applyContext = (nextId) => {
+        const match = OPTIONS.find((o) => o.id === nextId) || OPTIONS[0];
+        activeCtx = match.id;
+        syncIslandUi();
+        if (wasmReady) spark_set_context(activeCtx);
+        else pendingCtx = activeCtx;
+      };
+
+      const applyReset = () => {
+        activeCtx = 'finder';
+        pendingCtx = null;
+        syncIslandUi();
+        if (wasmReady) spark_reset_preview();
+        else if (settled) window.location.reload();
+      };
+
+      if (islandEl && optionsEl) {
+        optionsEl.innerHTML = OPTIONS.map(
+          (opt) =>
+            `<button type="button" class="ctx-option" data-ctx-id="${opt.id}" data-testid="preview-context-option-${opt.id}" aria-pressed="${opt.id === activeCtx}">` +
+            `<span class="ctx-opt-main"><span class="ctx-opt-badge">${ICONS[opt.id]}</span>` +
+            `<span class="ctx-opt-copy"><div class="ctx-opt-label">${opt.label}</div><div class="ctx-opt-detail">${opt.detail}</div></span></span>` +
+            `${CHECK_SVG}</button>`,
+        ).join('');
+        syncIslandUi();
+        optionsEl.addEventListener('click', (ev) => {
+          const btn = ev.target.closest('button[data-ctx-id]');
+          if (btn) { applyContext(btn.dataset.ctxId); setPopoverOpen(false); }
+        });
+        triggerEl?.addEventListener('click', () => setPopoverOpen(Boolean(popoverEl?.hidden)));
+        resetBtn?.addEventListener('click', () => { setPopoverOpen(false); applyReset(); });
+        window.addEventListener('pointerdown', (ev) => {
+          if (popoverEl && !popoverEl.hidden && !islandEl.contains(ev.target)) setPopoverOpen(false);
+        });
+        window.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Escape' && popoverEl && !popoverEl.hidden) {
+            ev.preventDefault();
+            setPopoverOpen(false);
+          }
+        });
+      }
+
+      window.addEventListener('message', (ev) => {
+        const data = ev.data;
+        if (!data || typeof data !== 'object') return;
+        if (data.type === 'spark-set-context' && typeof data.context === 'string') applyContext(data.context);
+        else if (data.type === 'spark-reset-preview') applyReset();
+      });
+
+      const bootEl = document.getElementById('spark-boot');
+      const subEl = document.getElementById('spark-boot-sub');
+
+      const notifyReady = () => {
+        if (settled) return;
+        settled = true;
+        wasmReady = true;
+        observer.disconnect();
+        syncStandaloneViewport();
+        if (dotEl) dotEl.dataset.ready = '1';
+        if (bootEl && !bootEl.classList.contains('hidden')) {
+          bootEl.classList.add('hidden');
+          setTimeout(() => bootEl.remove(), 240);
+        }
+        if (pendingCtx) { spark_set_context(pendingCtx); pendingCtx = null; }
+        window.parent?.postMessage({ type: 'spark-wasm-ready' }, '*');
+      };
+
+      const showError = (err) => {
+        if (settled) return;
+        settled = true;
+        observer.disconnect();
+        const msg = err instanceof Error ? err.message : String(err);
+        if (bootEl) {
+          bootEl.innerHTML =
+            '<div class="error-box"><strong>Unable to start Spark GPUI WASM preview</strong><br/><br/>' +
+            msg.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) +
+            '<br/><br/>This live GPU preview requires WebGPU or WebGL2 enabled in your browser.</div>';
+        }
+        window.parent?.postMessage({ type: 'spark-wasm-error', message: msg }, '*');
+      };
+
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('canvas')) {
+          observer.disconnect();
+          requestAnimationFrame(() => requestAnimationFrame(notifyReady));
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      window.addEventListener('error', (ev) => { if (!settled) showError(ev.error || ev.message || 'Runtime error'); });
+      window.addEventListener('unhandledrejection', (ev) => { if (!settled) showError(ev.reason || 'Unhandled rejection'); });
+
+      try {
+        if (subEl) subEl.textContent = 'Downloading & compiling Spark WebAssembly module...';
+        await init();
+        if (document.querySelector('canvas')) requestAnimationFrame(() => requestAnimationFrame(notifyReady));
+      } catch (err) {
+        showError(err);
+      }
+    </script>
+  </body>
+</html>

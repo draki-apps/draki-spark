@@ -1,11 +1,6 @@
 ---
-import {
-  PLATFORM_DOWNLOADS,
-  PLATFORM_DOWNLOADS_ZH,
-  SPARK_RELEASE,
-  WASM_PLUGIN_BUNDLE,
-  WASM_PLUGIN_BUNDLE_ZH,
-} from '../../data/site';
+import { PLATFORM_DOWNLOADS, SPARK_RELEASE } from '../../data/site';
+import { PLATFORM_DOWNLOADS_ZH } from '../../data/site-zh';
 import PortalLayout from '../../layouts/PortalLayout.astro';
 import { withBase } from '../../lib/urls';
 
@@ -17,7 +12,6 @@ const { locale = 'en' } = Astro.props;
 const zh = locale === 'zh';
 const prefix = zh ? '/zh' : '';
 const downloads = zh ? PLATFORM_DOWNLOADS_ZH : PLATFORM_DOWNLOADS;
-const bundle = zh ? WASM_PLUGIN_BUNDLE_ZH : WASM_PLUGIN_BUNDLE;
 ---
 
 <PortalLayout
@@ -28,8 +22,8 @@ const bundle = zh ? WASM_PLUGIN_BUNDLE_ZH : WASM_PLUGIN_BUNDLE;
   }
   description={
     zh
-      ? '下载面向 macOS Apple Silicon、Windows 10/11 与 Linux (.deb, .rpm, .AppImage) 的 Spark 原生桌面安装包，内置全部 38 款扩展、SHA-256 校验与后台增量更新。'
-      : 'Download native Spark installers for macOS Apple Silicon, Windows, and Linux (.deb, .rpm, .AppImage) with 38 built-in extensions, SHA-256 checksums, and incremental updates.'
+      ? '下载面向 macOS Apple Silicon (.dmg)、Windows 10/11 与 Linux (.deb, .rpm, .AppImage) 的 Spark 原生桌面安装包，内置全部 38 款扩展、SHA-256 校验与后台增量更新。'
+      : 'Download native Spark installers for macOS Apple Silicon (.dmg), Windows, and Linux (.deb, .rpm, .AppImage) with 38 built-in extensions, SHA-256 checksums, and incremental updates.'
   }
   currentPath={zh ? '/zh/download' : '/download'}
   locale={locale}
@@ -113,59 +107,14 @@ const bundle = zh ? WASM_PLUGIN_BUNDLE_ZH : WASM_PLUGIN_BUNDLE;
                   </div>
                 </div>
 
-                <div class="sp-divider mt-5 min-w-0 space-y-2.5 border-t pt-4">
+                <div class="sp-divider mt-5 min-w-0 border-t pt-4">
                   <div class="sp-inset sp-secondary break-words rounded-xl px-3 py-2 text-[11.5px] leading-relaxed">
                     {platform.installHint}
-                  </div>
-                  <div class="sp-dim flex min-w-0 items-center justify-between gap-2 font-mono text-[10.5px]">
-                    <span class="shrink-0">{zh ? '更新清单' : 'Update manifest'}</span>
-                    <a
-                      href={`${SPARK_RELEASE.downloadBase}/${platform.manifest}`}
-                      title={platform.manifest}
-                      class="sp-eyebrow-blue shrink-0 no-underline hover:underline"
-                    >
-                      {zh ? '增量更新清单 (JSON) ↗' : 'JSON manifest ↗'}
-                    </a>
                   </div>
                 </div>
               </div>
             ))
           }
-        </div>
-
-        <div class="sp-surface min-w-0 rounded-2xl p-5 sm:p-6">
-          <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <div class="min-w-0 space-y-1.5">
-              <h2 class="sp-heading text-lg font-semibold">
-                {
-                  zh
-                    ? `独立 ${bundle.count} 款内置扩展归档包（${SPARK_RELEASE.tag}）`
-                    : `Standalone ${bundle.count}-Extension Archive (${SPARK_RELEASE.tag})`
-                }
-              </h2>
-              <p class="sp-muted text-xs leading-relaxed">
-                {
-                  zh
-                    ? `上方所有桌面安装包均已内置，仅在离线环境单独部署时按需下载：${bundle.highlights.join(' · ')}。`
-                    : `Already included in every desktop installer above. Download separately for offline setups: ${bundle.highlights.join(' · ')}.`
-                }
-              </p>
-            </div>
-            <div class="flex shrink-0 flex-wrap items-center gap-2.5">
-              <a
-                href={`${SPARK_RELEASE.downloadBase}/${bundle.filename}`}
-                class="sp-btn-primary"
-              >
-                {zh ? '下载扩展归档包' : 'Download Extension Pack'}
-              </a>
-              <a
-                href={`${SPARK_RELEASE.downloadBase}/${bundle.filename}.sha256`}
-                class="sp-btn-secondary"
-              >
-                {zh ? 'SHA-256 校验' : 'SHA-256'}
-              </a>
-            </div>
-          </div>
         </div>
       </div>
     </section>

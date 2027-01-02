@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Moon, Sun } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -53,13 +53,6 @@ function resolveKeyStep(
   return null;
 }
 
-function resolvePresetMode(splitPct: number): 'light' | 'split' | 'dark' {
-  const rounded = Math.round(splitPct);
-  if (rounded >= 99) return 'light';
-  if (rounded <= 1) return 'dark';
-  return 'split';
-}
-
 interface SlantedThemeCompareStageProps {
   baseUrl: string;
   item: NativeScreenshotItem;
@@ -67,7 +60,6 @@ interface SlantedThemeCompareStageProps {
   splitPct: number;
   onChangeSplitPct: (nextPct: number) => void;
   testIdPrefix?: string;
-  variant?: 'stage' | 'lightbox';
 }
 
 export function SlantedThemeCompareStage({
@@ -77,7 +69,6 @@ export function SlantedThemeCompareStage({
   splitPct,
   onChangeSplitPct,
   testIdPrefix = 'native',
-  variant = 'stage',
 }: SlantedThemeCompareStageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<HTMLDivElement>(null);
@@ -141,12 +132,6 @@ export function SlantedThemeCompareStage({
   };
 
   const showDividerLine = p > 0.4 && p < 99.6;
-  const sizeClass =
-    variant === 'lightbox' ? 'w-full max-w-[960px]' : 'w-full max-w-[980px]';
-  const frameShadowClass =
-    variant === 'lightbox'
-      ? 'shadow-[0_32px_80px_-20px_rgba(2,6,23,0.88)]'
-      : 'shadow-[0_16px_42px_-16px_rgba(2,6,23,0.74)]';
 
   return (
     <div
@@ -157,11 +142,9 @@ export function SlantedThemeCompareStage({
       onPointerUp={endPointerDrag}
       onPointerCancel={endPointerDrag}
       onLostPointerCapture={endPointerDrag}
-      className={`group relative ${sizeClass} aspect-[780/540] cursor-ew-resize touch-none select-none`}
+      className="group relative aspect-[780/540] w-full max-w-[980px] cursor-ew-resize touch-none select-none"
     >
-      <div
-        className={`relative h-full w-full overflow-hidden rounded-[10px] bg-[#0b0f18] ring-1 ring-white/[0.15] sm:rounded-[13px] ${frameShadowClass}`}
-      >
+      <div className="relative h-full w-full overflow-hidden rounded-[10px] bg-[#0b0f18] shadow-[0_16px_42px_-16px_rgba(2,6,23,0.74)] ring-1 ring-white/[0.15] sm:rounded-[13px]">
         <picture className="pointer-events-none block h-full w-full select-none">
           <source
             srcSet={withRuntimeBase(baseUrl, item.darkWebp)}
@@ -261,109 +244,5 @@ export function SlantedThemeCompareStage({
         </span>
       </div>
     </div>
-  );
-}
-
-interface ThemeSplitPresetGroupProps {
-  copy: NativeShowcaseCopy;
-  splitPct: number;
-  onChangeSplitPct: (nextPct: number) => void;
-  testIdPrefix?: string;
-  darkChrome?: boolean;
-}
-
-export function ThemeSplitPresetGroup({
-  copy,
-  splitPct,
-  onChangeSplitPct,
-  testIdPrefix = 'native',
-  darkChrome = false,
-}: ThemeSplitPresetGroupProps) {
-  const activeMode = resolvePresetMode(splitPct);
-
-  const containerClass = darkChrome
-    ? 'm-0 inline-flex h-[36px] min-w-0 shrink-0 items-center gap-0.5 rounded-full border border-white/[0.14] bg-white/[0.05] p-[3px]'
-    : 'm-0 inline-flex h-[34px] min-w-0 shrink-0 items-center gap-0.5 rounded-full border border-slate-900/12 bg-slate-900/[0.04] p-[3px] backdrop-blur-md sm:h-[38px] dark:border-white/[0.14] dark:bg-white/[0.05]';
-
-  const inactiveClass = darkChrome
-    ? 'text-[#c8d0e0] hover:bg-white/[0.09] hover:text-white'
-    : 'text-slate-700 hover:bg-slate-900/[0.07] hover:text-slate-950 dark:text-[#c8d0e0] dark:hover:bg-white/[0.09] dark:hover:text-white';
-
-  const buttonBaseClass = darkChrome
-    ? 'inline-flex h-[28px] cursor-pointer items-center justify-center gap-1 rounded-full px-2 text-[11.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#60a5fa] sm:px-2.5'
-    : 'inline-flex h-[26px] cursor-pointer items-center justify-center gap-1 rounded-full px-2 text-[11.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1a73e8] sm:h-[30px] sm:px-2.5 sm:text-xs dark:focus-visible:outline-[#60a5fa]';
-
-  const activeClass =
-    'bg-[#1a73e8] text-white shadow-[0_2px_8px_-2px_rgba(26,115,232,0.58),inset_0_1px_0_rgba(255,255,255,0.22)]';
-
-  const labelSpanClass = darkChrome
-    ? 'sr-only sm:not-sr-only'
-    : 'max-[359px]:sr-only';
-
-  return (
-    <fieldset className={containerClass} aria-label={copy.themeGroupLabel}>
-      <button
-        type="button"
-        data-testid={`${testIdPrefix}-preset-light`}
-        aria-pressed={activeMode === 'light'}
-        onClick={() => onChangeSplitPct(100)}
-        className={`${buttonBaseClass} ${
-          activeMode === 'light' ? activeClass : inactiveClass
-        }`}
-      >
-        <Sun className="h-3 w-3 shrink-0" />
-        <span className={labelSpanClass}>{copy.lightLabel}</span>
-      </button>
-
-      <button
-        type="button"
-        data-testid={`${testIdPrefix}-preset-split`}
-        aria-pressed={activeMode === 'split'}
-        onClick={() => onChangeSplitPct(50)}
-        className={`${buttonBaseClass} ${
-          activeMode === 'split' ? activeClass : inactiveClass
-        }`}
-      >
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 12 12"
-          className="h-3 w-3 shrink-0"
-          fill="none"
-        >
-          <rect
-            x="1"
-            y="1.5"
-            width="10"
-            height="9"
-            rx="2"
-            stroke="currentColor"
-            strokeWidth="1.25"
-          />
-          <line
-            x1="7.4"
-            y1="1.8"
-            x2="4.6"
-            y2="10.2"
-            stroke="currentColor"
-            strokeWidth="1.35"
-            strokeLinecap="round"
-          />
-        </svg>
-        <span className={labelSpanClass}>{copy.splitLabel}</span>
-      </button>
-
-      <button
-        type="button"
-        data-testid={`${testIdPrefix}-preset-dark`}
-        aria-pressed={activeMode === 'dark'}
-        onClick={() => onChangeSplitPct(0)}
-        className={`${buttonBaseClass} ${
-          activeMode === 'dark' ? activeClass : inactiveClass
-        }`}
-      >
-        <Moon className="h-3 w-3 shrink-0" />
-        <span className={labelSpanClass}>{copy.darkLabel}</span>
-      </button>
-    </fieldset>
   );
 }

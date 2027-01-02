@@ -5,8 +5,8 @@
   "defaultTheme": "dark",
   "window": {
     "title": "Spark — Live GPUI WebAssembly Preview",
-    "width": 980,
-    "height": 640,
+    "width": 820,
+    "height": 516,
     "decorations": true,
     "transparentTitlebar": false,
     "blurredBackground": false
