@@ -1,33 +1,16 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::collections::VecDeque;
-
-use std::future::poll_fn;
-
-use std::io::Read;
-
-use std::path::{Component, Path, PathBuf};
-
-use std::pin::Pin;
-
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-
-use std::task::Poll;
-
-use std::time::{Duration, Instant};
-
-use serde::{Deserialize, Serialize};
-
-use tokio::io::{AsyncRead, ReadBuf};
+use std::time::Instant;
 
 use tokio_util::sync::CancellationToken;
 
-use crate::model::{ItemAction, ItemKind, NamedAction, SearchItem, TriggerBadge, TriggerKind};
-
+use crate::model::SearchItem;
 use crate::pinyin::{MatchClass, MatchMode};
 
-#[allow(unused_imports)]
-use super::*;
+use super::{
+    PINYIN_FULL_LIMIT, PINYIN_HOME_DEPTH, PINYIN_HOT_DEPTH, PINYIN_HOT_LIMIT, PINYIN_INDEX_TTL,
+    ScoredName, VisitedDirs, score_scored, sort_scored,
+};
 
 pub(super) fn is_pinyin_index_query(query: &str) -> bool {
     let query = query.trim();
@@ -82,7 +65,7 @@ pub(super) fn hits_from_snapshot(
 ) -> Vec<SearchItem> {
     let mut found = Vec::new();
     for (index, entry) in snapshot.entries.iter().enumerate() {
-        if index % 64 == 0 && cancel.is_cancelled() {
+        if index % 32 == 0 && cancel.is_cancelled() {
             return Vec::new();
         }
         let Some(class) = crate::pinyin::match_name(&entry.name, query, MatchMode::Search) else {
@@ -128,7 +111,7 @@ pub(super) struct PinyinSnapshot {
 
 impl PinyinSnapshot {
     pub(super) fn fresh(&self) -> bool {
-        self.built_at.elapsed() < PINYIN_INDEX_TTL
+        Instant::now().saturating_duration_since(self.built_at) < PINYIN_INDEX_TTL
     }
 }
 
@@ -157,7 +140,7 @@ pub(super) fn install_snapshot(snapshot: Arc<PinyinSnapshot>, replace_other_root
         None => true,
         Some(existing) => existing.root == snapshot.root || replace_other_roots,
     };
-    if !(replace) {
+    if !replace {
         return;
     }
     state.snapshot = Some(snapshot);
@@ -190,7 +173,7 @@ pub(super) fn kick_pinyin_refresh(root: PathBuf) {
             }
             state.refreshing = false;
         });
-    if !(spawned.is_err()) {
+    if spawned.is_ok() {
         return;
     }
     lock_pinyin_index().refreshing = false;
@@ -205,9 +188,10 @@ pub(super) fn build_snapshot(
         return None;
     }
     let mut entries = Vec::new();
+    let mut visited_dirs = VisitedDirs::default();
     let cancelled = match kind {
-        ScanKind::Hot => scan_common(root, &mut entries, cancel),
-        ScanKind::Full => scan_home(root, &mut entries, cancel),
+        ScanKind::Hot => scan_common(root, &mut entries, &mut visited_dirs, cancel),
+        ScanKind::Full => scan_home(root, &mut entries, &mut visited_dirs, cancel),
     };
     if cancelled || cancel.is_cancelled() {
         return None;
@@ -222,8 +206,10 @@ pub(super) fn build_snapshot(
 pub(super) fn scan_common(
     root: &Path,
     entries: &mut Vec<IndexedName>,
+    visited_dirs: &mut VisitedDirs,
     cancel: &CancellationToken,
 ) -> bool {
+    let _ = visited_dirs.enter(root);
     for name in ["Desktop", "Documents", "Downloads"] {
         if scan(
             &root.join(name),
@@ -231,6 +217,7 @@ pub(super) fn scan_common(
             PINYIN_HOT_DEPTH,
             PINYIN_HOT_LIMIT,
             entries,
+            visited_dirs,
             cancel,
         ) {
             return true;
@@ -242,8 +229,12 @@ pub(super) fn scan_common(
 pub(super) fn scan_home(
     root: &Path,
     entries: &mut Vec<IndexedName>,
+    visited_dirs: &mut VisitedDirs,
     cancel: &CancellationToken,
 ) -> bool {
+    if !visited_dirs.enter(root) {
+        return false;
+    }
     let Ok(read) = std::fs::read_dir(root) else {
         return false;
     };
@@ -275,7 +266,15 @@ pub(super) fn scan_home(
             } else {
                 PINYIN_HOME_DEPTH
             };
-            if scan(&path, 1, max_depth, PINYIN_FULL_LIMIT, entries, cancel) {
+            if scan(
+                &path,
+                1,
+                max_depth,
+                PINYIN_FULL_LIMIT,
+                entries,
+                visited_dirs,
+                cancel,
+            ) {
                 return true;
             }
         }
@@ -289,6 +288,7 @@ pub(super) fn scan(
     max_level: u8,
     cap: usize,
     entries: &mut Vec<IndexedName>,
+    visited_dirs: &mut VisitedDirs,
     cancel: &CancellationToken,
 ) -> bool {
     if level > max_level {
@@ -296,6 +296,9 @@ pub(super) fn scan(
     }
     if cancel.is_cancelled() {
         return true;
+    }
+    if !visited_dirs.enter(dir) {
+        return false;
     }
     let Ok(read) = std::fs::read_dir(dir) else {
         return false;
@@ -317,14 +320,22 @@ pub(super) fn scan(
         let path = entry.path();
         let is_dir = file_type.is_dir();
         entries.push(IndexedName {
-            name: name.clone(),
+            name,
             path: path.clone(),
             is_dir,
         });
         if is_dir
             && !file_type.is_symlink()
             && level < max_level
-            && scan(&path, level + 1, max_level, cap, entries, cancel)
+            && scan(
+                &path,
+                level + 1,
+                max_level,
+                cap,
+                entries,
+                visited_dirs,
+                cancel,
+            )
         {
             return true;
         }
@@ -338,8 +349,8 @@ pub(super) fn is_common_dir(name: &str) -> bool {
 
 pub(super) fn index_excluded(name: &str) -> bool {
     name.starts_with('.')
-        || matches!(
-            name.to_ascii_lowercase().as_str(),
-            "library" | "node_modules" | "target" | "applications"
-        )
+        || name.eq_ignore_ascii_case("library")
+        || name.eq_ignore_ascii_case("node_modules")
+        || name.eq_ignore_ascii_case("target")
+        || name.eq_ignore_ascii_case("applications")
 }

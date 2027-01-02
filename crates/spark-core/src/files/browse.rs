@@ -1,33 +1,13 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::collections::VecDeque;
-
-use std::future::poll_fn;
-
-use std::io::Read;
-
 use std::path::{Component, Path, PathBuf};
 
-use std::pin::Pin;
+use crate::model::{SearchItem, TriggerBadge, TriggerKind};
+use crate::pinyin::MatchMode;
 
-use std::sync::{Arc, Mutex, OnceLock};
-
-use std::task::Poll;
-
-use std::time::{Duration, Instant};
-
-use serde::{Deserialize, Serialize};
-
-use tokio::io::{AsyncRead, ReadBuf};
-
-use tokio_util::sync::CancellationToken;
-
-use crate::model::{ItemAction, ItemKind, NamedAction, SearchItem, TriggerBadge, TriggerKind};
-
-use crate::pinyin::{MatchClass, MatchMode};
-
-#[allow(unused_imports)]
-use super::*;
+use super::{
+    MAX_BROWSE_ENTRIES, ScoredName, cmp_ignore_case, effective_home_dir, is_windows_drive_path,
+    is_windows_drive_root, is_windows_unc_path, normalize_windows_key, rank_scored_with_pin,
+    score_paths,
+};
 
 pub(super) fn files_badge(keyword: &str) -> TriggerBadge {
     TriggerBadge {
@@ -44,11 +24,35 @@ pub(super) fn files_badge(keyword: &str) -> TriggerBadge {
 pub(super) fn browse_target(raw: &str) -> (PathBuf, String, bool) {
     let expanded = expand_home(raw);
     if raw == "~" || raw.ends_with('/') || raw.ends_with('\\') {
-        return (normalize_lexical(&expanded), String::new(), false);
+        return (normalize_browse_dir(&expanded), String::new(), false);
     }
     let (parent, prefix) = split_final_component(&expanded);
     let show_hidden = prefix.starts_with('.');
     (parent, prefix, show_hidden)
+}
+
+fn normalize_browse_dir(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if is_windows_drive_root(&text) {
+        let drive = text.as_bytes()[0] as char;
+        let sep = if text.contains('\\') && !text.contains('/') {
+            '\\'
+        } else {
+            '/'
+        };
+        return PathBuf::from(format!("{drive}:{sep}"));
+    }
+    if is_windows_unc_path(&text) {
+        let trimmed = text.trim_end_matches(['/', '\\']);
+        if trimmed.len() >= 3 {
+            return PathBuf::from(trimmed);
+        }
+        return path.to_path_buf();
+    }
+    if is_windows_drive_path(&text) && text.contains('\\') && !cfg!(windows) {
+        return PathBuf::from(text.trim_end_matches(['/', '\\']));
+    }
+    normalize_lexical(path)
 }
 
 pub(super) fn split_final_component(expanded: &Path) -> (PathBuf, String) {
@@ -59,15 +63,26 @@ pub(super) fn split_final_component(expanded: &Path) -> (PathBuf, String) {
     };
     let parent_buf = if parent.is_empty() {
         PathBuf::from("/")
+    } else if parent == "\\" && text.starts_with(r"\\") {
+        PathBuf::from(r"\\")
     } else if parent.len() == 2
         && parent.as_bytes()[0].is_ascii_alphabetic()
         && parent.as_bytes()[1] == b':'
     {
-        PathBuf::from(format!("{parent}/"))
+        let sep = if text.as_bytes().get(2) == Some(&b'\\') {
+            '\\'
+        } else {
+            '/'
+        };
+        if sep == '\\' && !cfg!(windows) {
+            // Keep forward slash root when input was `C:/foo` (sep == '/'), backslash for `C:\foo`.
+            return (PathBuf::from(format!("{parent}\\")), name.to_string());
+        }
+        PathBuf::from(format!("{parent}{sep}"))
     } else {
         PathBuf::from(parent)
     };
-    (normalize_lexical(&parent_buf), name.to_string())
+    (normalize_browse_dir(&parent_buf), name.to_string())
 }
 
 pub(super) fn expand_home(raw: &str) -> PathBuf {
@@ -114,53 +129,72 @@ pub(super) fn list_directory(
     let Ok(read) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let needle = prefix.to_lowercase();
+    let needle = prefix.trim();
     let pin_keys = pin_match_keys(pin_path);
     if needle.is_empty() {
         let mut found = Vec::new();
-        for entry in read.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
+        let mut saw_pin = pin_keys.is_empty();
+        for (scanned, entry) in read.flatten().enumerate() {
+            if scanned >= MAX_BROWSE_ENTRIES {
+                break;
+            }
+            let raw_name = entry.file_name();
+            let name = raw_name.to_string_lossy();
             if name == "." || name == ".." {
                 continue;
             }
             let path = entry.path();
-            let pinned = path_matches_pin(&path, &pin_keys);
-            let hidden = name.starts_with('.');
-            if hidden && !show_hidden && !pinned {
+            let pinned = !pin_keys.is_empty() && path_matches_pin(&path, &pin_keys);
+            if pinned {
+                saw_pin = true;
+            }
+            if name.starts_with('.') && !show_hidden && !pinned {
                 continue;
             }
             let is_dir = path.is_dir();
             found.push((name.into_owned(), path, is_dir));
         }
+        if !saw_pin
+            && let Some(pin) = pin_path
+            && pin.parent().is_some_and(|parent| parent == dir)
+            && pin.exists()
+            && let Some(pin_name) = pin.file_name()
+        {
+            found.push((
+                pin_name.to_string_lossy().into_owned(),
+                pin.to_path_buf(),
+                pin.is_dir(),
+            ));
+        }
         found.sort_by(|left, right| {
-            right.2.cmp(&left.2).then_with(|| {
-                left.0
-                    .to_lowercase()
-                    .cmp(&right.0.to_lowercase())
-                    .then_with(|| left.0.cmp(&right.0))
-            })
+            right
+                .2
+                .cmp(&left.2)
+                .then_with(|| cmp_ignore_case(&left.0, &right.0).then_with(|| left.0.cmp(&right.0)))
         });
         retain_limit_with_pin(&mut found, limit, |entry| {
             path_matches_pin(&entry.1, &pin_keys)
         });
         return score_paths(found);
     }
+
     let mut ranked = Vec::new();
-    for entry in read.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
+    for (scanned, entry) in read.flatten().enumerate() {
+        if scanned >= MAX_BROWSE_ENTRIES {
+            break;
+        }
+        let raw_name = entry.file_name();
+        let name = raw_name.to_string_lossy();
         if name == "." || name == ".." {
             continue;
         }
         let path = entry.path();
-        let pinned = path_matches_pin(&path, &pin_keys);
-        let hidden = name.starts_with('.');
-        if hidden && !show_hidden && !pinned {
+        let pinned = !pin_keys.is_empty() && path_matches_pin(&path, &pin_keys);
+        if name.starts_with('.') && !show_hidden && !pinned {
             continue;
         }
         let name = name.into_owned();
-        let Some(class) = crate::pinyin::match_name(&name, &needle, MatchMode::Browse) else {
+        let Some(class) = crate::pinyin::match_name(&name, needle, MatchMode::Browse) else {
             continue;
         };
         let is_dir = path.is_dir();
@@ -189,13 +223,14 @@ pub(super) fn pin_match_keys(pin_path: Option<&Path>) -> Vec<PathBuf> {
 }
 
 pub(super) fn normalize_compare_key(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if is_windows_drive_path(&raw) || is_windows_unc_path(&raw) {
+        return PathBuf::from(normalize_windows_key(&raw));
+    }
     let lexical = normalize_lexical(path);
     let text = lexical.to_string_lossy();
     if text == "/" {
         return PathBuf::from("/");
-    }
-    if is_windows_drive_root(&text) {
-        return PathBuf::from(format!("{}:/", text.as_bytes()[0] as char));
     }
     PathBuf::from(text.trim_end_matches(['/', '\\']))
 }

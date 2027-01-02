@@ -1,5 +1,11 @@
-#![allow(unused_imports)]
-use super::*;
+use std::time::{Duration, Instant};
+
+use crate::model::{ItemAction, ItemKind, NamedAction, SearchItem};
+
+use super::{
+    CANCEL_WALK_AFTER_VISITS, SEARCH_CACHE_TTL, lock_file_search_cache, reveal_shortcut_hint,
+    shorten_home_path,
+};
 
 pub(super) fn assert_path_actions(item: &SearchItem, path: &str) {
     assert_eq!(item.path.as_deref(), Some(path));
@@ -15,7 +21,10 @@ pub(super) fn assert_path_actions(item: &SearchItem, path: &str) {
             .all(|action| !action.id.is_empty())
     );
     assert_eq!(item.secondary_actions[0].id, "reveal-in-finder");
-    assert_eq!(item.secondary_actions[0].shortcut_hint, "⌘R");
+    assert_eq!(
+        item.secondary_actions[0].shortcut_hint,
+        reveal_shortcut_hint()
+    );
     assert_eq!(
         item.secondary_actions[0].icon_key.as_deref(),
         Some("finder")
@@ -34,13 +43,13 @@ pub(super) fn assert_path_actions(item: &SearchItem, path: &str) {
             .iter()
             .any(|action| action.id == "copy-name")
     );
-    if !(item.kind == ItemKind::Directory) {
+    if item.kind != ItemKind::Directory {
         return;
     }
     assert!(
         item.secondary_actions
             .iter()
-            .any(|action| { action.id == "open-in-terminal" || action.id == "open-in-vscode" })
+            .any(|action| action.id == "open-in-terminal" || action.id == "open-in-vscode")
     );
 }
 

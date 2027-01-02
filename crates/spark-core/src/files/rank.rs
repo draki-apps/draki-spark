@@ -1,33 +1,13 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::collections::VecDeque;
+use std::cmp::Ordering;
+use std::path::{Path, PathBuf};
 
-use std::future::poll_fn;
+use crate::model::{ItemAction, ItemKind, SearchItem};
+use crate::pinyin::MatchClass;
 
-use std::io::Read;
-
-use std::path::{Component, Path, PathBuf};
-
-use std::pin::Pin;
-
-use std::sync::{Arc, Mutex, OnceLock};
-
-use std::task::Poll;
-
-use std::time::{Duration, Instant};
-
-use serde::{Deserialize, Serialize};
-
-use tokio::io::{AsyncRead, ReadBuf};
-
-use tokio_util::sync::CancellationToken;
-
-use crate::model::{ItemAction, ItemKind, NamedAction, SearchItem, TriggerBadge, TriggerKind};
-
-use crate::pinyin::{MatchClass, MatchMode};
-
-#[allow(unused_imports)]
-use super::*;
+use super::{
+    is_windows_drive_path, is_windows_unc_path, path_actions, path_matches_pin,
+    retain_limit_with_pin, shorten_home_path,
+};
 
 pub(super) struct ScoredName {
     pub(super) class: MatchClass,
@@ -36,13 +16,27 @@ pub(super) struct ScoredName {
     pub(super) is_dir: bool,
 }
 
+/// Zero-allocation case-insensitive filename ordering for ASCII and Unicode names.
+pub(super) fn cmp_ignore_case(left: &str, right: &str) -> Ordering {
+    if left.is_ascii() && right.is_ascii() {
+        for (&lb, &rb) in left.as_bytes().iter().zip(right.as_bytes()) {
+            match lb.to_ascii_lowercase().cmp(&rb.to_ascii_lowercase()) {
+                Ordering::Equal => {}
+                non_eq => return non_eq,
+            }
+        }
+        return left.len().cmp(&right.len());
+    }
+    left.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(right.chars().flat_map(char::to_lowercase))
+}
+
 pub(super) fn sort_scored(found: &mut [ScoredName]) {
     found.sort_by(|left, right| {
         left.class.cmp(&right.class).then_with(|| {
             right.is_dir.cmp(&left.is_dir).then_with(|| {
-                left.name
-                    .to_lowercase()
-                    .cmp(&right.name.to_lowercase())
+                cmp_ignore_case(&left.name, &right.name)
                     .then_with(|| left.name.cmp(&right.name))
                     .then_with(|| left.path.cmp(&right.path))
             })
@@ -85,7 +79,7 @@ pub(super) fn score_paths(found: Vec<(String, PathBuf, bool)>) -> Vec<SearchItem
         .into_iter()
         .enumerate()
         .map(|(index, (name, path, is_dir))| {
-            let abs = path.to_string_lossy().into_owned();
+            let abs = path.to_string_lossy();
             let score = total - i64::try_from(index).unwrap_or(0);
             file_item(&name, &abs, is_dir, score)
         })
@@ -100,7 +94,8 @@ pub(super) fn app_bundle_target(path: &str) -> Option<String> {
     }
     let marker = ".app/contents/macos/";
     let idx = lower.find(marker)?;
-    Some(path[..idx + ".app".len()].to_string())
+    path.get(..idx.saturating_add(".app".len()))
+        .map(str::to_owned)
 }
 
 pub(super) fn app_bundle_item(bundle: &str, score: i64) -> SearchItem {
@@ -126,7 +121,6 @@ pub(super) fn app_bundle_item(bundle: &str, score: i64) -> SearchItem {
             path: bundle.to_string(),
         },
         secondary_actions: path_actions(bundle),
-
         control: None,
     }
 }
@@ -160,12 +154,19 @@ pub(super) fn file_item(name: &str, abs_path: &str, is_dir: bool, score: i64) ->
             path: abs_path.to_string(),
         },
         secondary_actions: path_actions(abs_path),
-
         control: None,
     }
 }
 
 pub(super) fn directory_autocomplete(shortened: &str) -> String {
+    if is_windows_unc_path(shortened) {
+        let normalized = shortened.replace('/', "\\");
+        return if normalized.ends_with('\\') {
+            normalized
+        } else {
+            format!("{normalized}\\")
+        };
+    }
     let normalized = if is_windows_drive_path(shortened) {
         shortened.replace('\\', "/")
     } else {

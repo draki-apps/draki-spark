@@ -9,7 +9,9 @@
 
 mod table;
 
-use table::reading_of;
+use table::{has_reading, reading_of};
+
+const STACK_QUERY_CAP: usize = 128;
 
 /// How strictly a pinyin query may anchor inside a filename.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,273 +50,253 @@ impl MatchClass {
 }
 
 pub(crate) fn match_name(name: &str, query: &str, mode: MatchMode) -> Option<MatchClass> {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
+    let raw_query = query.trim();
+    if raw_query.is_empty() || name.is_empty() {
         return None;
     }
-    let lowered = name.to_lowercase();
-    if lowered.starts_with(&query) {
+    if raw_query.is_ascii() {
+        let mut stack_buf = [0_u8; STACK_QUERY_CAP];
+        let owned_buf: String;
+        let q: &str = if !raw_query.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            raw_query
+        } else if raw_query.len() <= STACK_QUERY_CAP {
+            for (dst, src) in stack_buf[..raw_query.len()]
+                .iter_mut()
+                .zip(raw_query.bytes())
+            {
+                *dst = src.to_ascii_lowercase();
+            }
+            // SAFETY-FREE UTF-8 conversion: lowercased ASCII bytes remain valid UTF-8.
+            std::str::from_utf8(&stack_buf[..raw_query.len()]).unwrap_or("")
+        } else {
+            owned_buf = raw_query.to_ascii_lowercase();
+            &owned_buf
+        };
+        return match_ascii_query(name, q, mode);
+    }
+
+    // Non-ASCII query (CJK, emoji, accented Latin): fast-reject pure-ASCII names in O(1)
+    // unless the query only contains Kelvin sign (`U+212A`, which lowercases to ASCII `'k'`).
+    if name.is_ascii()
+        && !raw_query
+            .chars()
+            .all(|ch| ch.is_ascii() || ch == '\u{212A}')
+    {
+        return None;
+    }
+    if lowercase_starts_with(name, raw_query) {
         return Some(MatchClass::ExactPrefix);
     }
-    if !query.is_ascii() {
-        return lowered.contains(&query).then_some(MatchClass::HanSubstring);
+    lowercase_contains(name, raw_query).then_some(MatchClass::HanSubstring)
+}
+
+#[inline]
+fn match_ascii_query(name: &str, query_lower: &str, mode: MatchMode) -> Option<MatchClass> {
+    let q_bytes = query_lower.as_bytes();
+    // O(1) pure-ASCII fast-path: zero heap allocations and zero pinyin table touches.
+    if name.is_ascii() {
+        let n_bytes = name.as_bytes();
+        if n_bytes.len() < q_bytes.len() {
+            return None;
+        }
+        if n_bytes[..q_bytes.len()].eq_ignore_ascii_case(q_bytes) {
+            return Some(MatchClass::ExactPrefix);
+        }
+        if mode == MatchMode::Search && contains_ascii_lower(n_bytes, q_bytes) {
+            return Some(MatchClass::LiteralSubstring);
+        }
+        return None;
     }
-    if mode == MatchMode::Search && lowered.contains(&query) {
+
+    // Non-ASCII name (mixed CJK + ASCII, emojis, etc.) with ASCII query:
+    if name.len() >= q_bytes.len()
+        && name.is_char_boundary(q_bytes.len())
+        && name.as_bytes()[..q_bytes.len()].is_ascii()
+    {
+        if name.as_bytes()[..q_bytes.len()].eq_ignore_ascii_case(q_bytes) {
+            return Some(MatchClass::ExactPrefix);
+        }
+    } else if lowercase_starts_with(name, query_lower) {
+        return Some(MatchClass::ExactPrefix);
+    }
+
+    let can_try_pinyin = (mode == MatchMode::Browse || q_bytes.len() >= 2)
+        && q_bytes.iter().all(u8::is_ascii_lowercase);
+    if can_try_pinyin {
+        let stop_after_first = mode == MatchMode::Search && q_bytes.len() == 2;
+        if anchor_byte_starts(name, stop_after_first)
+            .any(|start| matches_full(name, start, query_lower))
+        {
+            return Some(MatchClass::FullPinyin);
+        }
+        if anchor_byte_starts(name, stop_after_first)
+            .any(|start| matches_initials(name, start, q_bytes))
+        {
+            return Some(MatchClass::Initials);
+        }
+    }
+
+    if mode == MatchMode::Search && lowercase_contains_ascii(name, q_bytes) {
         return Some(MatchClass::LiteralSubstring);
-    }
-    if query.len() < 2 && mode == MatchMode::Search {
-        return None;
-    }
-    if !query.bytes().all(|byte| byte.is_ascii_lowercase()) {
-        return None;
-    }
-    let chars: Vec<char> = name.chars().collect();
-    let starts = anchor_starts(&chars, query.len(), mode);
-    if starts
-        .iter()
-        .any(|start| matches_full(&chars, *start, &query))
-    {
-        return Some(MatchClass::FullPinyin);
-    }
-    if starts
-        .iter()
-        .any(|start| matches_initials(&chars, *start, &query))
-    {
-        return Some(MatchClass::Initials);
     }
     None
 }
 
-fn anchor_starts(chars: &[char], query_len: usize, mode: MatchMode) -> Vec<usize> {
-    let mut starts = Vec::new();
-    let mut previous_han = false;
-    for (index, ch) in chars.iter().enumerate() {
-        let han = reading_of(*ch).is_some();
-        if han && !previous_han {
-            starts.push(index);
-            if mode == MatchMode::Search && query_len == 2 {
-                break;
-            }
-        }
-        previous_han = han;
+#[inline]
+fn contains_ascii_lower(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    let n_len = needle_lower.len();
+    if n_len == 0 {
+        return true;
     }
-    starts
+    if haystack.len() < n_len {
+        return false;
+    }
+    let first = needle_lower[0];
+    let first_upper = first.to_ascii_uppercase();
+    let last_start = haystack.len() - n_len;
+    let mut i = 0;
+    while i <= last_start {
+        let b = haystack[i];
+        if (b == first || b == first_upper)
+            && haystack[i..i + n_len].eq_ignore_ascii_case(needle_lower)
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
-fn matches_full(chars: &[char], start: usize, query: &str) -> bool {
-    fn rec(chars: &[char], ci: usize, query: &str, qi: usize) -> bool {
+#[inline]
+fn lowercase_contains_ascii(haystack: &str, needle_lower: &[u8]) -> bool {
+    // UTF-8 multi-byte sequences only use bytes >= 0x80, so pure ASCII byte matching works
+    // directly on UTF-8 bytes; only check Kelvin sign fallback if U+212A (E2 84 AA) is present.
+    if contains_ascii_lower(haystack.as_bytes(), needle_lower) {
+        return true;
+    }
+    haystack.contains('\u{212A}')
+        && std::str::from_utf8(needle_lower)
+            .ok()
+            .is_some_and(|needle| lowercase_contains(haystack, needle))
+}
+
+fn lowercase_starts_with(haystack: &str, needle: &str) -> bool {
+    iter_starts_with(
+        haystack.chars().flat_map(char::to_lowercase),
+        needle.chars().flat_map(char::to_lowercase),
+    )
+}
+
+fn lowercase_contains(haystack: &str, needle: &str) -> bool {
+    let mut hay = haystack.chars().flat_map(char::to_lowercase);
+    loop {
+        if iter_starts_with(hay.clone(), needle.chars().flat_map(char::to_lowercase)) {
+            return true;
+        }
+        if hay.next().is_none() {
+            return false;
+        }
+    }
+}
+
+#[inline]
+fn iter_starts_with(
+    mut hay: impl Iterator<Item = char>,
+    needle: impl Iterator<Item = char>,
+) -> bool {
+    for target in needle {
+        if hay.next() != Some(target) {
+            return false;
+        }
+    }
+    true
+}
+
+fn anchor_byte_starts(name: &str, stop_after_first: bool) -> impl Iterator<Item = usize> + '_ {
+    let mut previous_han = false;
+    let mut stopped = false;
+    name.char_indices().filter_map(move |(byte_idx, ch)| {
+        if stopped {
+            return None;
+        }
+        let han = has_reading(ch);
+        let is_start = han && !previous_han;
+        previous_han = han;
+        if is_start {
+            if stop_after_first {
+                stopped = true;
+            }
+            Some(byte_idx)
+        } else {
+            None
+        }
+    })
+}
+
+fn matches_full(name: &str, start_byte: usize, query: &str) -> bool {
+    fn rec(tail: &str, query: &str, qi: usize) -> bool {
         if qi >= query.len() {
             return true;
         }
-        if ci >= chars.len() {
+        let Some(ch) = tail.chars().next() else {
             return false;
-        }
-        let ch = chars[ci];
+        };
+        let next = &tail[ch.len_utf8()..];
         if let Some(reading) = reading_of(ch) {
-            return step(chars, ci, query, qi, reading.primary)
+            return step(next, query, qi, reading.primary)
                 || reading
                     .alternate
-                    .is_some_and(|alternate| step(chars, ci, query, qi, alternate));
+                    .is_some_and(|alternate| step(next, query, qi, alternate));
         }
         if ch.is_ascii_alphabetic() {
-            if query.as_bytes()[qi] == (ch as u8).to_ascii_lowercase() {
-                return rec(chars, ci + 1, query, qi + 1);
-            }
-            return false;
+            return query.as_bytes()[qi] == (ch as u8).to_ascii_lowercase()
+                && rec(next, query, qi + 1);
         }
-        rec(chars, ci + 1, query, qi)
+        rec(next, query, qi)
     }
 
-    fn step(chars: &[char], ci: usize, query: &str, qi: usize, syllable: &str) -> bool {
+    fn step(next: &str, query: &str, qi: usize, syllable: &str) -> bool {
         let rest = &query[qi..];
         if rest.starts_with(syllable) {
-            rec(chars, ci + 1, query, qi + syllable.len())
+            rec(next, query, qi + syllable.len())
         } else {
             syllable.starts_with(rest)
         }
     }
 
-    rec(chars, start, query, 0)
+    name.get(start_byte..)
+        .is_some_and(|tail| rec(tail, query, 0))
 }
 
-fn matches_initials(chars: &[char], start: usize, query: &str) -> bool {
-    fn rec(chars: &[char], ci: usize, query: &[u8], qi: usize) -> bool {
+fn matches_initials(name: &str, start_byte: usize, query: &[u8]) -> bool {
+    fn rec(tail: &str, query: &[u8], qi: usize) -> bool {
         if qi >= query.len() {
             return true;
         }
-        if ci >= chars.len() {
+        let Some(ch) = tail.chars().next() else {
             return false;
-        }
-        if let Some(reading) = reading_of(chars[ci]) {
+        };
+        let next = &tail[ch.len_utf8()..];
+        if let Some(reading) = reading_of(ch) {
             let wanted = query[qi];
             let primary = reading.primary.as_bytes()[0];
-            if primary == wanted && rec(chars, ci + 1, query, qi + 1) {
+            if primary == wanted && rec(next, query, qi + 1) {
                 return true;
             }
             if let Some(alternate) = reading.alternate {
                 let initial = alternate.as_bytes()[0];
-                if initial != primary && initial == wanted && rec(chars, ci + 1, query, qi + 1) {
+                if initial != primary && initial == wanted && rec(next, query, qi + 1) {
                     return true;
                 }
             }
             return false;
         }
-        rec(chars, ci + 1, query, qi)
+        rec(next, query, qi)
     }
 
-    rec(chars, start, query.as_bytes(), 0)
+    name.get(start_byte..)
+        .is_some_and(|tail| rec(tail, query, 0))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn class(name: &str, query: &str, mode: MatchMode) -> Option<MatchClass> {
-        match_name(name, query, mode)
-    }
-
-    #[test]
-    fn bands_stay_wider_than_the_usage_boost() {
-        assert_eq!(MatchClass::ExactPrefix.base(), 8_000);
-        assert_eq!(MatchClass::HanSubstring.base(), 6_000);
-        assert_eq!(MatchClass::FullPinyin.base(), 4_000);
-        assert_eq!(MatchClass::Initials.base(), 2_000);
-        assert_eq!(
-            MatchClass::ExactPrefix.base() - MatchClass::HanSubstring.base(),
-            2_000
-        );
-        assert_eq!(
-            MatchClass::HanSubstring.base() - MatchClass::FullPinyin.base(),
-            2_000
-        );
-        assert_eq!(
-            MatchClass::FullPinyin.base() - MatchClass::Initials.base(),
-            2_000
-        );
-        assert!(MatchClass::Initials.base() - 699 > MatchClass::LiteralSubstring.base());
-        assert!(MatchClass::ExactPrefix < MatchClass::HanSubstring);
-        assert!(MatchClass::Initials < MatchClass::LiteralSubstring);
-    }
-
-    #[test]
-    fn project_names_match_full_pinyin_initials_and_reject_mid_syllable() {
-        assert_eq!(
-            class("项目计划.md", "xiangmu", MatchMode::Search),
-            Some(MatchClass::FullPinyin)
-        );
-        assert_eq!(
-            class("项目计划.md", "xiangm", MatchMode::Search),
-            Some(MatchClass::FullPinyin)
-        );
-        assert_eq!(
-            class("项目计划.md", "XM", MatchMode::Browse),
-            Some(MatchClass::Initials)
-        );
-        assert_eq!(
-            class("项目计划.md", "xmjh", MatchMode::Search),
-            Some(MatchClass::Initials)
-        );
-        assert_eq!(class("项目计划.md", "angmu", MatchMode::Search), None);
-        assert_eq!(class("项目", "x", MatchMode::Search), None);
-        assert_eq!(
-            class("项目", "x", MatchMode::Browse),
-            Some(MatchClass::FullPinyin)
-        );
-        assert_eq!(
-            class("文档", "wd", MatchMode::Search),
-            Some(MatchClass::Initials)
-        );
-        assert_eq!(
-            class("文档", "wendang", MatchMode::Search),
-            Some(MatchClass::FullPinyin)
-        );
-        assert_eq!(
-            class("文档", "wend", MatchMode::Browse),
-            Some(MatchClass::FullPinyin)
-        );
-        assert_eq!(class("文档", "dang", MatchMode::Search), None);
-        assert_eq!(
-            class("一", "yi", MatchMode::Browse),
-            Some(MatchClass::FullPinyin)
-        );
-    }
-
-    #[test]
-    fn polyphonic_pairs_match_and_third_readings_do_not() {
-        for (name, query) in [
-            ("重", "zhong"),
-            ("重", "chong"),
-            ("长", "chang"),
-            ("长", "zhang"),
-            ("行", "xing"),
-            ("行", "hang"),
-            ("重庆", "chongqing"),
-            ("重庆", "zhongqing"),
-            ("重庆", "cq"),
-            ("重庆", "zq"),
-            ("银行", "yh"),
-            ("银行", "yinhang"),
-            ("行动", "xd"),
-            ("长城", "changcheng"),
-            ("成长", "chengzhang"),
-            ("成长", "cz"),
-        ] {
-            assert!(
-                class(name, query, MatchMode::Browse).is_some(),
-                "{name} should match {query}"
-            );
-        }
-        assert_eq!(class("重", "tong", MatchMode::Browse), None);
-        assert_eq!(class("行", "heng", MatchMode::Browse), None);
-        assert_eq!(
-            class("重庆", "cq", MatchMode::Search),
-            Some(MatchClass::Initials)
-        );
-    }
-
-    #[test]
-    fn anchors_skip_leading_noise_but_not_an_earlier_han_run() {
-        assert_eq!(
-            class("2024项目.pdf", "xm", MatchMode::Search),
-            Some(MatchClass::Initials)
-        );
-        assert_eq!(
-            class("2024项目.pdf", "xiangmu", MatchMode::Search),
-            Some(MatchClass::FullPinyin)
-        );
-        assert_eq!(class("备份项目.md", "xm", MatchMode::Search), None);
-        assert_eq!(class("备份项目.md", "xiangmu", MatchMode::Search), None);
-        assert_eq!(class("备份-项目.md", "xm", MatchMode::Search), None);
-        assert_eq!(
-            class("备份-项目.md", "xm", MatchMode::Browse),
-            Some(MatchClass::Initials)
-        );
-        assert_eq!(
-            class("备份-项目.md", "xiangmu", MatchMode::Search),
-            Some(MatchClass::FullPinyin)
-        );
-        assert_eq!(class("about.txt", "xm", MatchMode::Search), None);
-        assert_eq!(class("about.txt", "ou", MatchMode::Browse), None);
-        assert_eq!(
-            class("about.txt", "ou", MatchMode::Search),
-            Some(MatchClass::LiteralSubstring)
-        );
-        assert_eq!(
-            class("项目plan.md", "xiangmuplan", MatchMode::Search),
-            Some(MatchClass::FullPinyin)
-        );
-        assert_eq!(class("项目plan.md", "xmp", MatchMode::Search), None);
-        assert_eq!(
-            class("项-目", "xiangmu", MatchMode::Search),
-            Some(MatchClass::FullPinyin)
-        );
-        assert_eq!(
-            class("项目计划.md", "计划", MatchMode::Browse),
-            Some(MatchClass::HanSubstring)
-        );
-        assert_eq!(
-            class("项目计划.md", "项目", MatchMode::Browse),
-            Some(MatchClass::ExactPrefix)
-        );
-    }
-}
+mod tests;

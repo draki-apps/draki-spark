@@ -1,33 +1,15 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::collections::VecDeque;
-
-use std::future::poll_fn;
-
-use std::io::Read;
-
-use std::path::{Component, Path, PathBuf};
-
-use std::pin::Pin;
-
-use std::sync::{Arc, Mutex, OnceLock};
-
-use std::task::Poll;
-
-use std::time::{Duration, Instant};
-
-use serde::{Deserialize, Serialize};
-
-use tokio::io::{AsyncRead, ReadBuf};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use tokio_util::sync::CancellationToken;
 
-use crate::model::{ItemAction, ItemKind, NamedAction, SearchItem, TriggerBadge, TriggerKind};
+use crate::model::{SearchItem, TriggerBadge};
 
-use crate::pinyin::{MatchClass, MatchMode};
-
-#[allow(unused_imports)]
-use super::*;
+use super::{
+    browse_target, cached_file_names, files_badge, is_pinyin_index_query, list_directory,
+    lock_file_search_cache, lock_pinyin_index, mdfind_search, normalize_cache_query,
+    pinyin_index_hits, store_file_names, walk_blocking,
+};
 
 pub(super) fn effective_home_dir() -> Option<PathBuf> {
     crate::bdd_fixture::active()
@@ -44,8 +26,17 @@ pub fn is_windows_drive_path(raw: &str) -> bool {
         && matches!(bytes[2], b'/' | b'\\')
 }
 
+/// True when `raw` starts with a Windows UNC prefix like `\\server\share` or `\\?\C:\dir`.
+pub fn is_windows_unc_path(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    bytes.len() >= 3 && bytes[0] == b'\\' && bytes[1] == b'\\' && bytes[2] != b'\\'
+}
+
 pub(super) fn is_windows_drive_root(raw: &str) -> bool {
-    is_windows_drive_path(raw) && raw[2..].bytes().all(|byte| matches!(byte, b'/' | b'\\'))
+    is_windows_drive_path(raw)
+        && raw
+            .get(2..)
+            .is_some_and(|tail| tail.bytes().all(|byte| matches!(byte, b'/' | b'\\')))
 }
 
 /// Replaces a home-directory prefix with `~`.
@@ -53,31 +44,60 @@ pub fn shorten_home_path(path: &str) -> String {
     let Some(home) = effective_home_dir() else {
         return path.to_string();
     };
+    shorten_with_home(path, &home)
+}
+
+pub(super) fn shorten_with_home(path: &str, home: &Path) -> String {
     let input = Path::new(path);
     if input == home {
         return "~".to_string();
     }
-    match input.strip_prefix(&home) {
-        Ok(rest) => {
-            let rel = rest.to_string_lossy().replace('\\', "/");
+    if let Ok(rest) = input.strip_prefix(home) {
+        let rel = rest.to_string_lossy().replace('\\', "/");
+        let rel = rel.trim_matches('/');
+        return if rel.is_empty() {
+            "~".to_string()
+        } else {
+            format!("~/{rel}")
+        };
+    }
+    // Cross-OS Windows drive/UNC home prefix matching when slash styles or drive letter cases differ.
+    let home_str = home.to_string_lossy();
+    if (is_windows_drive_path(path) && is_windows_drive_path(&home_str))
+        || (is_windows_unc_path(path) && is_windows_unc_path(&home_str))
+    {
+        let norm_path = normalize_windows_key(path);
+        let norm_home = normalize_windows_key(&home_str);
+        if norm_path == norm_home {
+            return "~".to_string();
+        }
+        let home_prefix = if norm_home.ends_with('/') {
+            norm_home
+        } else {
+            format!("{norm_home}/")
+        };
+        if let Some(rel) = norm_path.strip_prefix(&home_prefix) {
             let rel = rel.trim_matches('/');
-            if rel.is_empty() {
+            return if rel.is_empty() {
                 "~".to_string()
             } else {
                 format!("~/{rel}")
-            }
+            };
         }
-        Err(_) => path.to_string(),
     }
+    path.to_string()
 }
 
-/// True when the trimmed query starts a filesystem browse (`/`, `~`, or `C:/`).
+/// True when the trimmed query starts a filesystem browse (`/`, `~`, `C:/`, or `\\server\share`).
 pub fn is_path_browse_query(raw: &str) -> bool {
     let trimmed = raw.trim();
-    trimmed.starts_with('/') || trimmed.starts_with('~') || is_windows_drive_path(trimmed)
+    trimmed.starts_with('/')
+        || trimmed.starts_with('~')
+        || is_windows_drive_path(trimmed)
+        || is_windows_unc_path(trimmed)
 }
 
-/// Lists one directory level for a `/`, `~`, or drive-letter query.
+/// Lists one directory level for a `/`, `~`, drive-letter, or UNC query.
 pub fn browse_path(raw: &str, limit: usize) -> (TriggerBadge, Vec<SearchItem>) {
     browse_path_with_pin(raw, limit, None)
 }
@@ -100,15 +120,46 @@ pub fn browse_path_with_pin(
     (badge, items)
 }
 
-/// True when two filesystem paths name the same entry, ignoring a trailing slash.
+pub(super) fn normalize_windows_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if is_windows_drive_root(trimmed) {
+        let drive = (trimmed.as_bytes()[0]).to_ascii_uppercase() as char;
+        return format!("{drive}:/");
+    }
+    if is_windows_drive_path(trimmed) {
+        let drive = (trimmed.as_bytes()[0]).to_ascii_uppercase() as char;
+        let tail = trimmed
+            .get(2..)
+            .unwrap_or("")
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_owned();
+        return if tail.is_empty() {
+            format!("{drive}:/")
+        } else {
+            format!("{drive}:{tail}")
+        };
+    }
+    if is_windows_unc_path(trimmed) {
+        let body = trimmed
+            .trim_start_matches('\\')
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_owned();
+        return format!("//{body}");
+    }
+    trimmed.trim_end_matches(['/', '\\']).to_string()
+}
+
+/// True when two filesystem paths name the same entry, ignoring a trailing separator.
 pub fn equivalent_paths(left: &str, right: &str) -> bool {
     fn key(raw: &str) -> String {
         let trimmed = raw.trim();
         if trimmed == "/" {
             return "/".to_string();
         }
-        if is_windows_drive_root(trimmed) {
-            return format!("{}:/", trimmed.as_bytes()[0] as char);
+        if is_windows_drive_path(trimmed) || is_windows_unc_path(trimmed) {
+            return normalize_windows_key(trimmed);
         }
         trimmed.trim_end_matches(['/', '\\']).to_string()
     }
@@ -118,8 +169,8 @@ pub fn equivalent_paths(left: &str, right: &str) -> bool {
         return true;
     }
     match (
-        std::fs::canonicalize(&left_key),
-        std::fs::canonicalize(&right_key),
+        std::fs::canonicalize(left.trim()),
+        std::fs::canonicalize(right.trim()),
     ) {
         (Ok(left), Ok(right)) => left == right,
         _ => false,
@@ -140,7 +191,8 @@ pub async fn search_files(query: &str, limit: usize, cancel: CancellationToken) 
 
 /// Drops cached filename-search results so later queries read the filesystem again.
 pub fn clear_search_cache() {
-    lock_file_search_cache().entries.clear();
+    lock_file_search_cache().clear();
+    lock_pinyin_index().snapshot = None;
 }
 
 pub(super) async fn search_file_names(
@@ -154,7 +206,7 @@ pub(super) async fn search_file_names(
     if trimmed.is_empty() || limit == 0 || cancel.is_cancelled() {
         return Vec::new();
     }
-    let normalized = trimmed.to_lowercase();
+    let normalized = normalize_cache_query(trimmed);
     if let Some(hit) = cached_file_names(root, &normalized, limit) {
         return hit;
     }
@@ -232,7 +284,7 @@ pub(super) fn merge_search_items(
             .then_with(|| left.title.cmp(&right.title))
             .then_with(|| left.id.cmp(&right.id))
     });
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::with_capacity(literal.len());
     literal.retain(|item| seen.insert(item.id.clone()));
     if literal.len() > limit {
         literal.truncate(limit);
@@ -252,100 +304,4 @@ pub(super) async fn walk_files(
     tokio::task::spawn_blocking(move || walk_blocking(&root, &query, limit, &cancel))
         .await
         .unwrap_or_default()
-}
-
-pub(super) fn cached_file_names(root: &Path, query: &str, limit: usize) -> Option<Vec<SearchItem>> {
-    lock_file_search_cache().get(root, query, limit, Instant::now())
-}
-
-pub(super) fn store_file_names(root: &Path, query: &str, limit: usize, items: &[SearchItem]) {
-    lock_file_search_cache().insert(
-        root.to_path_buf(),
-        query.to_string(),
-        limit,
-        items.to_vec(),
-        Instant::now(),
-    );
-}
-
-pub(super) fn lock_file_search_cache() -> std::sync::MutexGuard<'static, FileSearchCache> {
-    file_search_cache()
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-}
-
-pub(super) fn file_search_cache() -> &'static Mutex<FileSearchCache> {
-    static CACHE: OnceLock<Mutex<FileSearchCache>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(FileSearchCache::default()))
-}
-
-#[derive(Default)]
-pub(super) struct FileSearchCache {
-    pub(super) entries: VecDeque<CachedFileSearch>,
-}
-
-pub(super) struct CachedFileSearch {
-    pub(super) root: PathBuf,
-    pub(super) query: String,
-    pub(super) limit: usize,
-    pub(super) items: Vec<SearchItem>,
-    pub(super) stored_at: Instant,
-}
-
-impl CachedFileSearch {
-    pub(super) fn matches(&self, root: &Path, query: &str, limit: usize) -> bool {
-        self.limit == limit && self.query == query && self.root == root
-    }
-
-    pub(super) fn fresh(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.stored_at) < SEARCH_CACHE_TTL
-    }
-}
-
-impl FileSearchCache {
-    pub(super) fn get(
-        &mut self,
-        root: &Path,
-        query: &str,
-        limit: usize,
-        now: Instant,
-    ) -> Option<Vec<SearchItem>> {
-        self.purge_expired(now);
-        let position = self.position(root, query, limit)?;
-        Some(self.entries[position].items.clone())
-    }
-
-    pub(super) fn insert(
-        &mut self,
-        root: PathBuf,
-        query: String,
-        limit: usize,
-        items: Vec<SearchItem>,
-        now: Instant,
-    ) {
-        self.purge_expired(now);
-        if let Some(position) = self.position(&root, &query, limit) {
-            self.entries.remove(position);
-        }
-        while self.entries.len() >= SEARCH_CACHE_CAPACITY {
-            self.entries.pop_front();
-        }
-        self.entries.push_back(CachedFileSearch {
-            root,
-            query,
-            limit,
-            items,
-            stored_at: now,
-        });
-    }
-
-    pub(super) fn purge_expired(&mut self, now: Instant) {
-        self.entries.retain(|entry| entry.fresh(now));
-    }
-
-    pub(super) fn position(&self, root: &Path, query: &str, limit: usize) -> Option<usize> {
-        self.entries
-            .iter()
-            .position(|entry| entry.matches(root, query, limit))
-    }
 }

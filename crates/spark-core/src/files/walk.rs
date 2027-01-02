@@ -1,26 +1,61 @@
-#![allow(unused_imports)]
-#[allow(unused_imports)]
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::future::poll_fn;
-use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, OnceLock};
 use std::task::Poll;
-use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio_util::sync::CancellationToken;
 
-use crate::model::{ItemAction, ItemKind, NamedAction, SearchItem, TriggerBadge, TriggerKind};
+use crate::model::SearchItem;
 use crate::pinyin::{MatchClass, MatchMode};
 
-#[allow(unused_imports)]
-use super::*;
+#[cfg(test)]
+use super::CANCEL_WALK_AFTER_VISITS;
+#[cfg(not(unix))]
+use super::normalize_lexical;
+use super::{MAX_WALK_DEPTH, MAX_WALK_VISITS, ScoredName, rank_scored};
 
 const WALK_CANDIDATE_POOL_CAP: usize = 512;
 const MDFIND_CANDIDATE_POOL_MIN: usize = 128;
+const MDFIND_CANDIDATE_POOL_MAX: usize = 2_048;
+const MAX_MDFIND_LINE_BYTES: usize = 16 * 1024;
+
+/// Detects directory traversal loops caused by symlinks, junctions, bind mounts, or firmlinks.
+#[derive(Default)]
+pub(super) struct VisitedDirs {
+    #[cfg(unix)]
+    seen: HashSet<(u64, u64)>,
+    #[cfg(not(unix))]
+    seen: HashSet<PathBuf>,
+}
+
+impl VisitedDirs {
+    pub(super) fn enter(&mut self, dir: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let Ok(meta) = std::fs::metadata(dir) else {
+                return false;
+            };
+            if !meta.is_dir() {
+                return false;
+            }
+            self.seen.insert((meta.dev(), meta.ino()))
+        }
+        #[cfg(not(unix))]
+        {
+            let Ok(meta) = std::fs::metadata(dir) else {
+                return false;
+            };
+            if !meta.is_dir() {
+                return false;
+            }
+            let key = std::fs::canonicalize(dir).unwrap_or_else(|_| normalize_lexical(dir));
+            self.seen.insert(key)
+        }
+    }
+}
 
 pub(super) fn walk_blocking(
     root: &Path,
@@ -34,13 +69,17 @@ pub(super) fn walk_blocking(
     let pool_cap = limit
         .saturating_mul(16)
         .clamp(WALK_CANDIDATE_POOL_CAP, MAX_WALK_VISITS);
-    let mut queue = std::collections::VecDeque::from([(root.to_path_buf(), 0_u8)]);
+    let mut visited_dirs = VisitedDirs::default();
+    let mut queue = VecDeque::from([(root.to_path_buf(), 0_u8)]);
     let mut found = Vec::new();
     let mut exact_prefix_hits = 0_usize;
     let mut visited = 0_usize;
     while let Some((dir, depth)) = queue.pop_front() {
         if cancel.is_cancelled() || exact_prefix_hits >= pool_cap || visited >= MAX_WALK_VISITS {
             break;
+        }
+        if !visited_dirs.enter(&dir) {
+            continue;
         }
         let Ok(read) = std::fs::read_dir(&dir) else {
             continue;
@@ -52,14 +91,24 @@ pub(super) fn walk_blocking(
             if cancel.is_cancelled() || exact_prefix_hits >= pool_cap || visited > MAX_WALK_VISITS {
                 break;
             }
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
             let is_symlink = file_type.is_symlink();
             let is_dir = file_type.is_dir();
-            if let Some(class) = crate::pinyin::match_name(&name, query, MatchMode::Search)
+            let raw_name = entry.file_name();
+            let name_cow = raw_name.to_string_lossy();
+            if name_cow == "." || name_cow == ".." {
+                continue;
+            }
+            let descend =
+                is_dir && !is_symlink && depth + 1 < MAX_WALK_DEPTH && should_descend(&name_cow);
+            let matched = crate::pinyin::match_name(&name_cow, query, MatchMode::Search);
+            if matched.is_none() && !descend {
+                continue;
+            }
+            let path = entry.path();
+            if let Some(class) = matched
                 && (found.len() < pool_cap || class < MatchClass::LiteralSubstring)
             {
                 if class == MatchClass::ExactPrefix {
@@ -67,12 +116,12 @@ pub(super) fn walk_blocking(
                 }
                 found.push(ScoredName {
                     class,
-                    name: name.clone(),
+                    name: name_cow.into_owned(),
                     path: path.clone(),
                     is_dir,
                 });
             }
-            if is_dir && !is_symlink && depth + 1 < MAX_WALK_DEPTH && should_descend(&name) {
+            if descend {
                 queue.push_back((path, depth + 1));
             }
         }
@@ -103,7 +152,9 @@ pub(super) async fn mdfind_search(
     if cancel.is_cancelled() {
         return Some(Vec::new());
     }
-    let pool_limit = limit.saturating_mul(8).max(MDFIND_CANDIDATE_POOL_MIN);
+    let pool_limit = limit
+        .saturating_mul(8)
+        .clamp(MDFIND_CANDIDATE_POOL_MIN, MDFIND_CANDIDATE_POOL_MAX);
     let mut child = spawn_mdfind(home, query)?;
     let Some(stdout) = child.stdout.take() else {
         let _ = child.start_kill();
@@ -159,6 +210,7 @@ pub(super) async fn read_stdout_lines(
     let mut pending = Vec::new();
     let mut lines = Vec::new();
     let mut storage = [0_u8; 8192];
+    let mut discarding_oversized = false;
     loop {
         if lines.len() >= limit {
             break;
@@ -175,12 +227,29 @@ pub(super) async fn read_stdout_lines(
         if read == 0 {
             break;
         }
-        pending.extend_from_slice(&storage[..read]);
+        let mut chunk = &storage[..read];
+        if discarding_oversized {
+            if let Some(pos) = chunk.iter().position(|byte| *byte == b'\n') {
+                chunk = &chunk[pos + 1..];
+                discarding_oversized = false;
+            } else {
+                continue;
+            }
+        }
+        pending.extend_from_slice(chunk);
         if drain_lines(&mut pending, &mut lines, limit) {
             break;
         }
+        if pending.len() > MAX_MDFIND_LINE_BYTES {
+            pending.clear();
+            discarding_oversized = true;
+        }
     }
-    if lines.len() < limit && !pending.is_empty() {
+    if !discarding_oversized
+        && lines.len() < limit
+        && !pending.is_empty()
+        && pending.len() <= MAX_MDFIND_LINE_BYTES
+    {
         if pending.last() == Some(&b'\r') {
             pending.pop();
         }
@@ -203,7 +272,7 @@ pub(super) fn drain_lines(pending: &mut Vec<u8>, lines: &mut Vec<String>, limit:
         if line.last() == Some(&b'\r') {
             line.pop();
         }
-        if line.is_empty() {
+        if line.is_empty() || line.len() > MAX_MDFIND_LINE_BYTES {
             continue;
         }
         lines.push(String::from_utf8_lossy(&line).into_owned());
@@ -219,19 +288,21 @@ pub(super) async fn classify_paths(
 ) -> Vec<SearchItem> {
     let cancel = cancel.clone();
     let query = query.to_string();
+    let query_is_ascii = query.is_ascii();
     tokio::task::spawn_blocking(move || {
-        let mut found = Vec::new();
+        let mut found = Vec::with_capacity(paths.len());
         for path in paths {
             if cancel.is_cancelled() {
                 break;
             }
-            let is_dir = Path::new(&path).is_dir();
-            let name = Path::new(&path)
+            let path_ref = Path::new(&path);
+            let is_dir = path_ref.is_dir();
+            let name = path_ref
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.clone());
             let class = crate::pinyin::match_name(&name, &query, MatchMode::Search).unwrap_or(
-                if query.bytes().all(|byte| byte.is_ascii()) {
+                if query_is_ascii {
                     MatchClass::LiteralSubstring
                 } else {
                     MatchClass::HanSubstring
@@ -256,6 +327,7 @@ mod walk_pool_tests {
 
     #[test]
     fn walk_blocking_does_not_drop_deeper_exact_matches_after_shallow_substrings() {
+        let _guard = crate::files::tests_support::cache_test_lock();
         let root = tempfile::tempdir().expect("tempdir");
         for idx in 0..24 {
             let shallow = root.path().join(format!("archive_{idx:02}_report_bak.txt"));

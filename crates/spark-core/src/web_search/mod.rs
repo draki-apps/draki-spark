@@ -1,10 +1,19 @@
 //! Keyword web-search providers and empty-result fallbacks.
 
+mod url_template;
+
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::model::{ItemAction, ItemKind, NamedAction, SearchItem, TriggerBadge, TriggerKind};
+
+use url_template::{
+    MAX_WEB_SEARCH_CONFIG_BYTES, apply_template, normalize_http_scheme, read_bounded_text,
+};
+pub use url_template::{encode_query_rfc3986, is_allowed_search_url_template};
+
+const MAX_CUSTOM_ENGINES: usize = 128;
 
 /// One configurable search engine. `%s` in `url_template` is replaced with the encoded query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,9 +43,10 @@ impl WebSearchRegistry {
 
     /// Loads a JSON array, `{ "engines": [...] }`, or TOML `[[engines]]` document.
     ///
-    /// Missing, empty, invalid, and empty lists fall back to [`Self::with_defaults`].
+    /// Missing, oversized, corrupt, or empty/disallowed engine lists fall back to
+    /// [`Self::with_defaults`].
     pub fn load_or_default(path: &Path) -> Self {
-        let Ok(text) = std::fs::read_to_string(path) else {
+        let Some(text) = read_bounded_text(path, MAX_WEB_SEARCH_CONFIG_BYTES) else {
             return Self::with_defaults();
         };
         match parse_engine_list(&text) {
@@ -58,7 +68,9 @@ impl WebSearchRegistry {
         }
         let (keyword, query) = split_keyword(trimmed);
         let engine = self.engines.iter().find(|engine| {
-            !engine.keyword.is_empty() && engine.keyword.eq_ignore_ascii_case(keyword)
+            !engine.keyword.is_empty()
+                && engine.keyword.eq_ignore_ascii_case(keyword)
+                && is_allowed_search_url_template(&engine.url_template)
         })?;
         let url = apply_template(&engine.url_template, query);
         let item = web_item(engine, query, &url, 8_000);
@@ -73,7 +85,9 @@ impl WebSearchRegistry {
         }
         self.engines
             .iter()
-            .filter(|engine| engine.is_fallback)
+            .filter(|engine| {
+                engine.is_fallback && is_allowed_search_url_template(&engine.url_template)
+            })
             .enumerate()
             .map(|(index, engine)| {
                 let url = apply_template(&engine.url_template, query);
@@ -164,29 +178,59 @@ fn parse_engine_list(text: &str) -> Option<Vec<WebSearchEngine>> {
     if text.is_empty() {
         return None;
     }
-    if let Ok(engines) = serde_json::from_str::<Vec<WebSearchEngine>>(text) {
-        return Some(engines);
+    let raw_engines = if let Ok(engines) = serde_json::from_str::<Vec<WebSearchEngine>>(text) {
+        engines
+    } else if let Ok(document) = serde_json::from_str::<EngineDocument>(text) {
+        document.engines
+    } else {
+        toml::from_str::<EngineDocument>(text).ok()?.engines
+    };
+    let sanitized: Vec<WebSearchEngine> = raw_engines
+        .into_iter()
+        .filter_map(sanitize_engine)
+        .take(MAX_CUSTOM_ENGINES)
+        .collect();
+    (!sanitized.is_empty()).then_some(sanitized)
+}
+
+fn sanitize_engine(raw: WebSearchEngine) -> Option<WebSearchEngine> {
+    let id = raw.id.trim();
+    let name = raw.name.trim();
+    let keyword = raw.keyword.trim();
+    let url_template = normalize_http_scheme(raw.url_template.trim());
+    let icon_key = raw.icon_key.trim();
+    let accent_hex = raw.accent_hex.trim();
+
+    if id.is_empty() || name.is_empty() {
+        return None;
     }
-    if let Ok(document) = serde_json::from_str::<EngineDocument>(text) {
-        return Some(document.engines);
+    if [id, name, keyword, icon_key, accent_hex]
+        .iter()
+        .any(|field| field.chars().any(char::is_control))
+    {
+        return None;
     }
-    toml::from_str::<EngineDocument>(text)
-        .ok()
-        .map(|document| document.engines)
+    if keyword.chars().any(char::is_whitespace) {
+        return None;
+    }
+    if !is_allowed_search_url_template(&url_template) {
+        return None;
+    }
+    Some(WebSearchEngine {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        keyword: keyword.to_owned(),
+        url_template,
+        icon_key: icon_key.to_owned(),
+        accent_hex: accent_hex.to_owned(),
+        is_fallback: raw.is_fallback,
+    })
 }
 
 fn split_keyword(input: &str) -> (&str, &str) {
     match input.split_once(char::is_whitespace) {
         Some((keyword, rest)) => (keyword, rest.trim()),
         None => (input, ""),
-    }
-}
-
-fn apply_template(template: &str, query: &str) -> String {
-    let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
-    match template.split_once("%s") {
-        Some((head, tail)) => format!("{head}{encoded}{tail}"),
-        None => template.to_string(),
     }
 }
 
@@ -247,10 +291,8 @@ fn web_item(engine: &WebSearchEngine, query: &str, url: &str, score: i64) -> Sea
             action: ItemAction::CopyText {
                 text: url.to_string(),
             },
-
             icon_key: None,
         }],
-
         control: None,
     }
 }
