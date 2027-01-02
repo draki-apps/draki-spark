@@ -6,17 +6,20 @@ Licensed under GNU General Public License v2.0 (`GPL-2.0-only`). See [LICENSE](L
 
 ## Highlights
 
-- **Core Launcher Platform ("Base + 37 Toggleable WASM Plugins")**: Native app & system command indexing, files & 64-item File Buffer (`buf`), Global Single-Letter Marks (`mk` / `'`), Numbat calculator/unit conversion, web search, SQLite clipboard + OCR history, and 37 sandboxed `wasm32-wasip2` plugins — every capability can be switched ON or OFF independently (`plugins_state.json`).
+- **Core Launcher Platform ("Base + 38 Toggleable WASM Plugins")**: Native app & system command indexing with Pinyin matching and persistent SQLite frecency (`frecency.sqlite`), files & 64-item File Buffer (`buf`), Global Single-Letter Marks (`mk` / `'`), Numbat calculator/unit conversion, web search, SQLite clipboard + OCR history, and 38 sandboxed `wasm32-wasip2` plugins — every plugin can be switched ON or OFF independently (`plugins_state.json`).
+- **Cross-OS Keyboard Ergonomics & Internationalization**: Stacked layered context tool switching with `Tab` / `Shift+Tab`, `CmdOrCtrl+K` Action Drawer, `CmdOrCtrl+P` preview toggle, tiered `Esc`, and optional `vim_mode` with Normal/Insert navigation and Leap labels. UI strings live in external `locales/en.json` and `locales/zh-CN.json` catalogs, with System, English, and Simplified Chinese selection in **Settings → General**.
+- **Quick AI**: BYOK streaming for OpenAI, Anthropic, Gemini, OpenRouter, OpenAI-compatible endpoints, and local Ollama, with configurable base URLs and models, OS-secret-store API keys, built-in commands (`fix`, `summarize`, `explain`, `translate`, `concise`), and custom prompt commands.
+- **Quick Notes (`note` / `notes` / `memo`)**: A sandboxed Markdown scratchpad and note manager backed by the shared `NotesStore`, with `#tag` filtering, pinning, timestamped capture, and portable `$CONFIG/notes/*.md` files. With WebDAV Notes Sync enabled, edits use 15-second debounced auto-sync with ETag optimistic locking and conflict-safe copies rather than overwriting divergent edits.
 - **3-OS Desktop Parity (macOS · Windows 10/11 · Linux GNOME)**:
   - **Apps & Icons**: macOS `.app` & System Settings; Windows Start Menu `.lnk`, `AppxManifest.xml` (`SystemApps` / `WindowsApps`), and `.exe` indexing with 64×64 Win32 Shell icons; Linux XDG, **Flatpak**, and **Snap** `.desktop` discovery with `Exec=` deduplication, `gsettings` icon themes, and `rsvg-convert` caching.
   - **Foreground Context & Paste**: Captures selections and working directories from Finder / File Explorer (`Shell.Application`) / GNOME Files (`org.freedesktop.FileManager1`) and active terminals (`proc_pidinfo` / Windows PEB CWD / Linux `/proc/<pid>/cwd` + `tmux`), plus direct paste restoration (`⌘V`, Win32 `SendInput` `Ctrl+V`, and `wtype` / `ydotool` / `xdotool`).
   - **Window & System Control**: 12-preset Window Management (`wm`) and Window Switcher (`win`) across macOS Accessibility, Win32 + DWM border compensation, GNOME Shell (`org.gnome.Shell.Extensions.Windows` / `Eval`), and X11 (`wmctrl` / `xdotool`), plus live inline OS toggles (`sys`).
-  - **Secrets, Media & Browsers**: Keychain / Win32 Credential Manager (`advapi32`) / GNOME Keyring (`secret-tool`), native eyedroppers & OCR (`NSColorSampler` + Vision, Win32 `GetPixel`/`BitBlt` + WinRT `Windows.Media.Ocr`, `xdg-desktop-portal` + `tesseract`), and live browser tabs via AppleScript, Chromium CDP (`--remote-debugging-port=9222` / `DevToolsActivePort`), and native Firefox `mozLz40` session stores.
-- **Power-User File Workflows & Rich Split Preview**: Live `/` / `~` / `C:\` directory browsing with `Tab` tool ring (`Files` → `rg` → `crate` / `npm`), syntax-highlighted code (`syntect`), PDF/SVG/font/ZIP previews, Quick Look (`⌘Y` on macOS), Windows `IShellItemImageFactory` thumbnails, Linux Freedesktop cache + `pdftoppm` / `rsvg-convert`, and **File Buffer (`buf`)** batch copy/move/zip/trash (Finder Trash, Windows Recycle Bin, `gio trash`).
+  - **Secrets, Media & Browsers**: OS secret stores (macOS Keychain, Windows Credential Manager, GNOME Keyring / Secret Service), native eyedroppers & OCR (`NSColorSampler` + Vision, Win32 `GetPixel`/`BitBlt` + WinRT `Windows.Media.Ocr`, `xdg-desktop-portal` + `tesseract`), and live browser tabs via AppleScript, Chromium CDP (`--remote-debugging-port=9222` / `DevToolsActivePort`), and native Firefox `mozLz40` session stores.
+- **Power-User File Workflows & Rich Split Preview**: Live `/` / `~` / `C:\` directory browsing with a stacked layered context tool switcher (`Tab` / `Shift+Tab`: `Files` → `rg` → manifest tools such as `crate` / `npm`), syntax-highlighted code (`syntect`), PDF/SVG/font/ZIP previews, rich split previews for non-file rows (clipboard, snippets, bookmarks, browser history, devtools, JWT/certificates, and AI results), multi-span Live Grep match highlighting, Quick Look (`Cmd+Y` on macOS), Windows `IShellItemImageFactory` thumbnails, Linux Freedesktop cache + `pdftoppm` / `rsvg-convert`, and **File Buffer (`buf`)** batch copy/move/zip/trash (Finder Trash, Windows Recycle Bin, `gio trash`).
 - **Launch at Login (`draki-plugin-autostart`) & Differential Updates (`updater-plus`)**:
   - **Launch at Login**: Toggle in **Settings → General** to register `dev.draki.spark` with `--hidden` silent startup across macOS LaunchAgents, Windows Registry, and Linux XDG autostart (reconciled live on Settings open).
   - **Verified Differential Updates**: FastCDC `.blockmap` differential patching against a bounded 1-archive verified baseline cache (`<cache_dir>/spark/updates/baseline/` or `$SPARK_CONFIG_DIR/updates/baseline/`), HTTPS GitHub release host pinning, SHA-256 + Ed25519 verification, and `codesign`-verified atomic `Spark.app` bundle swaps from `.app.tar.gz` on macOS.
-- **Sandboxed Async Data-Only WASM Plugins (`wasm32-wasip2`)**: Wasmtime component model with epoch interruption, memory caps, default-deny HTTPS domain allowlists with DNS SSRF validation, scoped filesystem/command capabilities, and bundled MDX help guides in **Settings → Help**.
+- **Security, Sync & Sandboxing**: WebDAV passwords, GitHub PATs, and Quick AI provider keys are kept in the OS secret store and never echoed back to the UI; GitHub always uses HTTPS, and WebDAV/provider URLs enforce HTTPS by default (WebDAV plain HTTP requires an explicit opt-in and is limited to localhost or private LAN hosts). Wasmtime components use epoch interruption, memory caps, default-deny HTTPS domain allowlists with DNS SSRF validation, scoped filesystem/command capabilities, and bundled MDX help guides in **Settings → Help**.
 
 ## Install & Build
 
@@ -52,31 +55,70 @@ mise run dev
 | `gg` / `ddg` / `wiki` / `yt` | Web Search | Core | Animated logo pills + custom search engines |
 | `cb` / `Alt+Cmd+V` (`Ctrl+Shift+V`) | Clipboard History | Core | WAL SQLite, password-manager exclusion, background image OCR |
 | `/` / `~` / `C:\` / `f` / `buf` | Files & File Buffer | Core | Split preview, Quick Look / Shell / Freedesktop thumbnails, batch trash |
-| `sys` | System Controls | WASM | Live inline switches on macOS (11), Windows (9), and Linux GNOME (7) |
-| `wm` / `win` | Window Manager & Switcher | WASM | macOS AX, Win32 + DWM compensation, GNOME Shell / X11 |
-| `menu` | Menu Bar Search | WASM | Frontmost app menu hierarchy search (`AXMenuBar` on macOS) |
-| `bm` / `hist` / `tab` | Bookmarks, History & Live Tabs | WASM | Chromium (CDP `9222`), Firefox (`mozLz40`), Safari; Flatpak & Snap |
-| `proj` | Editor Projects | WASM | Recent VS Code, Cursor, Windsurf, Zed & JetBrains workspaces |
-| `otp` / `bw` | TOTP Vault & Bitwarden | WASM | Argon2id + AES-256-GCM (`Keychain` / `advapi32` / `secret-tool`) & `bw` CLI |
-| `color` / `ocr` / `qr` / `clip` | Eyedropper, OCR, QR & Clipper | WASM | Native screen sampler, Vision / WinRT / Portal+Tesseract OCR, Markdown clip |
-| `dk` / `k8s` / `ssh` / `ts` / `tmux` | Containers, K8s, SSH & Tailscale | WASM | Auto-launches Terminal / Ghostty / iTerm2, `wt`/`pwsh`/`powershell`, `ptyxis`/`kgx`/`gnome-terminal` |
-| `top` / `kill` / `port` | Processes & Port Killer | WASM | Cross-platform CPU/RAM monitor & TCP/UDP listener termination |
-| `rg` / `crate` / `npm` | Live Grep & Package Registry | WASM | Context-pinned `ripgrep` & `Cargo.toml` / `package.json` audit |
-| `zip` / `img` / `pdf` / `hash` / `jwt` | Archives, Scan, PDF & Crypto | WASM | ZIP-bomb guard, doc dewarp, PDF merge/OCR, streaming hashes, X.509 |
-| `gpt` / `gh` / `em` / `dev` / `tr` / `snip` / `ql` / `case` | AI, GitHub, Devtools & Text | WASM | `@model` AI chat, GitHub search, bilingual emoji, offline utilities, snippets |
+
+### Bundled WASM Plugins (38)
+
+Every plugin below is `wasm32-wasip2`, data-only, asynchronous, sandboxed, and individually toggleable.
+
+| Trigger(s) | Plugin | Capability |
+| --- | --- | --- |
+| `ai` / `claude` / `grok` / `gemini` / `pplx` / `gpt` | AI Chat & Models | Quick AI streaming, model-scoped web fallbacks, and `@model` selection |
+| `zip` | Archive & Compress | ZIP creation/extraction with optional passwords and archive safety guards |
+| `bw` | Bitwarden | Search a Bitwarden vault and copy logins through the `bw` CLI |
+| `bm` | Bookmarks | Search bookmarks from major Chromium browsers and Firefox |
+| `hist` | Browser History | Search browser history from major Chromium browsers, Safari, and Firefox |
+| `tab` | Browser Tabs | Search and switch live tabs across running browsers |
+| `case` | Case Converter | Convert text among identifier case styles |
+| `color` | Color Picker | Convert and preview HEX/RGB/HSL/OKLCH colors; native eyedropper |
+| `dev` / `uuid` / `json` / `url` / `urld` / `epoch` / `unix` | Devtools | Offline UUID, encoding, hash, color, time, and JSON utilities |
+| `dk` | Docker | Manage containers and images, shell exec, and quick-run commands |
+| `proj` | Editor Projects | Open recent VS Code, Cursor, Windsurf, Zed, and JetBrains projects |
+| `em` | Emoji | Search, paste, and copy Unicode emoji and symbols, including skin tones |
+| `gh` | GitHub | Search repositories, issues, and pull requests with a Keychain-backed PAT |
+| `hash` / `b64` | Hash & Base64 | Streaming file hashes, checksum verification, and Base64 encoding |
+| `img` | Image Tools | Scan documents, convert/resize, strip EXIF, and export images to PDF |
+| `jwt` / `cert` | JWT & Certificates | Decode JWT tokens and inspect X.509 certificates |
+| `k8s` | Kubernetes | Switch contexts/namespaces, exec into pods, and port-forward |
+| `kill` | Kill Process | Find and terminate running processes |
+| `rg` | Live Grep | Ripgrep file-content search in the active directory with multi-span previews |
+| `menu` | Menu Bar Search | Find and run commands in the frontmost macOS app menu |
+| `ocr` | OCR & QR | Capture or recognize screen text and route QR codes |
+| `sys` | System | Appearance, network, Bluetooth, audio, mic, media, Focus, desktop, and keep-awake controls |
+| `pdf` | PDF Tools | Merge PDFs, extract text, and export pages as PNG |
+| `crate` / `npm` | Package Registry | Search crates.io/npm and audit or update manifests |
+| `port` | Port Killer | Inspect listening ports and terminate owning processes |
+| `top` | Process Manager | Monitor CPU/RAM and manage running processes |
+| `qr` | QR Code | Generate scannable QR codes from a browser URL or text |
+| `note` / `notes` / `memo` | Quick Notes | Markdown scratchpad and `$CONFIG/notes` manager with tags and optional WebDAV sync |
+| `ql` | Quicklinks | Open saved links, search templates, and paths |
+| `snip` | Snippets | Expand saved snippets, dates, and tab-stop placeholders |
+| `ssh` | SSH Connect | Search `~/.ssh/config` hosts and connect in a terminal |
+| `ts` | Tailscale | Search tailnet peers and copy tailnet addresses |
+| `tmux` | tmux | Use the focused pane's directory as context and jump to tmux panes |
+| `otp` / `pw` / `ed25519` | TOTP Vault | Encrypted TOTP codes, passwords, and Ed25519 keys |
+| `tr` | Translate | Translate between languages and look up dictionary definitions |
+| `clip` | Web Clipper | Strip tracking parameters and clip browser tabs as Markdown |
+| `wm` | Window Management | Snap, center, maximize, and move the frontmost window |
+| `win` | Window Switcher | Jump to any open window by title or app name |
 
 ## Keyboard Shortcuts
 
-- `↑` / `↓` (or Vim Normal `j` / `k`, `1`–`9` Leap): Move selection and update split preview live
-- `↵` / `⌘↵`: Open / activate selected row (or paste directly into frontmost app)
-- `→` / `⌘→` / `Tab`: Preview file/folder, drill into directory / lazy sub-list, or cycle active folder tools
-- `←` / `⌘←`: Step up to parent folder, close preview, or exit active trigger
-- `⌘R` / `Ctrl+R`: Reveal and select item in Finder / File Explorer / GNOME Files
-- `⇧⌘C`: Copy path or primary text payload
-- `⌘⇧B` / `Alt+B`: Stage/unstage file or folder in the 64-item File Buffer (`buf`)
+- `↑` / `↓` (or Vim Normal `j` / `k`): Move selection and update the split preview live
+- `1`–`9` (Vim Normal): Leap directly to a visible result
+- `↩` / `CmdOrCtrl+↩`: Open / activate the selected row
+- `→` / `CmdOrCtrl+→`: Preview the selected item or drill into a folder
+- `←` / `CmdOrCtrl+←`: Step up to the parent folder, close the preview, or exit the active trigger
+- `Tab` / `Shift+Tab`: Cycle the stacked layered context tool switcher or view modes in either direction
+- `CmdOrCtrl+K`: Toggle the Action Drawer
+- `CmdOrCtrl+P`: Toggle the split preview
+- `Cmd+Y` (macOS): Quick Look the selected file
+- `Alt+1`–`5`: Run secondary footer actions 1–5
+- `CmdOrCtrl+R` / `Shift+↩`: Reveal and select the item in Finder / File Explorer / GNOME Files
+- `CmdOrCtrl+Shift+C`: Copy the path or primary text payload
+- `CmdOrCtrl+Shift+B` / `Alt+B`: Stage/unstage a file or folder in the 64-item File Buffer (`buf`)
 - `Alt+Cmd+V` (macOS) / `Ctrl+Shift+V` (Linux/Windows): Jump directly into Clipboard History
-- `⌘,` (macOS) / `Ctrl+,` (Linux/Windows): Open Settings (`General`, `Hotkeys`, `Marks`, `Plugins`, `Permissions`, `Sync`, `Help`)
-- `Esc`: Enter Vim Normal mode (or close Settings → clear query → hide launcher)
+- `CmdOrCtrl+,`: Open Settings (`General`, `Hotkeys`, `Marks`, `Plugins`, `Permissions`, `Sync`, `Help`)
+- `Esc`: Tiered dismissal — close overlays first, then preview, query/active trigger, and finally hide the launcher; optional `vim_mode` uses Normal/Insert states and enters Normal before hiding
 
 ## Testing & CI
 
