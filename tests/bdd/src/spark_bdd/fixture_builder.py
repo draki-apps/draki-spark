@@ -33,6 +33,21 @@ def _write_json(path: Path, payload: Any) -> Path:
     return path
 
 
+def _write_scoped_file(base_dir: Path, label: str, rel_path: str | Path, content: str | bytes) -> Path:
+    resolved_base = base_dir.resolve()
+    target = (resolved_base / rel_path).resolve()
+    try:
+        target.relative_to(resolved_base)
+    except ValueError as exc:
+        raise ValueError(f"Path {rel_path!r} escapes {label} {resolved_base}") from exc
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(content, bytes):
+        target.write_bytes(content)
+    else:
+        target.write_text(content, encoding="utf-8")
+    return target
+
+
 class FixtureWorkspace:
     """Isolated per-scenario workspace owning `config_dir`, `data_dir`, `work_dir`, and `fixture.json`."""
 
@@ -40,7 +55,7 @@ class FixtureWorkspace:
     _live_lock = threading.Lock()
 
     def __init__(self, *, prefix: str = "spark-bdd-") -> None:
-        self.root = Path(tempfile.mkdtemp(prefix=prefix))
+        self.root = Path(tempfile.mkdtemp(prefix=prefix)).resolve()
         self.config_dir = self.root / "config"
         self.data_dir = self.root / "data"
         self.work_dir = self.root / "work"
@@ -102,22 +117,22 @@ class FixtureWorkspace:
         self._home_dir = str(path)
         return self
 
+    def isolate_host_discovery(self) -> FixtureWorkspace:
+        """Seal `home_dir` and `apps` unless already set so host state never leaks."""
+        if self._home_dir is None:
+            home_root = (self.root / "home").resolve()
+            home_root.mkdir(parents=True, exist_ok=True)
+            self._home_dir = str(home_root)
+        if self._apps is None:
+            self.with_apps([])
+        return self
+
     def write_home_file(self, rel_path: str | Path, content: str | bytes) -> Path:
         """Create a real file inside an isolated `root/home` and wire `home_dir`."""
         home_root = (self.root / "home").resolve()
         home_root.mkdir(parents=True, exist_ok=True)
         self._home_dir = str(home_root)
-        target = (home_root / rel_path).resolve()
-        try:
-            target.relative_to(home_root)
-        except ValueError as exc:
-            raise ValueError(f"Path {rel_path!r} escapes home_dir {home_root}") from exc
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(content, bytes):
-            target.write_bytes(content)
-        else:
-            target.write_text(content, encoding="utf-8")
-        return target
+        return _write_scoped_file(home_root, "home_dir", rel_path, content)
 
     def with_apps(self, apps: list[dict[str, Any]]) -> FixtureWorkspace:
         normalized: list[dict[str, Any]] = []
@@ -343,18 +358,7 @@ class FixtureWorkspace:
 
     def write_file(self, rel_path: str | Path, content: str | bytes) -> Path:
         """Create a real file (and parent dirs) inside `work_dir`, rejecting path traversal."""
-        target = (self.work_dir / rel_path).resolve()
-        root_resolved = self.work_dir.resolve()
-        try:
-            target.relative_to(root_resolved)
-        except ValueError as exc:
-            raise ValueError(f"Path {rel_path!r} escapes work_dir {root_resolved}") from exc
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(content, bytes):
-            target.write_bytes(content)
-        else:
-            target.write_text(content, encoding="utf-8")
-        return target
+        return _write_scoped_file(self.work_dir, "work_dir", rel_path, content)
 
     def to_fixture_dict(self) -> dict[str, Any]:
         """Build the exact JSON document deserialized by `spark_core::bdd_fixture::BddFixture`."""

@@ -187,25 +187,61 @@ class SettingsWindowPage(BasePage):
 
     def permission_rows(self) -> list[dict[str, str]]:
         visible = self.visible_nodes()
-        has_status = any(node.text and node.text.strip() in _STATUS_LABELS for node in visible)
+        has_status = any(
+            node.test_id == "spark-permission-status"
+            or (node.text and node.text.strip() in _STATUS_LABELS)
+            for node in visible
+        )
         if not has_status and not any(node.test_id == "spark-permission-title" for node in visible):
             self.select_tab("permissions")
             visible = self.visible_nodes()
-        status_nodes = [node for node in visible if node.text and node.text.strip() in _STATUS_LABELS]
+        explicit_badges = [
+            node
+            for node in visible
+            if node.test_id == "spark-permission-status"
+            and node.text
+            and node.text.strip() in _STATUS_LABELS
+        ]
+        status_nodes = explicit_badges or [
+            node
+            for node in visible
+            if not (node.test_id or "").startswith("spark-tab-")
+            and node.text
+            and node.text.strip() in _STATUS_LABELS
+        ]
         status_nodes.sort(key=lambda item: item.y)
+        explicit_titles = [
+            node
+            for node in visible
+            if node.test_id == "spark-permission-title" and node.text and node.text.strip()
+        ]
+        sidebar_right = max(
+            (
+                node.x + node.width
+                for node in visible
+                if (node.test_id or "").startswith("spark-tab-")
+            ),
+            default=0.0,
+        )
         rows: list[dict[str, str]] = []
         for badge in status_nodes:
             raw_label = (badge.text or "").strip()
-            candidates = [
+            badge_cy = badge.center[1]
+            title_pool = explicit_titles or [
                 node
                 for node in visible
                 if node is not badge
+                and not (node.test_id or "").startswith("spark-tab-")
+                and node.center[0] > sidebar_right
                 and node.text
                 and node.text.strip()
-                and node.x < badge.x
-                and abs(node.y - badge.y) <= 22.0
             ]
-            candidates.sort(key=lambda item: item.x)
+            candidates = [
+                node
+                for node in title_pool
+                if node.x < badge.x and abs(node.center[1] - badge_cy) <= 24.0
+            ]
+            candidates.sort(key=lambda item: (abs(item.center[1] - badge_cy), item.x))
             title = candidates[0].text.strip() if candidates and candidates[0].text else ""
             if title:
                 rows.append(

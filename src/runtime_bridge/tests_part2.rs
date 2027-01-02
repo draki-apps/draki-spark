@@ -82,9 +82,24 @@ fn typing_during_the_probe_keeps_the_typed_query() {
 #[cfg(unix)]
 #[test]
 fn finder_directory_browse_pins_the_selected_file() {
+    struct CorePluginRestore<'a> {
+        engine: &'a spark_core::SparkEngine,
+        id: &'static str,
+        previous: bool,
+    }
+    impl Drop for CorePluginRestore<'_> {
+        fn drop(&mut self) {
+            self.engine.set_core_plugin_enabled(self.id, self.previous);
+        }
+    }
+
     let _guard = launcher_test_guard();
     let runtime = install();
-    let was_files = runtime.engine.is_core_plugin_enabled("files");
+    let _restore_files = CorePluginRestore {
+        engine: &runtime.engine,
+        id: "files",
+        previous: runtime.engine.is_core_plugin_enabled("files"),
+    };
     runtime.engine.set_core_plugin_enabled("files", true);
     let root = TestTemp::new("spark-finder-browse");
     std::fs::create_dir(root.path().join("zeta")).unwrap();
@@ -119,7 +134,6 @@ fn finder_directory_browse_pins_the_selected_file() {
         files[0].to_str().unwrap(),
         env.to_str().unwrap()
     ));
-    runtime.engine.set_core_plugin_enabled("files", was_files);
     assert!(!snapshot.stale);
     assert!(snapshot.query.ends_with('/'));
     assert_eq!(snapshot.trigger_kind, "files");
@@ -296,8 +310,9 @@ fn file_buffer_search_toggle_and_batch_execution() {
 #[test]
 fn new_trigger_keywords_use_distinct_pills() {
     let _guard = launcher_test_guard();
+    let macos = cfg!(target_os = "macos");
     let rows = [
-        ("ql", "quicklinks", "Quicklinks", "globe", "blue", false),
+        ("ql", "quicklinks", "Quicklinks", "globe", "blue", true),
         (
             "win",
             "window-switcher",
@@ -312,7 +327,7 @@ fn new_trigger_keywords_use_distinct_pills() {
             "Menu Bar Search",
             "command",
             "purple",
-            true,
+            macos,
         ),
         (
             "wm",
@@ -322,13 +337,13 @@ fn new_trigger_keywords_use_distinct_pills() {
             "blue",
             true,
         ),
-        ("buf", "buffer", "Buffer", "stack", "orange", false),
+        ("buf", "buffer", "Buffer", "stack", "orange", true),
     ];
     let mut seen = Vec::new();
-    for (keyword, kind, label, icon, tone, macos_only) in rows {
+    for (keyword, kind, label, icon, tone, enabled_by_default) in rows {
         let pill = lookup_trigger_meta(&format!("{keyword} sample"));
-        if macos_only && !cfg!(target_os = "macos") {
-            assert_eq!(pill.kind, "none", "{keyword} is macOS-only by default");
+        if !enabled_by_default {
+            assert_eq!(pill.kind, "none", "{keyword} is off by default on this OS");
             continue;
         }
         assert_eq!(pill.kind, kind, "{keyword}");
@@ -340,6 +355,5 @@ fn new_trigger_keywords_use_distinct_pills() {
     }
     seen.sort();
     seen.dedup();
-    let expected = if cfg!(target_os = "macos") { 5 } else { 2 };
-    assert_eq!(seen.len(), expected);
+    assert_eq!(seen.len(), if macos { 5 } else { 4 });
 }

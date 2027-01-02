@@ -87,6 +87,7 @@ class FixturePresets:
         self.workspace = workspace
 
     def mark_onboarding_done(self) -> FixtureWorkspace:
+        self.workspace.isolate_host_discovery()
         return self.workspace.with_preferences({"onboarding_completed": True, "language": "en"})
 
     def seed_core_apps_and_workspace(self) -> None:
@@ -139,6 +140,7 @@ class FixturePresets:
         self.workspace.with_clipboard_seed(entries)
 
     def seed_vim_browse_workspace(self) -> Path:
+        self.workspace.isolate_host_discovery()
         self.workspace.with_preferences({"onboarding_completed": True, "language": "en", "vim_mode": True})
         self.workspace.write_file("sub_alpha/nested.txt", "Nested file inside sub_alpha.\n")
         self.workspace.write_file("beta.rs", "fn beta() -> i32 { 7 }\n")
@@ -148,6 +150,7 @@ class FixturePresets:
         letter = slot.strip().lower()
         if len(letter) != 1 or not ("a" <= letter <= "z"):
             raise ValueError(f"Mark slot must be a single ASCII letter a-z, got {slot!r}")
+        self.workspace.isolate_host_discovery()
         self.workspace.with_preferences({"onboarding_completed": True, "language": "en", "vim_mode": True})
         alpha_dir = self.workspace.root / "alpha_dir"
         alpha_dir.mkdir(parents=True, exist_ok=True)
