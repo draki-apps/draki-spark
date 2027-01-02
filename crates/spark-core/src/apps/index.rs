@@ -1,12 +1,11 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher};
 use serde::{Deserialize, Serialize};
 
 use super::macos::collect_macos_apps;
-use super::rank::{app_item, entry_id, match_base};
+use super::rank::{PrecomputedAppMeta, QueryPrep, app_item_with_id, match_base_prepared};
 use super::windows::collect_windows_apps;
 use super::xdg::collect_xdg_apps;
 use crate::model::SearchItem;
@@ -34,6 +33,8 @@ pub struct AppEntry {
 #[derive(Debug, Default)]
 pub struct AppIndex {
     entries: Vec<AppEntry>,
+    meta: Vec<PrecomputedAppMeta>,
+    id_map: HashMap<String, usize>,
     #[cfg(test)]
     test_launches: Option<TestLaunchState>,
 }
@@ -56,17 +57,26 @@ impl AppIndex {
         Self::from_entries(entries)
     }
 
-    /// Builds an index, keeping the first entry for each path.
+    /// Builds an index, keeping the first entry for each normalized path and precomputing
+    /// immutable search metadata (`O(1)` ID lookup + zero-alloc acronym/CJK indices).
     pub fn from_entries(entries: Vec<AppEntry>) -> Self {
-        let mut seen = HashSet::new();
-        let mut unique = Vec::new();
+        let mut seen = HashSet::with_capacity(entries.len());
+        let mut unique = Vec::with_capacity(entries.len());
+        let mut meta = Vec::with_capacity(entries.len());
+        let mut id_map = HashMap::with_capacity(entries.len());
         for entry in entries {
-            if seen.insert(entry.path.clone()) {
+            if seen.insert(normalized_dedup_path(&entry.path)) {
+                let idx = unique.len();
+                let pre = PrecomputedAppMeta::from_entry(&entry);
+                id_map.insert(pre.id.clone(), idx);
+                meta.push(pre);
                 unique.push(entry);
             }
         }
         Self {
             entries: unique,
+            meta,
+            id_map,
             #[cfg(test)]
             test_launches: None,
         }
@@ -77,12 +87,14 @@ impl AppIndex {
         &self.entries
     }
 
-    /// Looks up a single indexed item by its `app:<path>` or `setting:<path>` identifier.
+    /// Looks up a single indexed item by its `app:<path>` or `setting:<path>` identifier in O(1).
     pub(crate) fn item_by_id(&self, id: &str, score: i64) -> Option<SearchItem> {
-        self.entries
-            .iter()
-            .find(|entry| entry_id(entry) == id)
-            .map(|entry| app_item(entry, score))
+        let &idx = self.id_map.get(id)?;
+        Some(app_item_with_id(
+            &self.entries[idx],
+            &self.meta[idx].id,
+            score,
+        ))
     }
 
     /// True when `query` matches camelCase, PascalCase, or word initials of `text`.
@@ -93,37 +105,49 @@ impl AppIndex {
     /// Fuzzy-, Pinyin-, and camelCase-matches app names and keywords.
     pub fn search(&self, query: &str, limit: usize) -> Vec<SearchItem> {
         let query = query.trim();
-        if query.is_empty() || limit == 0 {
+        if query.is_empty() || limit == 0 || self.entries.is_empty() {
             return Vec::new();
         }
-        let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
-        let mut ranked: Vec<(&AppEntry, i64, String)> = with_matcher_scratch(|matcher, buffer| {
+        let prep = QueryPrep::new(query);
+        let mut ranked: Vec<(usize, i64)> = with_matcher_scratch(|matcher, buffer| {
             self.entries
                 .iter()
-                .filter_map(|entry| {
-                    let base = match_base(entry, query, &pattern, matcher, buffer)?;
-                    Some((entry, base, entry_id(entry)))
+                .zip(self.meta.iter())
+                .enumerate()
+                .filter_map(|(idx, (entry, meta))| {
+                    let base = match_base_prepared(entry, meta, &prep, matcher, buffer)?;
+                    Some((idx, base))
                 })
                 .collect()
         });
 
         #[cfg(test)]
         if let Some(state) = &self.test_launches {
-            return state.finish_search(&self.entries, query, ranked, limit);
+            return state.finish_search(
+                &self.entries,
+                &self.meta,
+                &self.id_map,
+                query,
+                ranked,
+                limit,
+            );
         }
 
-        let mut items: Vec<SearchItem> = ranked
-            .drain(..)
-            .map(|(entry, score, _)| app_item(entry, score))
-            .collect();
-        items.sort_by(|left, right| {
-            right
-                .score
-                .cmp(&left.score)
-                .then_with(|| left.id.cmp(&right.id))
-        });
-        items.truncate(limit);
-        items
+        let cmp = |&(left_idx, left_score): &(usize, i64),
+                   &(right_idx, right_score): &(usize, i64)| {
+            right_score
+                .cmp(&left_score)
+                .then_with(|| self.meta[left_idx].id.cmp(&self.meta[right_idx].id))
+        };
+        if ranked.len() > limit {
+            ranked.select_nth_unstable_by(limit - 1, cmp);
+            ranked.truncate(limit);
+        }
+        ranked.sort_unstable_by(cmp);
+        ranked
+            .into_iter()
+            .map(|(idx, score)| app_item_with_id(&self.entries[idx], &self.meta[idx].id, score))
+            .collect()
     }
 
     #[cfg(test)]
@@ -132,6 +156,27 @@ impl AppIndex {
             .get_or_insert_with(TestLaunchState::default)
             .record(query, item_id);
     }
+}
+
+fn normalized_dedup_path(path: &str) -> String {
+    let trimmed = path.trim();
+    let bytes = trimmed.as_bytes();
+    let is_windows_drive = bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && bytes.get(2).is_none_or(|b| matches!(b, b'\\' | b'/'));
+    let is_unc = trimmed.starts_with(r"\\");
+    if is_windows_drive || is_unc {
+        let mut norm = trimmed.replace('\\', "/").to_ascii_lowercase();
+        while norm.len() > 3 && norm.ends_with('/') {
+            norm.pop();
+        }
+        return norm;
+    }
+    if trimmed.len() > 1 && trimmed.ends_with('/') {
+        return trimmed.trim_end_matches('/').to_owned();
+    }
+    trimmed.to_owned()
 }
 
 fn new_matcher() -> Matcher {
@@ -158,8 +203,8 @@ fn with_matcher_scratch<R>(f: impl FnOnce(&mut Matcher, &mut Vec<char>) -> R) ->
 #[cfg(test)]
 #[derive(Debug, Default)]
 struct TestLaunchState {
-    launches: std::collections::HashMap<(String, String), (u32, u64)>,
-    frequency: std::collections::HashMap<String, u32>,
+    launches: HashMap<(String, String), (u32, u64)>,
+    frequency: HashMap<String, u32>,
     recency: std::collections::VecDeque<String>,
     seq: u64,
 }
@@ -184,36 +229,39 @@ impl TestLaunchState {
         }
     }
 
-    fn finish_search<'a>(
+    fn finish_search(
         &self,
-        entries: &'a [AppEntry],
+        entries: &[AppEntry],
+        meta: &[PrecomputedAppMeta],
+        id_map: &HashMap<String, usize>,
         query: &str,
-        mut ranked: Vec<(&'a AppEntry, i64, String)>,
+        mut ranked: Vec<(usize, i64)>,
         limit: usize,
     ) -> Vec<SearchItem> {
         let norm = query.trim().to_lowercase();
         let latch = self.winner(&norm);
         if let Some(latch_id) = &latch
-            && !ranked.iter().any(|(_, _, id)| id == latch_id)
-            && let Some(entry) = entries.iter().find(|entry| entry_id(entry) == *latch_id)
+            && let Some(&latch_idx) = id_map.get(latch_id)
+            && !ranked.iter().any(|&(idx, _)| idx == latch_idx)
         {
-            ranked.push((entry, 0, latch_id.clone()));
+            ranked.push((latch_idx, 0));
         }
         let mut items: Vec<SearchItem> = ranked
             .into_iter()
-            .map(|(entry, base, id)| {
-                let freq = self.frequency.get(&id).copied().unwrap_or(0).min(24);
+            .map(|(idx, base)| {
+                let id = &meta[idx].id;
+                let freq = self.frequency.get(id).copied().unwrap_or(0).min(24);
                 let rec = self
                     .recency
                     .iter()
-                    .position(|x| x == &id)
+                    .position(|x| x == id)
                     .and_then(|i| i64::try_from(i).ok())
                     .map_or(0, |i| if i < 24 { 24 - i } else { 0 });
                 let mut score = base + (i64::from(freq) + rec).min((base / 5).clamp(0, 48));
                 if latch.as_deref() == Some(id.as_str()) {
                     score += 100_000;
                 }
-                app_item(entry, score)
+                app_item_with_id(&entries[idx], id, score)
             })
             .collect();
         items.sort_by(|l, r| r.score.cmp(&l.score).then_with(|| l.id.cmp(&r.id)));
@@ -261,91 +309,14 @@ fn normalize_test_args(query: &str, item_id: &str) -> (String, String) {
 }
 
 #[cfg(test)]
-mod scratch_reuse_tests {
-    use super::*;
+pub(super) fn scratch_buffer_meta() -> (usize, usize) {
+    MATCHER_SCRATCH.with(|cell| {
+        let guard = cell.borrow();
+        (guard.1.as_ptr() as usize, guard.1.capacity())
+    })
+}
 
-    fn sample_entry(name: &str, path: &str, keywords: &[&str]) -> AppEntry {
-        AppEntry {
-            name: name.to_string(),
-            path: path.to_string(),
-            bundle_id: None,
-            is_setting: false,
-            keywords: keywords.iter().map(|k| (*k).to_string()).collect(),
-        }
-    }
-
-    fn scratch_buffer_meta() -> (usize, usize) {
-        MATCHER_SCRATCH.with(|cell| {
-            let guard = cell.borrow();
-            (guard.1.as_ptr() as usize, guard.1.capacity())
-        })
-    }
-
-    #[test]
-    fn thread_local_matcher_reuses_scratch_and_stays_consistent_across_threads_and_cjk() {
-        let index = AppIndex::from_entries(vec![
-            sample_entry("Visual Studio Code", "/Applications/VSCode.app", &["code"]),
-            sample_entry("WeChat", "/Applications/WeChat.app", &["微信"]),
-            sample_entry("企业微信", "/Applications/WeCom.app", &["wecom"]),
-            sample_entry(
-                "NetEase Music",
-                "/Applications/NetEaseMusic.app",
-                &["网易云音乐"],
-            ),
-            sample_entry("Safari", "/Applications/Safari.app", &["browser"]),
-        ]);
-
-        let queries = [
-            ("vsc", "Visual Studio Code"),
-            ("wx", "WeChat"),
-            ("微信", "WeChat"),
-            ("qywx", "企业微信"),
-            ("wangyiyun", "NetEase Music"),
-            ("saf", "Safari"),
-        ];
-
-        let baseline: Vec<Vec<(String, i64)>> = queries
-            .iter()
-            .map(|(q, top)| {
-                let hits = index.search(q, 5);
-                assert_eq!(hits[0].title, *top, "unexpected top result for `{q}`");
-                hits.into_iter().map(|item| (item.id, item.score)).collect()
-            })
-            .collect();
-
-        let (ptr_before, cap_before) = scratch_buffer_meta();
-        assert!(cap_before > 0);
-        with_matcher_scratch(|_, buf| assert!(buf.is_empty(), "scratch buffer must clear"));
-
-        for (expected, (q, _)) in baseline.iter().zip(queries.iter()) {
-            let actual: Vec<(String, i64)> = index
-                .search(q, 5)
-                .into_iter()
-                .map(|item| (item.id, item.score))
-                .collect();
-            assert_eq!(&actual, expected, "repeated search drifted for `{q}`");
-        }
-        let (ptr_after, cap_after) = scratch_buffer_meta();
-        assert_eq!(ptr_before, ptr_after, "scratch Vec<char> reallocated");
-        assert_eq!(cap_before, cap_after, "scratch capacity changed");
-
-        std::thread::scope(|scope| {
-            for worker in 0..4 {
-                let index_ref = &index;
-                let baseline_ref = &baseline;
-                scope.spawn(move || {
-                    for round in 0..6 {
-                        let slot = (worker + round) % queries.len();
-                        let (q, _) = queries[slot];
-                        let actual: Vec<(String, i64)> = index_ref
-                            .search(q, 5)
-                            .into_iter()
-                            .map(|item| (item.id, item.score))
-                            .collect();
-                        assert_eq!(&actual, &baseline_ref[slot]);
-                    }
-                });
-            }
-        });
-    }
+#[cfg(test)]
+pub(super) fn assert_scratch_clears_on_entry() {
+    with_matcher_scratch(|_, buf| assert!(buf.is_empty(), "scratch buffer must clear"));
 }

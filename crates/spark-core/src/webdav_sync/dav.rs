@@ -2,11 +2,17 @@ use anyhow::{Context, anyhow, bail};
 
 use super::endpoint::{Endpoint, remote_directory_urls, remote_file_url_with_policy};
 use super::fsutil::encode_pretty;
-use super::http::{DavCall, dav_method, send_dav};
+use super::http::{DavCall, DavResponse, dav_method};
 use super::snapshot::ConfigSnapshot;
 
 const PROPFIND_BODY: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:"><d:prop><d:displayname/></d:prop></d:propfind>"#;
+
+/// Synchronous WebDAV exchange seam backed by either the private Tokio `reqwest` worker
+/// or a deterministic in-memory mock transport in unit tests.
+pub(super) trait DavTransport: Send + Sync {
+    fn send(&self, endpoint: &Endpoint, call: DavCall<'_>) -> anyhow::Result<DavResponse>;
+}
 
 /// Result of a successful connectivity probe.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,14 +41,13 @@ pub(super) enum PutOutcome {
     PreconditionFailed,
 }
 
-pub(super) async fn probe_connection(
-    http: reqwest::Client,
-    endpoint: Endpoint,
+pub(super) fn probe_connection(
+    transport: &dyn DavTransport,
+    endpoint: &Endpoint,
 ) -> anyhow::Result<ConnectionReport> {
     let action = "testing the WebDAV connection";
-    let response = send_dav(
-        &http,
-        &endpoint,
+    let response = transport.send(
+        endpoint,
         DavCall {
             method: dav_method(b"PROPFIND")?,
             url: &endpoint.server_url,
@@ -51,8 +56,7 @@ pub(super) async fn probe_connection(
             extra_headers: &[("Depth", "0")],
             action,
         },
-    )
-    .await?;
+    )?;
     if is_probe_success(response.status) {
         return Ok(ConnectionReport {
             status: response.status,
@@ -61,18 +65,17 @@ pub(super) async fn probe_connection(
         });
     }
     if matches!(response.status, 405 | 501) {
-        return probe_fallback(&http, &endpoint).await;
+        return probe_fallback(transport, endpoint);
     }
     Err(http_status_error(response.status, action))
 }
 
-async fn probe_fallback(
-    http: &reqwest::Client,
+fn probe_fallback(
+    transport: &dyn DavTransport,
     endpoint: &Endpoint,
 ) -> anyhow::Result<ConnectionReport> {
     let action = "testing the WebDAV connection";
-    let options = send_dav(
-        http,
+    let options = transport.send(
         endpoint,
         DavCall {
             method: dav_method(b"OPTIONS")?,
@@ -82,8 +85,7 @@ async fn probe_fallback(
             extra_headers: &[],
             action,
         },
-    )
-    .await?;
+    )?;
     if is_probe_success(options.status) {
         return Ok(ConnectionReport {
             status: options.status,
@@ -92,8 +94,7 @@ async fn probe_fallback(
         });
     }
     if matches!(options.status, 405 | 501) {
-        let head = send_dav(
-            http,
+        let head = transport.send(
             endpoint,
             DavCall {
                 method: dav_method(b"HEAD")?,
@@ -103,8 +104,7 @@ async fn probe_fallback(
                 extra_headers: &[],
                 action,
             },
-        )
-        .await?;
+        )?;
         if is_probe_success(head.status) {
             return Ok(ConnectionReport {
                 status: head.status,
@@ -117,8 +117,8 @@ async fn probe_fallback(
     Err(http_status_error(options.status, action))
 }
 
-pub(super) async fn ensure_remote_dirs_async(
-    http: &reqwest::Client,
+pub(super) fn ensure_remote_dirs_sync(
+    transport: &dyn DavTransport,
     endpoint: &Endpoint,
 ) -> anyhow::Result<()> {
     for url in remote_directory_urls(
@@ -127,8 +127,7 @@ pub(super) async fn ensure_remote_dirs_async(
         endpoint.allow_insecure_http,
     )? {
         let action = format!("creating remote directory {}", url.path());
-        let response = send_dav(
-            http,
+        let response = transport.send(
             endpoint,
             DavCall {
                 method: dav_method(b"MKCOL")?,
@@ -138,8 +137,7 @@ pub(super) async fn ensure_remote_dirs_async(
                 extra_headers: &[],
                 action: &action,
             },
-        )
-        .await?;
+        )?;
         if !is_mkcol_success(response.status) {
             return Err(http_status_error(response.status, &action));
         }
@@ -147,30 +145,35 @@ pub(super) async fn ensure_remote_dirs_async(
     Ok(())
 }
 
-pub(super) async fn push_snapshot(
-    http: reqwest::Client,
-    endpoint: Endpoint,
-    snapshot: ConfigSnapshot,
-    if_match: Option<String>,
+/// RFC 9110 §13.1.1: `If-Match` performs strong entity-tag comparison, so weak tags
+/// (`W/"..."` emitted by compressed WebDAV reverse proxies) must not be sent in `If-Match`.
+pub(super) fn strong_if_match_tag(if_match: Option<&str>) -> Option<&str> {
+    let trimmed = if_match?.trim();
+    if trimmed.is_empty() || trimmed.starts_with("W/") || trimmed.starts_with("w/") {
+        return None;
+    }
+    Some(trimmed)
+}
+
+pub(super) fn push_snapshot(
+    transport: &dyn DavTransport,
+    endpoint: &Endpoint,
+    snapshot: &ConfigSnapshot,
+    if_match: Option<&str>,
 ) -> anyhow::Result<PutOutcome> {
-    ensure_remote_dirs_async(&http, &endpoint).await?;
+    ensure_remote_dirs_sync(transport, endpoint)?;
     let file_url = remote_file_url_with_policy(
         &endpoint.server_url,
         &endpoint.remote_path,
         endpoint.allow_insecure_http,
     )?;
-    let body = encode_pretty(&snapshot).context("encode config snapshot")?;
-    let if_match_header = if_match
-        .as_deref()
-        .map(str::trim)
-        .filter(|tag| !tag.is_empty());
+    let body = encode_pretty(snapshot).context("encode config snapshot")?;
     let mut headers = Vec::new();
-    if let Some(tag) = if_match_header {
+    if let Some(tag) = strong_if_match_tag(if_match) {
         headers.push(("If-Match", tag));
     }
-    let response = send_dav(
-        &http,
-        &endpoint,
+    let response = transport.send(
+        endpoint,
         DavCall {
             method: dav_method(b"PUT")?,
             url: file_url.as_str(),
@@ -179,8 +182,7 @@ pub(super) async fn push_snapshot(
             extra_headers: &headers,
             action: "uploading the config snapshot",
         },
-    )
-    .await?;
+    )?;
     if response.status == 412 {
         return Ok(PutOutcome::PreconditionFailed);
     }
@@ -205,17 +207,16 @@ pub(super) async fn push_snapshot(
     }))
 }
 
-pub(super) async fn download_snapshot(
-    http: &reqwest::Client,
+pub(super) fn download_snapshot_optional(
+    transport: &dyn DavTransport,
     endpoint: &Endpoint,
-) -> anyhow::Result<(ConfigSnapshot, Option<String>)> {
+) -> anyhow::Result<Option<(ConfigSnapshot, Option<String>)>> {
     let file_url = remote_file_url_with_policy(
         &endpoint.server_url,
         &endpoint.remote_path,
         endpoint.allow_insecure_http,
     )?;
-    let response = send_dav(
-        http,
+    let response = transport.send(
         endpoint,
         DavCall {
             method: dav_method(b"GET")?,
@@ -225,10 +226,9 @@ pub(super) async fn download_snapshot(
             extra_headers: &[],
             action: "downloading the config snapshot",
         },
-    )
-    .await?;
+    )?;
     if response.status == 404 {
-        bail!("No remote config found yet; push first");
+        return Ok(None);
     }
     if !matches!(response.status, 200 | 204) {
         return Err(http_status_error(
@@ -238,7 +238,17 @@ pub(super) async fn download_snapshot(
     }
     let snapshot = serde_json::from_slice::<ConfigSnapshot>(&response.body)
         .context("remote WebDAV config is not a valid Spark config snapshot")?;
-    Ok((snapshot, response.etag))
+    Ok(Some((snapshot, response.etag)))
+}
+
+pub(super) fn download_snapshot(
+    transport: &dyn DavTransport,
+    endpoint: &Endpoint,
+) -> anyhow::Result<(ConfigSnapshot, Option<String>)> {
+    match download_snapshot_optional(transport, endpoint)? {
+        Some(found) => Ok(found),
+        None => bail!("No remote config found yet; push first"),
+    }
 }
 
 fn is_probe_success(status: u16) -> bool {

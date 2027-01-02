@@ -1,4 +1,6 @@
 mod config_tests;
+mod conflict_symlink_tests;
+mod determinism_tests;
 mod etag_autosync_tests;
 mod mock;
 mod notes_merge_tests;

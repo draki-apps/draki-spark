@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use super::ClipboardStore;
+use super::image_io::is_regular_nonempty_png;
 
 /// Domain effect of executing a built-in `plugin_id == "clipboard"` action.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,12 +35,15 @@ pub(super) fn resolve_image_path(
 ) -> anyhow::Result<PathBuf> {
     if let Ok(id) = parse_entry_id(item_id, payload)
         && let Some(path) = store.image_path(id)?
-        && path.is_file()
+        && is_regular_nonempty_png(&path)
     {
         return Ok(path);
     }
     let trimmed = payload.trim();
-    if !trimmed.is_empty() && store.is_managed_image_path(trimmed) && Path::new(trimmed).is_file() {
+    if !trimmed.is_empty()
+        && store.is_managed_image_path(trimmed)
+        && is_regular_nonempty_png(Path::new(trimmed))
+    {
         return Ok(PathBuf::from(trimmed));
     }
     anyhow::bail!("clipboard image is no longer available")

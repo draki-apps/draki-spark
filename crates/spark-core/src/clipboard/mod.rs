@@ -7,6 +7,7 @@ mod history;
 mod image_io;
 mod image_pasteboard;
 mod mutate;
+mod ops;
 mod pasteboard_policy;
 mod rows;
 mod schema;
@@ -15,25 +16,30 @@ mod timefmt;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_burst_and_bounds;
+#[cfg(test)]
 mod tests_security_and_actions;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::Context;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::Connection;
 
 use crate::model::SearchItem;
 
 pub use actions::ClipboardActionEffect;
-use image_io::{referenced_image_paths, unpinned_image_paths};
+use history::ClipRuntimeMeta;
+pub use history::{
+    MAX_IMAGE_CLIP_BYTES, MAX_TEXT_CLIP_BYTES, MAX_UNPINNED_ENTRIES, MAX_UNPINNED_TEXT_BYTES,
+};
+use image_io::is_safe_managed_png;
 pub use pasteboard_policy::{
     MACOS_EXCLUDED_PASTEBOARD_TYPES, WINDOWS_CAN_INCLUDE_HISTORY_FORMAT,
     WINDOWS_EXCLUDE_MONITOR_FORMAT, has_excluded_macos_pasteboard_type,
     is_excluded_macos_pasteboard_type, is_excluded_windows_clipboard, pasteboard_text_due,
     record_watched_image, record_watched_text,
 };
-use rows::{like_pattern, map_row, stored_image_preview};
 
 /// One remembered clipboard clip.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -49,6 +55,7 @@ pub struct ClipboardEntry {
 /// Thread-safe clipboard history. File-backed stores use SQLite WAL mode.
 pub struct ClipboardStore {
     conn: Mutex<Connection>,
+    runtime_meta: Mutex<ClipRuntimeMeta>,
     image_dir: PathBuf,
     ephemeral_images: bool,
 }
@@ -117,19 +124,19 @@ impl ClipboardStore {
         history::is_excluded_app(source_app)
     }
 
-    /// Stores `content` unless it is blank or copied from an excluded password manager.
+    /// Stores `content` unless blank, over [`MAX_TEXT_CLIP_BYTES`], or copied from a password manager.
     ///
-    /// Returns `false` when the clip is ignored. Duplicate content is kept as one row and
-    /// moved to the top by refreshing `created_at`. Unpinned history is capped at 1,000 rows.
+    /// Returns `false` when ignored. Consecutive identical copies short-circuit in O(1); non-head
+    /// duplicates refresh `created_at` in place. Unpinned history is capped by [`MAX_UNPINNED_ENTRIES`]
+    /// and [`MAX_UNPINNED_TEXT_BYTES`].
     pub fn record(&self, content: &str, source_app: Option<&str>) -> anyhow::Result<bool> {
         mutate::record(self, content, source_app)
     }
 
-    /// Stores a PNG screenshot unless the bytes are empty or the source is a password manager.
+    /// Stores a PNG screenshot unless empty, over [`MAX_IMAGE_CLIP_BYTES`], or from a password manager.
     ///
-    /// Duplicate images are identified by the SHA-256 of `png_bytes`. A repeat refreshes
-    /// `created_at` and does not write the file again. The PNG is stored at
-    /// `<db_dir>/clipboard-images/<sha256>.png`. Returns the row id, or `None` when ignored.
+    /// Duplicate images are identified by streaming SHA-256 of `png_bytes`. A repeat refreshes
+    /// `created_at` (or coalesces in O(1) when already head) without rewriting `<sha256>.png`.
     pub fn record_image(
         &self,
         png_bytes: &[u8],
@@ -143,8 +150,6 @@ impl ClipboardStore {
 
     /// Stores a PNG screenshot and returns `Some((id, image_path))` only when a genuinely new
     /// image row is inserted (even when unpinned history is already at the 1,000-row cap).
-    ///
-    /// Duplicate images refresh `created_at` in place and return `Ok(None)`.
     pub fn record_new_image(
         &self,
         png_bytes: &[u8],
@@ -155,154 +160,37 @@ impl ClipboardStore {
         mutate::record_new_image(self, png_bytes, width, height, source_app)
     }
 
-    /// Places a stored PNG file back onto the OS clipboard (`public.png` on macOS,
-    /// `DataObject` bitmap + `PNG` on Windows, `wl-copy` / `xclip` on Linux).
+    /// Places a stored PNG file back onto the OS clipboard.
     pub fn write_png_to_os_clipboard(path: &Path) -> anyhow::Result<()> {
         image_pasteboard::write_png_to_os_clipboard(path)
     }
 
     /// Returns the managed PNG path for an image entry, if present.
     pub fn image_path(&self, id: i64) -> anyhow::Result<Option<PathBuf>> {
-        let path: Option<Option<String>> = self
-            .lock()
-            .query_row(
-                "SELECT image_path FROM clipboard_entries WHERE id = ?1 AND entry_kind = 'image'",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()
-            .context("failed to read clipboard image path")?;
-        Ok(path
-            .flatten()
-            .filter(|candidate| !candidate.is_empty() && self.is_managed_image_path(candidate))
-            .map(PathBuf::from))
+        ops::image_path(self, id)
     }
 
     /// Fills OCR text after a background recognition pass.
-    ///
-    /// Image rows also refresh `content` and `preview` so later searches show the new text.
-    /// Text rows keep their original clip and only store `ocr_text`.
     pub fn update_ocr_text(&self, entry_id: i64, ocr_text: &str) -> anyhow::Result<()> {
-        let ocr = ocr_text.trim();
-        let conn = self.lock();
-        let row: Option<(String, i64, i64)> = conn
-            .query_row(
-                "SELECT entry_kind, image_width, image_height
-                 FROM clipboard_entries WHERE id = ?1",
-                [entry_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()
-            .context("failed to read clipboard entry for OCR update")?;
-        let Some((kind, width, height)) = row else {
-            anyhow::bail!("clipboard entry {entry_id} was not found");
-        };
-        if kind == "image" {
-            let preview = stored_image_preview(
-                ocr,
-                u32::try_from(width).unwrap_or(0),
-                u32::try_from(height).unwrap_or(0),
-            );
-            conn.execute(
-                "UPDATE clipboard_entries
-                 SET ocr_text = ?1, content = ?1, preview = ?2
-                 WHERE id = ?3",
-                params![ocr, preview, entry_id],
-            )
-            .context("failed to update clipboard OCR text")?;
-        } else {
-            conn.execute(
-                "UPDATE clipboard_entries SET ocr_text = ?1 WHERE id = ?2",
-                params![ocr, entry_id],
-            )
-            .context("failed to update clipboard OCR text")?;
-        }
-        Ok(())
+        ops::update_ocr_text(self, entry_id, ocr_text)
     }
 
     /// Returns pinned clips first, then newest-first. An empty query lists recent history.
-    ///
-    /// Matches clipboard text, recognized image text, and the source app name.
     pub fn search(&self, query: &str, limit: usize) -> anyhow::Result<Vec<SearchItem>> {
-        if limit == 0 {
-            return Ok(Vec::new());
-        }
-        let trimmed = query.trim();
-        let pattern = like_pattern(trimmed);
-        let conn = self.lock();
-        let mut statement = conn
-            .prepare(
-                "SELECT id, content, preview, source_app, pinned, created_at,
-                        entry_kind, image_path, image_width, image_height, ocr_text
-                 FROM clipboard_entries
-                 WHERE ?1 = ''
-                    OR content LIKE ?2 ESCAPE '\\'
-                    OR ocr_text LIKE ?2 ESCAPE '\\'
-                    OR IFNULL(source_app, '') LIKE ?2 ESCAPE '\\'
-                 ORDER BY pinned DESC, created_at DESC, id DESC
-                 LIMIT ?3",
-            )
-            .context("failed to prepare clipboard search")?;
-        let rows = statement
-            .query_map(
-                params![trimmed, pattern, i64::try_from(limit).unwrap_or(i64::MAX)],
-                map_row,
-            )
-            .context("failed to query clipboard history")?;
-        let mut items = Vec::new();
-        for row in rows {
-            items.push(row.context("failed to read clipboard row")?);
-        }
-        Ok(items)
+        ops::search(self, query, limit)
     }
 
     /// Flips the pinned flag and returns the new value.
     pub fn toggle_pin(&self, id: i64) -> anyhow::Result<bool> {
-        let conn = self.lock();
-        let pinned: Option<i64> = conn
-            .query_row(
-                "SELECT pinned FROM clipboard_entries WHERE id = ?1",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()
-            .context("failed to read clipboard pin state")?;
-        let Some(pinned) = pinned else {
-            anyhow::bail!("clipboard entry {id} was not found");
-        };
-        let next = if pinned == 0 { 1 } else { 0 };
-        conn.execute(
-            "UPDATE clipboard_entries SET pinned = ?1 WHERE id = ?2",
-            params![next, id],
-        )
-        .context("failed to update clipboard pin")?;
-        Ok(next == 1)
+        ops::toggle_pin(self, id)
     }
 
     /// Removes one clip. Missing ids are ignored. Unreferenced image files are deleted.
     pub fn delete(&self, id: i64) -> anyhow::Result<()> {
-        let removed = {
-            let conn = self.lock();
-            let path: Option<Option<String>> = conn
-                .query_row(
-                    "SELECT image_path FROM clipboard_entries WHERE id = ?1",
-                    [id],
-                    |row| row.get(0),
-                )
-                .optional()
-                .context("failed to read clipboard image path")?;
-            conn.execute("DELETE FROM clipboard_entries WHERE id = ?1", [id])
-                .context("failed to delete clipboard entry")?;
-            match path.flatten() {
-                Some(path) if !path.is_empty() => vec![path],
-                _ => Vec::new(),
-            }
-        };
-        self.remove_image_files(&removed)
+        ops::delete(self, id)
     }
 
-    /// Dispatches a built-in `plugin_id == "clipboard"` action (`toggle-pin`, `delete`,
-    /// `clear-unpinned`, `copy-image`, `paste-image`).
+    /// Dispatches a built-in `plugin_id == "clipboard"` action.
     pub fn execute_action(
         &self,
         item_id: &str,
@@ -314,39 +202,17 @@ impl ClipboardStore {
 
     /// Deletes all unpinned clips while preserving pinned items, removing unreferenced PNGs.
     pub fn clear_unpinned(&self) -> anyhow::Result<usize> {
-        let (deleted, removed) = {
-            let conn = self.lock();
-            let paths = unpinned_image_paths(&conn)?;
-            let deleted = conn
-                .execute("DELETE FROM clipboard_entries WHERE pinned = 0", [])
-                .context("failed to clear unpinned clipboard entries")?;
-            (deleted, paths)
-        };
-        self.remove_image_files(&removed)?;
-        Ok(deleted)
+        ops::clear_unpinned(self)
     }
 
     /// Deletes every clip, including pinned ones, and removes stored PNGs.
     pub fn clear(&self) -> anyhow::Result<()> {
-        let removed = {
-            let conn = self.lock();
-            let paths = referenced_image_paths(&conn)?;
-            conn.execute("DELETE FROM clipboard_entries", [])
-                .context("failed to clear clipboard history")?;
-            paths
-        };
-        self.remove_image_files(&removed)
+        ops::clear(self)
     }
 
     /// Returns the number of stored clips.
     pub fn count(&self) -> anyhow::Result<usize> {
-        let total: i64 = self
-            .lock()
-            .query_row("SELECT COUNT(*) FROM clipboard_entries", [], |row| {
-                row.get(0)
-            })
-            .context("failed to count clipboard entries")?;
-        Ok(usize::try_from(total).unwrap_or(0))
+        ops::count(self)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -355,20 +221,14 @@ impl ClipboardStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn is_managed_image_path(&self, path: &str) -> bool {
-        let candidate = Path::new(path);
-        candidate.starts_with(&self.image_dir)
-            && candidate
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+    fn lock_meta(&self) -> std::sync::MutexGuard<'_, ClipRuntimeMeta> {
+        self.runtime_meta
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn remove_image_files(&self, paths: &[String]) -> anyhow::Result<()> {
-        if paths.is_empty() {
-            return Ok(());
-        }
-        let conn = self.lock();
-        image_io::remove_unreferenced_images(&conn, &self.image_dir, paths)
+    fn is_managed_image_path(&self, path: &str) -> bool {
+        is_safe_managed_png(&self.image_dir, Path::new(path))
     }
 }
 

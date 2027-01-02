@@ -1,5 +1,6 @@
 //! Installed applications and preference panes, with Alfred-style keyword latching.
 
+mod bplist;
 mod index;
 mod localize;
 mod macos;

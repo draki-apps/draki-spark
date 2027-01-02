@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
+use super::fsutil::reject_if_symlink;
 use super::notes_io::{
-    backup_existing_notes, load_notes_meta, read_local_notes, validate_remote_bundle,
+    backup_existing_notes, inspect_notes_dir, load_notes_meta, read_local_notes,
+    validate_remote_bundle,
 };
 use super::state::SyncedNoteBase;
 use crate::notes::NoteRevisionMeta;
@@ -97,9 +99,10 @@ impl MergeWorkspace {
         id: &str,
         remote: &SyncedNoteEntry,
         remote_sha: &str,
+        remote_files: &BTreeMap<String, SyncedNoteEntry>,
         now_ms: i64,
     ) -> anyhow::Result<Option<String>> {
-        let stem_prefix = format!("{}.conflict-", id.strip_suffix(".md").unwrap_or(id));
+        let stem_prefix = conflict_stem_prefix(id);
         if self.local_files.iter().any(|(existing_id, entry)| {
             existing_id.starts_with(&stem_prefix) && entry.sha256 == remote_sha
         }) {
@@ -112,14 +115,27 @@ impl MergeWorkspace {
         };
         let mut chosen = format_conflict_filename(id, stamp_ms, None);
         let mut suffix = 2_u32;
-        while self.local_files.contains_key(&chosen) || self.notes_dir.join(&chosen).exists() {
+        while self.local_files.contains_key(&chosen)
+            || remote_files.contains_key(&chosen)
+            || fs::symlink_metadata(self.notes_dir.join(&chosen)).is_ok()
+        {
             chosen = format_conflict_filename(id, stamp_ms, Some(suffix));
-            suffix += 1;
+            suffix = suffix
+                .checked_add(1)
+                .context("too many colliding conflict copies")?;
         }
         validate_note_filename(&chosen)?;
         self.write_remote(&chosen, remote, remote_sha)?;
         Ok(Some(chosen))
     }
+}
+
+fn conflict_stem_prefix(id: &str) -> String {
+    let probe = format_conflict_filename(id, 0, None);
+    let cut = probe
+        .find(".conflict-")
+        .map_or(probe.len(), |idx| idx + ".conflict-".len());
+    probe[..cut].to_owned()
 }
 
 /// Non-destructively merges a remote Quick Notes bundle into `<config_dir>/notes/`.
@@ -130,9 +146,10 @@ pub(super) fn merge_notes_bundle_to_local(
     now_ms: i64,
 ) -> anyhow::Result<(NotesMergeReport, BTreeMap<String, SyncedNoteBase>)> {
     validate_remote_bundle(remote_bundle)?;
+    let has_notes_dir = inspect_notes_dir(config_dir)?;
 
     let notes_dir = config_dir.join(NOTES_DIR_NAME);
-    let mut local_meta = if notes_dir.exists() {
+    let mut local_meta = if has_notes_dir {
         load_notes_meta(&notes_dir)?
     } else {
         NotesMeta::default()
@@ -141,7 +158,7 @@ pub(super) fn merge_notes_bundle_to_local(
     let mut remote_meta = remote_bundle.meta.clone();
     remote_meta.prune_expired_tombstones(now_ms);
 
-    let local_files = if notes_dir.exists() {
+    let local_files = if has_notes_dir {
         read_local_notes(&notes_dir, &local_meta)?
     } else {
         BTreeMap::new()
@@ -188,9 +205,13 @@ pub(super) fn merge_notes_bundle_to_local(
                     ws.record_live(&id, &local.sha256, local.modified_ms, local.created_ms);
                 } else {
                     ws.record_live(&id, &local.sha256, local.modified_ms, local.created_ms);
-                    if let Some(conflict_id) =
-                        ws.save_conflict_copy(&id, remote, &remote_sha, now_ms)?
-                    {
+                    if let Some(conflict_id) = ws.save_conflict_copy(
+                        &id,
+                        remote,
+                        &remote_sha,
+                        &remote_bundle.files,
+                        now_ms,
+                    )? {
                         conflict_files.push(conflict_id);
                     }
                 }
@@ -217,7 +238,8 @@ pub(super) fn merge_notes_bundle_to_local(
                         ws.record_live(&id, &local.sha256, local.modified_ms, local.created_ms);
                     } else {
                         let path = notes_dir.join(&id);
-                        if path.exists() {
+                        if fs::symlink_metadata(&path).is_ok() {
+                            reject_if_symlink(&path, &id)?;
                             fs::remove_file(&path)
                                 .with_context(|| format!("apply tombstone delete for {id}"))?;
                         }

@@ -1,7 +1,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use super::xdg::desktop_fields;
+use super::bplist::{MAX_PLIST_BYTES, read_capped_regular_file};
+use super::xdg::desktop_entry_single_field;
 
 const FLATPAK_SYSTEM_ICONS: &str = "/var/lib/flatpak/exports/share/icons";
 const SNAP_SYSTEM_ICONS: &str = "/var/lib/snapd/desktop/icons";
@@ -15,10 +16,9 @@ const ICON_EXTS: &[&str] = &["png", "svg", "xpm", "ico"];
 
 /// Returns the `Icon=` value declared in a Freedesktop `.desktop` file.
 pub fn desktop_icon_value(desktop_path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(desktop_path).ok()?;
-    let fields = desktop_fields(&text);
-    let icon = fields.get("Icon")?.trim();
-    (!icon.is_empty()).then(|| icon.to_string())
+    let bytes = read_capped_regular_file(desktop_path, MAX_PLIST_BYTES)?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    desktop_entry_single_field(text, "Icon").map(ToOwned::to_owned)
 }
 
 /// Resolves the `Icon=` entry of a `.desktop` file against Freedesktop icon directories.
@@ -95,8 +95,14 @@ pub fn resolve_freedesktop_icon_in(icon: &str, icon_roots: &[PathBuf]) -> Option
     }
     let names = icon_filename_candidates(icon);
     for root in icon_roots {
+        if !root.is_dir() {
+            continue;
+        }
         for theme in ICON_THEMES {
             let theme_dir = root.join(theme);
+            if !theme_dir.is_dir() {
+                continue;
+            }
             for size in ICON_SIZES {
                 for ctx in ICON_CONTEXTS {
                     for candidate in &names {
@@ -123,7 +129,7 @@ pub fn resolve_freedesktop_icon_in(icon: &str, icon_roots: &[PathBuf]) -> Option
 }
 
 fn icon_filename_candidates(icon: &str) -> Vec<String> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(ICON_EXTS.len() + 1);
     if let Some(ext) = Path::new(icon).extension().and_then(|e| e.to_str())
         && ICON_EXTS.iter().any(|k| ext.eq_ignore_ascii_case(k))
     {

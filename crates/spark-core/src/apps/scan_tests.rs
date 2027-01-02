@@ -153,7 +153,7 @@ fn xdg_dirs_follow_the_spec_and_macos_roots_include_home() {
     let dirs = application_dirs(
         Some(OsString::from("/tmp/data")),
         Some(OsString::from("/a:/b")),
-        Some(PathBuf::from("/home/me")),
+        Some(PathBuf::from("/opt/spark-test-home")),
     );
     assert_eq!(
         dirs,
@@ -163,16 +163,16 @@ fn xdg_dirs_follow_the_spec_and_macos_roots_include_home() {
             PathBuf::from("/b/applications"),
         ]
     );
-    let defaults = application_dirs(None, None, Some(PathBuf::from("/home/me")));
+    let defaults = application_dirs(None, None, Some(PathBuf::from("/opt/spark-test-home")));
     assert_eq!(
         defaults,
         vec![
-            PathBuf::from("/home/me/.local/share/applications"),
+            PathBuf::from("/opt/spark-test-home/.local/share/applications"),
             PathBuf::from("/usr/share/applications"),
             PathBuf::from("/usr/local/share/applications"),
         ]
     );
-    let roots = macos_app_roots(Some(PathBuf::from("/Users/me")));
+    let roots = macos_app_roots(Some(PathBuf::from("/opt/spark-test-macos")));
     assert!(roots.iter().any(|path| path.ends_with("Applications")));
     assert!(roots.iter().any(|path| path.ends_with("Utilities")));
 }

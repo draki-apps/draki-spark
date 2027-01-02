@@ -1,4 +1,4 @@
-use nucleo_matcher::pattern::Pattern;
+use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Matcher, Utf32Str};
 
 use super::index::AppEntry;
@@ -11,23 +11,95 @@ const FULL_PINYIN_BONUS: i64 = 1_200;
 const INITIALS_PINYIN_BONUS: i64 = 950;
 const EXACT_KEYWORD_BONUS: i64 = 800;
 
-pub(super) fn match_base(
+/// Immutable search metadata precomputed once per [`AppEntry`] at index build time.
+#[derive(Debug)]
+pub(super) struct PrecomputedAppMeta {
+    pub(super) id: String,
+    camel_initials: Vec<String>,
+    name_has_cjk: bool,
+    cjk_keyword_indices: Vec<usize>,
+}
+
+impl PrecomputedAppMeta {
+    pub(super) fn from_entry(entry: &AppEntry) -> Self {
+        let mut camel_initials = Vec::new();
+        push_acronym_keys(&entry.name, &mut camel_initials);
+        let mut cjk_keyword_indices = Vec::new();
+        for (idx, keyword) in entry.keywords.iter().enumerate() {
+            if !keyword.contains('.') {
+                push_acronym_keys(keyword, &mut camel_initials);
+            }
+            if !keyword.is_empty() && contains_cjk(keyword) {
+                cjk_keyword_indices.push(idx);
+            }
+        }
+        Self {
+            id: entry_id(entry),
+            camel_initials,
+            name_has_cjk: !entry.name.is_empty() && contains_cjk(&entry.name),
+            cjk_keyword_indices,
+        }
+    }
+}
+
+/// Per-query invariants computed once per [`super::AppIndex::search`] invocation.
+pub(super) struct QueryPrep<'a> {
+    pub(super) trimmed: &'a str,
+    pub(super) pattern: Pattern,
+    camel_query_lower: Option<String>,
+    cjk_query_lower: Option<String>,
+    pinyin_eligible: bool,
+}
+
+impl<'a> QueryPrep<'a> {
+    pub(super) fn new(trimmed: &'a str) -> Self {
+        let camel_query_lower = (trimmed.len() >= 2
+            && trimmed.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| trimmed.to_ascii_lowercase());
+        let cjk_query_lower = if contains_cjk(trimmed) {
+            let lower = trimmed.to_lowercase();
+            (lower.chars().count() >= 2).then_some(lower)
+        } else {
+            None
+        };
+        let pinyin_eligible = !trimmed.is_empty() && (!trimmed.is_ascii() || trimmed.len() >= 2);
+        Self {
+            trimmed,
+            pattern: Pattern::parse(trimmed, CaseMatching::Smart, Normalization::Smart),
+            camel_query_lower,
+            cjk_query_lower,
+            pinyin_eligible,
+        }
+    }
+}
+
+pub(super) fn match_base_prepared(
     entry: &AppEntry,
-    query: &str,
-    pattern: &Pattern,
+    meta: &PrecomputedAppMeta,
+    prep: &QueryPrep<'_>,
     matcher: &mut Matcher,
     buffer: &mut Vec<char>,
 ) -> Option<i64> {
-    let trimmed = query.trim();
-    let fuzzy = best_fuzzy(entry, pattern, matcher, buffer);
-    let name_exact = entry.name.eq_ignore_ascii_case(trimmed);
+    let fuzzy = best_fuzzy(entry, &prep.pattern, matcher, buffer);
+    let name_exact = entry.name.eq_ignore_ascii_case(prep.trimmed);
     let keyword_exact = entry
         .keywords
         .iter()
-        .any(|keyword| keyword.eq_ignore_ascii_case(trimmed));
-    let camel_hit = entry_matches_camel_acronym(entry, trimmed);
-    let pinyin_class = best_pinyin_class(entry, trimmed);
-    let cjk_hit = cjk_entry_hit(entry, trimmed)
+        .any(|keyword| keyword.eq_ignore_ascii_case(prep.trimmed));
+    let camel_hit = prep
+        .camel_query_lower
+        .as_deref()
+        .is_some_and(|q| meta.camel_initials.iter().any(|init| init.starts_with(q)));
+    let pinyin_class =
+        if prep.pinyin_eligible && (meta.name_has_cjk || !meta.cjk_keyword_indices.is_empty()) {
+            best_pinyin_class_indexed(entry, meta, prep.trimmed)
+        } else {
+            None
+        };
+    let cjk_hit = prep
+        .cjk_query_lower
+        .as_deref()
+        .is_some_and(|ql| cjk_entry_hit_lower(entry, ql))
         || matches!(
             pinyin_class,
             Some(MatchClass::ExactPrefix | MatchClass::HanSubstring)
@@ -60,43 +132,58 @@ pub(super) fn match_base(
 }
 
 /// True when `query` (`>= 2` ASCII alphanumeric chars) matches camelCase, PascalCase,
-/// or multi-word initials of `text` (e.g. `WeChat` -> `wc`, `OneNote` -> `on`, `iTerm2` -> `it`).
+/// or multi-word initials of `text` with zero heap allocations.
 pub(crate) fn matches_camel_acronym(text: &str, query: &str) -> bool {
     let query = query.trim();
     if query.len() < 2 || !query.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
         return false;
     }
-    let query_lower = query.to_ascii_lowercase();
-    let camel = extract_camel_initials(text);
-    if camel.len() >= 2 && camel.starts_with(&query_lower) {
+    let qbytes = query.as_bytes();
+    let mut camel_len = 0_usize;
+    let mut camel_ok = true;
+    for_each_camel_initial(text, |ch| {
+        if camel_len < qbytes.len() && !ch.eq_ignore_ascii_case(&(qbytes[camel_len] as char)) {
+            camel_ok = false;
+        }
+        camel_len += 1;
+    });
+    if camel_ok && camel_len >= qbytes.len().max(2) {
         return true;
     }
-    let words: String = text
-        .split(|ch: char| !ch.is_alphanumeric())
+
+    let mut word_len = 0_usize;
+    let mut word_ok = true;
+    for ch in text
+        .split(|c: char| !c.is_alphanumeric())
         .filter_map(|word| word.chars().next())
         .flat_map(char::to_lowercase)
-        .collect();
-    words.len() >= 2 && words.starts_with(&query_lower)
+    {
+        if word_len < qbytes.len() && ch != (qbytes[word_len].to_ascii_lowercase() as char) {
+            word_ok = false;
+        }
+        word_len += 1;
+    }
+    word_ok && word_len >= qbytes.len().max(2)
 }
 
-/// Best Pinyin match class across `entry.name` and `entry.keywords` for CJK app titles/aliases.
-pub(crate) fn best_pinyin_class(entry: &AppEntry, query: &str) -> Option<MatchClass> {
+fn best_pinyin_class_indexed(
+    entry: &AppEntry,
+    meta: &PrecomputedAppMeta,
+    trimmed_query: &str,
+) -> Option<MatchClass> {
     let mut best: Option<MatchClass> = None;
-    consider_pinyin(&entry.name, query, &mut best);
-    for keyword in &entry.keywords {
-        consider_pinyin(keyword, query, &mut best);
+    if meta.name_has_cjk {
+        consider_pinyin_cjk_field(&entry.name, trimmed_query, &mut best);
+    }
+    for &idx in &meta.cjk_keyword_indices {
+        if let Some(keyword) = entry.keywords.get(idx) {
+            consider_pinyin_cjk_field(keyword, trimmed_query, &mut best);
+        }
     }
     best
 }
 
-fn consider_pinyin(field: &str, query: &str, best: &mut Option<MatchClass>) {
-    let trimmed = query.trim();
-    if field.is_empty() || trimmed.is_empty() || !contains_cjk(field) {
-        return;
-    }
-    if trimmed.is_ascii() && trimmed.len() < 2 {
-        return;
-    }
+fn consider_pinyin_cjk_field(field: &str, trimmed: &str, best: &mut Option<MatchClass>) {
     let Some(class) = crate::pinyin::match_name(field, trimmed, MatchMode::Browse) else {
         return;
     };
@@ -106,34 +193,40 @@ fn consider_pinyin(field: &str, query: &str, best: &mut Option<MatchClass>) {
     *best = Some(best.map_or(class, |prev| prev.min(class)));
 }
 
-fn entry_matches_camel_acronym(entry: &AppEntry, query: &str) -> bool {
-    matches_camel_acronym(&entry.name, query)
-        || entry
-            .keywords
-            .iter()
-            .any(|keyword| !keyword.contains('.') && matches_camel_acronym(keyword, query))
+fn push_acronym_keys(text: &str, out: &mut Vec<String>) {
+    let mut camel = String::new();
+    for_each_camel_initial(text, |ch| camel.push(ch));
+    if camel.len() >= 2 && !out.contains(&camel) {
+        out.push(camel);
+    }
+    let words: String = text
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter_map(|word| word.chars().next())
+        .flat_map(char::to_lowercase)
+        .collect();
+    if words.len() >= 2 && !out.contains(&words) {
+        out.push(words);
+    }
 }
 
-fn extract_camel_initials(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::new();
-    for (idx, &curr) in chars.iter().enumerate() {
-        if !curr.is_ascii_alphanumeric() {
-            continue;
+fn for_each_camel_initial(text: &str, mut emit: impl FnMut(char)) {
+    let mut prev: Option<char> = None;
+    let mut iter = text.chars().peekable();
+    while let Some(curr) = iter.next() {
+        let next = iter.peek().copied();
+        if curr.is_ascii_alphanumeric() {
+            let word_start = prev.is_none_or(|p| !p.is_alphanumeric());
+            let lower_to_upper = prev.is_some_and(char::is_lowercase) && curr.is_uppercase();
+            let acronym_to_word = prev.is_some_and(char::is_uppercase)
+                && curr.is_uppercase()
+                && next.is_some_and(char::is_lowercase);
+            let alpha_to_digit = prev.is_some_and(char::is_alphabetic) && curr.is_ascii_digit();
+            if word_start || lower_to_upper || acronym_to_word || alpha_to_digit {
+                emit(curr.to_ascii_lowercase());
+            }
         }
-        let prev = idx.checked_sub(1).map(|i| chars[i]);
-        let next = chars.get(idx + 1).copied();
-        let word_start = prev.is_none_or(|p| !p.is_alphanumeric());
-        let lower_to_upper = prev.is_some_and(char::is_lowercase) && curr.is_uppercase();
-        let acronym_to_word = prev.is_some_and(char::is_uppercase)
-            && curr.is_uppercase()
-            && next.is_some_and(char::is_lowercase);
-        let alpha_to_digit = prev.is_some_and(char::is_alphabetic) && curr.is_ascii_digit();
-        if word_start || lower_to_upper || acronym_to_word || alpha_to_digit {
-            out.push(curr.to_ascii_lowercase());
-        }
+        prev = Some(curr);
     }
-    out
 }
 
 fn contains_cjk(text: &str) -> bool {
@@ -141,24 +234,20 @@ fn contains_cjk(text: &str) -> bool {
         .any(|ch| ('\u{4E00}'..='\u{9FFF}').contains(&ch))
 }
 
-fn cjk_text_hit(field: &str, query: &str) -> bool {
-    if !contains_cjk(query) {
+fn cjk_field_hit(field: &str, query_lower: &str) -> bool {
+    let field_lower = field.trim().to_lowercase();
+    if field_lower.chars().count() < 2 {
         return false;
     }
-    let query = query.trim().to_lowercase();
-    let field = field.trim().to_lowercase();
-    if query.chars().count() < 2 || field.chars().count() < 2 {
-        return false;
-    }
-    field.contains(&query) || query.contains(&field)
+    field_lower.contains(query_lower) || query_lower.contains(&field_lower)
 }
 
-fn cjk_entry_hit(entry: &AppEntry, query: &str) -> bool {
-    cjk_text_hit(&entry.name, query)
+fn cjk_entry_hit_lower(entry: &AppEntry, query_lower: &str) -> bool {
+    cjk_field_hit(&entry.name, query_lower)
         || entry
             .keywords
             .iter()
-            .any(|keyword| cjk_text_hit(keyword, query))
+            .any(|keyword| cjk_field_hit(keyword, query_lower))
 }
 
 fn best_fuzzy(
@@ -196,10 +285,10 @@ pub(super) fn entry_id(entry: &AppEntry) -> String {
     format!("{prefix}:{}", entry.path)
 }
 
-pub(crate) fn app_item(entry: &AppEntry, score: i64) -> SearchItem {
+pub(super) fn app_item_with_id(entry: &AppEntry, id: &str, score: i64) -> SearchItem {
     let title = display_title(entry);
     SearchItem {
-        id: entry_id(entry),
+        id: id.to_owned(),
         title: title.clone(),
         subtitle: if entry.is_setting {
             entry
@@ -224,7 +313,6 @@ pub(crate) fn app_item(entry: &AppEntry, score: i64) -> SearchItem {
             path: entry.path.clone(),
         },
         secondary_actions: path_actions(&entry.path),
-
         control: None,
     }
 }
@@ -260,63 +348,4 @@ fn path_actions(path: &str) -> Vec<NamedAction> {
         )
         .with_icon("copy"),
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::apps::AppIndex;
-
-    fn app(name: &str, path: &str, keywords: &[&str]) -> AppEntry {
-        AppEntry {
-            name: name.to_string(),
-            path: path.to_string(),
-            bundle_id: None,
-            is_setting: false,
-            keywords: keywords.iter().map(|kw| (*kw).to_string()).collect(),
-        }
-    }
-
-    #[test]
-    fn camel_case_acronyms_match_wechat_onenote_and_iterm2() {
-        assert!(matches_camel_acronym("WeChat", "wc"));
-        assert!(matches_camel_acronym("WeChat", "WC"));
-        assert!(matches_camel_acronym("OneNote", "on"));
-        assert!(matches_camel_acronym("iTerm2", "it"));
-        assert!(matches_camel_acronym("iTerm2", "it2"));
-        assert!(matches_camel_acronym("Visual Studio Code", "vsc"));
-        assert!(matches_camel_acronym("PDFExpert", "pe"));
-        assert!(!matches_camel_acronym("Safari", "s"));
-        assert!(!matches_camel_acronym("Notes", "no"));
-
-        let index = AppIndex::from_entries(vec![
-            app("Watchtower", "/Applications/Watchtower.app", &[]),
-            app("WeChat", "/Applications/WeChat.app", &["微信"]),
-            app("Console", "/Applications/Console.app", &[]),
-            app("OneNote", "/Applications/OneNote.app", &[]),
-            app("Activity Monitor", "/Applications/ActivityMonitor.app", &[]),
-            app("iTerm2", "/Applications/iTerm2.app", &[]),
-        ]);
-        assert_eq!(index.search("wc", 5)[0].title, "WeChat");
-        assert_eq!(index.search("on", 5)[0].title, "OneNote");
-        assert_eq!(index.search("it", 5)[0].title, "iTerm2");
-    }
-
-    #[test]
-    fn pinyin_full_and_initials_match_cjk_app_names_and_keywords() {
-        let index = AppIndex::from_entries(vec![
-            app("WeChat", "/Applications/WeChat.app", &["微信"]),
-            app(
-                "NetEase Music",
-                "/Applications/NetEaseMusic.app",
-                &["网易云音乐"],
-            ),
-            app("企业微信", "/Applications/WeCom.app", &[]),
-        ]);
-        assert_eq!(index.search("wx", 5)[0].title, "WeChat");
-        assert_eq!(index.search("weixin", 5)[0].title, "WeChat");
-        assert_eq!(index.search("wyy", 5)[0].title, "NetEase Music");
-        assert_eq!(index.search("wangyiyun", 5)[0].title, "NetEase Music");
-        assert_eq!(index.search("qywx", 5)[0].title, "企业微信");
-    }
 }

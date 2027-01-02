@@ -27,28 +27,42 @@ pub(super) fn parse_lnk_target(bytes: &[u8]) -> Option<String> {
         return None;
     }
     let info_size = u32::from_le_bytes(bytes.get(cursor..cursor + 4)?.try_into().ok()?) as usize;
-    let info = bytes.get(cursor..cursor.checked_add(info_size)?)?;
-    if info.len() < 28 {
+    if info_size < 28 {
         return None;
     }
+    let info = bytes.get(cursor..cursor.checked_add(info_size)?)?;
     let hdr_len = u32::from_le_bytes(info[4..8].try_into().ok()?) as usize;
     if u32::from_le_bytes(info[8..12].try_into().ok()?) & 0x01 == 0 {
         return None;
     }
     if hdr_len >= 0x24 && info.len() >= 36 {
         let uni_off = u32::from_le_bytes(info[28..32].try_into().ok()?) as usize;
+        let uni_suffix_off = u32::from_le_bytes(info[32..36].try_into().ok()?) as usize;
         if uni_off > 0
-            && let Some(path) = read_utf16le_nul(info.get(uni_off..)?)
-            && !path.is_empty()
+            && let Some(base) = info.get(uni_off..).and_then(read_utf16le_nul)
         {
-            return Some(path);
+            let suffix = (uni_suffix_off > 0)
+                .then(|| info.get(uni_suffix_off..).and_then(read_utf16le_nul))
+                .flatten()
+                .unwrap_or_default();
+            if let Some(joined) = join_lnk_base_and_suffix(&base, &suffix) {
+                return Some(joined);
+            }
         }
     }
     let ansi_off = u32::from_le_bytes(info[16..20].try_into().ok()?) as usize;
-    let tail = info.get(ansi_off..)?;
+    let ansi_suffix_off = u32::from_le_bytes(info[24..28].try_into().ok()?) as usize;
+    let base = read_ansi_nul(info.get(ansi_off..)?)?;
+    let suffix = (ansi_suffix_off > 0)
+        .then(|| info.get(ansi_suffix_off..).and_then(read_ansi_nul))
+        .flatten()
+        .unwrap_or_default();
+    join_lnk_base_and_suffix(&base, &suffix)
+}
+
+fn read_ansi_nul(tail: &[u8]) -> Option<String> {
     let end = tail.iter().position(|b| *b == 0).unwrap_or(tail.len());
-    let text = String::from_utf8_lossy(&tail[..end]).trim().to_string();
-    (!text.is_empty()).then_some(text)
+    Some(String::from_utf8_lossy(&tail[..end]).into_owned())
 }
 
 fn read_utf16le_nul(bytes: &[u8]) -> Option<String> {
@@ -60,6 +74,21 @@ fn read_utf16le_nul(bytes: &[u8]) -> Option<String> {
         .take_while(|u| *u != 0)
         .collect();
     String::from_utf16(&units).ok()
+}
+
+fn join_lnk_base_and_suffix(base: &str, suffix: &str) -> Option<String> {
+    let base = base.trim();
+    let suffix = suffix.trim();
+    let combined = match (base.is_empty(), suffix.is_empty()) {
+        (true, true) => return None,
+        (false, true) => base.to_owned(),
+        (true, false) => suffix.to_owned(),
+        (false, false) if base.ends_with(['\\', '/']) || suffix.starts_with(['\\', '/']) => {
+            format!("{base}{suffix}")
+        }
+        (false, false) => format!(r"{base}\{suffix}"),
+    };
+    (!combined.is_empty()).then_some(combined)
 }
 
 pub(super) fn windows_file_stem(raw_path: &str) -> Option<&str> {

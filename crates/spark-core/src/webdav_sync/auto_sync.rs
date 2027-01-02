@@ -14,6 +14,7 @@ pub struct AutoSyncCoordinator {
     last_edit_ms: Option<i64>,
     last_push_ms: Option<i64>,
     last_pull_ms: Option<i64>,
+    last_failure_ms: Option<i64>,
     consecutive_failures: u32,
     next_retry_after_ms: Option<i64>,
 }
@@ -34,6 +35,7 @@ impl AutoSyncCoordinator {
             last_edit_ms: None,
             last_push_ms: initial_sync,
             last_pull_ms: initial_sync,
+            last_failure_ms: None,
             consecutive_failures: 0,
             next_retry_after_ms: None,
         }
@@ -48,7 +50,22 @@ impl AutoSyncCoordinator {
         if self.last_pull_ms.is_none() {
             self.last_pull_ms = config.last_sync_ms;
         }
+        if self.last_push_ms.is_none() {
+            self.last_push_ms = config.last_sync_ms;
+        }
+        let endpoint_repaired =
+            endpoint_changed(&self.config, &config) || (!self.config.enabled && config.enabled);
         self.config = config;
+        if endpoint_repaired {
+            self.clear_backoff();
+        } else if let (Some(failed_at), Some(retry_at)) =
+            (self.last_failure_ms, self.next_retry_after_ms)
+        {
+            let max_retry_at = failed_at.saturating_add(self.max_backoff_ms());
+            if retry_at > max_retry_at {
+                self.next_retry_after_ms = Some(max_retry_at);
+            }
+        }
     }
 
     pub fn config(&self) -> &WebDavConfig {
@@ -69,6 +86,22 @@ impl AutoSyncCoordinator {
 
     pub fn interval_ms(&self) -> i64 {
         (self.config.effective_sync_interval_secs() as i64) * 1_000
+    }
+
+    pub fn consecutive_failures(&self) -> u32 {
+        self.consecutive_failures
+    }
+
+    pub fn next_retry_after_ms(&self) -> Option<i64> {
+        self.next_retry_after_ms
+    }
+
+    pub fn last_push_ms(&self) -> Option<i64> {
+        self.last_push_ms
+    }
+
+    pub fn last_pull_ms(&self) -> Option<i64> {
+        self.last_pull_ms
     }
 
     /// Marks local state dirty using the current system timestamp, resetting the debounce window.
@@ -102,18 +135,26 @@ impl AutoSyncCoordinator {
         }
     }
 
+    /// Records a successful push covering local edits up to `now_ms`.
+    ///
+    /// If a newer edit arrived strictly after `now_ms` (while the push was in flight),
+    /// dirty state is preserved for that newer edit so it is never silently dropped.
     pub fn record_push_succeeded(&mut self, now_ms: i64) {
-        self.dirty_since_ms = None;
-        self.last_edit_ms = None;
+        if let Some(edit_ms) = self.last_edit_ms
+            && edit_ms > now_ms
+        {
+            self.dirty_since_ms = Some(edit_ms);
+        } else {
+            self.dirty_since_ms = None;
+            self.last_edit_ms = None;
+        }
         self.last_push_ms = Some(now_ms);
-        self.consecutive_failures = 0;
-        self.next_retry_after_ms = None;
+        self.clear_backoff();
     }
 
     pub fn record_pull_succeeded(&mut self, now_ms: i64) {
         self.last_pull_ms = Some(now_ms);
-        self.consecutive_failures = 0;
-        self.next_retry_after_ms = None;
+        self.clear_backoff();
     }
 
     pub fn record_sync_failed(&mut self, now_ms: i64) {
@@ -121,12 +162,31 @@ impl AutoSyncCoordinator {
         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
         let backoff = INITIAL_FAILURE_BACKOFF_MS
             .saturating_mul(1_i64 << shift)
-            .min(self.interval_ms().max(INITIAL_FAILURE_BACKOFF_MS));
+            .min(self.max_backoff_ms());
+        self.last_failure_ms = Some(now_ms);
         self.next_retry_after_ms = Some(now_ms.saturating_add(backoff));
+    }
+
+    fn max_backoff_ms(&self) -> i64 {
+        self.interval_ms().max(INITIAL_FAILURE_BACKOFF_MS)
+    }
+
+    fn clear_backoff(&mut self) {
+        self.last_failure_ms = None;
+        self.consecutive_failures = 0;
+        self.next_retry_after_ms = None;
     }
 
     fn in_backoff(&self, now_ms: i64) -> bool {
         self.next_retry_after_ms
             .is_some_and(|retry_at| now_ms < retry_at)
     }
+}
+
+fn endpoint_changed(prev: &WebDavConfig, next: &WebDavConfig) -> bool {
+    prev.server_url.trim() != next.server_url.trim()
+        || prev.remote_path.trim() != next.remote_path.trim()
+        || prev.username != next.username
+        || prev.password != next.password
+        || prev.allow_insecure_http != next.allow_insecure_http
 }

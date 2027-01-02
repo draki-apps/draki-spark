@@ -1,15 +1,35 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-pub(super) fn read_info_plist(bundle: &Path) -> Option<String> {
-    let plist_path = bundle.join("Contents").join("Info.plist");
-    let bytes = std::fs::read(&plist_path).ok()?;
-    if bytes.starts_with(b"bplist") {
-        return convert_binary_plist(&plist_path);
-    }
-    String::from_utf8(bytes).ok()
+use super::bplist::{BplistView, MAX_LOCTABLE_BYTES, MAX_PLIST_BYTES, read_capped_regular_file};
+
+pub(super) enum PlistDoc {
+    Binary(Vec<u8>),
+    Xml(String),
 }
 
+impl PlistDoc {
+    pub(super) fn string(&self, key: &str) -> Option<String> {
+        match self {
+            Self::Binary(bytes) => BplistView::parse(bytes)?.top_string(key),
+            Self::Xml(xml) => plist_value(Some(xml.as_str()), key),
+        }
+    }
+}
+
+pub(super) fn read_info_plist_doc(bundle: &Path) -> Option<PlistDoc> {
+    let plist_path = bundle.join("Contents").join("Info.plist");
+    let bytes = read_capped_regular_file(&plist_path, MAX_PLIST_BYTES)?;
+    if bytes.starts_with(b"bplist") {
+        if BplistView::parse(&bytes).is_some() {
+            return Some(PlistDoc::Binary(bytes));
+        }
+        return convert_binary_plist(&plist_path).map(PlistDoc::Xml);
+    }
+    String::from_utf8(bytes).ok().map(PlistDoc::Xml)
+}
+
+#[cfg(target_os = "macos")]
 fn convert_binary_plist(path: &Path) -> Option<String> {
     let output = std::process::Command::new("plutil")
         .args(["-convert", "xml1", "-o", "-"])
@@ -20,6 +40,11 @@ fn convert_binary_plist(path: &Path) -> Option<String> {
         return None;
     }
     String::from_utf8(output.stdout).ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn convert_binary_plist(_path: &Path) -> Option<String> {
+    None
 }
 
 pub(super) fn plist_value(xml: Option<&str>, key: &str) -> Option<String> {
@@ -37,6 +62,9 @@ pub(super) fn plist_value(xml: Option<&str>, key: &str) -> Option<String> {
 }
 
 fn unescape_xml(value: &str) -> String {
+    if !value.contains('&') {
+        return value.to_string();
+    }
     value
         .replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -60,7 +88,7 @@ const ZH_LPROJ: &[&str] = &[
     "zh-Hant.lproj",
 ];
 
-const ZH_DESKTOP_KEYS: &[&str] = &[
+pub(super) const ZH_DESKTOP_KEYS: &[&str] = &[
     "Name[zh_CN]",
     "Name[zh-CN]",
     "Name[zh_Hans]",
@@ -75,15 +103,39 @@ const ZH_DESKTOP_KEYS: &[&str] = &[
 pub(super) fn localized_bundle_names(bundle: &Path) -> Vec<String> {
     let mut names = Vec::new();
     let resources = bundle.join("Contents").join("Resources");
-    if let Some(text) = read_resource_text(&resources.join("InfoPlist.loctable")) {
-        for locale in ZH_LOCALES {
-            if let Some(dict) = plist_dict_after_key(&text, locale) {
-                push_plist_names(&mut names, dict);
+    if !resources.is_dir() {
+        return names;
+    }
+    let loctable_path = resources.join("InfoPlist.loctable");
+    if let Some(bytes) = read_capped_regular_file(&loctable_path, MAX_LOCTABLE_BYTES) {
+        if let Some(view) = BplistView::parse(&bytes) {
+            for locale in ZH_LOCALES {
+                for key in ["CFBundleDisplayName", "CFBundleName"] {
+                    if let Some(val) = view.nested_dict_string(locale, key) {
+                        push_name(&mut names, &val);
+                    }
+                }
+            }
+        } else if let Some(text) = decode_or_convert_plist(&loctable_path, &bytes) {
+            for locale in ZH_LOCALES {
+                if let Some(dict) = plist_dict_after_key(&text, locale) {
+                    push_plist_names(&mut names, dict);
+                }
             }
         }
     }
     for locale in ZH_LPROJ {
-        if let Some(text) = read_resource_text(&resources.join(locale).join("InfoPlist.strings")) {
+        let strings_path = resources.join(locale).join("InfoPlist.strings");
+        let Some(bytes) = read_capped_regular_file(&strings_path, MAX_PLIST_BYTES) else {
+            continue;
+        };
+        if let Some(view) = BplistView::parse(&bytes) {
+            for key in ["CFBundleDisplayName", "CFBundleName"] {
+                if let Some(val) = view.top_string(key) {
+                    push_name(&mut names, &val);
+                }
+            }
+        } else if let Some(text) = decode_or_convert_plist(&strings_path, &bytes) {
             push_strings_names(&mut names, &text);
         }
     }
@@ -94,7 +146,7 @@ pub(super) fn localized_desktop_names(fields: &HashMap<String, String>) -> Vec<S
     let mut names = Vec::new();
     for key in ZH_DESKTOP_KEYS {
         if let Some(value) = fields.get(*key) {
-            push_name(&mut names, value.clone());
+            push_name(&mut names, value);
         }
     }
     names
@@ -120,7 +172,7 @@ pub(super) fn extend_keywords(
     }
 }
 
-fn push_name(names: &mut Vec<String>, value: String) {
+fn push_name(names: &mut Vec<String>, value: &str) {
     let value = value.trim();
     if value.is_empty() {
         return;
@@ -137,7 +189,7 @@ fn push_name(names: &mut Vec<String>, value: String) {
 fn push_plist_names(names: &mut Vec<String>, xml: &str) {
     for key in ["CFBundleDisplayName", "CFBundleName"] {
         if let Some(value) = plist_value(Some(xml), key) {
-            push_name(names, value);
+            push_name(names, &value);
         }
     }
 }
@@ -150,7 +202,7 @@ fn push_strings_names(names: &mut Vec<String>, text: &str) {
     let cleaned = strip_strings_comments(text);
     for key in ["CFBundleDisplayName", "CFBundleName"] {
         if let Some(value) = strings_assignment(&cleaned, key) {
-            push_name(names, value);
+            push_name(names, &value);
         }
     }
 }
@@ -193,7 +245,7 @@ fn matching_dict_body(body: &str) -> Option<&str> {
 }
 
 fn strip_strings_comments(text: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch == '/' && chars.peek() == Some(&'/') {
@@ -250,7 +302,7 @@ fn unquote_strings(value: &str) -> String {
     let Some(inner) = quoted else {
         return value.trim_matches('\'').to_string();
     };
-    let mut out = String::new();
+    let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars();
     while let Some(ch) = chars.next() {
         if ch != '\\' {
@@ -268,17 +320,16 @@ fn unquote_strings(value: &str) -> String {
     out
 }
 
-fn read_resource_text(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
+fn decode_or_convert_plist(path: &Path, bytes: &[u8]) -> Option<String> {
     if bytes.starts_with(b"bplist") {
         return convert_binary_plist(path);
     }
-    decode_resource_bytes(&bytes)
+    decode_resource_bytes(bytes)
 }
 
 fn decode_resource_bytes(bytes: &[u8]) -> Option<String> {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return String::from_utf8(bytes[3..].to_vec()).ok();
+        return std::str::from_utf8(&bytes[3..]).ok().map(ToOwned::to_owned);
     }
     if bytes.starts_with(&[0xFF, 0xFE]) {
         return decode_utf16(&bytes[2..], true);
@@ -286,8 +337,8 @@ fn decode_resource_bytes(bytes: &[u8]) -> Option<String> {
     if bytes.starts_with(&[0xFE, 0xFF]) {
         return decode_utf16(&bytes[2..], false);
     }
-    if let Ok(text) = String::from_utf8(bytes.to_vec()) {
-        return Some(text);
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return Some(text.to_owned());
     }
     if bytes.len().is_multiple_of(2) {
         if let Some(text) = decode_utf16(bytes, true) {

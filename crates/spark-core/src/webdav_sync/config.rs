@@ -61,7 +61,7 @@ impl MemoryWebDavSecretStore {
     pub fn peek(&self) -> Option<String> {
         self.password
             .lock()
-            .expect("memory webdav secret store mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 }
@@ -74,14 +74,14 @@ impl WebDavSecretStore for MemoryWebDavSecretStore {
         *self
             .password
             .lock()
-            .expect("memory webdav secret store mutex poisoned") = Some(password.to_owned());
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(password.to_owned());
         Ok(())
     }
     fn delete_password(&self) -> anyhow::Result<()> {
         *self
             .password
             .lock()
-            .expect("memory webdav secret store mutex poisoned") = None;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         Ok(())
     }
 }
@@ -183,7 +183,11 @@ impl WebDavConfig {
     }
 
     pub fn load_or_default(config_dir: &Path) -> Self {
-        let Ok(text) = fs::read_to_string(config_dir.join(WEBDAV_CONFIG_FILE)) else {
+        let path = config_dir.join(WEBDAV_CONFIG_FILE);
+        if fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Self::default();
+        }
+        let Ok(text) = fs::read_to_string(path) else {
             return Self::default();
         };
         serde_json::from_str(&text).unwrap_or_default()
@@ -193,6 +197,12 @@ impl WebDavConfig {
     /// scrubbing `"password"` from disk before hydrating `self.password`.
     pub fn load_with_secrets(config_dir: &Path, secrets: &dyn WebDavSecretStore) -> Self {
         let path = config_dir.join(WEBDAV_CONFIG_FILE);
+        if fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Self {
+                password: secrets.get_password().ok().flatten().unwrap_or_default(),
+                ..Self::default()
+            };
+        }
         let Ok(text) = fs::read_to_string(&path) else {
             return Self {
                 password: secrets.get_password().ok().flatten().unwrap_or_default(),

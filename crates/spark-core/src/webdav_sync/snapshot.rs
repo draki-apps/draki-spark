@@ -8,10 +8,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::config::{SCHEMA_VERSION, SYNCABLE_CONFIG_FILES, validate_syncable_filename};
-use super::fsutil::{atomic_write, encode_pretty, unix_now_ms};
-use super::notes_io::collect_notes_bundle;
+use super::fsutil::{atomic_write, encode_pretty, reject_if_symlink, unix_now_ms};
+use super::notes_io::{
+    collect_notes_bundle, inspect_notes_dir, load_notes_meta, read_local_notes,
+    validate_remote_bundle,
+};
 use super::notes_sync::{NotesMergeReport, SyncedNotesBundle, merge_notes_bundle_to_local};
 use super::state::SyncedNoteBase;
+use crate::notes::NOTES_DIR_NAME;
 
 const MAX_CONFIG_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -41,6 +45,7 @@ pub(super) fn collect_local_snapshot_for(
     config_dir: &Path,
     sync_notes: bool,
 ) -> anyhow::Result<ConfigSnapshot> {
+    reject_if_symlink(config_dir, "config directory")?;
     if !config_dir.is_dir() {
         bail!("config directory {} does not exist", config_dir.display());
     }
@@ -81,11 +86,9 @@ pub(super) fn collect_local_snapshot_for(
 
 /// Restores a snapshot into `config_dir`.
 ///
-/// Checks `schema_version` and every filename first. Existing allowlisted files
-/// are then copied to `.webdav-backup/` so the previous copies can be recovered.
-/// Each restored file is pretty-printed JSON with a trailing newline, written
-/// via `<name>.tmp` and rename. Local allowlisted files that are absent from
-/// the snapshot are left in place. The returned names are sorted.
+/// Pre-validates `schema_version`, remote filenames, local symlink invariants,
+/// and note metadata before writing any backups, notes, or config files so
+/// failed validation never leaves partial writes on disk.
 pub fn apply_snapshot_to_local(
     config_dir: &Path,
     snapshot: &ConfigSnapshot,
@@ -110,12 +113,38 @@ pub(super) fn apply_snapshot_for(
             snapshot.schema_version
         );
     }
+    reject_if_symlink(config_dir, "config directory")?;
     let mut names = Vec::with_capacity(snapshot.files.len());
     for name in snapshot.files.keys() {
         validate_syncable_filename(name)?;
         names.push(name.clone());
     }
     names.sort();
+
+    // Pre-encode all incoming config payloads and pre-check local symlink/file invariants
+    // BEFORE mutating `notes/` or `.webdav-backup/` so no partial writes occur on error.
+    let mut encoded_configs = Vec::with_capacity(names.len());
+    for name in &names {
+        let value = snapshot
+            .files
+            .get(name)
+            .context("validated snapshot file disappeared")?;
+        let bytes = encode_pretty(value).with_context(|| format!("encode {name}"))?;
+        encoded_configs.push((name.as_str(), bytes, name.ends_with(".enc.json")));
+    }
+    let existing_local_configs = preflight_local_config_files(config_dir)?;
+    if sync_notes && let Some(remote_notes) = &snapshot.notes {
+        validate_remote_bundle(remote_notes)?;
+        if inspect_notes_dir(config_dir)? {
+            let notes_dir = config_dir.join(NOTES_DIR_NAME);
+            let meta = load_notes_meta(&notes_dir)?;
+            let _ = read_local_notes(&notes_dir, &meta)?;
+        }
+        reject_if_symlink(
+            &config_dir.join(".webdav-backup").join(NOTES_DIR_NAME),
+            ".webdav-backup/notes",
+        )?;
+    }
 
     let now_ms = unix_now_ms()?;
     let (notes_report, next_base) = match (&snapshot.notes, sync_notes) {
@@ -125,15 +154,9 @@ pub(super) fn apply_snapshot_for(
         _ => (NotesMergeReport::default(), base_notes.clone()),
     };
 
-    backup_allowlisted_files(config_dir)?;
-    for name in &names {
-        let value = snapshot
-            .files
-            .get(name)
-            .context("validated snapshot file disappeared")?;
-        let bytes = encode_pretty(value).with_context(|| format!("encode {name}"))?;
-        let private = name.ends_with(".enc.json");
-        atomic_write(&config_dir.join(name), &bytes, private)
+    backup_allowlisted_files(config_dir, &existing_local_configs)?;
+    for (name, bytes, private) in &encoded_configs {
+        atomic_write(&config_dir.join(name), bytes, *private)
             .with_context(|| format!("write {name}"))?;
     }
     Ok((names, notes_report, next_base))
@@ -161,21 +184,32 @@ fn inspect_local_file(path: &Path, name: &str) -> anyhow::Result<LocalFile> {
     }
 }
 
-fn backup_allowlisted_files(config_dir: &Path) -> anyhow::Result<()> {
+fn preflight_local_config_files(config_dir: &Path) -> anyhow::Result<Vec<&'static str>> {
+    reject_if_symlink(&config_dir.join(".webdav-backup"), ".webdav-backup")?;
     let mut existing = Vec::new();
     for name in SYNCABLE_CONFIG_FILES {
         let source = config_dir.join(name);
         if matches!(inspect_local_file(&source, name)?, LocalFile::File) {
+            reject_if_symlink(
+                &config_dir.join(".webdav-backup").join(name),
+                &format!(".webdav-backup/{name}"),
+            )?;
             existing.push(*name);
         }
     }
+    Ok(existing)
+}
+
+fn backup_allowlisted_files(config_dir: &Path, existing: &[&str]) -> anyhow::Result<()> {
     let backup_dir = config_dir.join(".webdav-backup");
+    reject_if_symlink(&backup_dir, ".webdav-backup")?;
     fs::create_dir_all(&backup_dir)
         .with_context(|| format!("create backup directory {}", backup_dir.display()))?;
     for name in existing {
-        let source = config_dir.join(name);
-        let destination = backup_dir.join(name);
-        fs::copy(&source, &destination).with_context(|| format!("back up {name}"))?;
+        let bytes = fs::read(config_dir.join(name)).with_context(|| format!("read {name}"))?;
+        let private = name.ends_with(".enc.json");
+        atomic_write(&backup_dir.join(name), &bytes, private)
+            .with_context(|| format!("back up {name}"))?;
     }
     Ok(())
 }

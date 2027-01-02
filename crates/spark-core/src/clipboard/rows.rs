@@ -5,17 +5,38 @@ use crate::model::{ItemAction, ItemKind, NamedAction, SearchItem};
 const PREVIEW_CHARS: usize = 80;
 const PIN_SCORE_BIAS: i64 = 1_000_000_000_000_000;
 
+/// Extracts a collapsed single-line preview capped at `PREVIEW_CHARS` in O(1) time and memory,
+/// stopping immediately once `PREVIEW_CHARS` characters have been emitted.
 pub(super) fn preview_text(content: &str) -> String {
     let first_line = content
         .split(['\n', '\r'])
         .find(|line| !line.trim().is_empty())
         .unwrap_or(content);
-    let collapsed = first_line.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.chars().count() <= PREVIEW_CHARS {
-        return collapsed;
+    let mut out = String::with_capacity(PREVIEW_CHARS + 4);
+    let mut char_count = 0_usize;
+    for token in first_line.split_whitespace() {
+        if char_count > 0 {
+            if char_count >= PREVIEW_CHARS {
+                return replace_tail_with_ellipsis(out);
+            }
+            out.push(' ');
+            char_count += 1;
+        }
+        for ch in token.chars() {
+            if char_count >= PREVIEW_CHARS {
+                return replace_tail_with_ellipsis(out);
+            }
+            out.push(ch);
+            char_count += 1;
+        }
     }
-    let truncated: String = collapsed.chars().take(PREVIEW_CHARS - 1).collect();
-    format!("{truncated}…")
+    out
+}
+
+fn replace_tail_with_ellipsis(mut out: String) -> String {
+    let _ = out.pop();
+    out.push('…');
+    out
 }
 
 pub(super) fn stored_image_preview(ocr: &str, width: u32, height: u32) -> String {
@@ -27,14 +48,16 @@ pub(super) fn stored_image_preview(ocr: &str, width: u32, height: u32) -> String
 }
 
 pub(super) fn like_pattern(query: &str) -> String {
-    let mut escaped = String::with_capacity(query.len());
+    let mut escaped = String::with_capacity(query.len() + 2);
+    escaped.push('%');
     for ch in query.chars() {
         if matches!(ch, '\\' | '%' | '_') {
             escaped.push('\\');
         }
         escaped.push(ch);
     }
-    format!("%{escaped}%")
+    escaped.push('%');
+    escaped
 }
 
 pub(super) fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchItem> {

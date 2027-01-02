@@ -2,8 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use super::bplist::{MAX_PLIST_BYTES, read_capped_regular_file};
 use super::index::AppEntry;
-use super::localize::{extend_keywords, localized_desktop_names};
+use super::localize::{ZH_DESKTOP_KEYS, extend_keywords, localized_desktop_names};
 
 const FLATPAK_SYSTEM_APPS: &str = "/var/lib/flatpak/exports/share/applications";
 const SNAP_SYSTEM_APPS: &str = "/var/lib/snapd/desktop/applications";
@@ -97,22 +98,20 @@ fn scan_desktop_dir_dedup(dir: &Path, seen: &mut XdgSeen, entries: &mut Vec<AppE
     let mut paths: Vec<PathBuf> = read.flatten().map(|item| item.path()).collect();
     paths.sort();
     for path in paths {
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.file_type().is_dir() || path.is_dir() {
-            continue;
-        }
-        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
         if name.starts_with('.') || !name.ends_with(".desktop") {
             continue;
         }
-        if !seen.desktop_ids.insert(name) {
+        if seen.desktop_ids.contains(name) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Some(bytes) = read_capped_regular_file(&path, MAX_PLIST_BYTES) else {
+            continue;
+        };
+        seen.desktop_ids.insert(name.to_owned());
+        let Ok(text) = String::from_utf8(bytes) else {
             continue;
         };
         let fields = desktop_fields(&text);
@@ -292,7 +291,7 @@ fn is_desktop_field_code(token: &str) -> bool {
 
 pub(super) fn desktop_fields(text: &str) -> HashMap<String, String> {
     let mut in_entry = true;
-    let mut fields = HashMap::new();
+    let mut fields = HashMap::with_capacity(12);
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -309,11 +308,51 @@ pub(super) fn desktop_fields(text: &str) -> HashMap<String, String> {
             continue;
         };
         let key = key.trim();
-        if !key.is_empty() && !fields.contains_key(key) {
+        if is_relevant_desktop_key(key) && !fields.contains_key(key) {
             fields.insert(key.to_string(), value.trim().to_string());
         }
     }
     fields
+}
+
+pub(super) fn desktop_entry_single_field<'a>(text: &'a str, target_key: &str) -> Option<&'a str> {
+    let mut in_entry = true;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') && line.len() >= 2 {
+            in_entry = &line[1..line.len() - 1] == "Desktop Entry";
+            continue;
+        }
+        if !in_entry {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() == target_key {
+            let trimmed = value.trim();
+            return (!trimmed.is_empty()).then_some(trimmed);
+        }
+    }
+    None
+}
+
+fn is_relevant_desktop_key(key: &str) -> bool {
+    matches!(
+        key,
+        "Name"
+            | "Type"
+            | "Exec"
+            | "NoDisplay"
+            | "Hidden"
+            | "Keywords"
+            | "Categories"
+            | "X-Flatpak"
+            | "Icon"
+    ) || ZH_DESKTOP_KEYS.contains(&key)
 }
 
 fn flag_true(value: Option<&String>) -> bool {

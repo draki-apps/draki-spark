@@ -1,3 +1,5 @@
+use super::index::{assert_scratch_clears_on_entry, scratch_buffer_meta};
+use super::rank::matches_camel_acronym;
 use super::{AppEntry, AppIndex, bundle_display_name, bundle_icon_candidates};
 use crate::model::{ItemAction, ItemKind};
 
@@ -147,4 +149,120 @@ fn settings_expose_path_actions() {
         item.secondary_actions[1].action,
         ItemAction::CopyPath { .. }
     ));
+}
+
+#[test]
+fn camel_case_acronyms_and_pinyin_match_cjk_app_names_and_keywords() {
+    assert!(matches_camel_acronym("WeChat", "wc"));
+    assert!(matches_camel_acronym("WeChat", "WC"));
+    assert!(matches_camel_acronym("OneNote", "on"));
+    assert!(matches_camel_acronym("iTerm2", "it"));
+    assert!(matches_camel_acronym("iTerm2", "it2"));
+    assert!(matches_camel_acronym("Visual Studio Code", "vsc"));
+    assert!(matches_camel_acronym("PDFExpert", "pe"));
+    assert!(!matches_camel_acronym("Safari", "s"));
+    assert!(!matches_camel_acronym("Notes", "no"));
+
+    let index = AppIndex::from_entries(vec![
+        entry("Watchtower", "/Applications/Watchtower.app", false, &[]),
+        entry("WeChat", "/Applications/WeChat.app", false, &["微信"]),
+        entry("Console", "/Applications/Console.app", false, &[]),
+        entry("OneNote", "/Applications/OneNote.app", false, &[]),
+        entry(
+            "Activity Monitor",
+            "/Applications/ActivityMonitor.app",
+            false,
+            &[],
+        ),
+        entry("iTerm2", "/Applications/iTerm2.app", false, &[]),
+        entry(
+            "NetEase Music",
+            "/Applications/NetEaseMusic.app",
+            false,
+            &["网易云音乐"],
+        ),
+        entry("企业微信", "/Applications/WeCom.app", false, &[]),
+    ]);
+    assert_eq!(index.search("wc", 5)[0].title, "WeChat");
+    assert_eq!(index.search("on", 5)[0].title, "OneNote");
+    assert_eq!(index.search("it", 5)[0].title, "iTerm2");
+    assert_eq!(index.search("wx", 5)[0].title, "WeChat");
+    assert_eq!(index.search("weixin", 5)[0].title, "WeChat");
+    assert_eq!(index.search("wyy", 5)[0].title, "NetEase Music");
+    assert_eq!(index.search("wangyiyun", 5)[0].title, "NetEase Music");
+    assert_eq!(index.search("qywx", 5)[0].title, "企业微信");
+}
+
+#[test]
+fn thread_local_matcher_reuses_scratch_and_stays_consistent_across_threads_and_cjk() {
+    let index = AppIndex::from_entries(vec![
+        entry(
+            "Visual Studio Code",
+            "/Applications/VSCode.app",
+            false,
+            &["code"],
+        ),
+        entry("WeChat", "/Applications/WeChat.app", false, &["微信"]),
+        entry("企业微信", "/Applications/WeCom.app", false, &["wecom"]),
+        entry(
+            "NetEase Music",
+            "/Applications/NetEaseMusic.app",
+            false,
+            &["网易云音乐"],
+        ),
+        entry("Safari", "/Applications/Safari.app", false, &["browser"]),
+    ]);
+
+    let queries = [
+        ("vsc", "Visual Studio Code"),
+        ("wx", "WeChat"),
+        ("微信", "WeChat"),
+        ("qywx", "企业微信"),
+        ("wangyiyun", "NetEase Music"),
+        ("saf", "Safari"),
+    ];
+
+    let baseline: Vec<Vec<(String, i64)>> = queries
+        .iter()
+        .map(|(q, top)| {
+            let hits = index.search(q, 5);
+            assert_eq!(hits[0].title, *top, "unexpected top result for `{q}`");
+            hits.into_iter().map(|item| (item.id, item.score)).collect()
+        })
+        .collect();
+
+    let (ptr_before, cap_before) = scratch_buffer_meta();
+    assert!(cap_before > 0);
+    assert_scratch_clears_on_entry();
+
+    for (expected, (q, _)) in baseline.iter().zip(queries.iter()) {
+        let actual: Vec<(String, i64)> = index
+            .search(q, 5)
+            .into_iter()
+            .map(|item| (item.id, item.score))
+            .collect();
+        assert_eq!(&actual, expected, "repeated search drifted for `{q}`");
+    }
+    let (ptr_after, cap_after) = scratch_buffer_meta();
+    assert_eq!(ptr_before, ptr_after, "scratch Vec<char> reallocated");
+    assert_eq!(cap_before, cap_after, "scratch capacity changed");
+
+    std::thread::scope(|scope| {
+        for worker in 0..4 {
+            let index_ref = &index;
+            let baseline_ref = &baseline;
+            scope.spawn(move || {
+                for round in 0..6 {
+                    let slot = (worker + round) % queries.len();
+                    let (q, _) = queries[slot];
+                    let actual: Vec<(String, i64)> = index_ref
+                        .search(q, 5)
+                        .into_iter()
+                        .map(|item| (item.id, item.score))
+                        .collect();
+                    assert_eq!(&actual, &baseline_ref[slot]);
+                }
+            });
+        }
+    });
 }

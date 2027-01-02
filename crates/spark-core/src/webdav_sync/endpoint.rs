@@ -4,6 +4,7 @@ use url::Url;
 use super::config::DEFAULT_REMOTE_PATH;
 use super::http::{check_http_scheme_policy, url_has_dot_segment};
 
+#[derive(Clone, Debug)]
 pub(super) struct Endpoint {
     pub(super) server_url: String,
     pub(super) remote_path: String,

@@ -1,10 +1,13 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use serde::Serialize;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub(super) fn encode_pretty(value: &impl Serialize) -> anyhow::Result<Vec<u8>> {
     let mut text = serde_json::to_string_pretty(value).context("encode JSON")?;
@@ -14,18 +17,41 @@ pub(super) fn encode_pretty(value: &impl Serialize) -> anyhow::Result<Vec<u8>> {
     Ok(text.into_bytes())
 }
 
+pub(super) fn reject_if_symlink(path: &Path, label: &str) -> anyhow::Result<()> {
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        bail!("{label} is a symlink and will not be modified");
+    }
+    Ok(())
+}
+
 pub(super) fn atomic_write(path: &Path, bytes: &[u8], owner_only: bool) -> anyhow::Result<()> {
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        bail!("refusing to overwrite symlink {}", path.display());
+    }
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
+        if let Ok(meta) = fs::symlink_metadata(parent)
+            && meta.file_type().is_symlink()
+        {
+            bail!(
+                "refusing to write inside symlinked directory {}",
+                parent.display()
+            );
+        }
         fs::create_dir_all(parent)
             .with_context(|| format!("create directory {}", parent.display()))?;
     }
-    let mut temporary_name = path
+    let file_name = path
         .file_name()
         .context("path has no file name")?
-        .to_os_string();
-    temporary_name.push(".tmp");
+        .to_string_lossy();
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let temporary_name = format!(".{file_name}.spark-tmp-{}-{seq}", std::process::id());
     let temporary = path.with_file_name(temporary_name);
     if let Err(err) = write_tmp(&temporary, bytes, owner_only) {
         let _ = fs::remove_file(&temporary);
@@ -51,7 +77,7 @@ pub(super) fn atomic_write(path: &Path, bytes: &[u8], owner_only: bool) -> anyho
 }
 
 fn write_tmp(path: &Path, bytes: &[u8], owner_only: bool) -> anyhow::Result<()> {
-    let mut file = open_write(path, owner_only)?;
+    let mut file = open_write_exclusive(path, owner_only)?;
     file.write_all(bytes)
         .with_context(|| format!("write {}", path.display()))?;
     file.sync_all()
@@ -59,9 +85,9 @@ fn write_tmp(path: &Path, bytes: &[u8], owner_only: bool) -> anyhow::Result<()> 
     Ok(())
 }
 
-fn open_write(path: &Path, owner_only: bool) -> anyhow::Result<File> {
+fn open_write_exclusive(path: &Path, owner_only: bool) -> anyhow::Result<File> {
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     if owner_only {
         use std::os::unix::fs::OpenOptionsExt;

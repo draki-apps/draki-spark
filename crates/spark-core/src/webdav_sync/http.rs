@@ -1,15 +1,129 @@
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
 use url::{Host, Url};
 
+use super::dav::DavTransport;
 use super::endpoint::Endpoint;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-
 pub(super) const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
+
+type Job = Box<dyn FnOnce(&reqwest::Client, &tokio::runtime::Runtime) + Send>;
+
+pub(super) struct ReqwestWorkerTransport {
+    jobs: Option<Sender<Job>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl ReqwestWorkerTransport {
+    pub(super) fn spawn() -> anyhow::Result<Self> {
+        let (job_tx, job_rx) = mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name("spark-webdav".to_string())
+            .spawn(move || worker_loop(job_rx, ready_tx))
+            .context("failed to start the WebDAV worker thread")?;
+        match ready_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(())) => Ok(Self {
+                jobs: Some(job_tx),
+                worker: Some(worker),
+            }),
+            Ok(Err(err)) => {
+                let _ = worker.join();
+                Err(err)
+            }
+            Err(_) => {
+                drop(job_tx);
+                let _ = worker.join();
+                bail!("timed out starting the WebDAV worker");
+            }
+        }
+    }
+}
+
+impl Drop for ReqwestWorkerTransport {
+    fn drop(&mut self) {
+        self.jobs.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl DavTransport for ReqwestWorkerTransport {
+    fn send(&self, endpoint: &Endpoint, call: DavCall<'_>) -> anyhow::Result<DavResponse> {
+        let ep = endpoint.clone();
+        let method = call.method;
+        let url = call.url.to_owned();
+        let body = call.body;
+        let content_type = call.content_type.map(ToOwned::to_owned);
+        let headers: Vec<(String, String)> = call
+            .extra_headers
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        let action = call.action.to_owned();
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        let job: Job = Box::new(move |http, runtime| {
+            let borrowed: Vec<(&str, &str)> = headers
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            let output = runtime.block_on(send_dav(
+                http,
+                &ep,
+                DavCall {
+                    method,
+                    url: &url,
+                    body,
+                    content_type: content_type.as_deref(),
+                    extra_headers: &borrowed,
+                    action: &action,
+                },
+            ));
+            let _ = reply_tx.send(output);
+        });
+        self.jobs
+            .as_ref()
+            .context("WebDAV worker is not running")?
+            .send(job)
+            .map_err(|_| anyhow!("WebDAV worker is not running"))?;
+        reply_rx
+            .recv()
+            .context("WebDAV worker disconnected")
+            .flatten()
+    }
+}
+
+fn worker_loop(jobs: Receiver<Job>, ready: Sender<anyhow::Result<()>>) {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            let _ = ready.send(Err(anyhow!("failed to start the WebDAV runtime: {err}")));
+            return;
+        }
+    };
+    let http = match build_http_client() {
+        Ok(http) => http,
+        Err(err) => {
+            let _ = ready.send(Err(err));
+            return;
+        }
+    };
+    if ready.send(Ok(())).is_err() {
+        return;
+    }
+    while let Ok(job) = jobs.recv() {
+        job(&http, &runtime);
+    }
+}
 
 /// Returns true when `url` targets loopback (`localhost`, `127.0.0.0/8`, `::1`) or RFC1918 LAN.
 pub fn is_loopback_or_private_lan_host(url: &Url) -> bool {
@@ -70,7 +184,7 @@ pub(super) fn enforce_transport_security(
     }
 }
 
-pub(super) fn build_http_client() -> anyhow::Result<reqwest::Client> {
+fn build_http_client() -> anyhow::Result<reqwest::Client> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(REQUEST_TIMEOUT)
@@ -103,7 +217,7 @@ pub(super) fn dav_method(name: &'static [u8]) -> anyhow::Result<reqwest::Method>
         .with_context(|| format!("invalid HTTP method {}", String::from_utf8_lossy(name)))
 }
 
-pub(super) async fn send_dav(
+async fn send_dav(
     http: &reqwest::Client,
     endpoint: &Endpoint,
     call: DavCall<'_>,

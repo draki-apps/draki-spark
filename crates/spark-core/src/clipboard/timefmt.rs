@@ -1,16 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::Context;
-
-pub(super) fn next_timestamp(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<i64> {
-    let max_created: i64 = tx
-        .query_row(
-            "SELECT COALESCE(MAX(created_at), 0) FROM clipboard_entries",
-            [],
-            |row| row.get(0),
-        )
-        .context("failed to read clipboard timestamps")?;
-    Ok(unix_now_millis().max(max_created.saturating_add(1)))
+pub(super) fn monotonic_timestamp(max_created_at: i64) -> i64 {
+    unix_now_millis().max(max_created_at.saturating_add(1))
 }
 
 pub(super) fn unix_now_millis() -> i64 {

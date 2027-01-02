@@ -6,6 +6,7 @@ use anyhow::Context;
 use rusqlite::Connection;
 
 use super::ClipboardStore;
+use super::history::load_runtime_meta;
 
 fn ensure_image_columns(conn: &Connection) -> anyhow::Result<()> {
     let mut stmt = conn
@@ -52,6 +53,11 @@ pub(super) fn initialize(
 ) -> anyhow::Result<ClipboardStore> {
     conn.busy_timeout(std::time::Duration::from_secs(2))
         .context("failed to set clipboard busy timeout")?;
+    // Bound SQLite page cache to 2 MiB and keep transient sort/index scratch in memory.
+    conn.pragma_update(None, "cache_size", -2048_i64)
+        .context("failed to bound clipboard SQLite page cache")?;
+    conn.pragma_update(None, "temp_store", "MEMORY")
+        .context("failed to configure clipboard SQLite temp_store")?;
     if wal {
         let mode: String = conn
             .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
@@ -82,8 +88,16 @@ pub(super) fn initialize(
     )
     .context("failed to create clipboard schema")?;
     ensure_image_columns(&conn)?;
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_clipboard_entries_image_path
+            ON clipboard_entries (image_path)
+            WHERE image_path IS NOT NULL AND image_path != '';",
+    )
+    .context("failed to create clipboard image path index")?;
+    let runtime_meta = load_runtime_meta(&conn)?;
     Ok(ClipboardStore {
         conn: Mutex::new(conn),
+        runtime_meta: Mutex::new(runtime_meta),
         image_dir,
         ephemeral_images,
     })

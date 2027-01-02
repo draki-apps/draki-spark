@@ -35,6 +35,9 @@ pub struct WebDavSyncState {
 impl WebDavSyncState {
     pub fn load_or_default(config_dir: &Path) -> Self {
         let path = config_dir.join(WEBDAV_STATE_FILE);
+        if fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Self::default();
+        }
         let Ok(text) = fs::read_to_string(path) else {
             return Self::default();
         };
