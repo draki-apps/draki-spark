@@ -10,11 +10,13 @@ use super::freedesktop::{
     parse_gsettings_theme, push_unique, resolve_freedesktop_icon,
 };
 use super::{
-    SUBPROCESS_TIMEOUT, atomic_copy_file, cache_destination, is_png_file, modified,
-    run_stdout_with_timeout, run_with_timeout, unique_temp_path,
+    MAX_ICON_FILE_BYTES, SUBPROCESS_TIMEOUT, atomic_copy_file, cache_destination, is_png_file,
+    is_regular_file_bounded, is_symlink, modified, run_stdout_with_timeout, run_with_timeout,
+    unique_temp_path,
 };
 
 const ICON_PX: &str = "64";
+const MAX_DESKTOP_FILE_BYTES: u64 = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum LinuxIconTarget {
@@ -134,6 +136,9 @@ where
 {
     let (source, desktop) = match target {
         LinuxIconTarget::DesktopFile(desktop_path) => {
+            if !is_regular_file_bounded(desktop_path, MAX_DESKTOP_FILE_BYTES) {
+                return None;
+            }
             let icon = parse_desktop_icon(&std::fs::read_to_string(desktop_path).ok()?)?;
             (
                 resolve_freedesktop_icon(&icon, active_theme, dirs)?,
@@ -145,6 +150,9 @@ where
             (resolve_freedesktop_icon(name, active_theme, dirs)?, None)
         }
     };
+    if is_symlink(dest) {
+        return None;
+    }
     if linux_cache_is_fresh(dest, &source, desktop) {
         return Some(dest.to_string_lossy().into_owned());
     }
@@ -196,7 +204,10 @@ pub(super) fn rsvg_convert_args(tmp: &Path, source: &Path) -> Vec<std::ffi::OsSt
 }
 
 pub(super) fn rsvg_to_png(source: &Path, dest: &Path) -> bool {
-    let Some(parent) = dest.parent().filter(|_| source.is_file()) else {
+    if is_symlink(dest) || !is_regular_file_bounded(source, MAX_ICON_FILE_BYTES) {
+        return false;
+    }
+    let Some(parent) = dest.parent() else {
         return false;
     };
     if std::fs::create_dir_all(parent).is_err() {

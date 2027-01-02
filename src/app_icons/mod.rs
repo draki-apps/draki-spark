@@ -18,15 +18,19 @@ mod cache_tests;
 #[cfg(test)]
 mod tests;
 
-use std::io::Read;
+use std::fs::OpenOptions;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use cache::IconCache;
 
+pub(super) const MAX_ICON_FILE_BYTES: u64 = 16 * 1024 * 1024;
+pub(super) const MAX_CACHED_PNG_BYTES: u64 = 4 * 1024 * 1024;
+pub(super) const MAX_PNG_DIMENSION: u32 = 2048;
 pub(super) const SUBPROCESS_TIMEOUT: Duration = Duration::from_secs(2);
 const SUBPROCESS_POLL_START: Duration = Duration::from_millis(2);
 const SUBPROCESS_POLL_MAX: Duration = Duration::from_millis(20);
@@ -89,28 +93,24 @@ pub fn cached_app_icon(path: &str) -> String {
     }
     let now = Instant::now();
     {
-        let cache = icon_cache().read().expect("app icon cache rwlock poisoned");
+        let cache = read_icon_cache();
         if let Some(hit) = cache.get(trimmed, now) {
             return hit.to_owned();
         }
     }
     let Some(target) = PlatformTarget::resolve(trimmed) else {
-        let mut cache = icon_cache()
-            .write()
-            .expect("app icon cache rwlock poisoned");
+        let mut cache = write_icon_cache();
         cache.insert_miss(trimmed.to_owned(), Instant::now());
         return String::new();
     };
     let canonical_key = target.cache_lookup_key();
     if canonical_key != trimmed {
         let canonical_hit = {
-            let cache = icon_cache().read().expect("app icon cache rwlock poisoned");
+            let cache = read_icon_cache();
             cache.get(&canonical_key, now).map(str::to_owned)
         };
         if let Some(owned) = canonical_hit {
-            let mut cache = icon_cache()
-                .write()
-                .expect("app icon cache rwlock poisoned");
+            let mut cache = write_icon_cache();
             if owned.is_empty() {
                 cache.insert_miss(trimmed.to_owned(), Instant::now());
                 return String::new();
@@ -121,9 +121,7 @@ pub fn cached_app_icon(path: &str) -> String {
     // Render outside the global lock so concurrent lookups never serialize behind OS extractors.
     let rendered = target.render().unwrap_or_default();
     let settled_at = Instant::now();
-    let mut cache = icon_cache()
-        .write()
-        .expect("app icon cache rwlock poisoned");
+    let mut cache = write_icon_cache();
     if rendered.is_empty() {
         if canonical_key != trimmed {
             cache.insert_miss(canonical_key, settled_at);
@@ -141,6 +139,14 @@ pub fn cached_app_icon(path: &str) -> String {
 fn icon_cache() -> &'static RwLock<IconCache> {
     static CACHE: OnceLock<RwLock<IconCache>> = OnceLock::new();
     CACHE.get_or_init(|| RwLock::new(IconCache::new()))
+}
+
+fn read_icon_cache() -> RwLockReadGuard<'static, IconCache> {
+    icon_cache().read().unwrap_or_else(|e| e.into_inner())
+}
+
+fn write_icon_cache() -> RwLockWriteGuard<'static, IconCache> {
+    icon_cache().write().unwrap_or_else(|e| e.into_inner())
 }
 
 enum PlatformTarget {
@@ -221,15 +227,40 @@ pub(super) fn unique_temp_path(dest: &Path, tag: &str) -> PathBuf {
     dest.with_extension(format!("{tag}.{}.{seq}.png", std::process::id()))
 }
 
+pub(super) fn is_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+pub(super) fn is_regular_file_bounded(path: &Path, max_bytes: u64) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.file_type().is_file() && meta.len() <= max_bytes)
+}
+
 pub(super) fn is_png_file(path: &Path) -> bool {
+    if !is_regular_file_bounded(path, MAX_CACHED_PNG_BYTES) {
+        return false;
+    }
     let Ok(mut file) = std::fs::File::open(path) else {
         return false;
     };
-    let mut header = [0_u8; 8];
-    file.read_exact(&mut header).is_ok() && &header == PNG_MAGIC
+    let mut header = [0_u8; 24];
+    file.read_exact(&mut header).is_ok() && png::parse_png_dimensions(&header).is_some()
 }
 
 pub(super) fn atomic_copy_file(source: &Path, dest: &Path, tag: &str) -> bool {
+    if !is_regular_file_bounded(source, MAX_CACHED_PNG_BYTES) {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(source) else {
+        return false;
+    };
+    atomic_write_bytes(dest, tag, &bytes)
+}
+
+pub(super) fn atomic_write_bytes(dest: &Path, tag: &str, bytes: &[u8]) -> bool {
+    if bytes.len() as u64 > MAX_CACHED_PNG_BYTES || is_symlink(dest) {
+        return false;
+    }
     let Some(parent) = dest.parent() else {
         return false;
     };
@@ -237,27 +268,20 @@ pub(super) fn atomic_copy_file(source: &Path, dest: &Path, tag: &str) -> bool {
         return false;
     }
     let tmp = unique_temp_path(dest, tag);
-    let ok = std::fs::copy(source, &tmp).is_ok() && std::fs::rename(&tmp, dest).is_ok();
+    let ok = write_new_file(&tmp, bytes) && std::fs::rename(&tmp, dest).is_ok();
     if !ok {
         let _ = std::fs::remove_file(&tmp);
     }
     ok
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(super) fn atomic_write_bytes(dest: &Path, tag: &str, bytes: &[u8]) -> bool {
-    let Some(parent) = dest.parent() else {
-        return false;
-    };
-    if std::fs::create_dir_all(parent).is_err() {
-        return false;
-    }
-    let tmp = unique_temp_path(dest, tag);
-    let ok = std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, dest).is_ok();
-    if !ok {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    ok
+fn write_new_file(path: &Path, bytes: &[u8]) -> bool {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.flush()))
+        .is_ok()
 }
 
 pub(super) fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> bool {

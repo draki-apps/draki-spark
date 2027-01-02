@@ -146,11 +146,8 @@ impl PluginHub {
         engine: Option<&SparkEngine>,
     ) -> anyhow::Result<()> {
         if CORE_CAPABILITIES.iter().any(|cap| cap.id == id) {
-            {
-                let mut state = lock(&self.core_and_wasm_state);
-                state.insert(id.to_string(), enabled);
-                persist_state_entry(&self.config_dir.join(STATE_FILE), id, enabled)?;
-            }
+            persist_state_entry(&self.config_dir.join(STATE_FILE), id, enabled)?;
+            lock(&self.core_and_wasm_state).insert(id.to_string(), enabled);
             if let Some(engine) = engine {
                 engine.set_core_plugin_enabled(id, enabled);
             }
@@ -162,11 +159,8 @@ impl PluginHub {
                 .iter()
                 .any(|manifest| manifest.id == id)
         {
-            {
-                let mut state = lock(&self.core_and_wasm_state);
-                state.insert(id.to_string(), enabled);
-                persist_state_entry(&self.config_dir.join(STATE_FILE), id, enabled)?;
-            }
+            persist_state_entry(&self.config_dir.join(STATE_FILE), id, enabled)?;
+            lock(&self.core_and_wasm_state).insert(id.to_string(), enabled);
             host.set_enabled(id, enabled);
             return Ok(());
         }

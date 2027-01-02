@@ -33,9 +33,7 @@ impl InMemoryHostSecretBackend {
         Self::default()
     }
     fn guard(&self) -> MutexGuard<'_, HashMap<(String, String), String>> {
-        self.entries
-            .lock()
-            .expect("in-memory host secret backend mutex poisoned")
+        self.entries.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 

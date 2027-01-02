@@ -304,10 +304,20 @@ pub(super) fn mutate_preferences_in(
     dir: &Path,
     update: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
 ) -> anyhow::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    const MAX_PREFERENCES_BYTES: u64 = 1024 * 1024;
+    static PREF_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
     std::fs::create_dir_all(dir).context("create spark config dir")?;
     let path = dir.join(super::PREFERENCES_FILE);
-    let mut value = std::fs::read(&path)
+    if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        anyhow::bail!("refusing to write preferences through symlink");
+    }
+    let mut value = std::fs::symlink_metadata(&path)
         .ok()
+        .filter(|meta| meta.file_type().is_file() && meta.len() <= MAX_PREFERENCES_BYTES)
+        .and_then(|_| std::fs::read(&path).ok())
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .filter(|value| value.is_object())
         .unwrap_or_else(|| serde_json::json!({}));
@@ -316,7 +326,21 @@ pub(super) fn mutate_preferences_in(
     };
     update(prefs);
     let bytes = serde_json::to_vec_pretty(&value).context("encode preferences.json")?;
-    std::fs::write(&path, bytes).context("write preferences.json")?;
+    let seq = PREF_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.{}.{seq}.tmp", std::process::id()));
+    let write_res = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut file| file.write_all(&bytes).and_then(|()| file.flush()));
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err).context("write preferences.json");
+    }
+    if let Err(err) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err).context("write preferences.json");
+    }
     Ok(())
 }
 

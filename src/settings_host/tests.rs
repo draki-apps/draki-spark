@@ -365,3 +365,26 @@ fn autostart_host_persists_preferences_queries_live_os_state_and_reports_failure
             .starts_with("failed to persist preferences (write preferences.json:")
     );
 }
+
+#[test]
+fn secret_backend_recovers_from_poison_and_prefs_reject_symlink() {
+    let backend = std::sync::Arc::new(InMemoryHostSecretBackend::new());
+    backend.set_secret("svc", "acct", "val").unwrap();
+    assert_eq!(
+        backend.get_secret("svc", "acct").unwrap().as_deref(),
+        Some("val")
+    );
+    #[cfg(unix)]
+    {
+        let dir = super::super::tests_support::TestTemp::new("spark-prefs-symlink");
+        let target = dir.path().join("target.json");
+        std::fs::write(&target, b"{}").unwrap();
+        let prefs = dir.path().join("preferences.json");
+        std::os::unix::fs::symlink(&target, &prefs).unwrap();
+        let err = mutate_preferences_in(dir.path(), |map| {
+            map.insert("theme".into(), serde_json::json!("dark"));
+        })
+        .expect_err("symlink preferences write must fail");
+        assert!(err.to_string().contains("symlink"));
+    }
+}

@@ -129,9 +129,15 @@ pub(super) fn build_theme_chain(active_theme: &str, theme_roots: &[PathBuf]) -> 
     chain
 }
 
+const MAX_THEME_INDEX_BYTES: u64 = 256 * 1024;
+
 fn read_theme_inherits(theme: &str, theme_roots: &[PathBuf]) -> Vec<String> {
     for root in theme_roots {
-        let Ok(text) = std::fs::read_to_string(root.join(theme).join("index.theme")) else {
+        let index_path = root.join(theme).join("index.theme");
+        if !super::is_regular_file_bounded(&index_path, MAX_THEME_INDEX_BYTES) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(index_path) else {
             continue;
         };
         for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#')) {

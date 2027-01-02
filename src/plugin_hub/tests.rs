@@ -274,3 +274,48 @@ fn reload_from_disk_refreshes_core_builtins_and_browser_sources() {
             .any(|source| source.id == "edge" && !source.enabled)
     );
 }
+
+#[test]
+fn state_lock_recovers_from_poisoned_mutex() {
+    let mutex = Mutex::new(42_u32);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut guard = mutex.lock().expect("acquire");
+        *guard = 99;
+        panic!("intentional poison");
+    }));
+    assert!(mutex.is_poisoned());
+    assert_eq!(*lock(&mutex), 99);
+}
+
+#[test]
+fn state_io_rejects_oversized_and_symlink_files() {
+    let dir = TestTemp::new("spark-hub-state-bounds");
+    let state_path = dir.path().join("plugins_state.json");
+
+    let file = std::fs::File::create(&state_path).expect("create oversized state");
+    file.set_len(2 * 1024 * 1024).expect("grow state");
+    assert!(state::read_state_map(&state_path).is_empty());
+    std::fs::remove_file(&state_path).expect("remove oversized");
+
+    let real = dir.path().join("real.json");
+    std::fs::write(&real, br#"{"clipboard":false}"#).expect("write real");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&real, &state_path).expect("symlink state");
+        assert!(state::read_state_map(&state_path).is_empty());
+        let err = persist_state_entry(&state_path, "clipboard", true)
+            .expect_err("symlink state write must fail");
+        assert!(err.to_string().contains("symlink"));
+    }
+}
+
+#[test]
+fn manifest_filename_validator_blocks_path_traversal() {
+    assert!(surface_match::is_safe_manifest_filename("Cargo.toml"));
+    assert!(!surface_match::is_safe_manifest_filename(""));
+    assert!(!surface_match::is_safe_manifest_filename("."));
+    assert!(!surface_match::is_safe_manifest_filename("../Cargo.toml"));
+    assert!(!surface_match::is_safe_manifest_filename("sub/file.json"));
+    assert!(!surface_match::is_safe_manifest_filename("sub\\file.json"));
+    assert!(!surface_match::is_safe_manifest_filename("/etc/passwd"));
+}

@@ -6,7 +6,10 @@ use std::process::Command;
 
 use spark_core::apps::bundle_icon_candidates;
 
-use super::{SUBPROCESS_TIMEOUT, cache_destination, modified, run_with_timeout, unique_temp_path};
+use super::{
+    MAX_ICON_FILE_BYTES, SUBPROCESS_TIMEOUT, cache_destination, is_png_file,
+    is_regular_file_bounded, is_symlink, modified, run_with_timeout, unique_temp_path,
+};
 
 const ICON_PX: &str = "128";
 
@@ -61,6 +64,9 @@ pub(super) fn resolve_app_bundle(path: &str) -> Option<PathBuf> {
 pub(super) fn render_cached_icon(bundle: &Path) -> Option<String> {
     let sources = icon_sources(bundle);
     let dest = cache_destination(&bundle.to_string_lossy());
+    if is_symlink(&dest) {
+        return None;
+    }
     if cache_is_fresh(&dest, bundle, &sources) {
         return Some(dest.to_string_lossy().into_owned());
     }
@@ -114,7 +120,7 @@ fn is_raster_icon(path: &Path) -> bool {
 }
 
 fn cache_is_fresh(dest: &Path, bundle: &Path, sources: &[PathBuf]) -> bool {
-    let Some(dest_time) = modified(dest) else {
+    let Some(dest_time) = modified(dest).filter(|_| is_png_file(dest)) else {
         return false;
     };
     let plist = bundle.join("Contents").join("Info.plist");
@@ -128,7 +134,7 @@ fn cache_is_fresh(dest: &Path, bundle: &Path, sources: &[PathBuf]) -> bool {
 }
 
 fn sips_to_png(source: &Path, dest: &Path) -> bool {
-    if !source.is_file() {
+    if is_symlink(dest) || !is_regular_file_bounded(source, MAX_ICON_FILE_BYTES) {
         return false;
     }
     let tmp = unique_temp_path(dest, "part");
@@ -138,7 +144,7 @@ fn sips_to_png(source: &Path, dest: &Path) -> bool {
         .arg("--out")
         .arg(&tmp);
     let ok = run_with_timeout(&mut cmd, SUBPROCESS_TIMEOUT)
-        && tmp.is_file()
+        && is_png_file(&tmp)
         && std::fs::rename(&tmp, dest).is_ok();
     if !ok {
         let _ = std::fs::remove_file(&tmp);
@@ -147,6 +153,9 @@ fn sips_to_png(source: &Path, dest: &Path) -> bool {
 }
 
 fn workspace_icon_png(bundle: &Path, dest: &Path) -> bool {
+    if is_symlink(dest) {
+        return false;
+    }
     let full = unique_temp_path(dest, "full");
     let script = r#"use framework "AppKit"
 on run argv
@@ -158,7 +167,8 @@ on run argv
 end run"#;
     let mut cmd = Command::new("osascript");
     cmd.arg("-e").arg(script).arg("--").arg(bundle).arg(&full);
-    let ok = run_with_timeout(&mut cmd, SUBPROCESS_TIMEOUT) && full.is_file();
+    let ok = run_with_timeout(&mut cmd, SUBPROCESS_TIMEOUT)
+        && is_regular_file_bounded(&full, MAX_ICON_FILE_BYTES);
     let resized = ok && sips_to_png(&full, dest);
     let _ = std::fs::remove_file(&full);
     resized

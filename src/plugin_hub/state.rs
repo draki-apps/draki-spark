@@ -1,4 +1,11 @@
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::*;
+
+const MAX_STATE_FILE_BYTES: u64 = 1024 * 1024;
+static STATE_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub(super) fn wasm_card(manifest: &PluginManifest, enabled: bool) -> PluginCard {
     let domains = if manifest.permissions.allowed_domains.is_empty() {
@@ -49,9 +56,21 @@ pub(super) fn load_core_and_wasm_state(
     core_and_wasm
 }
 
+fn is_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+fn read_bounded_regular_file(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > max_bytes {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
 /// Explicit user toggles. `overrides` wins, then a legacy `disabled` list, then flat bools.
 pub(super) fn read_state_map(path: &Path) -> BTreeMap<String, bool> {
-    let Ok(bytes) = std::fs::read(path) else {
+    let Some(bytes) = read_bounded_regular_file(path, MAX_STATE_FILE_BYTES) else {
         return BTreeMap::new();
     };
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
@@ -87,11 +106,17 @@ pub(super) fn read_state_map(path: &Path) -> BTreeMap<String, bool> {
 }
 
 pub(super) fn persist_state_entry(path: &Path, id: &str, enabled: bool) -> anyhow::Result<()> {
-    let mut merged: serde_json::Map<String, serde_json::Value> = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .and_then(|value: serde_json::Value| value.as_object().cloned())
-        .unwrap_or_default();
+    if is_symlink(path) {
+        anyhow::bail!(
+            "refusing to write plugin state through symlink {}",
+            path.display()
+        );
+    }
+    let mut merged: serde_json::Map<String, serde_json::Value> =
+        read_bounded_regular_file(path, MAX_STATE_FILE_BYTES)
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|value: serde_json::Value| value.as_object().cloned())
+            .unwrap_or_default();
     merged.insert(id.to_string(), serde_json::Value::Bool(enabled));
     let overrides = merged
         .entry("overrides".to_string())
@@ -110,8 +135,17 @@ pub(super) fn persist_state_entry(path: &Path, id: &str, enabled: bool) -> anyho
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| STATE_FILE.to_string());
-    let tmp = path.with_file_name(format!("{file_name}.tmp"));
-    std::fs::write(&tmp, &bytes).with_context(|| format!("write {}", tmp.display()))?;
+    let seq = STATE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!("{file_name}.{}.{seq}.tmp", std::process::id()));
+    let write_res = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut file| file.write_all(&bytes).and_then(|()| file.flush()));
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err).with_context(|| format!("write {}", tmp.display()));
+    }
     if let Err(err) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(err).with_context(|| format!("rename {}", path.display()));
@@ -120,7 +154,7 @@ pub(super) fn persist_state_entry(path: &Path, id: &str, enabled: bool) -> anyho
 }
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("plugin hub mutex poisoned")
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub(super) fn seed_fixture_context(wasm: Option<&Arc<WasmPluginHost>>) -> ActiveContext {

@@ -273,3 +273,69 @@ fn freedesktop_icon_stem_handles_multibyte_utf8_without_panicking() {
         assert!(resolve_freedesktop_icon(missing_unicode, "Adwaita", &dirs).is_none());
     }
 }
+
+#[test]
+fn png_header_validation_rejects_corrupt_zero_and_oversized_dimensions() {
+    use super::MAX_PNG_DIMENSION;
+    use super::png::parse_png_dimensions;
+
+    assert_eq!(parse_png_dimensions(TINY_PNG), Some((1, 1)));
+    assert_eq!(parse_png_dimensions(b"not a png header at all"), None);
+    assert_eq!(parse_png_dimensions(&TINY_PNG[..16]), None);
+
+    let mut zero = TINY_PNG[..24].to_vec();
+    zero[16..20].copy_from_slice(&0_u32.to_be_bytes());
+    assert_eq!(parse_png_dimensions(&zero), None);
+
+    let mut giant = TINY_PNG[..24].to_vec();
+    giant[16..20].copy_from_slice(&(MAX_PNG_DIMENSION + 1).to_be_bytes());
+    assert_eq!(parse_png_dimensions(&giant), None);
+
+    assert!(super::png::encode_rgba_png(MAX_PNG_DIMENSION + 1, 1, &[]).is_none());
+}
+
+#[test]
+fn atomic_write_and_png_check_reject_corrupt_oversized_and_symlink_paths() {
+    use super::{MAX_CACHED_PNG_BYTES, atomic_copy_file, atomic_write_bytes, is_png_file};
+
+    let sandbox = TempDirGuard::new("hardening-bounds");
+    let valid = sandbox.path().join("valid.png");
+    assert!(atomic_write_bytes(&valid, "t", TINY_PNG));
+    assert!(is_png_file(&valid));
+
+    let corrupt = sandbox.path().join("corrupt.png");
+    std::fs::write(&corrupt, b"corrupt-data-not-png-header").expect("write corrupt");
+    assert!(!is_png_file(&corrupt));
+
+    let oversized = sandbox.path().join("giant.png");
+    let file = std::fs::File::create(&oversized).expect("create oversized");
+    file.set_len(MAX_CACHED_PNG_BYTES + 1)
+        .expect("grow oversized");
+    assert!(!is_png_file(&oversized));
+    assert!(!atomic_copy_file(
+        &oversized,
+        &sandbox.path().join("out.png"),
+        "cp"
+    ));
+
+    #[cfg(unix)]
+    {
+        let link = sandbox.path().join("link.png");
+        std::os::unix::fs::symlink(&valid, &link).expect("create symlink");
+        assert!(!is_png_file(&link));
+        assert!(!atomic_write_bytes(&link, "t", TINY_PNG));
+    }
+}
+
+#[test]
+fn icon_cache_read_write_helpers_recover_from_poisoned_rwlock() {
+    let lock = std::sync::RwLock::new(IconCache::new());
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut guard = lock.write().expect("acquire lock");
+        guard.insert_hit("k".into(), "v".into());
+        panic!("intentional poison");
+    }));
+    assert!(lock.is_poisoned());
+    let recovered = lock.read().unwrap_or_else(|e| e.into_inner());
+    assert_eq!(recovered.get("k", Instant::now()), Some("v"));
+}

@@ -39,7 +39,7 @@ pub(super) fn ring_tools_for(manifest: &PluginManifest, dir: &Path) -> Vec<RingT
 
     let mut tools: Vec<RingTool> = Vec::new();
     for (index, filename) in context.filenames.iter().enumerate() {
-        if !dir.join(filename).is_file() {
+        if !is_safe_manifest_filename(filename) || !dir.join(filename).is_file() {
             continue;
         }
         let keyword = if index == 0 {
@@ -108,6 +108,15 @@ pub(super) fn action_matches(
             .trim_start_matches('.')
             .eq_ignore_ascii_case(extension)
     })
+}
+
+pub(super) fn is_safe_manifest_filename(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty()
+        && trimmed != "."
+        && !trimmed.contains("..")
+        && !trimmed.contains(['/', '\\'])
+        && !trimmed.chars().any(char::is_control)
 }
 
 #[cfg(test)]
