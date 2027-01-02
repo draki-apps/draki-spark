@@ -841,6 +841,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "spark-plugin-quick-notes"
+version = "0.3.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "spark-plugin-guest",
+]
+
+[[package]]
 name = "spark-plugin-quicklinks"
 version = "0.3.1"
 dependencies = [

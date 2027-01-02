@@ -32,6 +32,7 @@ import PkgRegistryDoc from './docs/pkg-registry.mdx';
 import PortKillerDoc from './docs/port-killer.mdx';
 import ProcessManagerDoc from './docs/process-manager.mdx';
 import QrCodeDoc from './docs/qr-code.mdx';
+import QuickNotesDoc from './docs/quick-notes.mdx';
 import QuicklinksDoc from './docs/quicklinks.mdx';
 import SnippetsDoc from './docs/snippets.mdx';
 import SshConnectDoc from './docs/ssh-connect.mdx';
@@ -81,6 +82,7 @@ export const ALL_HELP_DOCS: readonly HelpDocPageItem[] = [
   { id: 'port-killer', Component: PortKillerDoc },
   { id: 'process-manager', Component: ProcessManagerDoc },
   { id: 'qr-code', Component: QrCodeDoc },
+  { id: 'quick-notes', Component: QuickNotesDoc },
   { id: 'quicklinks', Component: QuicklinksDoc },
   { id: 'snippets', Component: SnippetsDoc },
   { id: 'ssh-connect', Component: SshConnectDoc },

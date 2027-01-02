@@ -1,0 +1,52 @@
+---
+id: quick-notes
+title: Quick Notes
+trigger: note
+category: wasm
+summary: Capture timestamped Markdown scratchpad notes, search #tags, and manage $CONFIG/notes
+---
+
+import { Callout } from '../mdx-components.tsx';
+
+# Quick Notes (`note`)
+
+Quick Notes (`note`, aliases: `notes`, `memo`) gives you an instant, capability-sandboxed Markdown scratchpad and note manager stored as plain `.md` files inside `$CONFIG/notes` across **macOS**, **Windows**, and **Linux** (**速记便签 / Markdown 草稿本**).
+
+## Triggers & Daily Workflows / 触发词与日常用法
+
+| Input | Behavior / 行为说明 |
+| :--- | :--- |
+| `note` / `notes` / `memo` | Lists saved Markdown notes (pinned first, then most recently modified) / 按置顶与最近修改时间列出所有便签 |
+| `note <text>` | Fuzzy-searches existing notes and offers instant **Save to Scratchpad** (`scratchpad.md`) or **Create New Note** (`<slug>.md`) / 搜索已有便签或一键追加带时间戳的速记 |
+| `note + <text>` | Forces quick-capture rows to the top even when existing notes match `<text>` / 强制置顶新建与追加操作 |
+| `note <Title> :: <Body>` | Creates a standalone titled Markdown note `<title>.md` / 指定标题与正文创建独立 `.md` 文件 |
+| `note #` | Lists all `#tags` extracted across your notes with counts / 浏览所有 `#标签` 及数量 |
+| `note #<tag>` | Filters notes matching `#<tag>` (supports `#todo`, `#work/q1`, `#待办`) / 按 `#标签` 筛选便签 |
+
+## Examples / 示例
+
+```text
+note Ship v0.4 release notes #todo
+note Architecture Ideas :: Evaluate WASM component pooling #design
+note #todo
+memo standup
+```
+
+## Actions / 快捷操作
+
+| Action | Shortcut | Behavior / 说明 |
+| :--- | :--- | :--- |
+| **Copy Note** | `↩` | Copies full Markdown note content (or saves & refreshes on capture rows with instant Copy/Open access) / 复制完整 Markdown 内容 |
+| **Open in Editor** | `⌘O` / `Ctrl+O` | Opens the `.md` file in your default Markdown or code editor / 在默认编辑器中打开 `.md` 文件 |
+| **Pin / Unpin Note** | `⌘P` / `Ctrl+P` | Pins or unpins the note at the top of `note` results / 置顶或取消置顶便签 |
+| **Append Clipboard as Note** | `⌘⇧V` / `Ctrl+Shift+V` | Appends clipboard text as a timestamped entry in `scratchpad.md` or the selected note / 将剪贴板文本追加为带时间戳条目 |
+| **Delete Note** | `⌘⌫` / `Ctrl+Backspace` | Wipes and removes the note from `$CONFIG/notes` / 清空并移除该便签 |
+
+<Callout kind="info" title="Plain Markdown & WebDAV Sync / 纯 Markdown 与跨端同步">
+  Every note is a standard UTF-8 `.md` file inside `$CONFIG/notes/` (including `scratchpad.md`), safe for external editors like VS Code or Obsidian and compatible with **Settings → Sync (WebDAV)**. All filenames are strictly sanitized against path traversal (`..`, `/`, `\`, NUL).
+</Callout>
+
+## Permissions / 权限范围
+
+- Capabilities: `context:read`, `fs:read`, `fs:write`, `clipboard` (zero `exec`, zero `http`)
+- Allowed paths: `$CONFIG/notes`

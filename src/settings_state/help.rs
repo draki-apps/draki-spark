@@ -47,6 +47,7 @@ const HELP_INDEX: &[HelpMeta] = &[
     entry("port-killer", "port"),
     entry("process-manager", "top"),
     entry("qr-code", "qr"),
+    entry("quick-notes", "note"),
     entry("quicklinks", "ql"),
     entry("snippets", "snip"),
     entry("ssh-connect", "ssh"),
@@ -72,7 +73,7 @@ pub(crate) fn help_route_for(topic: &str) -> Option<String> {
     Some(format!("/settings/help?{}=1", meta.id))
 }
 
-/// Filters all 45 bundled help guides by bilingual title, trigger, or bilingual summary.
+/// Filters all 46 bundled help guides by bilingual title, trigger, or bilingual summary.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn filter_help_entries(query: &str) -> Vec<&'static HelpMeta> {
     let needle = query.trim().to_lowercase();
@@ -184,9 +185,9 @@ mod help_filter_tests {
     use super::*;
 
     #[test]
-    fn filter_help_entries_matches_all_45_guides_by_title_trigger_and_summary() {
+    fn filter_help_entries_matches_all_46_guides_by_title_trigger_and_summary() {
         let all = filter_help_entries("   ");
-        assert_eq!(all.len(), 45);
+        assert_eq!(all.len(), 46);
 
         let by_trigger = filter_help_entries("mk / '");
         assert_eq!(by_trigger.len(), 1);

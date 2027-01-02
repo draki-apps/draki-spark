@@ -38,6 +38,7 @@ const TOPICS = [
   ['port-killer', 'port', 'wasm'],
   ['process-manager', 'top', 'wasm'],
   ['qr-code', 'qr', 'wasm'],
+  ['quick-notes', 'note', 'wasm'],
   ['quicklinks', 'ql', 'wasm'],
   ['snippets', 'snip', 'wasm'],
   ['ssh-connect', 'ssh', 'wasm'],

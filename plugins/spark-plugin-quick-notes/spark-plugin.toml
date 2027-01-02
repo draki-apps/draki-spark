@@ -1,0 +1,19 @@
+id = "quick-notes"
+name = "Quick Notes"
+version = "0.3.1"
+description = "Capture Markdown notes, scratchpad entries, and #tags"
+entry = "spark_plugin_quick_notes.wasm"
+trigger = "note"
+aliases = ["notes", "memo"]
+icon_key = "file"
+accent_hex = "#F59E0B"
+placeholder = "Search notes, filter #tag, or type text to save"
+debounce_ms = 0
+global = false
+enabled_on = ["macos", "windows", "linux"]
+
+[permissions]
+capabilities = ["context:read", "fs:read", "fs:write", "clipboard"]
+allowed_domains = []
+allowed_paths = ["$CONFIG/notes"]
+max_memory_mb = 32

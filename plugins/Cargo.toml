@@ -29,6 +29,7 @@ members = [
   "spark-plugin-port-killer",
   "spark-plugin-process-manager",
   "spark-plugin-qr",
+  "spark-plugin-quick-notes",
   "spark-plugin-quicklinks",
   "spark-plugin-snippets",
   "spark-plugin-ssh",
