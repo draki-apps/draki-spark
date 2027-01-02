@@ -1,0 +1,183 @@
+name: stress-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: "Stress load profile (full or ci)"
+        required: false
+        default: "full"
+        type: choice
+        options:
+          - full
+          - ci
+  schedule:
+    - cron: "30 3 * * *"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/stress-test.yml"
+      - "crates/spark-core/**"
+      - "crates/spark-plugin-host/**"
+      - "src/updater/**"
+      - "tests/stress_*.rs"
+
+concurrency:
+  group: stress-test-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  SPARK_HEADLESS_TEST: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  stress-suite:
+    name: headless-stress-suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SPARK_STRESS_SCALE: ${{ inputs.scale || 'full' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libgtk-3-dev libssl-dev libclang-dev \
+            libpipewire-0.3-dev libspa-0.2-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev \
+            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libwayland-dev libvulkan-dev libasound2-dev \
+            procps ripgrep
+
+      - name: Setup Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Setup Spark toolchain
+        uses: ./.github/actions/setup-spark-toolchain
+        with:
+          components: rustfmt,clippy
+          targets: wasm32-wasip2
+          cache-key: stress-test
+
+      - name: Build and stage bundled WASM plugins
+        run: |
+          set -euo pipefail
+          just build-wasm
+          shopt -s nullglob
+          min_plugins=37
+          count=0
+          host_dir="plugins/target/wasm32-wasip2/release"
+          root_dir="target/wasm32-wasip2/release"
+          mkdir -p "$host_dir" "$root_dir"
+          for plugin_dir in plugins/spark-plugin-*; do
+            [ -d "$plugin_dir" ] || continue
+            dir_name="$(basename "$plugin_dir")"
+            manifest="${plugin_dir}/spark-plugin.toml"
+            if [ ! -f "$manifest" ]; then
+              if [ "$dir_name" = "spark-plugin-guest" ]; then
+                continue
+              fi
+              echo "::error::missing ${manifest}"
+              exit 1
+            fi
+            crate_stem="${dir_name//-/_}"
+            entry="$(sed -nE 's/^entry[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$manifest")"
+            entry="${entry%%$'\n'*}"
+            if [ -z "$entry" ] || [ "$entry" != "${crate_stem}.wasm" ]; then
+              echo "::error::${manifest} entry '${entry}' does not match ${crate_stem}.wasm"
+              exit 1
+            fi
+            found=""
+            for dir in \
+              "$host_dir" \
+              "${plugin_dir}/target/wasm32-wasip2/release" \
+              "$root_dir"
+            do
+              [ -d "$dir" ] || continue
+              if [ -s "${dir}/${entry}" ]; then
+                found="${dir}/${entry}"
+                break
+              fi
+            done
+            if [ -z "$found" ]; then
+              echo "::error::missing wasm artifact ${entry} for ${dir_name}"
+              exit 1
+            fi
+            plugin_dest="${plugin_dir}/target/wasm32-wasip2/release"
+            mkdir -p "$plugin_dest"
+            [ "$found" = "${host_dir}/${entry}" ] || cp "$found" "${host_dir}/${entry}"
+            [ "$found" = "${root_dir}/${entry}" ] || cp "$found" "${root_dir}/${entry}"
+            [ "$found" = "${plugin_dest}/${entry}" ] || cp "$found" "${plugin_dest}/${entry}"
+            count=$((count + 1))
+          done
+          if [ "$count" -lt "$min_plugins" ]; then
+            echo "::error::staged ${count} wasm plugins, expected at least ${min_plugins}"
+            exit 1
+          fi
+
+      - name: Codegen
+        run: just codegen
+
+      - name: Run headless stress & load suite (--release --ignored)
+        run: |
+          set -euo pipefail
+          mkdir -p stress-artifacts
+          log_file="stress-artifacts/stress-report.log"
+          : > "$log_file"
+          cargo test --release -p spark-core \
+            --test stress_core_search \
+            --test stress_file_buffer_triggers \
+            --test stress_marks_store \
+            -- --ignored --nocapture 2>&1 | tee -a "$log_file"
+          cargo test --release -p spark-plugin-host \
+            --test stress_wasm_pool \
+            --test stress_host_triggers \
+            -- --ignored --nocapture 2>&1 | tee -a "$log_file"
+          cargo test --release -p spark \
+            --test stress_updater_cache \
+            --test stress_updater_fastcdc \
+            -- --ignored --nocapture 2>&1 | tee -a "$log_file"
+
+      - name: Summarize stress metrics
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p stress-artifacts
+          summary_file="stress-artifacts/summary.md"
+          {
+            echo "## Draki Spark Headless Stress & Load Report"
+            echo ""
+            echo "- **Scale**: \`${SPARK_STRESS_SCALE}\`"
+            echo "- **Commit**: \`${GITHUB_SHA}\`"
+            echo ""
+            echo "### Raw Metrics"
+            echo ""
+            echo "\`\`\`text"
+            if [ -f stress-artifacts/stress-report.log ]; then
+              grep -E '^\[STRESS\]' stress-artifacts/stress-report.log || echo "No [STRESS] lines captured."
+            else
+              echo "stress-report.log was not produced."
+            fi
+            echo "\`\`\`"
+          } > "$summary_file"
+          cat "$summary_file" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload stress test report artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: spark-stress-report-${{ github.run_id }}
+          path: stress-artifacts
+          retention-days: 14
+          if-no-files-found: warn
