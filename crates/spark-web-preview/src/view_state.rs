@@ -1,10 +1,96 @@
 use super::{
     BreadcrumbDisplay, DisplayRow, FooterChipDisplay, ModePillDisplay, PluginDisplay, State,
 };
-use crate::engine::{FooterChip, ModePillInfo, PluginToggle, truncate_chars};
+use crate::engine::{
+    FooterChip, HistoryNavigator, ModePillInfo, PluginToggle, PreviewEngine, truncate_chars,
+};
 use crate::virtual_fs::BreadcrumbPart;
 
 impl State {
+    pub(super) fn new_default() -> Self {
+        let engine = PreviewEngine::new();
+        let first_note_id = engine
+            .notes
+            .first()
+            .map(|n| n.id.clone())
+            .unwrap_or_else(|| "note-1".to_string());
+        let mut s = Self {
+            query: String::new(),
+            context_app: "finder".to_string(),
+            trigger_key: String::new(),
+            trigger_label: String::new(),
+            placeholder:
+                "Search apps, note #work, gpt summarize, = 128 * 4, #1e293b vs #ffffff..."
+                    .to_string(),
+            selected_idx: 0,
+            items: Vec::new(),
+            breadcrumbs: Vec::new(),
+            mode_pills: Vec::new(),
+            has_mode_pills: false,
+            has_three_mode_pills: false,
+            mode_count_label: String::new(),
+            footer_chips: Vec::new(),
+            plugins: Vec::new(),
+            preview_title: String::new(),
+            preview_subtitle: String::new(),
+            preview_body: String::new(),
+            preview_swatch: String::new(),
+            result_count_label: String::new(),
+            toast: "Live GPUI 0.3 WASM · Type for Ctrl+E ghost, Alt+Up/Down history, Ctrl+R search"
+                .to_string(),
+            dark_mode: true,
+            selected_is_dark_control: false,
+            vim_mode: true,
+            vim_normal: false,
+            show_settings: false,
+            settings_tab: "general".to_string(),
+            ghost_suffix: String::new(),
+            ghost_full_query: String::new(),
+            has_ghost: false,
+            history_cycling: false,
+            history_pos_label: String::new(),
+            show_history_search: false,
+            history_search_query: String::new(),
+            history_restore_query: String::new(),
+            history_selected_idx: 0,
+            history_hits: Vec::new(),
+            history_count_label: String::new(),
+            history_preview_query: String::new(),
+            history_preview_meta: String::new(),
+            history_preview_summary: String::new(),
+            preview_note_id: String::new(),
+            preview_note_pinned: false,
+            preview_note_tasks_label: String::new(),
+            preview_note_blocks: Vec::new(),
+            show_notes_drawer: false,
+            notes_filter_query: String::new(),
+            notes_active_tag: String::new(),
+            notes_view_mode: "preview".to_string(),
+            notes_quick_input: String::new(),
+            active_note_id: first_note_id,
+            active_note_slug: String::new(),
+            active_note_title: String::new(),
+            active_note_tags_label: String::new(),
+            active_note_updated: String::new(),
+            active_note_pinned: false,
+            active_note_raw: String::new(),
+            active_note_blocks: Vec::new(),
+            active_note_words_label: String::new(),
+            active_note_tasks_label: String::new(),
+            note_tag_chips: Vec::new(),
+            pinned_notes: Vec::new(),
+            recent_notes: Vec::new(),
+            notes_total_label: String::new(),
+            webdav_status: "synced".to_string(),
+            webdav_label: String::new(),
+            engine,
+            raw_items: Vec::new(),
+            history_nav: HistoryNavigator::default(),
+        };
+        s.refresh();
+        s
+    }
+
     pub(super) fn refresh(&mut self) {
         self.engine.context_app = self.context_app.clone();
         self.engine.controls.dark_mode = self.dark_mode;
@@ -47,29 +133,10 @@ impl State {
         } else if self.selected_idx >= self.raw_items.len() {
             self.selected_idx = self.raw_items.len() - 1;
         }
+        self.sync_ghost();
+        self.sync_notes_drawer();
         self.sync_view_rows();
         self.sync_plugins();
-    }
-
-    pub(super) fn apply_mode_pill(&mut self, pill: &ModePillDisplay) {
-        self.show_settings = false;
-        self.vim_normal = false;
-        self.query = pill.target_query.clone();
-        self.selected_idx = 0;
-        self.toast = format!("Context Tool -> {}", pill.label);
-        self.refresh();
-    }
-
-    pub(super) fn step_mode(&mut self, delta: isize) {
-        let len = self.mode_pills.len();
-        if len <= 1 {
-            return;
-        }
-        let cur = self.mode_pills.iter().position(|p| p.active).unwrap_or(0) as isize;
-        let next = (cur + delta).rem_euclid(len as isize) as usize;
-        if let Some(pill) = self.mode_pills.get(next).cloned() {
-            self.apply_mode_pill(&pill);
-        }
     }
 
     pub(super) fn sync_view_rows(&mut self) {
@@ -99,6 +166,7 @@ impl State {
                 choice_a_payload: format!("{}|{}", item.control_key, item.choice_a),
                 choice_b_payload: format!("{}|{}", item.control_key, item.choice_b),
                 choice_c_payload: format!("{}|{}", item.control_key, item.choice_c),
+                is_pinned: item.id.starts_with("note:item:") && item.control_on,
                 is_selected: idx == self.selected_idx,
             })
             .collect();
@@ -125,6 +193,15 @@ impl State {
                     .to_string();
             self.preview_swatch.clear();
         }
+        let active_note_id = active.and_then(|i| {
+            if let Some(id) = i.id.strip_prefix("note:item:") {
+                Some(id.to_string())
+            } else if matches!(i.id.as_str(), "plugin-entry:note" | "app:notes") {
+                self.engine.notes.first().map(|n| n.id.clone())
+            } else {
+                None
+            }
+        });
 
         let crumbs: Vec<BreadcrumbPart> = self.engine.breadcrumbs_for_item(active);
         self.breadcrumbs = crumbs
@@ -148,6 +225,7 @@ impl State {
                 payload: c.payload,
             })
             .collect();
+        self.sync_preview_note(active_note_id.as_deref());
     }
 
     pub(super) fn sync_plugins(&mut self) {
@@ -169,6 +247,12 @@ impl State {
         let Some(item) = self.raw_items.get(idx).cloned() else {
             return;
         };
+        if !self.query.trim().is_empty() {
+            self.engine
+                .history
+                .record(&self.query, &self.trigger_label, &item.title);
+        }
+        self.reset_history_nav();
         match item.primary_action.as_str() {
             "complete" | "preset" | "open_dir" => {
                 self.query = item.payload;
@@ -193,9 +277,13 @@ impl State {
             }
             "copy" => {
                 self.toast = format!("Copied: {}", truncate_chars(&item.payload, 48));
+                self.sync_ghost();
             }
             "create_note" => {
                 self.toast = self.engine.execute_custom("create_note", &item.payload);
+                if let Some(first) = self.engine.notes.first() {
+                    self.active_note_id = first.id.clone();
+                }
                 self.query = "note ".to_string();
                 self.selected_idx = 0;
                 self.refresh();

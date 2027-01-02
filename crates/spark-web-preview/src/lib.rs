@@ -15,6 +15,8 @@ pub fn wasm_main() {
 }
 
 #[cfg(test)]
+mod history_notes_tests;
+#[cfg(test)]
 mod showcase_tests;
 
 #[cfg(test)]

@@ -1,8 +1,9 @@
 //! Pure-Rust interactive launcher engine compiled into WebAssembly for browser preview.
 //!
 //! Runs real `nucleo-matcher`, embedded `pinyin.bin`, `numbat`, `crown` hashes,
-//! `qrcode`, WCAG 2.1 color contrast, Quick Notes (`note`/`notes`/`memo`), Quick AI
-//! (`gpt`/`ai`), stacked context switcher rings, virtual filesystem browsing,
+//! `qrcode`, WCAG 2.1 color contrast, Zsh-style query history & ghost autosuggestions,
+//! Quick Notes (`note`/`notes`/`memo`) with interactive checklists & WebDAV sync,
+//! Quick AI (`gpt`/`ai`), stacked context switcher rings, virtual filesystem browsing,
 //! and stateful live OS controls with zero OS/network syscalls.
 
 use std::collections::{HashMap, HashSet};
@@ -20,10 +21,14 @@ mod controls;
 mod footer;
 mod global_query;
 mod hashing;
+pub mod history;
+pub mod history_nav;
+pub mod history_search;
 mod jwt;
 mod live_grep;
 mod mode_pills;
 mod notes;
+pub mod notes_blocks;
 mod numbat;
 mod ops_query;
 mod plugins;
@@ -34,8 +39,12 @@ mod text_query;
 pub use contrast::contrast_ratio_rgb;
 pub use controls::truncate_chars;
 pub use hashing::{base64_decode, base64_encode, digest_all};
+pub use history::{QueryHistoryEntry, QueryHistoryStore};
+pub use history_nav::{HistoryNavigator, accept_next_ghost_word};
+pub use history_search::{HighlightedSpans, HistoryMatchTier, HistorySearchHit};
 pub use mode_pills::ModePillInfo;
 pub use notes::QuickNote;
+pub use notes_blocks::{NotePreviewBlock, NoteStats, NoteTagStat, parse_note_markdown};
 pub use numbat::evaluate_numbat;
 pub use qr::{clean_url, render_qr_ascii};
 
@@ -136,6 +145,9 @@ pub struct PreviewEngine {
     pub disabled_plugins: HashSet<String>,
     pub entries: Vec<VirtualEntry>,
     pub notes: Vec<QuickNote>,
+    pub history: QueryHistoryStore,
+    pub webdav_status: String,
+    pub webdav_etag_rev: u32,
     pub active_ai_model: String,
     pub launch_counts: HashMap<String, u32>,
     pub clipboard_history: Vec<(String, String, String)>, // (title, value, source)
@@ -162,6 +174,9 @@ impl PreviewEngine {
             disabled_plugins: HashSet::new(),
             entries: virtual_fs::initial_entries(),
             notes: notes::initial_notes(),
+            history: QueryHistoryStore::seeded(),
+            webdav_status: "synced".to_string(),
+            webdav_etag_rev: 42,
             active_ai_model: "claude-sonnet-4.5".to_string(),
             launch_counts: HashMap::new(),
             clipboard_history: vec![

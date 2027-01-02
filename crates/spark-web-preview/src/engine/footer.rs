@@ -5,6 +5,41 @@ impl PreviewEngine {
         let Some(item) = item else {
             return Vec::new();
         };
+
+        if let Some(note_id) = item.id.strip_prefix("note:item:") {
+            let pin_label = if item.control_on { "Unpin" } else { "Pin Note" };
+            return vec![
+                FooterChip {
+                    key: "Alt+1".to_string(),
+                    vim_key: "A".to_string(),
+                    label: "Copy MD".to_string(),
+                    action: "copy".to_string(),
+                    payload: item.copy_text.clone(),
+                },
+                FooterChip {
+                    key: "Alt+2".to_string(),
+                    vim_key: "S".to_string(),
+                    label: pin_label.to_string(),
+                    action: "pin_note".to_string(),
+                    payload: note_id.to_string(),
+                },
+                FooterChip {
+                    key: "Alt+3".to_string(),
+                    vim_key: "D".to_string(),
+                    label: "Scratchpad".to_string(),
+                    action: "open_notes".to_string(),
+                    payload: note_id.to_string(),
+                },
+                FooterChip {
+                    key: "Alt+4".to_string(),
+                    vim_key: "F".to_string(),
+                    label: "Sync WebDAV".to_string(),
+                    action: "sync_webdav".to_string(),
+                    payload: String::new(),
+                },
+            ];
+        }
+
         if !item.preview_path.is_empty() {
             let is_dir = item.icon_key == "folder";
             let mut chips = vec![

@@ -10,6 +10,7 @@ import {
   Text,
   useTheme,
 } from '@draki/core';
+import { PushPinIcon } from '@phosphor-icons/react/dist/ssr/PushPin';
 import { actions, model } from '../app/.draki/page.gen';
 import { geist, geistMono } from '../app/fonts';
 
@@ -32,15 +33,24 @@ function RowInner(row: Parameters<typeof RowIcon>[0]) {
       )}
 
       <Column class="w-[210px] gap-0.5 overflow-hidden">
+        <Row class="w-full items-center gap-1">
+          {row.is_pinned.branch(
+            <PushPinIcon
+              weight="fill"
+              className="size-3 shrink-0 text-[#005cd4] dark:text-[#66b1ff]"
+            />,
+            <Container />,
+          )}
+          <Text
+            style={{ fontFamily: geist }}
+            class="truncate text-[12.5px] font-medium text-[#111318] dark:text-[#f2f4f8]"
+          >
+            {row.title}
+          </Text>
+        </Row>
         <Text
           style={{ fontFamily: geist }}
-          class="text-[12.5px] font-medium text-[#111318] dark:text-[#f2f4f8]"
-        >
-          {row.title}
-        </Text>
-        <Text
-          style={{ fontFamily: geist }}
-          class="text-[10.5px] text-[#5a5c60] dark:text-[#8c93a6]"
+          class="truncate text-[10.5px] text-[#5a5c60] dark:text-[#8c93a6]"
         >
           {row.subtitle}
         </Text>
@@ -66,7 +76,7 @@ function RowInner(row: Parameters<typeof RowIcon>[0]) {
 export function ResultList() {
   const theme = useTheme();
   return (
-    <ScrollArea class="w-[366px] h-[386px] p-2">
+    <ScrollArea class="w-[366px] h-full p-2">
       <Column class="w-full gap-1">
         {model.items.each(row => (
           <Row class="w-full items-center gap-1">

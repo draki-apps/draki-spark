@@ -137,18 +137,18 @@ fn equals_calculator_wcag_contrast_and_pinyin_frecency_work() {
 fn cjk_and_emoji_queries_across_all_new_v04_flows_never_panic() {
     let mut state = page_home::State::default();
     for query in [
-        "note 🚀 发布 v0.4 备忘录 #工作 #release",
-        "notes #工作 跨平台同步 ✨",
-        "memo 👩‍💻👨‍👩‍👧‍👦 零崩溃测试",
-        "gpt summarize 总结一下 GPUI 跨平台架构 🔥",
-        "gpt fix 修复 UTF-8 切片边界 panic 🐛",
+        "note \u{1F680} 发布 v0.4 备忘录 #工作 #release",
+        "notes #工作 跨平台同步 \u{2728}",
+        "memo \u{1F469}\u{200D}\u{1F4BB}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466} 零崩溃测试",
+        "gpt summarize 总结一下 GPUI 跨平台架构 \u{1F525}",
+        "gpt fix 修复 UTF-8 切片边界 panic \u{1F41B}",
         "gpt @ollama 用中文解释 WebDAV 冲突安全同步",
         "= 128 * 4",
-        "= 微信 + 🚀",
+        "= 微信 + \u{1F680}",
         "#1e293b vs #ffffff",
-        "#1e293b vs 颜色测试 🎨",
+        "#1e293b vs 颜色测试 \u{1F3A8}",
         "color 蓝 vs 白",
-        "rg 跨平台 🚀",
+        "rg 跨平台 \u{1F680}",
         "快速笔记",
         "浏览器",
     ] {

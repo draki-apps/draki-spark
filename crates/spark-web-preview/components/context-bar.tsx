@@ -3,13 +3,17 @@ import {
   batch,
   Column,
   Container,
+  focus,
   Row,
   Spacer,
+  snapToEnd,
   Text,
   useTheme,
 } from '@draki/core';
+import { ClockCounterClockwiseIcon } from '@phosphor-icons/react/dist/ssr/ClockCounterClockwise';
 import { GearSixIcon } from '@phosphor-icons/react/dist/ssr/GearSix';
 import { MoonIcon } from '@phosphor-icons/react/dist/ssr/Moon';
+import { NotePencilIcon } from '@phosphor-icons/react/dist/ssr/NotePencil';
 import { SunIcon } from '@phosphor-icons/react/dist/ssr/Sun';
 import { actions, model } from '../app/.draki/page.gen';
 import { geist, geistMono } from '../app/fonts';
@@ -79,6 +83,44 @@ export function ContextBar() {
 
           <Spacer />
 
+          <Button
+            data-active={model.show_notes_drawer}
+            onClick={batch(
+              actions.toggleNotesDrawer,
+              focus('notes-quick-input'),
+            )}
+            class={PRESET_CHIP}
+          >
+            <Row class="items-center gap-1.5">
+              <NotePencilIcon className="size-3.5 text-[#f59e0b]" />
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[11px] font-medium text-[#1d2025] dark:text-[#e6e8ee]"
+              >
+                {model.show_notes_drawer.select('Launcher', 'Quick Notes')}
+              </Text>
+            </Row>
+          </Button>
+
+          <Button
+            data-active={model.show_history_search}
+            onClick={batch(
+              actions.openHistorySearch,
+              focus('preview-history-query'),
+            )}
+            class={PRESET_CHIP}
+          >
+            <Row class="items-center gap-1.5">
+              <ClockCounterClockwiseIcon className="size-3.5 text-[#2b8cff]" />
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[11px] font-medium text-[#1d2025] dark:text-[#e6e8ee]"
+              >
+                History ⌃R
+              </Text>
+            </Row>
+          </Button>
+
           {model.dark_mode.branch(
             <Button
               onClick={batch(actions.toggleTheme, theme.set('light'))}
@@ -113,20 +155,12 @@ export function ContextBar() {
           <Button onClick={actions.toggleSettings} class={PRESET_CHIP}>
             <Row class="items-center gap-1.5">
               <GearSixIcon className="size-3.5 text-[#2b8cff]" />
-              {model.show_settings.branch(
-                <Text
-                  style={{ fontFamily: geist }}
-                  class="text-[11px] font-medium text-[#1d2025] dark:text-[#e6e8ee]"
-                >
-                  Back
-                </Text>,
-                <Text
-                  style={{ fontFamily: geist }}
-                  class="text-[11px] font-medium text-[#1d2025] dark:text-[#e6e8ee]"
-                >
-                  Settings
-                </Text>,
-              )}
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[11px] font-medium text-[#1d2025] dark:text-[#e6e8ee]"
+              >
+                {model.show_settings.select('Back', 'Settings')}
+              </Text>
             </Row>
           </Button>
         </Row>
@@ -158,6 +192,21 @@ export function ContextBar() {
             </Text>
           </Button>
           <Button
+            onClick={batch(
+              actions.runPreset('gpt '),
+              focus('preview-query'),
+              snapToEnd('preview-query'),
+            )}
+            class={PRESET_CHIP}
+          >
+            <Text
+              style={{ fontFamily: geistMono }}
+              class="text-[10px] text-[#005cd4] dark:text-[#8ec4ff]"
+            >
+              gpt (ghost ⌃E)
+            </Text>
+          </Button>
+          <Button
             onClick={actions.runPreset('gpt summarize')}
             class={PRESET_CHIP}
           >
@@ -166,14 +215,6 @@ export function ContextBar() {
               class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
             >
               gpt summarize
-            </Text>
-          </Button>
-          <Button onClick={actions.runPreset('gpt fix')} class={PRESET_CHIP}>
-            <Text
-              style={{ fontFamily: geistMono }}
-              class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
-            >
-              gpt fix
             </Text>
           </Button>
           <Button onClick={actions.runPreset('= 128 * 4')} class={PRESET_CHIP}>

@@ -155,10 +155,11 @@ export function SettingsPanel() {
                   style={{ fontFamily: geist }}
                   class="text-[11px] text-[#5a5c60] dark:text-[#989fae]"
                 >
-                  Compiled ahead-of-time from Draki TSX + pure-Rust engines
-                  (Stacked Context Switcher, Quick Notes, Quick AI BYOK +
-                  Ollama, WCAG Contrast, Numbat, Crown, qrcode &amp; pinyin.bin)
-                  to wasm32-unknown-unknown on WebGPU/WebGL2.
+                  Compiled ahead-of-time from Draki TSX + pure-Rust engines (Zsh
+                  Query History &amp; Ghost Autosuggestions, Quick Notes
+                  Scratchpad &amp; WebDAV, Stacked Context Switcher, Quick AI
+                  BYOK + Ollama, WCAG Contrast, Numbat, Crown, qrcode &amp;
+                  pinyin.bin) to wasm32-unknown-unknown on WebGPU/WebGL2.
                 </Text>
               </Column>
             </Container>
@@ -215,7 +216,35 @@ export function SettingsPanel() {
                       style={{ fontFamily: geist }}
                       class="text-[13px] font-semibold text-[#111318] dark:text-[#f4f5f8]"
                     >
-                      Keyboard Flow, Context Ring &amp; Vim Leap
+                      Zsh Query History, Context Ring &amp; Vim Leap
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
+                    >
+                      Ctrl+E / Alt+Right Accept full or next-word inline ghost
+                      autosuggestion
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
+                    >
+                      Alt+Up / Alt+Down Cycle matching query history while
+                      preserving typed draft
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
+                    >
+                      Ctrl+R Open fuzzy reverse-i-search with highlighted match
+                      spans (Esc restores)
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
+                    >
+                      Cmd+Shift+N / Ctrl+Shift+N Toggle Quick Notes Scratchpad
+                      workspace drawer
                     </Text>
                     <Text
                       style={{ fontFamily: geistMono }}
@@ -228,38 +257,8 @@ export function SettingsPanel() {
                       style={{ fontFamily: geistMono }}
                       class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
                     >
-                      ArrowUp / ArrowDown Move selection &amp; update live split
-                      preview
-                    </Text>
-                    <Text
-                      style={{ fontFamily: geistMono }}
-                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                    >
-                      Enter Activate item, capture note, or toggle control
-                    </Text>
-                    <Text
-                      style={{ fontFamily: geistMono }}
-                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                    >
-                      Cmd+, / Ctrl+, Toggle Spark Settings from anywhere
-                    </Text>
-                    <Text
-                      style={{ fontFamily: geistMono }}
-                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                    >
-                      Esc Enter Vim NORMAL mode (1..9 leap, A..G footer actions)
-                    </Text>
-                    <Text
-                      style={{ fontFamily: geistMono }}
-                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                    >
-                      Alt+1 .. Alt+5 Run footer action slots from any mode
-                    </Text>
-                    <Text
-                      style={{ fontFamily: geistMono }}
-                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                    >
-                      i / / (NORMAL) Return to INSERT mode and focus search box
+                      Esc Enter Vim NORMAL mode (1..9 leap, A..G footer actions,
+                      i to type)
                     </Text>
                   </Column>
                 </Container>
@@ -271,16 +270,17 @@ export function SettingsPanel() {
                       style={{ fontFamily: geist }}
                       class="text-[13px] font-semibold text-[#111318] dark:text-[#f4f5f8]"
                     >
-                      External locales/*.json i18n &amp; Offline MDX Guides
+                      Zsh-Style Query History &amp; Quick Notes Scratchpad
                     </Text>
                     <Text
                       style={{ fontFamily: geist }}
                       class="text-[11px] text-[#5a5c60] dark:text-[#989fae]"
                     >
-                      Desktop Spark loads external locales/en.json &amp;
-                      locales/zh-CN.json catalogs via draki-plugin-i18n and
-                      bundles 45 offline MDX guides covering all core modules
-                      and 37 sandboxed wasm32-wasip2 plugins.
+                      Spark pairs sub-millisecond Zsh inline ghost completions
+                      (Ctrl+E, Alt+Up/Down draft preservation, Ctrl+R fuzzy span
+                      search) with a Quick Notes Markdown workspace featuring
+                      pinned notes, #tag filters, clickable checklists, and ETag
+                      If-Match WebDAV sync.
                     </Text>
                   </Column>
                 </Container>
@@ -290,15 +290,15 @@ export function SettingsPanel() {
                       style={{ fontFamily: geist }}
                       class="text-[13px] font-semibold text-[#111318] dark:text-[#f4f5f8]"
                     >
-                      3-OS Parity, SQLite Frecency &amp; Keychain WebDAV Sync
+                      External locales/*.json i18n &amp; 3-OS Native Parity
                     </Text>
                     <Text
                       style={{ fontFamily: geist }}
                       class="text-[11px] text-[#5a5c60] dark:text-[#989fae]"
                     >
-                      0ms WAL SQLite frecency + 2-launch latches, Quick Notes
-                      conflict-safe Markdown WebDAV sync (HTTPS + OS Keychain),
-                      password-manager excluded clipboard OCR, and differential
+                      Desktop Spark loads external locales/en.json &amp;
+                      locales/zh-CN.json catalogs, bundles 46 offline MDX
+                      guides, and delivers 0ms SQLite frecency + differential
                       updates across macOS, Windows, and Linux GNOME.
                     </Text>
                   </Column>
