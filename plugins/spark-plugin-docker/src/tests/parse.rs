@@ -294,7 +294,8 @@ fn terminal_launch_quotes_argv_without_shell_interpolation() {
     assert_eq!(xterm.args[1..], cli[..]);
     let wt = windows_terminal_command(true, &cli);
     assert_eq!(wt.program, "wt");
-    assert_eq!(wt.args, cli);
+    assert_eq!(wt.args[..4], args(&["-w", "0", "new-tab", "--"]));
+    assert_eq!(wt.args[4..], cli[..]);
     let cmd = windows_terminal_command(false, &cli);
     assert_eq!(cmd.program, "cmd");
     assert_eq!(cmd.args[..3], args(&["/C", "start", ""]));

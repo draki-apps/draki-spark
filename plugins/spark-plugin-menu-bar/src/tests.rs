@@ -82,13 +82,40 @@ fn host() -> Host {
     }
 }
 
+fn manifest_top_level_rhs<'a>(manifest: &'a str, target_key: &str) -> Option<&'a str> {
+    for raw_line in manifest.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            break;
+        }
+        if let Some((key, rhs)) = line.split_once('=')
+            && key.trim() == target_key
+        {
+            return Some(rhs.trim());
+        }
+    }
+    None
+}
+
 #[test]
-fn manifest_requires_the_menu_trigger() {
+fn manifest_requires_the_menu_trigger_and_macos_only() {
     let manifest = include_str!("../spark-plugin.toml");
     let info = super::MenuBarPlugin::info();
-    assert!(manifest.contains("id = \"menu-bar\""));
-    assert!(manifest.contains("global = false"));
-    assert!(manifest.contains("enabled_on = [\"macos\", \"windows\"]"));
+    let parsed_id: String =
+        serde_json::from_str(manifest_top_level_rhs(manifest, "id").expect("id")).expect("id str");
+    let parsed_global: bool =
+        serde_json::from_str(manifest_top_level_rhs(manifest, "global").expect("global"))
+            .expect("global bool");
+    let parsed_enabled_on: Vec<String> =
+        serde_json::from_str(manifest_top_level_rhs(manifest, "enabled_on").expect("enabled_on"))
+            .expect("enabled_on array");
+
+    assert_eq!(parsed_id, "menu-bar");
+    assert!(!parsed_global);
+    assert_eq!(parsed_enabled_on, vec!["macos".to_owned()]);
     assert_eq!(info.default_trigger, "menu");
     assert!(query_with(&host(), q(None, "new")).unwrap().is_empty());
 }

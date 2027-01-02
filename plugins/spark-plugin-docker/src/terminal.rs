@@ -71,9 +71,16 @@ pub(crate) fn linux_terminal_command(program: &str, cli_argv: &[String]) -> Laun
 
 pub(crate) fn windows_terminal_command(use_wt: bool, cli_argv: &[String]) -> Launch {
     if use_wt {
+        let mut args = vec![
+            "-w".to_owned(),
+            "0".to_owned(),
+            "new-tab".to_owned(),
+            "--".to_owned(),
+        ];
+        args.extend(cli_argv.iter().cloned());
         return Launch {
             program: "wt".to_owned(),
-            args: cli_argv.to_vec(),
+            args,
         };
     }
     let mut args = vec!["/C".to_owned(), "start".to_owned(), String::new()];

@@ -75,7 +75,7 @@ fn connect_argv_and_applescript_keep_alias_escaped() {
 
     let linux = connect_command("web-1.internal", "linux", "gnome-terminal");
     assert_eq!(linux.program, "gnome-terminal");
-    assert_eq!(linux.args, ["--", "ssh", "web-1.internal"]);
+    assert_eq!(linux.args, ["--", "ssh", "--", "web-1.internal"]);
 
     let quoted = applescript_string("ssh web-1.internal");
     assert_eq!(quoted, "ssh web-1.internal");
@@ -162,16 +162,35 @@ fn supports_gnome_kgx_ptyxis_and_windows_wt_powershell() {
     ] {
         let cmd = connect_command("web-1.internal", "linux", hint);
         assert_eq!(cmd.program, expected, "hint={hint}");
-        assert_eq!(cmd.args, ["--", "ssh", "web-1.internal"]);
+        assert_eq!(cmd.args, ["--", "ssh", "--", "web-1.internal"]);
     }
 
-    let wt = connect_command("web-1.internal", "windows", "wt.exe");
-    assert_eq!(wt.program, "wt");
-    assert_eq!(wt.args, ["ssh", "web-1.internal"]);
+    let xterm = connect_command("web-1.internal", "linux", "xterm");
+    assert_eq!(xterm.program, "xterm");
+    assert_eq!(xterm.args, ["-e", "ssh", "--", "web-1.internal"]);
+
+    let nautilus = connect_command("web-1.internal", "linux", "org.gnome.Nautilus");
+    assert_eq!(nautilus.program, "xterm");
+
+    for wt_hint in ["wt.exe", "WindowsTerminal", "Windows Terminal"] {
+        let wt = connect_command("web-1.internal", "windows", wt_hint);
+        assert_eq!(wt.program, "wt", "hint={wt_hint}");
+        assert_eq!(
+            wt.args,
+            ["-w", "0", "new-tab", "--", "ssh", "--", "web-1.internal"]
+        );
+    }
 
     let ps = connect_command("web-1.internal", "windows", "powershell.exe");
     assert_eq!(ps.program, "powershell");
     assert_eq!(ps.args, ["-NoExit", "-Command", "& 'ssh' 'web-1.internal'"]);
+
+    let cmd_fallback = connect_command("web-1.internal", "windows", "");
+    assert_eq!(cmd_fallback.program, "cmd");
+    assert_eq!(
+        cmd_fallback.args,
+        ["/C", "start", "", "ssh", "--", "web-1.internal"]
+    );
 
     use spark_plugin_guest::{ExecRequest, ExecResponse, HostApi};
     use std::cell::RefCell;
@@ -218,4 +237,126 @@ fn supports_gnome_kgx_ptyxis_and_windows_wt_powershell() {
     assert_eq!(probes[1].1, ["/C", "where", "pwsh"]);
     assert_eq!(probes[2].1, ["/C", "where", "powershell"]);
     assert_eq!(win_host.spawned.borrow()[0].0, "powershell");
+}
+
+#[test]
+fn execute_with_probes_when_frontmost_app_is_non_terminal_and_recognizes_windowsterminal() {
+    use spark_plugin_guest::{ActiveContext, ExecRequest, ExecResponse, HostApi};
+    use std::cell::RefCell;
+
+    struct FrontmostHost {
+        os: &'static str,
+        frontmost_app: Option<&'static str>,
+        installed: &'static [&'static str],
+        probes: RefCell<Vec<(String, Vec<String>)>>,
+        spawned: RefCell<Vec<(String, Vec<String>)>>,
+    }
+
+    impl HostApi for FrontmostHost {
+        fn get_context(&self) -> Result<ActiveContext, String> {
+            Ok(ActiveContext {
+                os: self.os.to_owned(),
+                active_dir: None,
+                selected_files: Vec::new(),
+                frontmost_app: self.frontmost_app.map(str::to_owned),
+                frontmost_bundle_id: None,
+                frontmost_pid: None,
+                browser_app: None,
+                browser_url: None,
+                browser_title: None,
+                config_dir: "/cfg".to_owned(),
+                cache_dir: "/cache".to_owned(),
+                home_dir: Some(HOME.to_owned()),
+                desktop_dir: None,
+            })
+        }
+
+        fn exec_command(&self, req: &ExecRequest) -> Result<ExecResponse, String> {
+            self.probes
+                .borrow_mut()
+                .push((req.program.clone(), req.args.clone()));
+            let ok = if self.os == "windows" {
+                req.program == "cmd"
+                    && req.args.len() == 3
+                    && req.args[0] == "/C"
+                    && req.args[1] == "where"
+                    && self.installed.contains(&req.args[2].as_str())
+            } else {
+                req.args == ["--version"] && self.installed.contains(&req.program.as_str())
+            };
+            Ok(ExecResponse {
+                exit_code: if ok { 0 } else { 1 },
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        }
+
+        fn spawn_detached(&self, req: &ExecRequest) -> Result<(), String> {
+            self.spawned
+                .borrow_mut()
+                .push((req.program.clone(), req.args.clone()));
+            Ok(())
+        }
+    }
+
+    for non_term in [Some("Firefox"), Some("Code")] {
+        let linux_host = FrontmostHost {
+            os: "linux",
+            frontmost_app: non_term,
+            installed: &["kgx"],
+            probes: RefCell::new(Vec::new()),
+            spawned: RefCell::new(Vec::new()),
+        };
+        execute_with(&linux_host, "connect", "web-1.internal").unwrap();
+        let spawned = linux_host.spawned.borrow();
+        assert_eq!(spawned[0].0, "kgx", "frontmost={non_term:?}");
+        assert_eq!(spawned[0].1, ["--", "ssh", "--", "web-1.internal"]);
+    }
+
+    for non_term in [Some("Code"), Some("Firefox")] {
+        let win_wt = FrontmostHost {
+            os: "windows",
+            frontmost_app: non_term,
+            installed: &["wt"],
+            probes: RefCell::new(Vec::new()),
+            spawned: RefCell::new(Vec::new()),
+        };
+        execute_with(&win_wt, "connect", "web-1.internal").unwrap();
+        let spawned = win_wt.spawned.borrow();
+        assert_eq!(spawned[0].0, "wt", "frontmost={non_term:?}");
+        assert_eq!(
+            spawned[0].1,
+            ["-w", "0", "new-tab", "--", "ssh", "--", "web-1.internal"]
+        );
+    }
+
+    let win_term = FrontmostHost {
+        os: "windows",
+        frontmost_app: Some("WindowsTerminal"),
+        installed: &["wt", "powershell"],
+        probes: RefCell::new(Vec::new()),
+        spawned: RefCell::new(Vec::new()),
+    };
+    execute_with(&win_term, "connect", "web-1.internal").unwrap();
+    assert_eq!(win_term.probes.borrow().len(), 1);
+    assert_eq!(win_term.probes.borrow()[0].1, ["/C", "where", "wt"]);
+    assert_eq!(win_term.spawned.borrow()[0].0, "wt");
+    assert_eq!(
+        win_term.spawned.borrow()[0].1,
+        ["-w", "0", "new-tab", "--", "ssh", "--", "web-1.internal"]
+    );
+
+    let win_cmd_fallback = FrontmostHost {
+        os: "windows",
+        frontmost_app: Some("Firefox"),
+        installed: &[],
+        probes: RefCell::new(Vec::new()),
+        spawned: RefCell::new(Vec::new()),
+    };
+    execute_with(&win_cmd_fallback, "connect", "web-1.internal").unwrap();
+    assert_eq!(win_cmd_fallback.spawned.borrow()[0].0, "cmd");
+    assert_eq!(
+        win_cmd_fallback.spawned.borrow()[0].1,
+        ["/C", "start", "", "ssh", "--", "web-1.internal"]
+    );
 }

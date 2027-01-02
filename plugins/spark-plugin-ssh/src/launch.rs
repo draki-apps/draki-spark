@@ -49,10 +49,10 @@ pub(crate) fn connect(
     if !is_valid_alias(alias) {
         return Err("invalid ssh alias".to_owned());
     }
-    let resolved_hint = if terminal_hint.trim().is_empty() {
-        probe_terminal_hint(host, os)
-    } else {
-        terminal_hint.to_owned()
+    let parsed_os = parse_os(os);
+    let resolved_hint = match known_terminal_from_hint(parsed_os, terminal_hint) {
+        Some(known) if program_available(host, parsed_os, known) => known.to_owned(),
+        _ => probe_terminal_hint(host, os),
     };
     let launch = connect_command(alias, os, &resolved_hint);
     if !allowed_program(&launch.program) {
@@ -67,6 +67,68 @@ pub(crate) fn connect(
         timeout_ms: None,
     })?;
     Ok(connecting_outcome(alias))
+}
+
+fn known_terminal_from_hint(os: OsKind, hint: &str) -> Option<&'static str> {
+    let trimmed = hint.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let name = program_name(trimmed);
+    let lower = trimmed.to_ascii_lowercase();
+    match os {
+        OsKind::Macos => {
+            if lower.contains("ghostty") {
+                Some("ghostty")
+            } else if lower.contains("iterm") {
+                Some("iterm")
+            } else if lower.contains("terminal") {
+                Some("terminal")
+            } else {
+                None
+            }
+        }
+        OsKind::Linux => {
+            if name == "ptyxis" || lower.contains("ptyxis") {
+                Some("ptyxis")
+            } else if name == "kgx" || lower.contains("kgx") || lower.contains("console") {
+                Some("kgx")
+            } else if name == "gnome-terminal"
+                || lower.contains("gnome-terminal")
+                || lower.contains("gnome terminal")
+            {
+                Some("gnome-terminal")
+            } else if name == "xterm" {
+                Some("xterm")
+            } else {
+                None
+            }
+        }
+        OsKind::Windows => {
+            if name == "wt"
+                || name == "windowsterminal"
+                || lower.contains("wt.exe")
+                || lower.contains("windowsterminal")
+                || lower.contains("windows terminal")
+            {
+                Some("wt")
+            } else if name == "pwsh" || lower.contains("pwsh") {
+                Some("pwsh")
+            } else if name == "powershell" || lower.contains("powershell") {
+                Some("powershell")
+            } else {
+                None
+            }
+        }
+    }
+}
+
+fn program_available(host: &impl HostApi, os: OsKind, program: &str) -> bool {
+    match os {
+        OsKind::Macos => true,
+        OsKind::Linux => linux_program_available(host, program),
+        OsKind::Windows => windows_program_available(host, program),
+    }
 }
 
 fn probe_terminal_hint(host: &impl HostApi, os: &str) -> String {
@@ -124,80 +186,37 @@ pub(crate) fn connect_command(alias: &str, os: &str, terminal_hint: &str) -> Lau
 }
 
 fn macos_launch(alias: &str, hint: &str) -> Launch {
-    let hint = hint.to_ascii_lowercase();
-    if hint.contains("ghostty") {
-        launch("open", ["-na", "Ghostty", "--args", "-e", "ssh", alias])
-    } else if hint.contains("iterm") {
-        launch("osascript", ["-e", &iterm_script(alias)])
-    } else {
-        launch("osascript", ["-e", &terminal_script(alias)])
+    match known_terminal_from_hint(OsKind::Macos, hint) {
+        Some("ghostty") => launch("open", ["-na", "Ghostty", "--args", "-e", "ssh", alias]),
+        Some("iterm") => launch("osascript", ["-e", &iterm_script(alias)]),
+        _ => launch("osascript", ["-e", &terminal_script(alias)]),
     }
 }
 
 fn linux_launch(alias: &str, hint: &str) -> Launch {
-    let program = linux_program(hint);
-    if matches!(
-        program_name(&program).as_str(),
-        "gnome-terminal" | "kgx" | "ptyxis"
-    ) {
-        launch(&program, ["--", "ssh", alias])
+    let program = known_terminal_from_hint(OsKind::Linux, hint).unwrap_or("xterm");
+    if matches!(program, "gnome-terminal" | "kgx" | "ptyxis") {
+        launch(program, ["--", "ssh", "--", alias])
     } else {
-        launch(&program, ["-e", "ssh", alias])
-    }
-}
-
-fn linux_program(hint: &str) -> String {
-    let trimmed = hint.trim();
-    if is_direct_program(trimmed) && allowed_program(trimmed) {
-        return program_name(trimmed);
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("ptyxis") {
-        "ptyxis".to_owned()
-    } else if lower.contains("kgx") || lower.contains("console") {
-        "kgx".to_owned()
-    } else if lower.contains("gnome") {
-        "gnome-terminal".to_owned()
-    } else {
-        "xterm".to_owned()
+        launch(program, ["-e", "ssh", "--", alias])
     }
 }
 
 fn windows_launch(alias: &str, hint: &str) -> Launch {
-    let lower = program_name(hint);
-    let full = hint.trim().to_ascii_lowercase();
-    if lower == "wt" || full.contains("wt.exe") || full.contains("windows terminal") {
-        launch("wt", ["ssh", alias])
-    } else if lower == "pwsh" || full.contains("pwsh") {
-        launch("pwsh", ["-NoExit", "-Command", &powershell_ssh_cmd(alias)])
-    } else if lower == "powershell" || full.contains("powershell") {
-        launch(
+    match known_terminal_from_hint(OsKind::Windows, hint) {
+        Some("wt") => launch("wt", ["-w", "0", "new-tab", "--", "ssh", "--", alias]),
+        Some("pwsh") => launch("pwsh", ["-NoExit", "-Command", &powershell_ssh_cmd(alias)]),
+        Some("powershell") => launch(
             "powershell",
             ["-NoExit", "-Command", &powershell_ssh_cmd(alias)],
-        )
-    } else {
-        launch("cmd", ["/C", "start", "ssh", alias])
+        ),
+        _ => launch("cmd", ["/C", "start", "", "ssh", "--", alias]),
     }
 }
 
 fn powershell_ssh_cmd(alias: &str) -> String {
     let quoted = alias.replace('\'', "''");
     format!("& 'ssh' '{quoted}'")
-}
-
-fn is_direct_program(program: &str) -> bool {
-    !program.is_empty()
-        && !program.chars().any(char::is_whitespace)
-        && !program.contains('\n')
-        && !program.contains('\0')
-        && !is_shell_program(program)
-}
-
-fn is_shell_program(program: &str) -> bool {
-    matches!(
-        program_name(program).as_str(),
-        "sh" | "bash" | "zsh" | "fish" | "cmd" | "powershell" | "pwsh" | "command"
-    )
 }
 
 fn program_name(program: &str) -> String {

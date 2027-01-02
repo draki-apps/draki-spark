@@ -147,7 +147,7 @@ pub(crate) fn apply(
                 host.kv_set(KEEP, "1")?;
                 Ok("Keep awake on".into())
             } else {
-                let _ = run(host, "pkill", &["-f", "systemd-inhibit.*--who=Spark"]);
+                let _ = run(host, "pkill", &["-f", GNOME_KEEP_AWAKE_PKILL_PATTERN]);
                 host.kv_set(KEEP, "0")?;
                 Ok("Keep awake off".into())
             }
@@ -246,6 +246,8 @@ pub(crate) fn gnome_gtk_hidden_cmd(show: bool) -> (&'static str, Vec<String>) {
         ],
     )
 }
+
+pub(crate) const GNOME_KEEP_AWAKE_PKILL_PATTERN: &str = "^(/[^ ]*/)?systemd-inhibit --what=idle:sleep --who=Spark --why=Keep awake enabled in Spark sleep infinity$";
 
 pub(crate) fn gnome_keep_awake_cmd() -> (&'static str, Vec<String>) {
     cmd(

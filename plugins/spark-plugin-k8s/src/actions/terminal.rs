@@ -25,21 +25,26 @@ pub(crate) fn terminal_launch_for_host(
     let parsed_os = normalize_os(os);
     let resolved_env = match parsed_os {
         HostOs::Macos => None,
-        HostOs::Linux => hint.and_then(linux_hint_program).or_else(|| {
-            ["ptyxis", "kgx", "gnome-terminal"]
-                .into_iter()
-                .find(|cand| linux_program_available(host, cand))
-        }),
+        HostOs::Linux => hint
+            .and_then(linux_hint_program)
+            .filter(|cand| program_available(host, cand))
+            .or_else(|| {
+                ["ptyxis", "kgx", "gnome-terminal"]
+                    .into_iter()
+                    .find(|cand| program_available(host, cand))
+            }),
         HostOs::Windows => hint
-            .filter(|h| windows_hint_program(h).is_some())
+            .and_then(windows_hint_binary)
+            .filter(|cand| *cand == "cmd" || windows_program_available(host, cand))
             .or_else(|| {
                 ["wt", "pwsh", "powershell"]
                     .into_iter()
                     .find(|cand| windows_program_available(host, cand))
             }),
     };
-    let has_wt = resolved_env.is_some();
-    terminal_shell_command(parsed_os, resolved_env, true, has_wt, argv)
+    let has_gnome_terminal = resolved_env == Some("gnome-terminal");
+    let has_wt = resolved_env == Some("wt");
+    terminal_shell_command(parsed_os, resolved_env, has_gnome_terminal, has_wt, argv)
 }
 
 pub(crate) fn terminal_shell_command(
@@ -78,7 +83,7 @@ pub(crate) fn normalize_os(os: &str) -> HostOs {
     }
 }
 
-fn linux_program_available(host: &impl HostApi, program: &str) -> bool {
+fn program_available(host: &impl HostApi, program: &str) -> bool {
     host.exec_command(&ExecRequest {
         program: program.to_owned(),
         args: vec!["--version".to_owned()],
@@ -114,6 +119,15 @@ fn linux_hint_program(hint: &str) -> Option<&'static str> {
         Some("xterm")
     } else {
         None
+    }
+}
+
+fn windows_hint_binary(hint: &str) -> Option<&'static str> {
+    match windows_hint_program(hint)? {
+        WindowsTerminal::Wt => Some("wt"),
+        WindowsTerminal::Pwsh => Some("pwsh"),
+        WindowsTerminal::PowerShell => Some("powershell"),
+        WindowsTerminal::Cmd => Some("cmd"),
     }
 }
 

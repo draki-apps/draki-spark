@@ -200,20 +200,39 @@ fn refuses_protected_invalid_unknown_and_canceled() {
 fn windows_tasklist_and_taskkill_force() {
     let rows = parse_tasklist_csv(TASKLIST);
     assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].user, "");
     assert_eq!(rows[1].pid, 4321);
+    assert_eq!(rows[1].user, "");
     assert_eq!(rows[1].rss_kb, 123_456);
     assert_eq!(rows[2].command, "quote \"x\".exe");
     assert_eq!(rows[2].rss_kb, 2 * 1024);
+
+    let verbose_csv = "\
+\"Image Name\",\"PID\",\"Session Name\",\"Session#\",\"Mem Usage\",\"Status\",\"User Name\",\"CPU Time\",\"Window Title\"
+\"System Idle Process\",\"0\",\"Services\",\"0\",\"8 K\",\"Unknown\",\"NT AUTHORITY\\SYSTEM\",\"0:12:00\",\"N/A\"
+\"chrome.exe\",\"4321\",\"Console\",\"1\",\"123,456 K\",\"Running\",\"WORKSTATION\\alice\",\"0:01:23\",\"Spark\"
+\"svchost.exe\",\"888\",\"Services\",\"0\",\"16,384 K\",\"Unknown\",\"N/A\",\"0:00:04\",\"N/A\"
+";
+    let verbose_rows = parse_tasklist_csv(verbose_csv);
+    assert_eq!(verbose_rows.len(), 3);
+    assert_eq!(verbose_rows[0].user, r"NT AUTHORITY\SYSTEM");
+    assert_eq!(verbose_rows[1].pid, 4321);
+    assert_eq!(verbose_rows[1].user, r"WORKSTATION\alice");
+    assert_eq!(verbose_rows[1].rss_kb, 123_456);
+    assert_eq!(verbose_rows[2].user, "");
+
     let host = Script {
         os: "windows".to_owned(),
-        listing: Ok(ok_stdout(TASKLIST)),
+        listing: Ok(ok_stdout(verbose_csv)),
         signals: RefCell::new(vec![ok_stdout("")]),
         calls: RefCell::new(Vec::new()),
         canceled: false,
         existing: Vec::new(),
     };
     let items = query_with(&host, input(Some("top"), "mem", "top mem", 0)).expect("query");
-    assert!(items.iter().any(|item| item.id == "4321"));
+    let chrome = items.iter().find(|item| item.id == "4321").expect("chrome");
+    assert!(chrome.subtitle.contains(r"WORKSTATION\alice"));
+    assert!(!chrome.subtitle.contains("Console"));
     assert!(items.len() <= 50);
     let outcome = execute_with(&host, "kill", "4321").expect("kill");
     assert!(outcome.refresh_results);
@@ -221,7 +240,7 @@ fn windows_tasklist_and_taskkill_force() {
     assert_eq!(outcome.toast.as_deref(), Some("Force killed PID 4321"));
     let calls = host.calls.borrow();
     assert_eq!(calls[0].0, "tasklist");
-    assert_eq!(calls[0].1, ["/FO", "CSV", "/NH"]);
+    assert_eq!(calls[0].1, ["/FO", "CSV", "/NH", "/V"]);
     assert!(
         calls
             .iter()

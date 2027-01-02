@@ -47,7 +47,12 @@ pub(crate) fn listing_argv(os: HostOs) -> (&'static str, Vec<String>) {
     match os {
         HostOs::Windows => (
             "tasklist",
-            vec!["/FO".to_owned(), "CSV".to_owned(), "/NH".to_owned()],
+            vec![
+                "/FO".to_owned(),
+                "CSV".to_owned(),
+                "/NH".to_owned(),
+                "/V".to_owned(),
+            ],
         ),
         HostOs::Macos | HostOs::Linux => (
             "ps",

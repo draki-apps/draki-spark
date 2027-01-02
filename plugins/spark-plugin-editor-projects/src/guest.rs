@@ -202,9 +202,16 @@ fn cells(rows_json: &str) -> Vec<String> {
         .collect()
 }
 
+fn is_scope_denial(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("outside") || lower.contains("scope") || lower.contains("permission")
+}
+
 fn dir_exists(host: &impl HostApi, path: &Path) -> bool {
-    host.fs_stat(&path.display().to_string())
-        .is_ok_and(|stat| stat.exists && stat.is_dir)
+    match host.fs_stat(&path.display().to_string()) {
+        Ok(stat) => stat.exists && stat.is_dir,
+        Err(msg) => is_scope_denial(&msg),
+    }
 }
 
 pub fn execute_with(

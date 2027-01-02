@@ -282,3 +282,108 @@ fn discovers_windows_and_linux_editor_workspaces_and_jetbrains_xml() {
             .any(|i| i.title == "rustrover-app" && i.badge.as_deref() == Some("JetBrains"))
     );
 }
+
+#[test]
+fn preserves_out_of_scope_user_workspaces_while_filtering_in_scope_missing_dirs() {
+    struct ScopedHost {
+        home: String,
+        allowed_roots: Vec<String>,
+        files: HashMap<String, Vec<u8>>,
+        in_scope_dirs: Vec<String>,
+        in_scope_files: Vec<String>,
+        zed_sql: String,
+    }
+    impl HostApi for ScopedHost {
+        fn get_context(&self) -> Result<ActiveContext, String> {
+            Ok(ActiveContext {
+                os: "linux".into(),
+                active_dir: None,
+                selected_files: Vec::new(),
+                frontmost_app: None,
+                frontmost_bundle_id: None,
+                frontmost_pid: None,
+                browser_app: None,
+                browser_url: None,
+                browser_title: None,
+                config_dir: "/cfg".into(),
+                cache_dir: "/cache".into(),
+                home_dir: Some(self.home.clone()),
+                desktop_dir: None,
+            })
+        }
+        fn fs_read_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
+            self.files
+                .get(path)
+                .cloned()
+                .ok_or_else(|| "missing".into())
+        }
+        fn fs_stat(&self, path: &str) -> Result<FsStat, String> {
+            if path.starts_with("/io-broken/") {
+                return Err("input/output error".into());
+            }
+            if !self
+                .allowed_roots
+                .iter()
+                .any(|r| path == r || path.starts_with(&format!("{r}/")))
+            {
+                return Err("outside the allowed scope".into());
+            }
+            let is_dir = self.in_scope_dirs.iter().any(|d| d == path);
+            let is_file = self.in_scope_files.iter().any(|f| f == path);
+            Ok(FsStat {
+                exists: is_dir || is_file,
+                is_dir,
+                is_file,
+                size: 0,
+                modified_ms: 0,
+            })
+        }
+        fn fs_sqlite_query(&self, _db: &str, _sql: &str, _params: &str) -> Result<String, String> {
+            Ok(self.zed_sql.clone())
+        }
+    }
+
+    let home = "/srv/acct/ada";
+    let storage = r#"{"folders":[
+        {"folderUri":"file:///srv/acct/ada/repos/live-workspace"},
+        {"folderUri":"file:///srv/acct/ada/.config/Code/Workspaces/deleted-stale"},
+        {"folderUri":"file:///srv/acct/ada/.config/Code/User/settings.json"},
+        {"folderUri":"file:///srv/acct/ada/.config/Code/Workspaces/kept-in-scope"},
+        {"folderUri":"file:///io-broken/unreadable"}
+    ]}"#;
+    let host = ScopedHost {
+        home: home.into(),
+        allowed_roots: vec![format!("{home}/.config"), format!("{home}/.local/share")],
+        files: HashMap::from([(
+            format!("{home}/.config/Code/User/globalStorage/storage.json"),
+            storage.as_bytes().to_vec(),
+        )]),
+        in_scope_dirs: vec![format!("{home}/.config/Code/Workspaces/kept-in-scope")],
+        in_scope_files: vec![format!("{home}/.config/Code/User/settings.json")],
+        zed_sql: r#"[["/srv/acct/ada/repos/zed-outside","/srv/acct/ada/.local/share/zed/gone"]]"#
+            .into(),
+    };
+    let items = super::guest::query_with(
+        &host,
+        &QueryInput {
+            raw_query: "proj".into(),
+            trigger: Some("proj".into()),
+            terms: String::new(),
+            limit: 20,
+        },
+    )
+    .unwrap();
+    let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
+    for expected in ["live-workspace", "zed-outside", "kept-in-scope"] {
+        assert!(
+            titles.contains(&expected),
+            "missing {expected} in {titles:?}"
+        );
+    }
+    for dropped in ["deleted-stale", "gone", "settings.json", "unreadable"] {
+        assert!(
+            !titles.contains(&dropped),
+            "unexpected {dropped} in {titles:?}"
+        );
+    }
+}

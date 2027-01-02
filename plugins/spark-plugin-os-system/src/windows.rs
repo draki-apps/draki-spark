@@ -8,7 +8,13 @@ use super::run::{KEEP, Snapshot, cmd, on_off, read, request, run, run_all};
 const PERSONALIZE_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const EXPLORER_ADV_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
 
-const AUDIO_PRELUDE: &str = "Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;[Guid(\"5CDF2C82-841E-4546-9722-0CF74078229A\"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface IAudioEndpointVolume{int a();int b();int c();int d();int SetMasterVolumeLevelScalar(float f,Guid g);int f();int GetMasterVolumeLevelScalar(out float f);int h();int i();int j();int k();int SetMute([MarshalAs(UnmanagedType.Bool)]bool m,Guid g);int GetMute(out bool m);}[Guid(\"D666063F-1587-4E43-81F1-B948E807363F\"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface IMMDevice{int Activate(ref Guid id,int c,IntPtr p,[MarshalAs(UnmanagedType.IUnknown)]out object o);}[Guid(\"A95664D2-9614-4F35-A746-DE8DB63617E6\"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface IMMDeviceEnumerator{int a();int GetDefaultAudioEndpoint(int d,int r,out IMMDevice e);}[ComImport,Guid(\"BCDE0395-E52F-467C-8E3D-C4579291692E\")]class MMDeviceEnumeratorComObject{}public class SparkAudio{static IAudioEndpointVolume V(){var e=(IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());IMMDevice d;e.GetDefaultAudioEndpoint(0,1,out d);var g=typeof(IAudioEndpointVolume).GUID;object o;d.Activate(ref g,23,IntPtr.Zero,out o);return(IAudioEndpointVolume)o;}public static string Get(){var v=V();float l;bool m;v.GetMasterVolumeLevelScalar(out l);v.GetMute(out m);return(m?\"1\":\"0\")+\":\"+Math.Round(l*100);}public static void Mute(bool m){V().SetMute(m,Guid.Empty);}public static void Set(int p){var v=V();v.SetMute(false,Guid.Empty);v.SetMasterVolumeLevelScalar(p/100f,Guid.Empty);}}';";
+pub(crate) const AUDIO_PRELUDE: &str = "Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;[Guid(\"5CDF2C82-841E-4546-9722-0CF74078229A\"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface IAudioEndpointVolume{[PreserveSig]int a();[PreserveSig]int b();[PreserveSig]int c();[PreserveSig]int d();[PreserveSig]int SetMasterVolumeLevelScalar(float f,Guid g);[PreserveSig]int f();[PreserveSig]int GetMasterVolumeLevelScalar(out float f);[PreserveSig]int h();[PreserveSig]int i();[PreserveSig]int j();[PreserveSig]int k();[PreserveSig]int SetMute([MarshalAs(UnmanagedType.Bool)]bool m,Guid g);[PreserveSig]int GetMute(out bool m);}[Guid(\"D666063F-1587-4E43-81F1-B948E807363F\"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface IMMDevice{[PreserveSig]int Activate(ref Guid id,int c,IntPtr p,[MarshalAs(UnmanagedType.IUnknown)]out object o);}[Guid(\"A95664D2-9614-4F35-A746-DE8DB63617E6\"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface IMMDeviceEnumerator{[PreserveSig]int a();[PreserveSig]int GetDefaultAudioEndpoint(int d,int r,out IMMDevice e);}[ComImport,Guid(\"BCDE0395-E52F-467C-8E3D-C4579291692E\")]class MMDeviceEnumeratorComObject{}public class SparkAudio{static IAudioEndpointVolume V(){var e=(IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());IMMDevice d;if (e.GetDefaultAudioEndpoint(0, 1, out d) != 0 || d == null) return null;var g=typeof(IAudioEndpointVolume).GUID;object o;if (d.Activate(ref g,23,IntPtr.Zero,out o) != 0 || o == null) return null;return(IAudioEndpointVolume)o;}public static string Get(){var e=(IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());IMMDevice d;if (e.GetDefaultAudioEndpoint(0, 1, out d) != 0 || d == null) return \"0:0\";var v=V();if (v == null) return \"0:0\";float l;bool m;v.GetMasterVolumeLevelScalar(out l);v.GetMute(out m);return(m?\"1\":\"0\")+\":\"+Math.Round(l*100);}public static void Mute(bool m){var v=V();if (v != null) v.SetMute(m,Guid.Empty);}public static void Set(int p){var v=V();if (v == null) return;v.SetMute(false,Guid.Empty);v.SetMasterVolumeLevelScalar(p/100f,Guid.Empty);}}';";
+
+const THEME_NOTIFY_SCRIPT: &str = "Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class SparkThemeNotify{[DllImport(\"user32.dll\",CharSet=CharSet.Unicode)]static extern IntPtr SendMessageTimeout(IntPtr h,uint m,UIntPtr w,string l,uint f,uint t,out UIntPtr r);public static void Run(){UIntPtr r;SendMessageTimeout((IntPtr)0xffff,0x001A,UIntPtr.Zero,\"ImmersiveColorSet\",2,1000,out r);}}';[SparkThemeNotify]::Run()";
+
+const EXPLORER_NOTIFY_SCRIPT: &str = "Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class SparkShellNotify{[DllImport(\"shell32.dll\")]static extern void SHChangeNotify(int e,uint f,IntPtr a,IntPtr b);[DllImport(\"user32.dll\",CharSet=CharSet.Unicode)]static extern IntPtr SendMessageTimeout(IntPtr h,uint m,UIntPtr w,string l,uint f,uint t,out UIntPtr r);public static void Run(){SHChangeNotify(0x08000000,0,IntPtr.Zero,IntPtr.Zero);UIntPtr r;SendMessageTimeout((IntPtr)0xffff,0x001A,UIntPtr.Zero,\"ShellState\",2,1000,out r);}}';[SparkShellNotify]::Run()";
+
+const WINRT_WIFI_PRELUDE: &str = "[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime]|Out-Null;[Windows.Devices.Radios.RadioAccessStatus,Windows.System.Devices,ContentType=WindowsRuntime]|Out-Null;Add-Type -AssemblyName System.Runtime.WindowsRuntime;$at=([System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0];function Await($o,$t){$m=$at.MakeGenericMethod($t);$k=$m.Invoke($null,@($o));$k.Wait(-1)|Out-Null;$k.Result};";
 
 const KEEP_AWAKE_SCRIPT: &str = "Add-Type -MemberDefinition '[DllImport(\"kernel32.dll\")]public static extern uint SetThreadExecutionState(uint f);' -Name SparkPwr -Namespace Win32;[Win32.SparkPwr]::SetThreadExecutionState(0x80000003)|Out-Null;while($true){Start-Sleep -Seconds 30;[Win32.SparkPwr]::SetThreadExecutionState(0x80000003)|Out-Null}";
 
@@ -17,25 +23,26 @@ pub(crate) fn snapshot(
     controls: &[Control],
 ) -> Result<Snapshot, String> {
     let mut snap = Snapshot::default();
-    if controls.contains(&Control::DarkMode) || controls.contains(&Control::Appearance) {
-        let out = read(
-            host,
-            "reg",
-            &["query", PERSONALIZE_KEY, "/v", "AppsUseLightTheme"],
-        )?;
-        if out.ok
-            && let Some(val) = parse_reg_dword(&out.stdout, "AppsUseLightTheme")
-        {
-            snap.dark = val == 0;
-        }
+    if (controls.contains(&Control::DarkMode) || controls.contains(&Control::Appearance))
+        && let Some(val) = reg_query_dword(host, PERSONALIZE_KEY, "AppsUseLightTheme")?
+    {
+        snap.dark = val == 0;
     }
     if controls.contains(&Control::Wifi) {
-        let out = read(host, "netsh", &["interface", "show", "interface"])?;
-        if out.ok
-            && let Some((iface, enabled)) = parse_netsh_wifi(&out.stdout)
-        {
-            snap.wifi_device = Some(iface);
+        let (prog, args) = windows_winrt_wifi_get_cmd();
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let winrt = read(host, prog, &refs)?;
+        if let Some(enabled) = parse_winrt_wifi(&winrt.stdout, winrt.ok) {
+            snap.wifi_device = Some("Wi-Fi".into());
             snap.wifi_on = enabled;
+        } else {
+            let out = read(host, "netsh", &["interface", "show", "interface"])?;
+            if out.ok
+                && let Some((iface, enabled)) = parse_netsh_wifi(&out.stdout)
+            {
+                snap.wifi_device = Some(iface);
+                snap.wifi_on = enabled;
+            }
         }
     }
     if controls.contains(&Control::Mute) || controls.contains(&Control::Volume) {
@@ -52,38 +59,37 @@ pub(crate) fn snapshot(
             snap.output_volume = vol;
         }
     }
-    if controls.contains(&Control::HiddenFiles) {
-        let out = read(host, "reg", &["query", EXPLORER_ADV_KEY, "/v", "Hidden"])?;
-        if out.ok
-            && let Some(val) = parse_reg_dword(&out.stdout, "Hidden")
-        {
-            snap.hidden_files = val == 1;
-        }
+    if controls.contains(&Control::HiddenFiles)
+        && let Some(val) = reg_query_dword(host, EXPLORER_ADV_KEY, "Hidden")?
+    {
+        snap.hidden_files = val == 1;
     }
-    if controls.contains(&Control::FileExtensions) {
-        let out = read(
-            host,
-            "reg",
-            &["query", EXPLORER_ADV_KEY, "/v", "HideFileExt"],
-        )?;
-        if out.ok
-            && let Some(val) = parse_reg_dword(&out.stdout, "HideFileExt")
-        {
-            snap.file_extensions = val == 0;
-        }
+    if controls.contains(&Control::FileExtensions)
+        && let Some(val) = reg_query_dword(host, EXPLORER_ADV_KEY, "HideFileExt")?
+    {
+        snap.file_extensions = val == 0;
     }
-    if controls.contains(&Control::DesktopIcons) {
-        let out = read(host, "reg", &["query", EXPLORER_ADV_KEY, "/v", "HideIcons"])?;
-        if out.ok
-            && let Some(val) = parse_reg_dword(&out.stdout, "HideIcons")
-        {
-            snap.desktop_icons = val == 0;
-        }
+    if controls.contains(&Control::DesktopIcons)
+        && let Some(val) = reg_query_dword(host, EXPLORER_ADV_KEY, "HideIcons")?
+    {
+        snap.desktop_icons = val == 0;
     }
     if controls.contains(&Control::KeepAwake) {
         snap.keep_awake = host.kv_get(KEEP).as_deref() == Some("1");
     }
     Ok(snap)
+}
+
+fn reg_query_dword(
+    host: &(impl HostApi + ?Sized),
+    key: &str,
+    value_name: &str,
+) -> Result<Option<u32>, String> {
+    let out = read(host, "reg", &["query", key, "/v", value_name])?;
+    Ok(out
+        .ok
+        .then(|| parse_reg_dword(&out.stdout, value_name))
+        .flatten())
 }
 
 pub(crate) fn apply(
@@ -103,23 +109,26 @@ pub(crate) fn apply(
             .into())
         }
         "direct:appearance" => match payload {
-            "light" => {
-                run_all(host, &windows_dark_mode_cmds(false))?;
-                Ok("Appearance set to Light".into())
-            }
-            "dark" => {
-                run_all(host, &windows_dark_mode_cmds(true))?;
-                Ok("Appearance set to Dark".into())
+            "light" | "dark" => {
+                let dark = payload == "dark";
+                run_all(host, &windows_dark_mode_cmds(dark))?;
+                Ok(format!(
+                    "Appearance set to {}",
+                    if dark { "Dark" } else { "Light" }
+                ))
             }
             other => Err(format!("unsupported appearance `{other}`")),
         },
         "direct:wifi" => {
             let on = on_off(payload)?;
-            let out = read(host, "netsh", &["interface", "show", "interface"])?;
-            let iface = parse_netsh_wifi(&out.stdout)
-                .map(|(name, _)| name)
-                .ok_or_else(|| "Wi-Fi device not found".to_owned())?;
-            run_all(host, &[windows_wifi_cmd(&iface, on)])?;
+            let winrt = windows_winrt_wifi_set_cmd(on);
+            if run_all(host, &[winrt]).is_err() {
+                let out = read(host, "netsh", &["interface", "show", "interface"])?;
+                let iface = parse_netsh_wifi(&out.stdout)
+                    .map(|(name, _)| name)
+                    .ok_or_else(|| "Wi-Fi device not found".to_owned())?;
+                run_all(host, &[windows_wifi_cmd(&iface, on)])?;
+            }
             Ok(format!("Wi-Fi {}", if on { "on" } else { "off" }))
         }
         "direct:mute" => {
@@ -142,28 +151,16 @@ pub(crate) fn apply(
             })
         }
         "direct:finder-hidden-files" => {
-            let show = on_off(payload)?;
-            run_all(host, &[windows_hidden_files_cmd(show)])?;
-            Ok(format!(
-                "Hidden files {}",
-                if show { "shown" } else { "hidden" }
-            ))
+            apply_explorer_toggle(host, payload, windows_hidden_files_cmd, "Hidden files")
         }
-        "direct:finder-file-extensions" => {
-            let show = on_off(payload)?;
-            run_all(host, &[windows_file_extensions_cmd(show)])?;
-            Ok(format!(
-                "File extensions {}",
-                if show { "shown" } else { "hidden" }
-            ))
-        }
+        "direct:finder-file-extensions" => apply_explorer_toggle(
+            host,
+            payload,
+            windows_file_extensions_cmd,
+            "File extensions",
+        ),
         "direct:finder-desktop-icons" => {
-            let show = on_off(payload)?;
-            run_all(host, &[windows_desktop_icons_cmd(show)])?;
-            Ok(format!(
-                "Desktop icons {}",
-                if show { "shown" } else { "hidden" }
-            ))
+            apply_explorer_toggle(host, payload, windows_desktop_icons_cmd, "Desktop icons")
         }
         "direct:keep-awake" => {
             let on = on_off(payload)?;
@@ -192,15 +189,55 @@ pub(crate) fn apply(
     }
 }
 
+fn apply_explorer_toggle(
+    host: &(impl HostApi + ?Sized),
+    payload: &str,
+    build_reg: fn(bool) -> (&'static str, Vec<String>),
+    label: &str,
+) -> Result<String, String> {
+    let show = on_off(payload)?;
+    run_all(host, &[build_reg(show), windows_explorer_notify_cmd()])?;
+    Ok(format!("{label} {}", if show { "shown" } else { "hidden" }))
+}
+
 pub(crate) fn windows_dark_mode_cmds(dark: bool) -> Vec<(&'static str, Vec<String>)> {
     let light_val = if dark { "0" } else { "1" };
     vec![
         reg_dword_cmd(PERSONALIZE_KEY, "AppsUseLightTheme", light_val),
         reg_dword_cmd(PERSONALIZE_KEY, "SystemUsesLightTheme", light_val),
+        windows_theme_notify_cmd(),
     ]
 }
 
+pub(crate) fn windows_theme_notify_cmd() -> (&'static str, Vec<String>) {
+    powershell_cmd(THEME_NOTIFY_SCRIPT)
+}
+
+pub(crate) fn windows_explorer_notify_cmd() -> (&'static str, Vec<String>) {
+    powershell_cmd(EXPLORER_NOTIFY_SCRIPT)
+}
+
+pub(crate) fn windows_winrt_wifi_get_cmd() -> (&'static str, Vec<String>) {
+    let script = format!(
+        "{WINRT_WIFI_PRELUDE}$rs=Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]);$w=$rs|Where-Object{{$_.Kind -eq 'WiFi'}}|Select-Object -First 1;if($null -eq $w){{exit 1}};if($w.State -eq 'On'){{'On'}}else{{'Off'}}"
+    );
+    powershell_cmd(&script)
+}
+
+pub(crate) fn windows_winrt_wifi_set_cmd(on: bool) -> (&'static str, Vec<String>) {
+    let state = if on { "On" } else { "Off" };
+    let script = format!(
+        "{WINRT_WIFI_PRELUDE}$acc=Await ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus]);if($acc -ne 'Allowed'){{exit 1}};$rs=Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]);$w=$rs|Where-Object{{$_.Kind -eq 'WiFi'}}|Select-Object -First 1;if($null -eq $w){{exit 1}};$st=Await ($w.SetStateAsync('{state}')) ([Windows.Devices.Radios.RadioAccessStatus]);if($st -ne 'Allowed'){{exit 1}}"
+    );
+    powershell_cmd(&script)
+}
+
 pub(crate) fn windows_wifi_cmd(iface: &str, on: bool) -> (&'static str, Vec<String>) {
+    let admin = if on {
+        "admin=enabled"
+    } else {
+        "admin=disabled"
+    };
     cmd(
         "netsh",
         &[
@@ -208,22 +245,14 @@ pub(crate) fn windows_wifi_cmd(iface: &str, on: bool) -> (&'static str, Vec<Stri
             "set",
             "interface",
             &format!("name={iface}"),
-            if on {
-                "admin=enabled"
-            } else {
-                "admin=disabled"
-            },
+            admin,
         ],
     )
 }
 
 pub(crate) fn windows_mute_cmd(muted: bool) -> (&'static str, Vec<String>) {
     let arg = if muted { "$true" } else { "$false" };
-    let script = format!("{AUDIO_PRELUDE}[SparkAudio]::Mute({arg})");
-    cmd(
-        "powershell",
-        &["-NoProfile", "-NonInteractive", "-Command", &script],
-    )
+    powershell_cmd(&format!("{AUDIO_PRELUDE}[SparkAudio]::Mute({arg})"))
 }
 
 pub(crate) fn windows_volume_cmd(payload: &str) -> Result<(&'static str, Vec<String>), String> {
@@ -232,10 +261,7 @@ pub(crate) fn windows_volume_cmd(payload: &str) -> Result<(&'static str, Vec<Str
         "25" | "50" | "75" | "100" => format!("{AUDIO_PRELUDE}[SparkAudio]::Set({payload})"),
         other => return Err(format!("unsupported volume `{other}`")),
     };
-    Ok(cmd(
-        "powershell",
-        &["-NoProfile", "-NonInteractive", "-Command", &script],
-    ))
+    Ok(powershell_cmd(&script))
 }
 
 pub(crate) fn windows_hidden_files_cmd(show: bool) -> (&'static str, Vec<String>) {
@@ -268,6 +294,13 @@ pub(crate) fn windows_keep_awake_cmd() -> (&'static str, Vec<String>) {
     )
 }
 
+fn powershell_cmd(script: &str) -> (&'static str, Vec<String>) {
+    cmd(
+        "powershell",
+        &["-NoProfile", "-NonInteractive", "-Command", script],
+    )
+}
+
 fn reg_dword_cmd(key: &str, value_name: &str, dword: &str) -> (&'static str, Vec<String>) {
     cmd(
         "reg",
@@ -287,8 +320,7 @@ fn reg_dword_cmd(key: &str, value_name: &str, dword: &str) -> (&'static str, Vec
 
 pub(crate) fn parse_reg_dword(stdout: &str, value_name: &str) -> Option<u32> {
     for line in stdout.lines() {
-        let trimmed = line.trim();
-        let mut parts = trimmed.split_whitespace();
+        let mut parts = line.split_whitespace();
         let Some(name) = parts.next() else {
             continue;
         };
@@ -305,6 +337,17 @@ pub(crate) fn parse_reg_dword(stdout: &str, value_name: &str) -> Option<u32> {
     None
 }
 
+pub(crate) fn parse_winrt_wifi(stdout: &str, ok: bool) -> Option<bool> {
+    if !ok {
+        return None;
+    }
+    match stdout.trim().to_ascii_lowercase().as_str() {
+        "on" | "1" | "true" => Some(true),
+        "off" | "0" | "false" => Some(false),
+        _ => None,
+    }
+}
+
 pub(crate) fn parse_netsh_wifi(stdout: &str) -> Option<(String, bool)> {
     for line in stdout.lines() {
         let trimmed = line.trim();
@@ -315,12 +358,10 @@ pub(crate) fn parse_netsh_wifi(stdout: &str) -> Option<(String, bool)> {
         if tokens.len() < 4 {
             continue;
         }
-        let admin = tokens[0];
         let name = tokens[3..].join(" ");
         let lower = name.to_ascii_lowercase();
         if lower == "wi-fi" || lower == "wifi" || lower == "wlan" || lower.starts_with("wi-fi ") {
-            let enabled = admin.eq_ignore_ascii_case("enabled");
-            return Some((name, enabled));
+            return Some((name, tokens[0].eq_ignore_ascii_case("enabled")));
         }
     }
     None

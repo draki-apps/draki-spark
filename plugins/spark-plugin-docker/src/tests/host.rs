@@ -118,7 +118,18 @@ fn mock_host_start_stop_rm_argv_and_terminal_spawn() {
     assert_eq!(spawned[0].program, "wt");
     assert_eq!(
         spawned[0].args,
-        args(&["docker", "run", "--rm", "-it", "alpine:3.19", "sh"])
+        args(&[
+            "-w",
+            "0",
+            "new-tab",
+            "--",
+            "docker",
+            "run",
+            "--rm",
+            "-it",
+            "alpine:3.19",
+            "sh",
+        ])
     );
     assert!(
         spawned[0]
@@ -139,7 +150,26 @@ fn mutation_failure_returns_stderr_without_panic() {
 
 #[test]
 fn launches_gnome_kgx_ptyxis_and_windows_powershell() {
-    use crate::terminal::{WindowsTerminal, linux_terminal_command, windows_launch_command};
+    use crate::terminal::{
+        WindowsTerminal, linux_terminal_command, windows_launch_command, windows_terminal_command,
+    };
+
+    let wt_guarded =
+        windows_terminal_command(true, &args(&["docker", "logs", "-f", "a;split-pane"]));
+    assert_eq!(wt_guarded.program, "wt");
+    assert_eq!(
+        wt_guarded.args,
+        args(&[
+            "-w",
+            "0",
+            "new-tab",
+            "--",
+            "docker",
+            "logs",
+            "-f",
+            "a;split-pane"
+        ])
+    );
 
     let cli = args(&["docker", "exec", "-it", "web", "sh"]);
     for term in ["kgx", "ptyxis", "gnome-terminal"] {

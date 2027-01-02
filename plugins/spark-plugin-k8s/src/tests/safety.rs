@@ -9,10 +9,10 @@ fn exec_spawn_uses_only_allowlisted_terminal_program() {
     host.os = "linux".to_owned();
     run_execute(&host, "exec", r#"{"pod":"nginx"}"#).unwrap();
     let spawned = host.spawned.lock().expect("spawned").clone();
-    assert_eq!(spawned[0].program, "gnome-terminal");
+    assert_eq!(spawned[0].program, "xterm");
     assert_eq!(
         spawned[0].args,
-        owned(&["--", "kubectl", "exec", "-it", "nginx", "--", "sh"])
+        owned(&["-e", "kubectl", "exec", "-it", "nginx", "--", "sh"])
     );
     assert_eq!(build_exec_args("nginx").unwrap()[0], "kubectl");
 }
@@ -135,4 +135,60 @@ fn windows_terminal_probe_uses_cmd_where_instead_of_version_flag() {
             ("cmd".to_owned(), owned(&["/C", "where", "powershell"])),
         ]
     );
+}
+
+#[test]
+fn linux_terminal_probe_verifies_hint_binary_and_falls_back_cleanly() {
+    use crate::actions::terminal::terminal_launch_for_host;
+    use spark_plugin_guest::{ExecRequest, ExecResponse, HostApi};
+    use std::cell::RefCell;
+
+    struct LinuxProbeHost {
+        installed: &'static [&'static str],
+        calls: RefCell<Vec<String>>,
+    }
+    impl HostApi for LinuxProbeHost {
+        fn exec_command(&self, req: &ExecRequest) -> Result<ExecResponse, String> {
+            self.calls.borrow_mut().push(req.program.clone());
+            let ok = req.args == ["--version"] && self.installed.contains(&req.program.as_str());
+            Ok(ExecResponse {
+                exit_code: if ok { 0 } else { 1 },
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        }
+    }
+
+    let argv = owned(&["kubectl", "logs", "-f", "nginx"]);
+
+    // Non-terminal app with "Console" in its name must not blindly pick uninstalled `kgx`.
+    let ptyxis_host = LinuxProbeHost {
+        installed: &["ptyxis"],
+        calls: RefCell::new(Vec::new()),
+    };
+    let cmd = terminal_launch_for_host(&ptyxis_host, "linux", Some("DevConsole"), &argv);
+    assert_eq!(cmd.program, "ptyxis");
+    assert_eq!(cmd.args, owned(&["--", "kubectl", "logs", "-f", "nginx"]));
+    assert_eq!(*ptyxis_host.calls.borrow(), vec!["kgx", "ptyxis"]);
+
+    // When no GNOME terminal is installed at all, `has_gnome_terminal` is false -> falls back to `xterm`.
+    let bare_host = LinuxProbeHost {
+        installed: &[],
+        calls: RefCell::new(Vec::new()),
+    };
+    let fallback = terminal_launch_for_host(&bare_host, "linux", Some("DevConsole"), &argv);
+    assert_eq!(fallback.program, "xterm");
+    assert_eq!(
+        fallback.args,
+        owned(&["-e", "kubectl", "logs", "-f", "nginx"])
+    );
+
+    // When `gnome-terminal` is installed, probing selects it with `--`.
+    let gnome_host = LinuxProbeHost {
+        installed: &["gnome-terminal"],
+        calls: RefCell::new(Vec::new()),
+    };
+    let gnome = terminal_launch_for_host(&gnome_host, "linux", Some("Firefox"), &argv);
+    assert_eq!(gnome.program, "gnome-terminal");
+    assert_eq!(gnome.args, owned(&["--", "kubectl", "logs", "-f", "nginx"]));
 }

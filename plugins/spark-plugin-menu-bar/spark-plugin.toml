@@ -9,7 +9,7 @@ accent_hex = "#8B5CF6"
 placeholder = "Search frontmost app menu commands..."
 debounce_ms = 40
 global = false
-enabled_on = ["macos", "windows"]
+enabled_on = ["macos"]
 
 [permissions]
 capabilities = ["context:read", "ax:read", "ax:control"]

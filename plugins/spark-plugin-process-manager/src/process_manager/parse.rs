@@ -63,10 +63,16 @@ fn parse_tasklist_line(line: &str) -> Option<ProcessRow> {
         return None;
     }
     let pid = fields[1].trim().parse::<u32>().ok()?;
+    let user = fields
+        .get(6)
+        .map(|u| u.trim())
+        .filter(|u| !u.eq_ignore_ascii_case("N/A"))
+        .unwrap_or("")
+        .to_owned();
     Some(ProcessRow {
         pid,
         ppid: 0,
-        user: fields[2].trim().to_owned(),
+        user,
         cpu: 0.0,
         pmem: 0.0,
         rss_kb: parse_tasklist_memory(&fields[4]),
