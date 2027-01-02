@@ -95,7 +95,8 @@ impl State {
             .notes
             .iter()
             .filter(|n| {
-                (active_tag.is_empty() || n.tags.iter().any(|t| t.eq_ignore_ascii_case(&active_tag)))
+                (active_tag.is_empty()
+                    || n.tags.iter().any(|t| t.eq_ignore_ascii_case(&active_tag)))
                     && (filter_lower.is_empty()
                         || n.title.to_lowercase().contains(&filter_lower)
                         || n.body.to_lowercase().contains(&filter_lower)
@@ -158,9 +159,8 @@ impl State {
                 self.active_note_id = self.preview_note_id.clone();
             }
             self.sync_notes_drawer();
-            self.toast =
-                "Quick Notes Scratchpad · Click checkboxes, filter #tags, or Sync WebDAV"
-                    .to_string();
+            self.toast = "Quick Notes Scratchpad · Click checkboxes, filter #tags, or Sync WebDAV"
+                .to_string();
         }
     }
 
@@ -218,10 +218,7 @@ impl State {
             note_id
         };
         if let Some((title, pinned)) = self.engine.toggle_note_pin(&target) {
-            self.toast = format!(
-                "{} `{title}`",
-                if pinned { "Pinned" } else { "Unpinned" }
-            );
+            self.toast = format!("{} `{title}`", if pinned { "Pinned" } else { "Unpinned" });
             self.refresh();
         }
     }

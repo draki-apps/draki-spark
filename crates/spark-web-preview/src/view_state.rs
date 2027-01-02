@@ -19,15 +19,13 @@ impl State {
             context_app: "finder".to_string(),
             trigger_key: String::new(),
             trigger_label: String::new(),
-            placeholder:
-                "Search apps, note #work, gpt summarize, = 128 * 4, #1e293b vs #ffffff..."
-                    .to_string(),
+            placeholder: "Search apps, note #work, gpt summarize, = 128 * 4, #1e293b vs #ffffff..."
+                .to_string(),
             selected_idx: 0,
             items: Vec::new(),
             breadcrumbs: Vec::new(),
             mode_pills: Vec::new(),
             has_mode_pills: false,
-            has_three_mode_pills: false,
             mode_count_label: String::new(),
             footer_chips: Vec::new(),
             plugins: Vec::new(),
@@ -111,7 +109,6 @@ impl State {
 
         let pills: Vec<ModePillInfo> = self.engine.mode_pills_for(&self.query, &self.trigger_key);
         self.has_mode_pills = pills.len() > 1;
-        self.has_three_mode_pills = pills.len() > 2;
         self.mode_count_label = if self.has_mode_pills {
             format!("{} tools", pills.len())
         } else {

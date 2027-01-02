@@ -2,35 +2,130 @@ use crate::engine::{PreviewEngine, contrast_ratio_rgb};
 use crate::generated::page_home;
 
 #[test]
-fn stacked_context_switcher_cycles_forward_backward_and_by_id() {
-    let mut state = page_home::State::default();
-    assert!(state.has_mode_pills);
-    assert!(state.has_three_mode_pills);
-    assert_eq!(state.mode_pills.len(), 4);
-    assert_eq!(state.mode_count_label, "4 tools");
-    assert!(state.mode_pills[0].active);
+fn context_switcher_cycles_forward_backward_wraps_and_selects_by_id() {
+    fn assert_flat_ring(state: &page_home::State, expected_ids: &[&str], active_id: &str) {
+        let ids: Vec<&str> = state.mode_pills.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, expected_ids);
+        assert!(state.has_mode_pills);
+        assert_eq!(
+            state.mode_count_label,
+            format!("{} tools", expected_ids.len())
+        );
+        let active_ids: Vec<&str> = state
+            .mode_pills
+            .iter()
+            .filter(|p| p.active)
+            .map(|p| p.id.as_str())
+            .collect();
+        assert_eq!(active_ids, vec![active_id]);
+    }
 
-    // Cycle Tab ⇄ forward across Finder context ring: Selection -> Files -> Live Grep -> Crates
+    let mut state = page_home::State::default();
+    assert_flat_ring(&state, &["ctx", "files", "rg", "crate"], "ctx");
+
+    // Cycle Tab ⇄ forward onto the stationary flat directory ring (`files` -> `rg` -> `crate` -> `zip`)
     state.cycle_mode_next();
     assert_eq!(state.trigger_key, "files");
     assert_eq!(state.query, "~/projects/spark/");
-    assert!(state.mode_pills.iter().any(|p| p.id == "files" && p.active));
+    assert_flat_ring(&state, &["files", "rg", "crate", "zip"], "files");
+
+    // Wrap backward from index 0 (`files`) to tail (`zip`), then wrap forward back to `files`
+    state.cycle_mode_prev();
+    assert_eq!(state.trigger_key, "zip");
+    assert_eq!(state.query, "zip ");
+    assert_flat_ring(&state, &["files", "rg", "crate", "zip"], "zip");
+
+    state.cycle_mode_next();
+    assert_eq!(state.trigger_key, "files");
+    assert_flat_ring(&state, &["files", "rg", "crate", "zip"], "files");
 
     state.cycle_mode_next();
     assert_eq!(state.trigger_key, "rg");
-    assert!(!state.items.is_empty());
+    assert_eq!(state.trigger_label, "Live Grep");
+    assert_flat_ring(&state, &["files", "rg", "crate", "zip"], "rg");
 
     state.cycle_mode_prev();
     assert_eq!(state.trigger_key, "files");
+    assert_flat_ring(&state, &["files", "rg", "crate", "zip"], "files");
+
+    // Selecting a mode resets row selection and Vim normal mode, and updates toast
+    state.move_down();
+    state.enter_normal();
+    assert_eq!(state.selected_idx, 1);
+    assert!(state.vim_normal);
 
     state.select_mode("crate".to_string());
     assert_eq!(state.trigger_key, "crate");
+    assert_eq!(state.query, "crate ");
+    assert_eq!(state.selected_idx, 0);
+    assert!(!state.vim_normal);
+    assert_eq!(state.toast, "Context Tool -> Crates");
+    assert_flat_ring(&state, &["files", "rg", "crate", "zip"], "crate");
 
-    // Browser context ring
+    // Unknown mode ID is a strict no-op (preserves query, selection, toast, and active pill)
+    state.move_down();
+    assert_eq!(state.selected_idx, 1);
+    state.select_mode("unknown-mode".to_string());
+    assert_eq!(state.trigger_key, "crate");
+    assert_eq!(state.query, "crate ");
+    assert_eq!(state.selected_idx, 1);
+    assert_eq!(state.toast, "Context Tool -> Crates");
+    assert_flat_ring(&state, &["files", "rg", "crate", "zip"], "crate");
+
+    // Browser context ring transitions cleanly onto the 4-tab browser tool ring
     state.set_context("browser".to_string());
-    assert!(state.has_mode_pills);
+    assert_flat_ring(&state, &["ctx", "otp", "clip", "qr"], "ctx");
     state.select_mode("otp".to_string());
     assert_eq!(state.trigger_key, "otp");
+    assert_eq!(state.query, "otp ");
+    assert_flat_ring(&state, &["otp", "clip", "qr", "tab"], "otp");
+
+    // Query-parsed sub-mode ring (`gpt`) where `trigger_key` stays `"gpt"` across all 4 tabs
+    state.set_query("gpt ".to_string());
+    assert_flat_ring(
+        &state,
+        &["ai-overview", "ai-sum", "ai-fix", "ai-ollama"],
+        "ai-overview",
+    );
+    state.cycle_mode_next();
+    assert_eq!(state.query, "gpt summarize");
+    assert_flat_ring(
+        &state,
+        &["ai-overview", "ai-sum", "ai-fix", "ai-ollama"],
+        "ai-sum",
+    );
+    state.cycle_mode_next();
+    assert_eq!(state.query, "gpt fix");
+    assert_flat_ring(
+        &state,
+        &["ai-overview", "ai-sum", "ai-fix", "ai-ollama"],
+        "ai-fix",
+    );
+    state.cycle_mode_next();
+    assert_eq!(state.query, "gpt @ollama summarize");
+    assert_flat_ring(
+        &state,
+        &["ai-overview", "ai-sum", "ai-fix", "ai-ollama"],
+        "ai-ollama",
+    );
+    state.cycle_mode_next();
+    assert_eq!(state.query, "gpt ");
+    assert_flat_ring(
+        &state,
+        &["ai-overview", "ai-sum", "ai-fix", "ai-ollama"],
+        "ai-overview",
+    );
+
+    // Single-tool query without a switcher ring hides mode pills and ignores next/prev/select
+    state.set_query("= 128 * 4".to_string());
+    assert!(!state.has_mode_pills);
+    assert!(state.mode_pills.is_empty());
+    assert_eq!(state.mode_count_label, "");
+    state.cycle_mode_next();
+    state.cycle_mode_prev();
+    state.select_mode("files".to_string());
+    assert_eq!(state.query, "= 128 * 4");
+    assert!(!state.has_mode_pills);
 }
 
 #[test]

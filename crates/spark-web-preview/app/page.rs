@@ -132,7 +132,6 @@ pub struct State {
     pub breadcrumbs: Vec<BreadcrumbDisplay>,
     pub mode_pills: Vec<ModePillDisplay>,
     pub has_mode_pills: bool,
-    pub has_three_mode_pills: bool,
     pub mode_count_label: String,
     pub footer_chips: Vec<FooterChipDisplay>,
     pub plugins: Vec<PluginDisplay>,
