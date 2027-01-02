@@ -1,8 +1,10 @@
 ---
 import {
   PLATFORM_DOWNLOADS,
+  PLATFORM_DOWNLOADS_ZH,
   SPARK_RELEASE,
   WASM_PLUGIN_BUNDLE,
+  WASM_PLUGIN_BUNDLE_ZH,
 } from '../../data/site';
 import PortalLayout from '../../layouts/PortalLayout.astro';
 import { withBase } from '../../lib/urls';
@@ -14,50 +16,37 @@ interface Props {
 const { locale = 'en' } = Astro.props;
 const zh = locale === 'zh';
 const prefix = zh ? '/zh' : '';
+const downloads = zh ? PLATFORM_DOWNLOADS_ZH : PLATFORM_DOWNLOADS;
+const bundle = zh ? WASM_PLUGIN_BUNDLE_ZH : WASM_PLUGIN_BUNDLE;
 ---
 
 <PortalLayout
   title={
     zh
-      ? `下载 Spark ${SPARK_RELEASE.tag} — macOS、Windows 与 Linux (GNOME)`
+      ? `下载 Spark ${SPARK_RELEASE.tag} — macOS、Windows 与 Linux`
       : `Download Spark ${SPARK_RELEASE.tag} — macOS, Windows & Linux`
   }
   description={
     zh
-      ? '下载面向 macOS Apple Silicon、Windows 10/11 与 Linux GNOME (.deb, .rpm, .AppImage) 的原生 Draki Spark GPUI 安装包，内置 ripgrep、38 个 WASM 插件、updater-plus 0.8.1 FastCDC 差分 blockmap 与 SHA-256 校验。'
-      : 'Download native Draki Spark GPUI installers for macOS Apple Silicon, Windows (-setup.exe, .zip), and Linux (.deb, .rpm, .AppImage) with bundled ripgrep, 38 WASM plugins, updater-plus 0.8.1 FastCDC differential blockmaps, and SHA-256 verification.'
+      ? '下载面向 macOS Apple Silicon、Windows 10/11 与 Linux (.deb, .rpm, .AppImage) 的 Spark 原生桌面安装包，内置全部 38 款扩展、SHA-256 校验与后台增量更新。'
+      : 'Download native Spark installers for macOS Apple Silicon, Windows, and Linux (.deb, .rpm, .AppImage) with 38 built-in extensions, SHA-256 checksums, and incremental updates.'
   }
   currentPath={zh ? '/zh/download' : '/download'}
   locale={locale}
 >
   <div class="sp-seamless-canvas relative min-h-[82vh] overflow-x-clip">
-    <section class="relative pt-10 pb-20 sm:pt-14 sm:pb-28">
+    <section class="relative pt-12 pb-20 sm:pt-16 sm:pb-28">
       <div class="sp-container space-y-10">
-        <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <div class="max-w-2xl space-y-3">
-            <p class="sp-eyebrow-blue font-mono text-[0.74rem] font-semibold tracking-[0.08em]">
-              {
-                zh
-                  ? `RELEASE ${SPARK_RELEASE.tag} · 三端原生 RUST GPUI 二进制`
-                  : `RELEASE ${SPARK_RELEASE.tag} · PURE RUST GPUI BINARIES`
-              }
-            </p>
-            <h1 class="sp-display sp-heading text-[clamp(2rem,4.5vw,3.3rem)] leading-[1.08] font-semibold">
+        <div class="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
+          <div class="min-w-0 max-w-2xl space-y-3">
+            <h1 class="sp-display sp-heading text-[clamp(2.1rem,4.5vw,3.35rem)] leading-[1.08] font-semibold">
               {zh ? `下载 Spark ${SPARK_RELEASE.version}` : `Download Spark ${SPARK_RELEASE.version}`}
             </h1>
-            <p class="sp-muted text-[0.96rem] leading-[1.7]">
+            <p class="sp-muted text-[0.98rem] leading-[1.7]">
               {
-                zh ? (
-                  <>
-                    所有桌面安装包均附带 SHA-256 校验文件与{' '}
-                    <code class="sp-code-chip">updater-plus 0.8.1</code> FastCDC 差分 blockmap 清单（<code class="sp-code-chip">--changing-last</code> + 原子回滚）。
-                  </>
-                ) : (
-                  <>
-                    Every desktop package ships with SHA-256 checksums and{' '}
-                    <code class="sp-code-chip">updater-plus 0.8.1</code> FastCDC differential blockmaps (<code class="sp-code-chip">--changing-last</code> + atomic rollback).
-                  </>
-                )
+                zh
+                  ? '面向 macOS、Windows 与 Linux 的原生签名安装包，已预置全部 38 款安全沙箱扩展，附带 SHA-256 完整性校验与后台无感增量更新。'
+                  : 'Signed native installers for macOS, Windows, and Linux—complete with all 38 built-in extensions, SHA-256 verification, and compact incremental updates.'
               }
             </p>
           </div>
@@ -68,7 +57,7 @@ const prefix = zh ? '/zh' : '';
               rel="noopener noreferrer"
               class="sp-btn-secondary"
             >
-              {zh ? 'GitHub 发行说明 ↗' : 'GitHub Release Notes ↗'}
+              {zh ? 'GitHub 发行说明 ↗' : 'Release Notes ↗'}
             </a>
             <a href={withBase(`${prefix}/preview/`)} class="sp-btn-secondary">
               {zh ? '浏览器在线试用' : 'Try in Browser'}
@@ -78,12 +67,12 @@ const prefix = zh ? '/zh' : '';
 
         <div class="grid gap-6 lg:grid-cols-3">
           {
-            PLATFORM_DOWNLOADS.map(platform => (
-              <div class="sp-surface flex flex-col justify-between rounded-2xl p-6">
-                <div class="space-y-4">
-                  <div class="flex items-center justify-between gap-2">
+            downloads.map(platform => (
+              <div class="sp-surface flex min-w-0 flex-col justify-between rounded-2xl p-5 sm:p-6">
+                <div class="min-w-0 space-y-4">
+                  <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
                     <h2 class="sp-heading text-xl font-semibold">{platform.name}</h2>
-                    <span class="sp-inset sp-eyebrow-blue rounded-md px-2 py-0.5 font-mono text-[11px] font-medium">
+                    <span class="sp-inset sp-eyebrow-blue max-w-full truncate rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium">
                       {platform.arch}
                     </span>
                   </div>
@@ -93,16 +82,16 @@ const prefix = zh ? '/zh' : '';
                   <div class="space-y-2 pt-1">
                     {platform.assets.map(asset => (
                       <div
-                        class={`rounded-xl border p-3 ${
+                        class={`min-w-0 rounded-xl border p-3 ${
                           asset.primary
                             ? 'border-[#1a73e8]/45 bg-[#1a73e8]/12'
                             : 'sp-inset'
                         }`}
                       >
-                        <div class="flex items-center justify-between gap-2">
+                        <div class="flex min-w-0 items-center justify-between gap-2">
                           <a
                             href={`${SPARK_RELEASE.downloadBase}/${asset.filename}`}
-                            class="sp-heading text-sm font-medium no-underline hover:underline"
+                            class="sp-heading min-w-0 truncate text-sm font-medium no-underline hover:underline"
                           >
                             {asset.label}
                           </a>
@@ -110,8 +99,8 @@ const prefix = zh ? '/zh' : '';
                             {asset.size}
                           </span>
                         </div>
-                        <div class="sp-dim mt-1 flex items-center justify-between gap-2 text-[11px]">
-                          <span class="truncate">{asset.notes}</span>
+                        <div class="sp-dim mt-1 flex min-w-0 items-center justify-between gap-2 text-[11px]">
+                          <span class="min-w-0 truncate">{asset.notes}</span>
                           <a
                             href={`${SPARK_RELEASE.downloadBase}/${asset.filename}.sha256`}
                             class="sp-eyebrow-blue shrink-0 font-mono text-[10.5px] no-underline hover:underline"
@@ -124,17 +113,18 @@ const prefix = zh ? '/zh' : '';
                   </div>
                 </div>
 
-                <div class="sp-divider mt-5 space-y-2 border-t pt-4">
-                  <div class="sp-inset sp-secondary rounded-lg px-3 py-2 font-mono text-[11px] leading-relaxed">
+                <div class="sp-divider mt-5 min-w-0 space-y-2.5 border-t pt-4">
+                  <div class="sp-inset sp-secondary break-words rounded-xl px-3 py-2 text-[11.5px] leading-relaxed">
                     {platform.installHint}
                   </div>
-                  <div class="sp-dim flex items-center justify-between font-mono text-[10.5px]">
-                    <span>{zh ? '更新清单:' : 'Updater manifest:'}</span>
+                  <div class="sp-dim flex min-w-0 items-center justify-between gap-2 font-mono text-[10.5px]">
+                    <span class="shrink-0">{zh ? '更新清单' : 'Update manifest'}</span>
                     <a
                       href={`${SPARK_RELEASE.downloadBase}/${platform.manifest}`}
-                      class="sp-eyebrow-blue no-underline hover:underline"
+                      title={platform.manifest}
+                      class="sp-eyebrow-blue shrink-0 no-underline hover:underline"
                     >
-                      {platform.manifest}
+                      {zh ? '增量更新清单 (JSON) ↗' : 'JSON manifest ↗'}
                     </a>
                   </div>
                 </div>
@@ -143,39 +133,36 @@ const prefix = zh ? '/zh' : '';
           }
         </div>
 
-        <div class="sp-surface rounded-2xl p-6">
+        <div class="sp-surface min-w-0 rounded-2xl p-5 sm:p-6">
           <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <div class="space-y-1.5">
-              <p class="sp-eyebrow-emerald font-mono text-[11px] font-semibold">
-                {
-                  zh
-                    ? '沙箱化 WASM32-WASIP2 扩展 · 已预置在所有桌面安装包中'
-                    : 'SANDBOXED WASM32-WASIP2 EXTENSIONS · PRE-BUNDLED IN EVERY INSTALLER'
-                }
-              </p>
+            <div class="min-w-0 space-y-1.5">
               <h2 class="sp-heading text-lg font-semibold">
                 {
                   zh
-                    ? `独立 ${WASM_PLUGIN_BUNDLE.count} 插件 WASM 归档包 (${SPARK_RELEASE.tag})`
-                    : `Standalone ${WASM_PLUGIN_BUNDLE.count}-Plugin WASM Archive (${SPARK_RELEASE.tag})`
+                    ? `独立 ${bundle.count} 款内置扩展归档包（${SPARK_RELEASE.tag}）`
+                    : `Standalone ${bundle.count}-Extension Archive (${SPARK_RELEASE.tag})`
                 }
               </h2>
               <p class="sp-muted text-xs leading-relaxed">
-                {WASM_PLUGIN_BUNDLE.highlights.join(' · ')}.
+                {
+                  zh
+                    ? `上方所有桌面安装包均已内置，仅在离线环境单独部署时按需下载：${bundle.highlights.join(' · ')}。`
+                    : `Already included in every desktop installer above. Download separately for offline setups: ${bundle.highlights.join(' · ')}.`
+                }
               </p>
             </div>
             <div class="flex shrink-0 flex-wrap items-center gap-2.5">
               <a
-                href={`${SPARK_RELEASE.downloadBase}/${WASM_PLUGIN_BUNDLE.filename}`}
+                href={`${SPARK_RELEASE.downloadBase}/${bundle.filename}`}
                 class="sp-btn-primary"
               >
-                {zh ? '下载 WASM 插件包' : 'Download WASM Pack'}
+                {zh ? '下载扩展归档包' : 'Download Extension Pack'}
               </a>
               <a
-                href={`${SPARK_RELEASE.downloadBase}/${WASM_PLUGIN_BUNDLE.filename}.sha256`}
+                href={`${SPARK_RELEASE.downloadBase}/${bundle.filename}.sha256`}
                 class="sp-btn-secondary"
               >
-                SHA-256
+                {zh ? 'SHA-256 校验' : 'SHA-256'}
               </a>
             </div>
           </div>

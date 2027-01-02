@@ -1,17 +1,7 @@
 ---
-import {
-  NATIVE_SHOWCASE_COPY,
-  PREVIEW_CHEAT_SHEET,
-  SPARK_RELEASE,
-} from '../../data/site';
-import {
-  NATIVE_SHOWCASE_COPY_ZH,
-  PREVIEW_CHEAT_SHEET_ZH,
-} from '../../data/site-zh';
 import PortalLayout from '../../layouts/PortalLayout.astro';
 import { withBase } from '../../lib/urls';
 import SparkWasmWorkbench from '../preview/SparkWasmWorkbench';
-import NativeDesktopShowcase from './NativeDesktopShowcase';
 
 interface Props {
   locale?: 'en' | 'zh';
@@ -19,151 +9,50 @@ interface Props {
 
 const { locale = 'en' } = Astro.props;
 const zh = locale === 'zh';
-const prefix = zh ? '/zh' : '';
-const cheats = zh ? PREVIEW_CHEAT_SHEET_ZH : PREVIEW_CHEAT_SHEET;
-const showcaseCopy = zh ? NATIVE_SHOWCASE_COPY_ZH : NATIVE_SHOWCASE_COPY;
 ---
 
 <PortalLayout
   title={
     zh
-      ? 'GPUI 0.3 WebAssembly 在线交互预览 — Spark'
-      : 'Live GPUI WebAssembly Preview — Spark'
+      ? 'Spark 在线交互预览 — GPUI 0.3 WebAssembly'
+      : 'Spark Live Preview — GPUI 0.3 WebAssembly'
   }
   description={
     zh
-      ? '直接在浏览器中交互体验由 Draki TSX 与纯 Rust 引擎（扁平单行上下文切换栏、快速笔记、Quick AI、Numbat 计算器、WCAG 对比度、Crown 哈希、内置拼音）编译而成的 GPUI 0.3 WebAssembly 沙箱。'
-      : 'Interact with Draki Spark compiled ahead-of-time to GPUI 0.3 WebAssembly (WebGPU / WebGL2) featuring the flat single-row Tab Context Switcher, Quick Notes, Quick AI, Numbat calculator, WCAG contrast, and Pinyin search.'
+      ? '在浏览器中直接交互体验由 Draki 与纯 Rust GPUI 0.3 编译而成的 Spark 启动器实时沙箱。'
+      : 'Interact with Spark compiled directly from Draki and pure-Rust GPUI 0.3 to WebAssembly.'
   }
   currentPath={zh ? '/zh/preview' : '/preview'}
   locale={locale}
 >
-  <div class="sp-seamless-canvas relative min-h-[85vh] overflow-x-clip">
-    <section class="relative pt-10 pb-20 sm:pt-12 sm:pb-24">
-      <div class="sp-container space-y-10">
-        <div class="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
-          <div class="max-w-3xl space-y-3">
-            <p class="sp-eyebrow-emerald font-mono text-[0.74rem] font-semibold tracking-[0.08em]">
-              {
-                zh
-                  ? '交互式网页预览 · 浏览器实时沙箱 · WASM32-UNKNOWN-UNKNOWN'
-                  : 'INTERACTIVE WEB PREVIEW · LIVE BROWSER SANDBOX · WASM32-UNKNOWN-UNKNOWN'
-              }
-            </p>
-            <h1 class="sp-display sp-heading text-[clamp(2rem,4.4vw,3.2rem)] leading-[1.08] font-semibold">
-              {
-                zh
-                  ? 'Spark GPUI 0.3 WebAssembly 在线预览'
-                  : 'Spark GPUI 0.3 WebAssembly Preview'
-              }
+  <div class="sp-seamless-canvas relative min-h-0 overflow-x-clip md:flex md:min-h-[calc(100vh-3.75rem)] md:flex-col md:justify-center">
+    <section class="relative w-full py-6 sm:py-8 md:py-10">
+      <div class="sp-container space-y-3.5 sm:space-y-4">
+        <div class="flex items-center justify-between gap-2 whitespace-nowrap sm:gap-3">
+          <div class="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
+            <h1 class="sp-display sp-heading shrink-0 text-[0.92rem] leading-tight font-semibold whitespace-nowrap sm:text-[1.45rem]">
+              {zh ? 'Spark 在线预览' : 'Spark Live Preview'}
             </h1>
-            <p class="sp-muted text-[0.96rem] leading-[1.7]">
-              {
-                zh ? (
-                  <>
-                    直接由 Draki TSX 与纯 Rust 引擎（扁平单行{' '}
-                    <code class="sp-code-chip">Tab ⇄</code> 工具切换栏、快速笔记{' '}
-                    <code class="sp-code-chip">note</code>、Quick AI{' '}
-                    <code class="sp-code-chip">gpt</code>、
-                    <code class="sp-code-chip">numbat</code>、WCAG 对比度、
-                    <code class="sp-code-chip">crown</code> 与{' '}
-                    <code class="sp-code-chip">pinyin.bin</code>）编译至本地浏览器 WebGPU / WebGL2 运行。
-                  </>
-                ) : (
-                  <>
-                    Compiled directly from Draki TSX and pure-Rust engines (Flat{' '}
-                    <code class="sp-code-chip">Tab ⇄</code> Context Switcher, Quick Notes{' '}
-                    <code class="sp-code-chip">note</code>, Quick AI{' '}
-                    <code class="sp-code-chip">gpt</code>,{' '}
-                    <code class="sp-code-chip">numbat</code>, WCAG 2.1 contrast,{' '}
-                    <code class="sp-code-chip">crown</code>, and{' '}
-                    <code class="sp-code-chip">pinyin.bin</code>) running locally via WebGPU / WebGL2.
-                  </>
-                )
-              }
-            </p>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-2.5">
-            <a href="#native-showcase" class="sp-btn-secondary">
-              {showcaseCopy.nativeBadge} ↓
-            </a>
-            <a href={withBase(`${prefix}/download/`)} class="sp-btn-primary">
-              {zh ? `下载桌面版 ${SPARK_RELEASE.tag}` : `Download Desktop ${SPARK_RELEASE.tag}`}
-            </a>
-            <a href={withBase('/docs/web-preview/')} class="sp-btn-secondary">
-              {zh ? '技术原理' : 'How It Works'}
-            </a>
-          </div>
-        </div>
-
-        <div id="wasm-workbench" class="scroll-mt-24">
-          <SparkWasmWorkbench
-            client:load
-            baseUrl={import.meta.env.BASE_URL}
-            autoStart
-            locale={locale}
-          />
-        </div>
-
-        <div class="sp-surface rounded-2xl p-6">
-          <div class="sp-divider flex flex-wrap items-center justify-between gap-2 border-b pb-4">
-            <h2 class="sp-heading text-base font-semibold">
-              {
-                zh
-                  ? '可在此 WASM 画布中直接交互测试的旗舰指令'
-                  : 'Flagship queries running natively inside this WASM canvas'
-              }
-            </h2>
-            <span class="sp-eyebrow-emerald font-mono text-xs font-medium">
-              {
-                zh
-                  ? '100% 浏览器本地执行 · 零后端请求'
-                  : '100% client-side · zero backend calls'
-              }
+            <span aria-hidden="true" class="sp-dim text-[11px] select-none sm:text-xs">·</span>
+            <span class="sp-muted shrink-0 font-mono text-[10px] sm:text-xs">
+              WebAssembly
             </span>
           </div>
 
-          <div class="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            {
-              cheats.map(item => (
-                <div class="sp-inset rounded-xl p-3.5">
-                  <div class="sp-eyebrow-blue font-mono text-xs font-semibold">
-                    {item.cmd}
-                  </div>
-                  <div class="sp-muted mt-1.5 text-xs leading-relaxed">
-                    {item.desc}
-                  </div>
-                </div>
-              ))
-            }
-          </div>
+          <a
+            href={withBase('/docs/web-preview/')}
+            class="sp-inset sp-muted inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-[10.5px] font-medium whitespace-nowrap no-underline transition-colors hover:border-[#2b8cff]/45 hover:text-[var(--sp-text)] sm:px-3 sm:py-1.5 sm:text-xs"
+          >
+            {zh ? '沙箱架构 →' : 'Architecture →'}
+          </a>
         </div>
 
-        <div id="native-showcase" class="scroll-mt-24 space-y-4 pt-2">
-          <div class="max-w-3xl space-y-1.5">
-            <p class="sp-eyebrow-emerald font-mono text-[0.74rem] font-semibold tracking-[0.08em]">
-              {showcaseCopy.nativeBadge.toUpperCase()}
-            </p>
-            <h2 class="sp-display sp-heading text-[clamp(1.45rem,2.6vw,2rem)] leading-[1.15] font-semibold">
-              {
-                zh
-                  ? '对比真实 macOS 原生 GPUI 桌面实机界面'
-                  : 'Compare with the real native macOS GPUI desktop app'
-              }
-            </h2>
-            <p class="sp-muted text-[0.9rem] leading-[1.68]">
-              {showcaseCopy.comparisonBody}
-            </p>
-          </div>
-
-          <NativeDesktopShowcase
-            client:visible
-            baseUrl={import.meta.env.BASE_URL}
-            locale={locale}
-            webPreviewHref="#wasm-workbench"
-          />
-        </div>
+        <SparkWasmWorkbench
+          client:load
+          baseUrl={import.meta.env.BASE_URL}
+          autoStart
+          locale={locale}
+        />
       </div>
     </section>
   </div>

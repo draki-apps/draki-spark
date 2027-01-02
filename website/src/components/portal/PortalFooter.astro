@@ -8,182 +8,182 @@ interface Props {
 }
 
 const { locale = 'en' } = Astro.props;
-const prefix = locale === 'zh' ? '/zh' : '';
+const zh = locale === 'zh';
+const prefix = zh ? '/zh' : '';
 
-const footerColumns =
-  locale === 'zh'
-    ? [
-        {
-          title: '产品',
-          links: [
-            { label: '产品概览', href: withBase('/zh/') },
-            { label: 'GPUI 在线预览', href: withBase('/zh/preview/') },
-            {
-              label: `下载 ${SPARK_RELEASE.tag}`,
-              href: withBase('/zh/download/'),
-            },
-            { label: 'WASM 沙箱架构', href: withBase('/docs/web-preview/') },
-          ],
-        },
-        {
-          title: '使用指南',
-          links: [
-            {
-              label: '安装与平台配置',
-              href: withBase('/docs/getting-started/install/'),
-            },
-            {
-              label: 'Vim Leap 与快捷键',
-              href: withBase('/docs/getting-started/shortcuts/'),
-            },
-            {
-              label: '文件浏览与分栏预览',
-              href: withBase('/docs/features/files-and-preview/'),
-            },
-            {
-              label: '前台上下文感知',
-              href: withBase('/docs/features/context-providers/'),
-            },
-          ],
-        },
-        {
-          title: '核心架构',
-          links: [
-            {
-              label: '38 个 WASM 插件',
-              href: withBase('/docs/features/plugins/'),
-            },
-            {
-              label: 'WebDAV 同步与密钥链',
-              href: withBase('/docs/features/sync-and-security/'),
-            },
-            {
-              label: 'Draki 框架',
-              href: SPARK_RELEASE.drakiUrl,
-              external: true,
-            },
-            {
-              label: '版本发布',
-              href: SPARK_RELEASE.releaseUrl,
-              external: true,
-            },
-          ],
-        },
-        {
-          title: '开源社区',
-          links: [
-            {
-              label: 'GitHub 仓库',
-              href: SPARK_RELEASE.repoUrl,
-              external: true,
-            },
-            {
-              label: '问题反馈',
-              href: `${SPARK_RELEASE.repoUrl}/issues`,
-              external: true,
-            },
-            {
-              label: '更新日志',
-              href: `${SPARK_RELEASE.repoUrl}/blob/main/CHANGELOG.md`,
-              external: true,
-            },
-            {
-              label: 'GPL-2.0 许可证',
-              href: `${SPARK_RELEASE.repoUrl}/blob/main/LICENSE`,
-              external: true,
-            },
-          ],
-        },
-      ]
-    : [
-        {
-          title: 'Product',
-          links: [
-            { label: 'Overview', href: withBase('/') },
-            { label: 'Live Preview', href: withBase('/preview/') },
-            {
-              label: `Download ${SPARK_RELEASE.tag}`,
-              href: withBase('/download/'),
-            },
-            { label: 'WASM Sandbox', href: withBase('/docs/web-preview/') },
-          ],
-        },
-        {
-          title: 'Guides',
-          links: [
-            {
-              label: 'Install & Setup',
-              href: withBase('/docs/getting-started/install/'),
-            },
-            {
-              label: 'Vim & Shortcuts',
-              href: withBase('/docs/getting-started/shortcuts/'),
-            },
-            {
-              label: 'Files & Preview',
-              href: withBase('/docs/features/files-and-preview/'),
-            },
-            {
-              label: 'Context Providers',
-              href: withBase('/docs/features/context-providers/'),
-            },
-          ],
-        },
-        {
-          title: 'Architecture',
-          links: [
-            {
-              label: '38 WASM Plugins',
-              href: withBase('/docs/features/plugins/'),
-            },
-            {
-              label: 'WebDAV & Keychain',
-              href: withBase('/docs/features/sync-and-security/'),
-            },
-            {
-              label: 'Draki Framework',
-              href: SPARK_RELEASE.drakiUrl,
-              external: true,
-            },
-            {
-              label: 'Releases',
-              href: SPARK_RELEASE.releaseUrl,
-              external: true,
-            },
-          ],
-        },
-        {
-          title: 'Community',
-          links: [
-            {
-              label: 'GitHub Repo',
-              href: SPARK_RELEASE.repoUrl,
-              external: true,
-            },
-            {
-              label: 'Issue Tracker',
-              href: `${SPARK_RELEASE.repoUrl}/issues`,
-              external: true,
-            },
-            {
-              label: 'Changelog',
-              href: `${SPARK_RELEASE.repoUrl}/blob/main/CHANGELOG.md`,
-              external: true,
-            },
-            {
-              label: 'GPL-2.0 License',
-              href: `${SPARK_RELEASE.repoUrl}/blob/main/LICENSE`,
-              external: true,
-            },
-          ],
-        },
-      ];
+const footerColumns = zh
+  ? [
+      {
+        title: '产品',
+        links: [
+          { label: '产品概览', href: withBase('/zh/') },
+          { label: '在线交互预览', href: withBase('/zh/preview/') },
+          {
+            label: `下载 ${SPARK_RELEASE.tag}`,
+            href: withBase('/zh/download/'),
+          },
+          { label: '网页预览原理', href: withBase('/docs/web-preview/') },
+        ],
+      },
+      {
+        title: '使用指南',
+        links: [
+          {
+            label: '安装与配置',
+            href: withBase('/docs/getting-started/install/'),
+          },
+          {
+            label: '键盘与快捷键',
+            href: withBase('/docs/getting-started/shortcuts/'),
+          },
+          {
+            label: '文件与分栏预览',
+            href: withBase('/docs/features/files-and-preview/'),
+          },
+          {
+            label: '窗口上下文感知',
+            href: withBase('/docs/features/context-providers/'),
+          },
+        ],
+      },
+      {
+        title: '扩展与安全',
+        links: [
+          {
+            label: '38 款内置扩展',
+            href: withBase('/docs/features/plugins/'),
+          },
+          {
+            label: '云同步与密钥保护',
+            href: withBase('/docs/features/sync-and-security/'),
+          },
+          {
+            label: 'Draki 界面框架',
+            href: SPARK_RELEASE.drakiUrl,
+            external: true,
+          },
+          {
+            label: '历史版本下载',
+            href: SPARK_RELEASE.releaseUrl,
+            external: true,
+          },
+        ],
+      },
+      {
+        title: '开源社区',
+        links: [
+          {
+            label: 'GitHub 仓库',
+            href: SPARK_RELEASE.repoUrl,
+            external: true,
+          },
+          {
+            label: '问题反馈',
+            href: `${SPARK_RELEASE.repoUrl}/issues`,
+            external: true,
+          },
+          {
+            label: '更新日志',
+            href: `${SPARK_RELEASE.repoUrl}/blob/main/CHANGELOG.md`,
+            external: true,
+          },
+          {
+            label: 'GPL-2.0 许可证',
+            href: `${SPARK_RELEASE.repoUrl}/blob/main/LICENSE`,
+            external: true,
+          },
+        ],
+      },
+    ]
+  : [
+      {
+        title: 'Product',
+        links: [
+          { label: 'Overview', href: withBase('/') },
+          { label: 'Live Preview', href: withBase('/preview/') },
+          {
+            label: `Download ${SPARK_RELEASE.tag}`,
+            href: withBase('/download/'),
+          },
+          { label: 'Browser Preview', href: withBase('/docs/web-preview/') },
+        ],
+      },
+      {
+        title: 'Guides',
+        links: [
+          {
+            label: 'Install & Setup',
+            href: withBase('/docs/getting-started/install/'),
+          },
+          {
+            label: 'Keyboard Shortcuts',
+            href: withBase('/docs/getting-started/shortcuts/'),
+          },
+          {
+            label: 'Files & Preview',
+            href: withBase('/docs/features/files-and-preview/'),
+          },
+          {
+            label: 'Window Context',
+            href: withBase('/docs/features/context-providers/'),
+          },
+        ],
+      },
+      {
+        title: 'Platform',
+        links: [
+          {
+            label: 'Built-in Extensions',
+            href: withBase('/docs/features/plugins/'),
+          },
+          {
+            label: 'Sync & Security',
+            href: withBase('/docs/features/sync-and-security/'),
+          },
+          {
+            label: 'Draki Framework',
+            href: SPARK_RELEASE.drakiUrl,
+            external: true,
+          },
+          {
+            label: 'Releases',
+            href: SPARK_RELEASE.releaseUrl,
+            external: true,
+          },
+        ],
+      },
+      {
+        title: 'Community',
+        links: [
+          {
+            label: 'GitHub',
+            href: SPARK_RELEASE.repoUrl,
+            external: true,
+          },
+          {
+            label: 'Issue Tracker',
+            href: `${SPARK_RELEASE.repoUrl}/issues`,
+            external: true,
+          },
+          {
+            label: 'Changelog',
+            href: `${SPARK_RELEASE.repoUrl}/blob/main/CHANGELOG.md`,
+            external: true,
+          },
+          {
+            label: 'GPL-2.0 License',
+            href: `${SPARK_RELEASE.repoUrl}/blob/main/LICENSE`,
+            external: true,
+          },
+        ],
+      },
+    ];
 ---
 
 <footer class="sp-footer-shell">
   <div class="sp-container py-12 sm:py-16">
-    <div class="grid gap-10 lg:grid-cols-[1.3fr_2.7fr] lg:gap-12">
-      <div class="max-w-sm space-y-4">
+    <div class="grid gap-10 lg:grid-cols-[1.25fr_2.75fr] lg:gap-12">
+      <div class="min-w-0 max-w-sm space-y-3.5">
         <a
           href={withBase(prefix ? `${prefix}/` : '/')}
           class="sp-heading inline-flex items-center gap-2.5 no-underline"
@@ -193,22 +193,19 @@ const footerColumns =
             Spark
           </span>
         </a>
-        <p class="sp-muted text-[0.84rem] leading-relaxed">
+        <p class="sp-muted text-[0.86rem] leading-relaxed">
           {
-            locale === 'zh'
-              ? '基于 Draki 与原生 GPUI 构建的跨平台桌面启动器。0ms Tier-1 检索（151 µs）、Zsh 历史补全、悬浮快速笔记 (/notes) WebDAV 同步，以及 38 个沙箱 WASM 插件。'
-              : 'Native GPUI desktop launcher built with Draki. 0ms Tier-1 search (151 µs), Zsh-style history, floating Quick Notes (/notes) WebDAV sync, and 38 sandboxed WASM plugins.'
+            zh
+              ? '原生 GPU 加速的跨平台桌面启动器，让本地搜索、速记、私密 AI 与日常工具触手可及。'
+              : 'A native, GPU-accelerated desktop launcher that puts instant search, notes, private AI, and everyday tools one keystroke away.'
           }
-        </p>
-        <p class="sp-dim font-mono text-[0.72rem]">
-          macOS · Windows · Linux (GNOME) · WebAssembly
         </p>
       </div>
 
-      <div class="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4 sm:gap-x-8">
+      <div class="grid min-w-0 grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4 sm:gap-x-8">
         {
           footerColumns.map(column => (
-            <div class="space-y-3">
+            <div class="min-w-0 space-y-3">
               <h2 class="sp-secondary text-[0.8rem] font-semibold">{column.title}</h2>
               <ul class="m-0 list-none space-y-2.5 p-0">
                 {column.links.map(link => (
@@ -217,7 +214,7 @@ const footerColumns =
                       href={link.href}
                       target={link.external ? '_blank' : undefined}
                       rel={link.external ? 'noopener noreferrer' : undefined}
-                      class="sp-muted text-[0.81rem] no-underline transition-colors hover:underline"
+                      class="sp-muted text-[0.81rem] no-underline transition-colors hover:text-[var(--sp-text)] hover:underline"
                     >
                       {link.label}
                     </a>
@@ -230,10 +227,20 @@ const footerColumns =
       </div>
     </div>
 
-    <div class="sp-divider sp-dim mt-10 flex flex-col gap-3 border-t pt-6 text-[0.78rem] sm:mt-14 sm:flex-row sm:items-center sm:justify-between sm:pt-7">
-      <p>GPL-2.0-only · Built with Astro, React, and Draki GPUI 0.3 WASM.</p>
+    <div class="sp-divider sp-dim mt-10 flex flex-col gap-2.5 border-t pt-6 text-[0.78rem] sm:mt-14 sm:flex-row sm:items-center sm:justify-between sm:pt-7">
+      <p>
+        {
+          zh
+            ? '基于 GPL-2.0 开源协议发布 · 纯 Rust 与原生 GPU 硬件渲染驱动'
+            : 'Released under GPL-2.0 · Powered by pure Rust and native GPU rendering'
+        }
+      </p>
       <p class="font-mono text-[0.73rem]">
-        Zero Electron · Pure Rust GPUI · locales/*.json i18n
+        {
+          zh
+            ? '零 Electron · 纯原生体验 · macOS · Windows · Linux'
+            : 'Zero Electron · Pure Rust · macOS · Windows · Linux'
+        }
       </p>
     </div>
   </div>

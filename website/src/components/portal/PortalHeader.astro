@@ -9,30 +9,23 @@ interface Props {
 }
 
 const { currentPath = '/', locale = 'en' } = Astro.props;
-const prefix = locale === 'zh' ? '/zh' : '';
+const zh = locale === 'zh';
+const prefix = zh ? '/zh' : '';
 
-const navItems =
-  locale === 'zh'
-    ? [
-        { label: '概览', href: withBase('/zh/'), match: '/' },
-        {
-          label: '在线预览',
-          href: withBase('/zh/preview/'),
-          match: '/preview',
-        },
-        { label: '下载', href: withBase('/zh/download/'), match: '/download' },
-        { label: '文档', href: withBase('/docs/'), match: '/docs' },
-      ]
-    : [
-        { label: 'Overview', href: withBase('/'), match: '/' },
-        {
-          label: 'Live Preview',
-          href: withBase('/preview/'),
-          match: '/preview',
-        },
-        { label: 'Download', href: withBase('/download/'), match: '/download' },
-        { label: 'Docs', href: withBase('/docs/'), match: '/docs' },
-      ];
+const navItems = [
+  { label: zh ? '概览' : 'Overview', href: withBase(`${prefix}/`), match: '/' },
+  {
+    label: zh ? '在线预览' : 'Live Preview',
+    href: withBase(`${prefix}/preview/`),
+    match: '/preview',
+  },
+  {
+    label: zh ? '下载' : 'Download',
+    href: withBase(`${prefix}/download/`),
+    match: '/download',
+  },
+  { label: zh ? '文档' : 'Docs', href: withBase('/docs/'), match: '/docs' },
+];
 
 const normalizedPath =
   currentPath === '/zh' || currentPath === '/zh/'
@@ -46,134 +39,339 @@ const isActive = (match: string) => {
   return normalizedPath.startsWith(match);
 };
 
-const altLangHref =
-  locale === 'zh'
-    ? withBase(
-        normalizedPath === '/' ? '/' : `${normalizedPath.replace(/\/$/, '')}/`,
-      )
-    : withBase(
-        normalizedPath === '/'
-          ? '/zh/'
-          : `/zh${normalizedPath.replace(/\/$/, '')}/`,
-      );
+const cleanRoute =
+  normalizedPath === '/' ? '/' : `${normalizedPath.replace(/\/+$/, '')}/`;
+
+const altLangHref = cleanRoute.startsWith('/docs/')
+  ? withBase('/docs/')
+  : zh
+    ? withBase(cleanRoute)
+    : withBase(cleanRoute === '/' ? '/zh/' : `/zh${cleanRoute}`);
+
+const homeHref = withBase(prefix ? `${prefix}/` : '/');
+const downloadHref = withBase(prefix ? `${prefix}/download/` : '/download/');
 ---
 
-<header class="sp-header-shell sticky top-0 z-40 backdrop-blur-xl">
-  <div class="sp-container flex h-16 items-center justify-between gap-4">
-    <div class="flex items-center gap-6">
-      <a
-        href={withBase(prefix ? `${prefix}/` : '/')}
-        class="sp-heading inline-flex items-center gap-2.5 no-underline"
-      >
-        <BrandMark size={26} />
-        <span class="text-[0.98rem] font-semibold tracking-[-0.02em]" translate="no">
-          Spark
-        </span>
-        <span class="sp-eyebrow-blue hidden rounded-md border border-[#2b8cff]/30 bg-[#2b8cff]/12 px-1.5 py-0.5 font-mono text-[10px] font-medium sm:inline-block">
-          {SPARK_RELEASE.tag}
-        </span>
-      </a>
+<header class="sticky top-0 z-40">
+  <div class="sp-header-shell backdrop-blur-xl">
+    <div class="sp-container flex h-15 items-center justify-between gap-3 sm:gap-4">
+      <div class="flex shrink-0 items-center gap-4 lg:gap-6">
+        <a
+          href={homeHref}
+          class="sp-heading inline-flex shrink-0 items-center gap-2 no-underline sm:gap-2.5"
+        >
+          <BrandMark size={24} />
+          <span
+            class="text-[0.96rem] font-semibold tracking-[-0.02em]"
+            translate="no"
+          >
+            Spark
+          </span>
+          <span class="sp-eyebrow-blue hidden rounded-full border border-[#2b8cff]/30 bg-[#2b8cff]/10 px-2 py-0.5 font-mono text-[10px] font-medium lg:inline-block">
+            {SPARK_RELEASE.tag}
+          </span>
+        </a>
 
-      <nav class="hidden items-center gap-1 md:flex" aria-label="Main navigation">
-        {
-          navItems.map(item => (
-            <a
-              href={item.href}
-              aria-current={isActive(item.match) ? 'page' : undefined}
-              class={`rounded-lg px-3 py-1.5 text-[0.86rem] font-medium no-underline transition-colors ${
-                isActive(item.match)
-                  ? 'sp-inset sp-heading font-semibold'
-                  : 'sp-muted hover:opacity-100'
-              }`}
-            >
-              {item.label}
-            </a>
-          ))
-        }
-      </nav>
-    </div>
+        <nav
+          class="hidden items-center gap-1 md:flex"
+          aria-label={zh ? '主导航' : 'Main navigation'}
+        >
+          {
+            navItems.map(item => (
+              <a
+                href={item.href}
+                aria-current={isActive(item.match) ? 'page' : undefined}
+                class={`rounded-full px-3 py-1.5 text-[0.84rem] font-medium no-underline transition-colors lg:px-3.5 ${
+                  isActive(item.match)
+                    ? 'sp-inset sp-heading font-semibold'
+                    : 'sp-muted hover:text-[var(--sp-text)]'
+                }`}
+              >
+                {item.label}
+              </a>
+            ))
+          }
+        </nav>
+      </div>
 
-    <div class="flex items-center gap-2">
-      <a
-        href={altLangHref}
-        class="sp-inset sp-secondary inline-flex items-center rounded-lg px-2.5 py-1.5 font-mono text-[0.76rem] font-medium no-underline transition-colors hover:border-[#2b8cff]/50"
-        aria-label={locale === 'zh' ? 'Switch to English' : '切换到简体中文'}
-      >
-        {locale === 'zh' ? 'EN' : '中文'}
-      </a>
+      <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <a
+          href={altLangHref}
+          class="sp-inset sp-secondary inline-flex h-8 items-center justify-center rounded-full px-2.5 font-mono text-[0.73rem] font-medium no-underline transition-colors hover:border-[#2b8cff]/50 hover:text-[var(--sp-text)]"
+          aria-label={zh ? 'Switch to English' : '切换到简体中文'}
+        >
+          {zh ? 'EN' : '中文'}
+        </a>
 
-      <button
-        type="button"
-        id="sp-theme-toggle"
-        class="sp-inset sp-secondary inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-mono text-[0.76rem] font-medium transition-colors hover:border-[#2b8cff]/50"
-        aria-label={locale === 'zh' ? '切换浅色或深色主题' : 'Toggle light or dark theme'}
-      >
-        <span data-theme-label="dark" class="hidden">
-          {locale === 'zh' ? '浅色' : 'Light'}
-        </span>
-        <span data-theme-label="light" class="hidden">
-          {locale === 'zh' ? '深色' : 'Dark'}
-        </span>
-      </button>
+        <button
+          type="button"
+          id="sp-theme-toggle"
+          class="sp-inset sp-secondary inline-flex h-8 cursor-pointer items-center justify-center rounded-full px-2.5 font-mono text-[0.73rem] font-medium transition-colors hover:border-[#2b8cff]/50 hover:text-[var(--sp-text)]"
+          aria-label={zh ? '切换浅色或深色主题' : 'Toggle light or dark theme'}
+        >
+          <span data-theme-label="dark" class="hidden">
+            {zh ? '浅色' : 'Light'}
+          </span>
+          <span data-theme-label="light" class="hidden">
+            {zh ? '深色' : 'Dark'}
+          </span>
+        </button>
 
-      <a
-        href={SPARK_RELEASE.repoUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        class="sp-inset sp-secondary hidden rounded-lg px-3 py-1.5 text-[0.82rem] font-medium no-underline transition-colors hover:border-[#2b8cff]/50 sm:inline-flex"
-      >
-        GitHub
-      </a>
-      <a
-        href={withBase(prefix ? `${prefix}/download/` : '/download/')}
-        class="inline-flex items-center rounded-lg bg-[#1a73e8] px-3.5 py-1.5 text-[0.82rem] font-medium text-white no-underline transition-colors hover:bg-[#155fc4]"
-      >
-        {locale === 'zh' ? '下载' : 'Download'}
-      </a>
+        <a
+          href={SPARK_RELEASE.repoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="sp-inset sp-secondary hidden h-8 items-center justify-center rounded-full px-3 text-[0.8rem] font-medium no-underline transition-colors hover:border-[#2b8cff]/50 hover:text-[var(--sp-text)] md:inline-flex"
+        >
+          GitHub
+        </a>
+
+        <a
+          href={downloadHref}
+          class="sp-top-cta hidden h-8 items-center justify-center rounded-full px-3.5 text-[0.82rem] font-medium text-white no-underline sm:inline-flex"
+        >
+          {zh ? '下载' : 'Download'}
+        </a>
+
+        <button
+          type="button"
+          id="sp-mobile-menu-toggle"
+          aria-expanded="false"
+          aria-controls="sp-mobile-nav"
+          aria-label={zh ? '切换导航菜单' : 'Toggle navigation menu'}
+          class="sp-inset sp-secondary inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 text-[0.75rem] font-medium transition-colors hover:border-[#2b8cff]/50 hover:text-[var(--sp-text)] aria-expanded:border-[#2b8cff]/55 aria-expanded:text-[var(--sp-text)] md:hidden"
+        >
+          <svg data-menu-icon="open" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M2.5 5.25h11M2.5 10.75h11" />
+          </svg>
+          <svg data-menu-icon="close" class="hidden h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+          <span>{zh ? '菜单' : 'Menu'}</span>
+        </button>
+      </div>
     </div>
   </div>
 
   <nav
-    class="sp-divider flex items-center gap-1 overflow-x-auto border-t px-4 py-2 md:hidden"
-    aria-label="Mobile navigation"
+    id="sp-mobile-nav"
+    class="sp-mobile-sheet absolute inset-x-4 top-[calc(100%+0.5rem)] z-50 hidden rounded-2xl border p-3 shadow-2xl backdrop-blur-2xl sm:right-5 sm:left-auto sm:w-[22rem] md:hidden"
+    aria-label={zh ? '移动端导航' : 'Mobile navigation'}
   >
-    {
-      navItems.map(item => (
-        <a
-          href={item.href}
-          aria-current={isActive(item.match) ? 'page' : undefined}
-          class={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium no-underline transition-colors ${
-            isActive(item.match) ? 'sp-inset sp-heading font-semibold' : 'sp-muted'
-          }`}
-        >
-          {item.label}
-        </a>
-      ))
-    }
+    <div class="flex flex-col gap-1">
+      {
+        navItems.map(item => {
+          const active = isActive(item.match);
+          return (
+            <a
+              href={item.href}
+              aria-current={active ? 'page' : undefined}
+              class={`sp-mobile-link flex min-h-11 items-center justify-between rounded-xl px-3.5 py-2.5 text-[0.92rem] no-underline transition-colors ${
+                active ? 'sp-mobile-link-active font-semibold' : 'font-medium'
+              }`}
+            >
+              <span>{item.label}</span>
+              {active && <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--sp-blue)]" aria-hidden="true" />}
+            </a>
+          );
+        })
+      }
+      <a
+        href={SPARK_RELEASE.repoUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="sp-mobile-link flex min-h-11 items-center justify-between rounded-xl px-3.5 py-2.5 text-[0.92rem] font-medium no-underline transition-colors"
+      >
+        <span>GitHub</span>
+        <svg class="sp-muted h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4.75 11.25L11.25 4.75M5.75 4.75h5.5v5.5" />
+        </svg>
+      </a>
+    </div>
+
+    <div class="sp-divider mt-2 border-t pt-2.5">
+      <a
+        href={downloadHref}
+        class="sp-mobile-cta flex min-h-11 w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-[0.9rem] font-semibold text-white no-underline"
+      >
+        <svg class="h-4 w-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 2.75v7.5M4.75 7.25L8 10.5l3.25-3.25M3.25 13h9.5" />
+        </svg>
+        <span>{zh ? `下载 Spark ${SPARK_RELEASE.tag}` : `Download Spark ${SPARK_RELEASE.tag}`}</span>
+      </a>
+    </div>
   </nav>
 </header>
 
+<style>
+  .sp-top-cta,
+  .sp-mobile-cta {
+    background: linear-gradient(180deg, #2374e8 0%, #155cc8 100%);
+    border: 1px solid rgba(147, 197, 253, 0.42);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.24),
+      0 8px 20px -8px rgba(21, 92, 200, 0.62);
+    transition:
+      filter 160ms ease,
+      transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .sp-top-cta:hover,
+  .sp-mobile-cta:hover {
+    filter: brightness(1.06);
+  }
+  .sp-mobile-cta:active {
+    transform: scale(0.99);
+  }
+
+  .sp-mobile-sheet {
+    --sheet-bg: linear-gradient(
+      180deg,
+      rgba(20, 23, 34, 0.97) 0%,
+      rgba(12, 14, 21, 0.98) 100%
+    );
+    --sheet-border: rgba(255, 255, 255, 0.14);
+    --sheet-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.1),
+      0 24px 56px -12px rgba(0, 0, 0, 0.84),
+      0 12px 24px -8px rgba(0, 0, 0, 0.56);
+    --link-hover-bg: rgba(255, 255, 255, 0.065);
+    --link-active-bg: rgba(43, 140, 255, 0.13);
+    --link-active-border: rgba(96, 165, 250, 0.28);
+    background: var(--sheet-bg);
+    border: 1px solid var(--sheet-border);
+    box-shadow: var(--sheet-shadow);
+    animation: sp-sheet-enter 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  :global(:root[data-theme='light']) .sp-mobile-sheet {
+    --sheet-bg: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.98) 0%,
+      rgba(246, 249, 255, 0.97) 100%
+    );
+    --sheet-border: rgba(15, 23, 42, 0.13);
+    --sheet-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 1),
+      0 24px 52px -12px rgba(15, 23, 42, 0.2),
+      0 10px 22px -8px rgba(15, 23, 42, 0.1);
+    --link-hover-bg: rgba(15, 23, 42, 0.055);
+    --link-active-bg: rgba(0, 92, 212, 0.085);
+    --link-active-border: rgba(0, 92, 212, 0.22);
+  }
+
+  .sp-mobile-link {
+    border: 1px solid transparent;
+    color: var(--sp-text-secondary);
+  }
+  .sp-mobile-link:hover,
+  .sp-mobile-link:active {
+    background-color: var(--link-hover-bg);
+    color: var(--sp-text);
+  }
+  .sp-mobile-link-active,
+  .sp-mobile-link-active:hover {
+    background-color: var(--link-active-bg);
+    border-color: var(--link-active-border);
+    color: var(--sp-text);
+  }
+
+  @keyframes sp-sheet-enter {
+    from {
+      opacity: 0.96;
+      transform: translateY(-4px) scale(0.99);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sp-top-cta,
+    .sp-mobile-cta {
+      transition: none;
+    }
+    .sp-mobile-sheet {
+      animation: none;
+    }
+  }
+</style>
+
 <script is:inline>
   (() => {
-    const btn = document.getElementById('sp-theme-toggle');
-    if (!btn) return;
-    const syncLabel = () => {
-      const current = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
-      const darkSpan = btn.querySelector('[data-theme-label="dark"]');
-      const lightSpan = btn.querySelector('[data-theme-label="light"]');
-      if (darkSpan && lightSpan) {
-        darkSpan.classList.toggle('hidden', current !== 'dark');
-        lightSpan.classList.toggle('hidden', current !== 'light');
-      }
-    };
-    syncLabel();
-    btn.addEventListener('click', () => {
-      const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-      document.documentElement.dataset.theme = next;
-      try {
-        localStorage.setItem('starlight-theme', next);
-      } catch {}
+    const themeBtn = document.getElementById('sp-theme-toggle');
+    if (themeBtn) {
+      const syncLabel = () => {
+        const current =
+          document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+        const darkSpan = themeBtn.querySelector('[data-theme-label="dark"]');
+        const lightSpan = themeBtn.querySelector('[data-theme-label="light"]');
+        if (darkSpan && lightSpan) {
+          darkSpan.classList.toggle('hidden', current !== 'dark');
+          lightSpan.classList.toggle('hidden', current !== 'light');
+        }
+      };
       syncLabel();
-    });
+      themeBtn.addEventListener('click', () => {
+        const next =
+          document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+        document.documentElement.dataset.theme = next;
+        try {
+          localStorage.setItem('starlight-theme', next);
+        } catch {}
+        syncLabel();
+      });
+    }
+
+    const menuBtn = document.getElementById('sp-mobile-menu-toggle');
+    const mobileNav = document.getElementById('sp-mobile-nav');
+    if (menuBtn && mobileNav) {
+      const openIcon = menuBtn.querySelector('[data-menu-icon="open"]');
+      const closeIcon = menuBtn.querySelector('[data-menu-icon="close"]');
+      const isOpen = () => menuBtn.getAttribute('aria-expanded') === 'true';
+      const setOpen = open => {
+        mobileNav.classList.toggle('hidden', !open);
+        menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        openIcon?.classList.toggle('hidden', open);
+        closeIcon?.classList.toggle('hidden', !open);
+      };
+
+      menuBtn.addEventListener('click', () => {
+        setOpen(!isOpen());
+      });
+
+      mobileNav.querySelectorAll('a').forEach(link => {
+        link.addEventListener('click', () => setOpen(false));
+      });
+
+      const handleOutsidePointer = event => {
+        if (!isOpen()) return;
+        const target = event.target;
+        if (
+          target instanceof Node &&
+          !mobileNav.contains(target) &&
+          !menuBtn.contains(target)
+        ) {
+          setOpen(false);
+        }
+      };
+
+      document.addEventListener('pointerdown', handleOutsidePointer);
+      document.addEventListener('click', handleOutsidePointer);
+
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && isOpen()) {
+          setOpen(false);
+          menuBtn.focus();
+        }
+      });
+
+      const desktopMedia = window.matchMedia('(min-width: 768px)');
+      desktopMedia.addEventListener('change', event => {
+        if (event.matches && isOpen()) {
+          setOpen(false);
+        }
+      });
+    }
   })();
 </script>

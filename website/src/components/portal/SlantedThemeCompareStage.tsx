@@ -140,12 +140,13 @@ export function SlantedThemeCompareStage({
     onChangeSplitPct(nextPct);
   };
 
-  const showLightBadge = topX >= 18;
-  const showDarkBadge = topX <= 82;
   const showDividerLine = p > 0.4 && p < 99.6;
-
   const sizeClass =
-    variant === 'lightbox' ? 'w-full max-w-[820px]' : 'w-full max-w-[720px]';
+    variant === 'lightbox' ? 'w-full max-w-[960px]' : 'w-full max-w-[980px]';
+  const frameShadowClass =
+    variant === 'lightbox'
+      ? 'shadow-[0_32px_80px_-20px_rgba(2,6,23,0.88)]'
+      : 'shadow-[0_16px_42px_-16px_rgba(2,6,23,0.74)]';
 
   return (
     <div
@@ -158,7 +159,9 @@ export function SlantedThemeCompareStage({
       onLostPointerCapture={endPointerDrag}
       className={`group relative ${sizeClass} aspect-[780/540] cursor-ew-resize touch-none select-none`}
     >
-      <div className="relative h-full w-full overflow-hidden rounded-[13px] border border-white/18 bg-[#0c0f17] shadow-[0_28px_72px_-20px_rgba(2,6,23,0.75)] sm:rounded-[16px]">
+      <div
+        className={`relative h-full w-full overflow-hidden rounded-[10px] bg-[#0b0f18] ring-1 ring-white/[0.15] sm:rounded-[13px] ${frameShadowClass}`}
+      >
         <picture className="pointer-events-none block h-full w-full select-none">
           <source
             srcSet={withRuntimeBase(baseUrl, item.darkWebp)}
@@ -216,16 +219,8 @@ export function SlantedThemeCompareStage({
             y1="0%"
             x2={`${bottomX}%`}
             y2="100%"
-            stroke="rgba(15, 23, 42, 0.52)"
-            strokeWidth="4.5"
-          />
-          <line
-            x1={`${topX}%`}
-            y1="0%"
-            x2={`${bottomX}%`}
-            y2="100%"
-            stroke="rgba(96, 165, 250, 0.72)"
-            strokeWidth="2.5"
+            stroke="rgba(2, 6, 23, 0.44)"
+            strokeWidth="3"
           />
           <line
             data-testid={`${testIdPrefix}-divider-line`}
@@ -233,37 +228,11 @@ export function SlantedThemeCompareStage({
             y1="0%"
             x2={`${bottomX}%`}
             y2="100%"
-            stroke="rgba(255, 255, 255, 0.98)"
-            strokeWidth="1.5"
+            stroke="rgba(255, 255, 255, 0.94)"
+            strokeWidth="1.35"
           />
         </svg>
       </div>
-
-      <span
-        data-testid={`${testIdPrefix}-badge-light`}
-        aria-hidden="true"
-        className={`pointer-events-none absolute -top-3.5 left-2.5 z-10 inline-flex items-center gap-1 rounded-full border border-slate-900/15 bg-white/95 px-2 py-0.5 font-mono text-[9.5px] leading-3.5 font-semibold text-slate-800 shadow-[0_6px_16px_rgba(15,23,42,0.22)] backdrop-blur-md transition-all duration-150 sm:-top-3 sm:left-3 sm:px-2.5 sm:text-[10.5px] sm:leading-4 ${
-          showLightBadge
-            ? 'translate-y-0 opacity-100'
-            : '-translate-y-1 opacity-0'
-        }`}
-      >
-        <Sun className="h-2.5 w-2.5 text-amber-500" />
-        <span>{copy.lightLabel}</span>
-      </span>
-
-      <span
-        data-testid={`${testIdPrefix}-badge-dark`}
-        aria-hidden="true"
-        className={`pointer-events-none absolute -top-3.5 right-2.5 z-10 inline-flex items-center gap-1 rounded-full border border-white/20 bg-[#0d121d]/94 px-2 py-0.5 font-mono text-[9.5px] leading-3.5 font-semibold text-[#eef2ff] shadow-[0_6px_16px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all duration-150 sm:-top-3 sm:right-3 sm:px-2.5 sm:text-[10.5px] sm:leading-4 ${
-          showDarkBadge
-            ? 'translate-y-0 opacity-100'
-            : '-translate-y-1 opacity-0'
-        }`}
-      >
-        <Moon className="h-2.5 w-2.5 text-[#60a5fa]" />
-        <span>{copy.darkLabel}</span>
-      </span>
 
       <div
         ref={handleRef}
@@ -277,17 +246,18 @@ export function SlantedThemeCompareStage({
         data-testid={`${testIdPrefix}-slider-handle`}
         onKeyDown={handleSliderKeyDown}
         style={{ left: `${p}%`, top: '50%' }}
-        className="absolute z-20 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none items-center justify-center rounded-full select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38bdf8]"
+        className="absolute z-20 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none items-center justify-center rounded-full select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a73e8] dark:focus-visible:outline-[#60a5fa]"
       >
         <span
-          className={`flex h-10 w-10 items-center justify-center gap-1 rounded-full border-2 border-white/95 bg-[#0f172a]/92 text-white shadow-[0_10px_26px_rgba(0,0,0,0.5),0_0_0_1px_rgba(15,23,42,0.4)] backdrop-blur-md transition-transform duration-150 ${
+          data-testid={`${testIdPrefix}-slider-knob`}
+          className={`flex h-[26px] w-[26px] items-center justify-center -space-x-0.5 rounded-full border-[1.5px] bg-[#0b101b]/92 shadow-[0_8px_20px_rgba(2,6,23,0.6),0_0_0_1px_rgba(2,6,23,0.36),inset_0_1px_0_rgba(255,255,255,0.26)] backdrop-blur-md transition-transform duration-150 sm:h-[34px] sm:w-[34px] sm:space-x-0 ${
             isDragging
-              ? 'scale-108 ring-4 ring-[#38bdf8]/40'
-              : 'group-hover:scale-105'
+              ? 'scale-108 border-[#93c5fd] text-white ring-3 ring-[#60a5fa]/35'
+              : 'border-white/90 text-[#f1f5f9] group-hover:scale-105 group-hover:border-white group-hover:text-white'
           }`}
         >
-          <ChevronLeft className="h-3.5 w-3.5 stroke-[2.4] text-amber-300" />
-          <ChevronRight className="h-3.5 w-3.5 stroke-[2.4] text-[#7dd3fc]" />
+          <ChevronLeft className="h-2.5 w-2.5 stroke-[2.2] text-current sm:h-3 sm:w-3" />
+          <ChevronRight className="h-2.5 w-2.5 stroke-[2.2] text-current sm:h-3 sm:w-3" />
         </span>
       </div>
     </div>
@@ -312,12 +282,23 @@ export function ThemeSplitPresetGroup({
   const activeMode = resolvePresetMode(splitPct);
 
   const containerClass = darkChrome
-    ? 'm-0 inline-flex min-w-0 items-center rounded-xl border border-white/14 bg-white/[0.05] p-0.5'
-    : 'sp-inset m-0 inline-flex min-w-0 items-center rounded-xl p-0.5';
+    ? 'm-0 inline-flex h-[36px] min-w-0 shrink-0 items-center gap-0.5 rounded-full border border-white/[0.14] bg-white/[0.05] p-[3px]'
+    : 'm-0 inline-flex h-[34px] min-w-0 shrink-0 items-center gap-0.5 rounded-full border border-slate-900/12 bg-slate-900/[0.04] p-[3px] backdrop-blur-md sm:h-[38px] dark:border-white/[0.14] dark:bg-white/[0.05]';
 
   const inactiveClass = darkChrome
-    ? 'text-[#b6bfd3] hover:text-white'
-    : 'sp-secondary hover:opacity-100';
+    ? 'text-[#c8d0e0] hover:bg-white/[0.09] hover:text-white'
+    : 'text-slate-700 hover:bg-slate-900/[0.07] hover:text-slate-950 dark:text-[#c8d0e0] dark:hover:bg-white/[0.09] dark:hover:text-white';
+
+  const buttonBaseClass = darkChrome
+    ? 'inline-flex h-[28px] cursor-pointer items-center justify-center gap-1 rounded-full px-2 text-[11.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#60a5fa] sm:px-2.5'
+    : 'inline-flex h-[26px] cursor-pointer items-center justify-center gap-1 rounded-full px-2 text-[11.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1a73e8] sm:h-[30px] sm:px-2.5 sm:text-xs dark:focus-visible:outline-[#60a5fa]';
+
+  const activeClass =
+    'bg-[#1a73e8] text-white shadow-[0_2px_8px_-2px_rgba(26,115,232,0.58),inset_0_1px_0_rgba(255,255,255,0.22)]';
+
+  const labelSpanClass = darkChrome
+    ? 'sr-only sm:not-sr-only'
+    : 'max-[359px]:sr-only';
 
   return (
     <fieldset className={containerClass} aria-label={copy.themeGroupLabel}>
@@ -326,14 +307,12 @@ export function ThemeSplitPresetGroup({
         data-testid={`${testIdPrefix}-preset-light`}
         aria-pressed={activeMode === 'light'}
         onClick={() => onChangeSplitPct(100)}
-        className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-[11px] font-medium transition-colors ${
-          activeMode === 'light'
-            ? 'bg-[#1a73e8] text-white shadow-xs'
-            : inactiveClass
+        className={`${buttonBaseClass} ${
+          activeMode === 'light' ? activeClass : inactiveClass
         }`}
       >
-        <Sun className="h-3 w-3" />
-        <span>{copy.lightLabel}</span>
+        <Sun className="h-3 w-3 shrink-0" />
+        <span className={labelSpanClass}>{copy.lightLabel}</span>
       </button>
 
       <button
@@ -341,10 +320,8 @@ export function ThemeSplitPresetGroup({
         data-testid={`${testIdPrefix}-preset-split`}
         aria-pressed={activeMode === 'split'}
         onClick={() => onChangeSplitPct(50)}
-        className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-[11px] font-medium transition-colors ${
-          activeMode === 'split'
-            ? 'bg-[#1a73e8] text-white shadow-xs'
-            : inactiveClass
+        className={`${buttonBaseClass} ${
+          activeMode === 'split' ? activeClass : inactiveClass
         }`}
       >
         <svg
@@ -372,7 +349,7 @@ export function ThemeSplitPresetGroup({
             strokeLinecap="round"
           />
         </svg>
-        <span>{copy.splitLabel}</span>
+        <span className={labelSpanClass}>{copy.splitLabel}</span>
       </button>
 
       <button
@@ -380,14 +357,12 @@ export function ThemeSplitPresetGroup({
         data-testid={`${testIdPrefix}-preset-dark`}
         aria-pressed={activeMode === 'dark'}
         onClick={() => onChangeSplitPct(0)}
-        className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-[11px] font-medium transition-colors ${
-          activeMode === 'dark'
-            ? 'bg-[#1a73e8] text-white shadow-xs'
-            : inactiveClass
+        className={`${buttonBaseClass} ${
+          activeMode === 'dark' ? activeClass : inactiveClass
         }`}
       >
-        <Moon className="h-3 w-3" />
-        <span>{copy.darkLabel}</span>
+        <Moon className="h-3 w-3 shrink-0" />
+        <span className={labelSpanClass}>{copy.darkLabel}</span>
       </button>
     </fieldset>
   );
