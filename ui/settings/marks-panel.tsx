@@ -2,13 +2,13 @@ import { Button, Column, Container, Row, Spacer, Text } from '@draki/core';
 import { KitBadge, KitButton } from '@draki/gpui-kit';
 import { BookmarkSimpleIcon, TrashIcon } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
 import { helpButton } from './bits';
 import { CARD, HINT, TITLE } from './styles';
 
-type Tx = (english: string, chinese: string) => unknown;
-
-export function MarksPanel({ tx }: { tx: Tx }) {
+export function MarksPanel() {
+  const { t } = useSparkI18n();
   return (
     <Column class="w-full gap-3.5">
       <Container class={CARD}>
@@ -19,30 +19,27 @@ export function MarksPanel({ tx }: { tx: Tx }) {
               style={{ fontFamily: geist }}
               class={`${TITLE} flex-1 min-w-0 truncate`}
             >
-              {tx('Global Single-Letter Marks', '全局单字母标记')}
+              {t('settings.marks.title')}
             </Text>
             {helpButton(
               'spark-marks-help-btn',
-              tx('Help', '帮助'),
+              t('settings.nav.help'),
               actions.openHelp('marks'),
             )}
           </Row>
           <Text style={{ fontFamily: geist }} class={HINT}>
-            {tx(
-              "Press Esc to enter Normal mode, then m + a–z to pin any file, folder, app, or URL. Press ' + a–z (or type mk / ') to jump back instantly.",
-              "按 Esc 进入普通模式，按 m + a–z 将任意文件、文件夹、应用或网址固定到单字母槽位。按 ' + a–z（或输入 mk / '）即可瞬间跳转。",
-            )}
+            {t('settings.marks.hint')}
           </Text>
         </Column>
       </Container>
       <Row class="w-full px-1 items-center">
         <Text style={{ fontFamily: geist }} class={HINT}>
-          {tx('Saved to marks.json', '已保存到 marks.json')}
+          {t('settings.marks.savedTo')}
         </Text>
         <Spacer />
         <KitButton variant="glass" size="sm" onClick={actions.openMarksFile}>
           <Text style={{ fontFamily: geist }} class="text-[12px] font-medium">
-            {tx('Open JSON', '打开 JSON')}
+            {t('settings.marks.openJson')}
           </Text>
         </KitButton>
       </Row>
@@ -52,7 +49,7 @@ export function MarksPanel({ tx }: { tx: Tx }) {
           style={{ fontFamily: geist }}
           class={HINT}
         >
-          {tx('No marks pinned yet', '还没有固定任何标记')}
+          {t('settings.marks.empty')}
         </Text>,
         <Container class="w-full rounded-xl overflow-hidden bg-white/84 dark:bg-white/5 border border-[#151618]/8 dark:border-white/10">
           <Column class="w-full">
@@ -69,7 +66,7 @@ export function MarksPanel({ tx }: { tx: Tx }) {
                         style={{ fontFamily: geistMono }}
                         class="text-[12px] font-bold text-[#9a5b00] dark:text-[#fde68a]"
                       >
-                        '{mark.slot}
+                        &apos;{mark.slot}
                       </Text>
                     </Container>
                     <Column class="flex-1 min-w-0 gap-1">

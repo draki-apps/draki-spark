@@ -11,6 +11,7 @@ import {
 import { KitBadge } from '@draki/gpui-kit';
 import { type MdxComponents, Prose } from '@draki/mdx';
 import { geistMono } from '../../app/fonts.ts';
+import { type SparkI18nKey, useSparkI18n } from '../../app/i18n.ts';
 import { sparkHelpProseComponents } from '../help/mdx-components';
 import { type HelpCategory, requireHelpMeta } from '../help/meta';
 import { HINT } from './styles';
@@ -24,16 +25,17 @@ export interface HelpDocPageItem {
   Component: HelpDocComponent;
 }
 
-function categoryBadgeLabel(category: HelpCategory): string {
-  if (category === 'feature') return 'Feature';
-  if (category === 'core') return 'Core';
-  return 'WASM';
+function categoryBadgeKey(category: HelpCategory): SparkI18nKey {
+  if (category === 'feature') return 'help.badgeFeature';
+  if (category === 'core') return 'help.badgeCore';
+  return 'help.badgeWasm';
 }
 
 export function HelpDocArticle({
   id,
   Component,
 }: HelpDocPageItem): DrakiElement {
+  const { t } = useSparkI18n();
   const meta = requireHelpMeta(id);
   const proseComponents = sparkHelpProseComponents();
 
@@ -45,7 +47,7 @@ export function HelpDocArticle({
             variant="glass"
             className="shrink-0 px-2 py-0.5 text-[10px]"
           >
-            {categoryBadgeLabel(meta.category)}
+            {t(categoryBadgeKey(meta.category))}
           </KitBadge>
           <Container class="shrink-0 px-2 py-0.5 rounded-md bg-[#eef2f6] dark:bg-white/10 border border-[#151618]/8 dark:border-white/10">
             <Text

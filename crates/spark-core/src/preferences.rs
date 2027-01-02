@@ -22,6 +22,7 @@ pub fn set_display_locale(locale: &str) {
         other => other,
     };
     DISPLAY_ZH.store(resolved == "zh-CN", Ordering::Relaxed);
+    crate::i18n::set_locale(resolved);
 }
 
 /// Returns true when user-facing system items should prefer Simplified Chinese titles.

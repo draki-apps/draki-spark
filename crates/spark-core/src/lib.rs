@@ -10,6 +10,7 @@ pub mod engine;
 pub mod file_buffer;
 pub mod files;
 pub mod hotkey_setup;
+pub mod i18n;
 pub mod model;
 pub mod ocr;
 pub mod permissions;

@@ -2,13 +2,13 @@ import { Button, Column, Container, Row, Spacer, Text } from '@draki/core';
 import { KitButton } from '@draki/gpui-kit';
 import { WarningCircleIcon } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
 import { helpButton, onOffToggle } from './bits';
 import { CARD, HINT, SEG, SEG_TRACK, TITLE } from './styles';
 
-type Tx = (english: string, chinese: string) => unknown;
-
-export function HotkeysPanel({ tx }: { tx: Tx }) {
+export function HotkeysPanel() {
+  const { t } = useSparkI18n();
   return (
     <Column class="w-full gap-3.5">
       {model.spotlight_conflict.branch(
@@ -19,10 +19,7 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
               style={{ fontFamily: geist }}
               class="flex-1 min-w-0 text-[12px] text-[#8a4b00] dark:text-[#f5a756]"
             >
-              {tx(
-                'Cmd+Space still belongs to macOS Spotlight or Input Sources.',
-                'Cmd+Space 仍属于 macOS 聚焦或输入法。',
-              )}
+              {t('settings.hotkeys.spotlightConflict')}
             </Text>
           </Row>
         </Container>,
@@ -34,11 +31,11 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
               style={{ fontFamily: geist }}
               class={`${TITLE} flex-1 min-w-0 truncate`}
             >
-              {tx('Launcher Shortcut', '启动器快捷键')}
+              {t('settings.hotkeys.launcherTitle')}
             </Text>
             {helpButton(
               'spark-hotkeys-help-btn',
-              tx('Help', '帮助'),
+              t('settings.nav.help'),
               actions.openHelp('hotkeys'),
             )}
           </Row>
@@ -58,13 +55,10 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
           <Row class="w-full gap-3 items-center">
             <Column class="flex-1 min-w-0 gap-1">
               <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
-                {tx('Replace macOS Spotlight', '替换 macOS 聚焦')}
+                {t('settings.hotkeys.spotlightTitle')}
               </Text>
               <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
-                {tx(
-                  'Bind Spark directly to Cmd+Space',
-                  '把 Spark 直接绑定到 Cmd+Space',
-                )}
+                {t('settings.hotkeys.spotlightHint')}
               </Text>
             </Column>
             {model.spotlight_disabled_by_spark.branch(
@@ -72,13 +66,13 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class="shrink-0 text-[11px] font-medium text-[#1e8241] dark:text-[#67cc82]"
               >
-                {tx('Spotlight disabled', '聚焦已停用')}
+                {t('settings.hotkeys.spotlightDisabled')}
               </Text>,
               <Text
                 style={{ fontFamily: geist }}
                 class="shrink-0 text-[11px] font-medium text-[#586065]"
               >
-                {tx('Spotlight active', '聚焦仍启用')}
+                {t('settings.hotkeys.spotlightActive')}
               </Text>,
             )}
           </Row>
@@ -92,7 +86,7 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium"
               >
-                {tx('Keyboard Settings', '键盘设置')}
+                {t('settings.hotkeys.keyboardSettings')}
               </Text>
             </KitButton>
             <KitButton
@@ -104,7 +98,7 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium text-white"
               >
-                {tx('Use Cmd+Space', '使用 Cmd+Space')}
+                {t('settings.hotkeys.useCmdSpace')}
               </Text>
             </KitButton>
             <Spacer />
@@ -117,7 +111,7 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium"
               >
-                {tx('Restore Spotlight', '恢复聚焦')}
+                {t('settings.hotkeys.restoreSpotlight')}
               </Text>
             </KitButton>
           </Row>
@@ -160,13 +154,10 @@ export function HotkeysPanel({ tx }: { tx: Tx }) {
         <Column class="w-full gap-3">
           <Column class="gap-1">
             <Text style={{ fontFamily: geist }} class={TITLE}>
-              {tx('Plugin Hotkeys', '插件快捷键')}
+              {t('settings.hotkeys.pluginsTitle')}
             </Text>
             <Text style={{ fontFamily: geist }} class={HINT}>
-              {tx(
-                'Jump directly into a trigger from anywhere',
-                '从任意位置直接进入某个触发器',
-              )}
+              {t('settings.hotkeys.pluginsHint')}
             </Text>
           </Column>
           <Column class="w-full gap-2">

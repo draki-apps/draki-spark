@@ -1,6 +1,5 @@
 import { Column, Container, Stack, useWindowTitle } from '@draki/core';
 import { GpuiGlass } from '@draki/gpui-core';
-import { useI18n } from '@draki/i18n';
 import { Motion, springs } from '@draki/motion';
 import { ActionDrawer } from '../ui/launcher/action-drawer';
 import { LauncherOverlays } from '../ui/launcher/overlays';
@@ -10,16 +9,10 @@ import { useLauncherShortcuts } from '../ui/launcher/shortcuts';
 import { GLASS_SHELL } from '../ui/launcher/styles';
 import { model } from './.draki/page.gen';
 import { geist } from './fonts.ts';
-import { SPARK_CATALOG } from './i18n.ts';
+import { SparkI18nProvider } from './i18n.ts';
 
 export default function SparkPage() {
   useWindowTitle('Spark');
-  const i18n = useI18n(SPARK_CATALOG, {
-    defaultLocale: 'en',
-    stateName: 'locale',
-  });
-  const zh = model.effective_locale.eq('zh-CN');
-  const tx = (english: string, chinese: string) => zh.select(chinese, english);
 
   const mainLauncherActive = model.show_onboarding
     .or(model.show_snippet_fill)
@@ -43,33 +36,33 @@ export default function SparkPage() {
         .or(model.preview_kind.eq('audio')),
     );
   return (
-    <Stack class="w-full h-full">
-      <Container class="w-full h-full" style={{ fontFamily: geist }}>
-        <Motion
-          initial={{ opacity: 0, scale: 0.965, y: -10 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={springs.snappy}
-        >
-          <GpuiGlass
-            variant="sheet"
-            data-testid="spark-shell"
-            class={GLASS_SHELL}
+    <SparkI18nProvider locale={model.effective_locale}>
+      <Stack class="w-full h-full">
+        <Container class="w-full h-full" style={{ fontFamily: geist }}>
+          <Motion
+            initial={{ opacity: 0, scale: 0.965, y: -10 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={springs.snappy}
           >
-            <Column class="w-full h-full">
-              <LauncherQueryBar tx={tx} />
-              <LauncherResults
-                tx={tx}
-                i18n={i18n}
-                backgroundScrollEnabled={backgroundScrollEnabled}
-                showSplitPreview={showSplitPreview}
-                showRichPreview={showRichPreview}
-              />
-            </Column>
-          </GpuiGlass>
-        </Motion>
-      </Container>
-      <ActionDrawer />
-      <LauncherOverlays tx={tx} />
-    </Stack>
+            <GpuiGlass
+              variant="sheet"
+              data-testid="spark-shell"
+              class={GLASS_SHELL}
+            >
+              <Column class="w-full h-full">
+                <LauncherQueryBar />
+                <LauncherResults
+                  backgroundScrollEnabled={backgroundScrollEnabled}
+                  showSplitPreview={showSplitPreview}
+                  showRichPreview={showRichPreview}
+                />
+              </Column>
+            </GpuiGlass>
+          </Motion>
+        </Container>
+        <ActionDrawer />
+        <LauncherOverlays />
+      </Stack>
+    </SparkI18nProvider>
   );
 }

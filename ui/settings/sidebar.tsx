@@ -19,9 +19,8 @@ import { PlugIcon } from '@phosphor-icons/react/dist/ssr/Plug';
 import { ShieldCheckIcon } from '@phosphor-icons/react/dist/ssr/ShieldCheck';
 import { SlidersHorizontalIcon } from '@phosphor-icons/react/dist/ssr/SlidersHorizontal';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { NAV_ITEM } from './styles';
-
-type Tx = (english: string, chinese: string) => unknown;
 
 export interface SidebarCounts {
   plugins: unknown;
@@ -31,22 +30,19 @@ export interface SidebarCounts {
 }
 
 export function SettingsSidebar({
-  tx,
-  productTitle,
   isTabActive,
   onSelectTab,
   onOpenHelp,
   inHelp,
   counts,
 }: {
-  tx: Tx;
-  productTitle: unknown;
   isTabActive: (tab: string) => BoolExpr | boolean;
   onSelectTab: (tab: string) => EventHandler;
   onOpenHelp: EventHandler;
   inHelp: BoolExpr | boolean;
   counts: SidebarCounts;
 }) {
+  const { t } = useSparkI18n();
   return (
     <Container class="w-[184px] shrink-0 h-full bg-[#f1f4f7] dark:bg-[#0c0f10]">
       <Column class="w-full h-full px-3 py-4">
@@ -60,14 +56,14 @@ export function SettingsSidebar({
                 style={{ fontFamily: geist }}
                 class="text-[13px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
               >
-                {productTitle}
+                {t('settings.product')}
               </Text>
               <Text
                 data-testid="spark-settings-title"
                 style={{ fontFamily: geist }}
                 class="text-[11px] text-[#586065] dark:text-[#9b9d9f]"
               >
-                Settings
+                {t('settings.title')}
               </Text>
             </Column>
           </Row>
@@ -84,7 +80,7 @@ export function SettingsSidebar({
                   style={{ fontFamily: geist }}
                   class="text-[13px] font-medium"
                 >
-                  {tx('General', '通用')}
+                  {t('settings.nav.general')}
                 </Text>
               </Row>
             </Button>
@@ -100,7 +96,7 @@ export function SettingsSidebar({
                   style={{ fontFamily: geist }}
                   class="text-[13px] font-medium"
                 >
-                  {tx('Hotkeys', '快捷键')}
+                  {t('settings.nav.hotkeys')}
                 </Text>
               </Row>
             </Button>
@@ -116,7 +112,7 @@ export function SettingsSidebar({
                   style={{ fontFamily: geist }}
                   class="text-[13px] font-medium"
                 >
-                  {tx('Plugins', '插件')}
+                  {t('settings.nav.plugins')}
                 </Text>
                 <Spacer />
                 <Text
@@ -139,7 +135,7 @@ export function SettingsSidebar({
                   style={{ fontFamily: geist }}
                   class="text-[13px] font-medium"
                 >
-                  {tx('Permissions', '权限')}
+                  {t('settings.nav.permissions')}
                 </Text>
               </Row>
             </Button>
@@ -155,7 +151,7 @@ export function SettingsSidebar({
                   style={{ fontFamily: geist }}
                   class="text-[13px] font-medium"
                 >
-                  {tx('Snippets', '片段')}
+                  {t('settings.nav.snippets')}
                 </Text>
                 <Spacer />
                 <Text
@@ -178,7 +174,7 @@ export function SettingsSidebar({
                   style={{ fontFamily: geist }}
                   class="text-[13px] font-medium"
                 >
-                  {tx('Quicklinks', '快速链接')}
+                  {t('settings.nav.quicklinks')}
                 </Text>
                 <Spacer />
                 <Text
@@ -201,7 +197,7 @@ export function SettingsSidebar({
                   style={{ fontFamily: geist }}
                   class="text-[13px] font-medium"
                 >
-                  {tx('Marks', '标记')}
+                  {t('settings.nav.marks')}
                 </Text>
                 <Spacer />
                 <Text
@@ -224,7 +220,7 @@ export function SettingsSidebar({
                   style={{ fontFamily: geist }}
                   class="text-[13px] font-medium"
                 >
-                  {tx('Sync', '同步')}
+                  {t('settings.nav.sync')}
                 </Text>
               </Row>
             </Button>
@@ -240,7 +236,7 @@ export function SettingsSidebar({
                   style={{ fontFamily: geist }}
                   class="text-[13px] font-medium"
                 >
-                  {tx('Help', '帮助')}
+                  {t('settings.nav.help')}
                 </Text>
               </Row>
             </Button>
@@ -251,7 +247,7 @@ export function SettingsSidebar({
           style={{ fontFamily: geist }}
           class="text-[10px] text-[#586065] dark:text-[#9b9d9f]"
         >
-          {tx('Auto-saved · Esc', '已自动保存 · Esc')}
+          {t('settings.saved')}
         </Text>
       </Column>
     </Container>

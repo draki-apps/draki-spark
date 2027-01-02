@@ -10,6 +10,7 @@ import { GpuiMarkdown } from '@draki/gpui-core';
 import { KitBadge, KitButton, KitDivider } from '@draki/gpui-kit';
 import { actions, model } from '../../app/.draki/page.gen';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { fileTypeIcon } from './icons';
 import { GrepPreviewBody } from './preview-grep';
 import { backgroundScroll } from './scrolls';
@@ -22,6 +23,7 @@ export function PreviewPane({
   backgroundScrollEnabled: BoolExpr;
   showRichPreview: BoolExpr;
 }) {
+  const { t } = useSparkI18n();
   return (
     <Row class="w-[448px] shrink-0 h-full gap-0 overflow-hidden">
       <Container class="w-[1px] shrink-0 h-full bg-[#151618]/8 dark:bg-white/10" />
@@ -40,11 +42,11 @@ export function PreviewPane({
                 >
                   {model.preview_name
                     .isEmpty()
-                    .select('Preview', model.preview_name)}
+                    .select(t('preview.title'), model.preview_name)}
                 </Text>
                 <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
                   {model.preview_loading.select(
-                    'Loading preview…',
+                    t('preview.loading'),
                     model.preview_summary,
                   )}
                 </Text>
@@ -60,7 +62,7 @@ export function PreviewPane({
                     style={{ fontFamily: geist }}
                     class="text-[10px] font-semibold text-[#005cd4] dark:text-[#8ec4ff]"
                   >
-                    Quick Look · ⌘Y
+                    {t('preview.quickLook')}
                   </Text>
                 </KitButton>,
               )}
@@ -86,8 +88,10 @@ export function PreviewPane({
                       style={{ fontFamily: geist }}
                       class="shrink-0 text-[10px] font-medium text-[#5a5c60] dark:text-[#97989b]"
                     >
-                      Page {model.preview_page}
-                      {' /'} {model.preview_page_count}
+                      {t('preview.pageOf', {
+                        page: model.preview_page,
+                        total: model.preview_page_count,
+                      })}
                     </Text>
                     <KitButton
                       variant="ghost"
@@ -129,7 +133,7 @@ export function PreviewPane({
                 model.preview_entries.isEmpty().branch(
                   <Column class="w-full px-4 py-6">
                     <Text style={{ fontFamily: geist }} class={HINT}>
-                      Empty directory
+                      {t('preview.emptyDirectory')}
                     </Text>
                   </Column>,
                   <Column class="w-full px-2.5 py-2 gap-0.5">
@@ -190,7 +194,7 @@ export function PreviewPane({
                     <Column class="w-full px-2.5 py-2 gap-0.5">
                       {model.preview_entries.isEmpty().branch(
                         <Text style={{ fontFamily: geist }} class={HINT}>
-                          Empty archive
+                          {t('preview.emptyArchive')}
                         </Text>,
                         model.preview_entries.each(
                           entry => (
@@ -292,7 +296,7 @@ export function PreviewPane({
                               {model.preview_summary
                                 .isEmpty()
                                 .select(
-                                  'No text preview',
+                                  t('preview.noTextPreview'),
                                   model.preview_summary,
                                 )}
                             </Text>
@@ -327,7 +331,7 @@ export function PreviewPane({
                 style={{ fontFamily: geist }}
                 class="text-[10px] font-medium text-[#005cd4] dark:text-[#8ec4ff]"
               >
-                Preview truncated · Press Enter to open full item
+                {t('preview.truncated')}
               </Text>
             </Container>,
           )}

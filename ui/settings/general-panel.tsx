@@ -16,20 +16,16 @@ import {
   WarningCircleIcon,
 } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
 import { CARD, HINT, INK, SEG, SEG_TRACK, TITLE } from './styles';
 
-type Tx = (english: string, chinese: string) => unknown;
-
 export function GeneralPanel({
-  tx,
   theme,
-  i18n,
 }: {
-  tx: Tx;
   theme: { set: (value: string) => unknown };
-  i18n: { setLocale: (locale: string) => unknown };
 }) {
+  const { t, setLocale } = useSparkI18n();
   return (
     <Column class="w-full gap-3.5">
       <Container class={CARD}>
@@ -40,13 +36,10 @@ export function GeneralPanel({
               style={{ fontFamily: geist }}
               class={`${TITLE} truncate`}
             >
-              {tx('Appearance', '外观')}
+              {t('settings.general.appearanceTitle')}
             </Text>
             <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
-              {tx(
-                'Match the system or lock a theme',
-                '跟随系统，或固定一种主题',
-              )}
+              {t('settings.general.appearanceHint')}
             </Text>
           </Column>
           <Container class={`${SEG_TRACK} shrink-0`}>
@@ -66,7 +59,7 @@ export function GeneralPanel({
                     style={{ fontFamily: geist }}
                     class="text-[12px] font-medium"
                   >
-                    {tx('Light', '浅色')}
+                    {t('settings.general.light')}
                   </Text>
                 </Row>
               </Button>
@@ -85,7 +78,7 @@ export function GeneralPanel({
                     style={{ fontFamily: geist }}
                     class="text-[12px] font-medium"
                   >
-                    {tx('Dark', '深色')}
+                    {t('settings.general.dark')}
                   </Text>
                 </Row>
               </Button>
@@ -104,7 +97,7 @@ export function GeneralPanel({
                     style={{ fontFamily: geist }}
                     class="text-[12px] font-medium"
                   >
-                    {tx('System', '跟随系统')}
+                    {t('settings.general.system')}
                   </Text>
                 </Row>
               </Button>
@@ -116,10 +109,10 @@ export function GeneralPanel({
         <Row class="w-full gap-4 items-center">
           <Column class="flex-1 min-w-0 gap-1">
             <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
-              {tx('Language', '语言')}
+              {t('settings.general.languageTitle')}
             </Text>
             <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
-              {tx('Choose the language Spark uses', '选择 Spark 使用的语言')}
+              {t('settings.general.languageHint')}
             </Text>
           </Column>
           <Container class={`${SEG_TRACK} shrink-0`}>
@@ -134,23 +127,20 @@ export function GeneralPanel({
                   style={{ fontFamily: geist }}
                   class="text-[12px] font-medium"
                 >
-                  {tx('System', '跟随系统')}
+                  {t('settings.general.system')}
                 </Text>
               </Button>
               <Button
                 data-testid="spark-lang-en"
                 data-active={model.locale_pref.eq('en')}
                 class={SEG}
-                onClick={batch(
-                  actions.setLocalePref('en'),
-                  i18n.setLocale('en'),
-                )}
+                onClick={batch(actions.setLocalePref('en'), setLocale('en'))}
               >
                 <Text
                   style={{ fontFamily: geist }}
                   class="text-[12px] font-medium"
                 >
-                  English
+                  {t('settings.general.languageEnglish')}
                 </Text>
               </Button>
               <Button
@@ -159,14 +149,14 @@ export function GeneralPanel({
                 class={SEG}
                 onClick={batch(
                   actions.setLocalePref('zh-CN'),
-                  i18n.setLocale('zh-CN'),
+                  setLocale('zh-CN'),
                 )}
               >
                 <Text
                   style={{ fontFamily: geist }}
                   class="text-[12px] font-medium"
                 >
-                  简体中文
+                  {t('settings.general.languageZhCN')}
                 </Text>
               </Button>
             </Row>
@@ -182,13 +172,10 @@ export function GeneralPanel({
                 style={{ fontFamily: geist }}
                 class={`${TITLE} truncate`}
               >
-                {tx('Launch at Login', '开机自启')}
+                {t('settings.general.autostartTitle')}
               </Text>
               <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
-                {tx(
-                  'Start Spark automatically in the background when you sign in',
-                  '登录系统时在后台自动启动 Spark',
-                )}
+                {t('settings.general.autostartHint')}
               </Text>
             </Column>
             <Container class="shrink-0">
@@ -224,10 +211,10 @@ export function GeneralPanel({
               style={{ fontFamily: geist }}
               class={`${TITLE} truncate`}
             >
-              {tx('Vim / Leap Mode', 'Vim / Leap 模式')}
+              {t('settings.general.vimTitle')}
             </Text>
             <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
-              {tx('Drive the launcher from the keyboard', '用键盘驱动启动器')}
+              {t('settings.general.vimHint')}
             </Text>
           </Column>
           <Container class="shrink-0">
@@ -244,13 +231,10 @@ export function GeneralPanel({
           <Row class="w-full gap-3 items-center">
             <Column class="flex-1 min-w-0 gap-1">
               <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
-                {tx('Software Updates', '软件更新')}
+                {t('settings.general.updatesTitle')}
               </Text>
               <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
-                {tx(
-                  'Download & verify Spark release',
-                  '有新版本时下载并校验 Spark 更新',
-                )}
+                {t('settings.general.updatesHint')}
               </Text>
             </Column>
             <Text
@@ -310,7 +294,7 @@ export function GeneralPanel({
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium"
               >
-                {tx('Check for Updates', '检查更新')}
+                {t('settings.general.updatesCheck')}
               </Text>
             </KitButton>
             {model.updater_status.eq('available').branch(
@@ -323,7 +307,7 @@ export function GeneralPanel({
                   style={{ fontFamily: geist }}
                   class="text-[12px] font-medium text-white"
                 >
-                  {tx('Download & Install', '下载并安装')}
+                  {t('settings.general.updatesDownload')}
                 </Text>
               </KitButton>,
             )}
@@ -334,13 +318,10 @@ export function GeneralPanel({
         <Row class="w-full gap-4 items-center">
           <Column class="flex-1 min-w-0 gap-1">
             <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
-              {tx('Application Index', '应用索引')}
+              {t('settings.general.indexTitle')}
             </Text>
             <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
-              {tx(
-                'Rescan installed apps and system preferences',
-                '重新扫描已安装应用和系统偏好设置',
-              )}
+              {t('settings.general.indexHint')}
             </Text>
           </Column>
           <KitButton
@@ -350,7 +331,7 @@ export function GeneralPanel({
             onClick={actions.reloadIndex}
           >
             <Text style={{ fontFamily: geist }} class="text-[12px] font-medium">
-              {tx('Reload Index', '重新索引')}
+              {t('settings.general.indexReload')}
             </Text>
           </KitButton>
         </Row>

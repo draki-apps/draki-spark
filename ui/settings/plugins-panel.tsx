@@ -10,21 +10,18 @@ import {
 import { KitButton, KitInput } from '@draki/gpui-kit';
 import { CheckCircleIcon, QuestionIcon } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
 import { helpButton, onOffToggle } from './bits';
 import { CARD, FIELD, HINT, SEG, SEG_TRACK, TITLE } from './styles';
 
-type Tx = (english: string, chinese: string) => unknown;
-
 export function PluginsPanel({
-  tx,
   pluginFilter,
   setPluginFilter,
   tokenDraft,
   setTokenDraft,
   pluginMatches,
 }: {
-  tx: Tx;
   pluginFilter: { eq: (value: string) => BoolExpr };
   setPluginFilter: (value: string) => unknown;
   tokenDraft: unknown;
@@ -33,6 +30,7 @@ export function PluginsPanel({
     toLower: () => { eq: (value: string) => BoolExpr };
   }) => BoolExpr;
 }) {
+  const { t } = useSparkI18n();
   return (
     <Column class="w-full gap-3.5">
       <Row class="w-full items-center">
@@ -47,7 +45,7 @@ export function PluginsPanel({
                 style={{ fontFamily: geist }}
                 class="text-[11px] font-medium"
               >
-                {tx('All', '全部')}
+                {t('settings.plugins.all')}
               </Text>
             </Button>
             <Button
@@ -59,7 +57,7 @@ export function PluginsPanel({
                 style={{ fontFamily: geist }}
                 class="text-[11px] font-medium"
               >
-                {tx('Core', '核心')}
+                {t('settings.plugins.core')}
               </Text>
             </Button>
             <Button
@@ -71,7 +69,7 @@ export function PluginsPanel({
                 style={{ fontFamily: geist }}
                 class="text-[11px] font-medium"
               >
-                WASM
+                {t('settings.plugins.wasm')}
               </Text>
             </Button>
           </Row>
@@ -79,7 +77,7 @@ export function PluginsPanel({
         <Spacer />
         {helpButton(
           'spark-plugins-all-help-btn',
-          tx('All Guides', '全部指南'),
+          t('settings.plugins.allGuides'),
           actions.openHelp('index'),
         )}
       </Row>
@@ -90,7 +88,7 @@ export function PluginsPanel({
           .branch(
             <Container class="w-full px-4 py-3.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
-                {tx('No plugins in this group', '这个分组里没有插件')}
+                {t('settings.plugins.emptyGroup')}
               </Text>
             </Container>,
             <Column class="w-full">
@@ -178,13 +176,10 @@ export function PluginsPanel({
         <Column class="w-full gap-3">
           <Column class="gap-1">
             <Text style={{ fontFamily: geist }} class={TITLE}>
-              {tx('Browser Sources', '浏览器来源')}
+              {t('settings.plugins.browserSources')}
             </Text>
             <Text style={{ fontFamily: geist }} class={HINT}>
-              {tx(
-                'Choose which browsers appear in Bookmarks and History',
-                '选择哪些浏览器出现在书签和历史记录中',
-              )}
+              {t('settings.plugins.browserHint')}
             </Text>
           </Column>
           <Column class="w-full gap-2">
@@ -219,7 +214,7 @@ export function PluginsPanel({
               style={{ fontFamily: geist }}
               class={`${TITLE} flex-1 min-w-0 truncate`}
             >
-              {tx('GitHub Token', 'GitHub 令牌')}
+              {t('settings.plugins.githubToken')}
             </Text>
             {model.github_token_saved.branch(
               <Row class="shrink-0 gap-1.5 items-center">
@@ -231,7 +226,7 @@ export function PluginsPanel({
                   style={{ fontFamily: geist }}
                   class="text-[11px] text-[#1e8241]"
                 >
-                  {tx('Saved', '已保存')}
+                  {t('settings.plugins.saved')}
                 </Text>
               </Row>,
             )}
@@ -257,7 +252,7 @@ export function PluginsPanel({
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium text-white"
               >
-                {tx('Save', '保存')}
+                {t('settings.plugins.save')}
               </Text>
             </KitButton>
           </Row>

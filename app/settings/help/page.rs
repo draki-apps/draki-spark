@@ -20,8 +20,14 @@ impl Default for State {
             snippet_count: 0,
             quicklink_count: 0,
             mark_count: 0,
-            help_title_en: "Help & Guides".to_string(),
-            help_title_zh: "帮助文档".to_string(),
+            help_title_en: spark_core::i18n::t_for(
+                spark_core::i18n::DEFAULT_LOCALE,
+                "help.indexTitle",
+            ),
+            help_title_zh: spark_core::i18n::t_for(
+                spark_core::i18n::ZH_CN_LOCALE,
+                "help.indexTitle",
+            ),
         }
     }
 }

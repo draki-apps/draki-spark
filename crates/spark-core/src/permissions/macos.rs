@@ -5,7 +5,7 @@
 use std::ffi::c_void;
 use std::process::{Command, Stdio};
 
-use super::{OsPermissionStatus, PermissionState};
+use super::{OsPermissionStatus, PermissionState, localized_permission_card};
 
 const ACCESSIBILITY_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
@@ -44,50 +44,30 @@ unsafe extern "C" {
 
 pub(super) fn list_permissions() -> Vec<OsPermissionStatus> {
     vec![
-        OsPermissionStatus {
-            id: "accessibility".to_string(),
-            title_en: "Accessibility".to_string(),
-            title_zh: "辅助功能".to_string(),
-            description_en: "Required for window tiling, the window switcher, menu bar search, and text-field detection.".to_string(),
-            description_zh: "窗口管理、窗口切换、菜单栏搜索与输入框感知必需。".to_string(),
-            features_en: "Window control · Focus context".to_string(),
-            features_zh: "窗口控制 · 输入框上下文".to_string(),
-            status: accessibility_status(),
-            settings_url: ACCESSIBILITY_URL.to_string(),
-        },
-        OsPermissionStatus {
-            id: "automation".to_string(),
-            title_en: "Automation (Apple Events)".to_string(),
-            title_zh: "自动化（Apple Events）".to_string(),
-            description_en: "Lets Spark read active Finder selections, live browser tabs, and open terminals.".to_string(),
-            description_zh: "允许读取访达选中文件、浏览器当前标签，以及在终端运行命令。".to_string(),
-            features_en: "Finder · Browser Tabs · Terminal".to_string(),
-            features_zh: "访达 · 浏览器标签 · 终端".to_string(),
-            status: PermissionState::Unknown,
-            settings_url: AUTOMATION_URL.to_string(),
-        },
-        OsPermissionStatus {
-            id: "full_disk_access".to_string(),
-            title_en: "Full Disk Access".to_string(),
-            title_zh: "完全磁盘访问权限".to_string(),
-            description_en: "Optional. Needed to index Safari bookmarks and history.".to_string(),
-            description_zh: "可选。用于读取 Safari 书签与历史记录。".to_string(),
-            features_en: "Safari Bookmarks · Safari History".to_string(),
-            features_zh: "Safari 书签 · Safari 历史记录".to_string(),
-            status: full_disk_access_status(),
-            settings_url: FULL_DISK_URL.to_string(),
-        },
-        OsPermissionStatus {
-            id: "screen_recording".to_string(),
-            title_en: "Screen Recording".to_string(),
-            title_zh: "屏幕录制".to_string(),
-            description_en: "Optional. Only needed for interactive region OCR. Color picker uses NSColorSampler without it.".to_string(),
-            description_zh: "可选。仅用于区域截图识字与扫码；屏幕拾色无需此权限。".to_string(),
-            features_en: "Screen OCR · QR Capture".to_string(),
-            features_zh: "截图识字 · 屏幕扫码".to_string(),
-            status: screen_recording_status(),
-            settings_url: SCREEN_CAPTURE_URL.to_string(),
-        },
+        localized_permission_card(
+            "accessibility",
+            "accessibility",
+            accessibility_status(),
+            ACCESSIBILITY_URL,
+        ),
+        localized_permission_card(
+            "automation",
+            "automation",
+            PermissionState::Unknown,
+            AUTOMATION_URL,
+        ),
+        localized_permission_card(
+            "full_disk_access",
+            "fullDiskAccess",
+            full_disk_access_status(),
+            FULL_DISK_URL,
+        ),
+        localized_permission_card(
+            "screen_recording",
+            "screenRecording",
+            screen_recording_status(),
+            SCREEN_CAPTURE_URL,
+        ),
     ]
 }
 

@@ -16,13 +16,13 @@ import {
   TrashIcon,
 } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
 import { chip, helpButton } from './bits';
 import { CARD, FIELD, HINT, MUTED, SNIPPET_PLACEHOLDER, TITLE } from './styles';
 
-type Tx = (english: string, chinese: string) => unknown;
-
-export function SnippetsPanel({ tx }: { tx: Tx }) {
+export function SnippetsPanel() {
+  const { t } = useSparkI18n();
   return (
     <Column class="w-full gap-3.5">
       <Container class={CARD}>
@@ -30,10 +30,10 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
           <Row class="w-full items-center">
             {model.snippet_id.isEmpty().branch(
               <Text style={{ fontFamily: geist }} class={TITLE}>
-                {tx('New Snippet', '新建片段')}
+                {t('settings.snippets.new')}
               </Text>,
               <Text style={{ fontFamily: geist }} class={TITLE}>
-                {tx('Edit Snippet', '编辑片段')}
+                {t('settings.snippets.edit')}
               </Text>,
             )}
             <Spacer />
@@ -42,18 +42,18 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
               onClick={batch(actions.clearSnippetDraft, focus('snippet-name'))}
             >
               <Text style={{ fontFamily: geist }} class={HINT}>
-                {tx('Clear', '清空')}
+                {t('settings.snippets.clear')}
               </Text>
             </Button>
           </Row>
           <Row class="w-full gap-3">
             <Column class="flex-1 min-w-0 gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
-                {tx('Name', '名称')}
+                {t('settings.snippets.name')}
               </Text>
               <KitInput
                 id="snippet-name"
-                placeholder="Daily Standup"
+                placeholder={t('settings.snippets.namePlaceholder')}
                 value={model.snippet_name}
                 onChange={actions.setSnippetName}
                 className={FIELD}
@@ -61,11 +61,11 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
             </Column>
             <Column class="flex-1 min-w-0 gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
-                {tx('Keywords', '关键词')}
+                {t('settings.snippets.keywords')}
               </Text>
               <KitInput
                 id="snippet-keywords"
-                placeholder="standup, daily"
+                placeholder={t('settings.snippets.keywordsPlaceholder')}
                 value={model.snippet_keywords}
                 onChange={actions.setSnippetKeywords}
                 className={FIELD}
@@ -74,12 +74,12 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
           </Row>
           <Column class="w-full gap-1.5">
             <Text style={{ fontFamily: geist }} class={HINT}>
-              {tx('Snippet Body', '片段正文')}
+              {t('settings.snippets.body')}
             </Text>
             <Container class="w-full h-[88px] px-2.5 py-2 rounded-[10px] bg-[#f1f4f7]/90 dark:bg-white/6 border border-[#151618]/10 dark:border-white/12 overflow-hidden">
               <TextEditor
                 content={model.snippet_body}
-                placeholder="Date: {date}"
+                placeholder={t('settings.snippets.bodyPlaceholder')}
                 onAction={actions.setSnippetBody}
                 class="text-[12px]"
               />
@@ -106,7 +106,7 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium text-white"
               >
-                {tx('Save Snippet', '保存片段')}
+                {t('settings.snippets.save')}
               </Text>
             </KitButton>
           </Row>
@@ -115,14 +115,11 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
       <Container class={CARD}>
         <Column class="w-full gap-3">
           <Text style={{ fontFamily: geist }} class={TITLE}>
-            {tx(
-              'Import VS Code / Neovim Snippets',
-              '导入 VS Code / Neovim 片段',
-            )}
+            {t('settings.snippets.importTitle')}
           </Text>
           {model.snippet_sources.isEmpty().branch(
             <Text style={{ fontFamily: geist }} class={HINT}>
-              {tx('No snippet directories found', '没有找到片段目录')}
+              {t('settings.snippets.noDirectories')}
             </Text>,
             <Column class="w-full gap-2">
               {model.snippet_sources.each(
@@ -150,7 +147,7 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
                           style={{ fontFamily: geist }}
                           class="text-[12px] font-medium text-white"
                         >
-                          {tx('Import', '导入')}
+                          {t('settings.snippets.importAction')}
                         </Text>
                       </KitButton>
                       <KitButton
@@ -163,7 +160,7 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
                           style={{ fontFamily: geist }}
                           class="text-[12px] font-medium"
                         >
-                          {tx('Open JSON', '打开 JSON')}
+                          {t('settings.snippets.openJson')}
                         </Text>
                       </KitButton>
                     </Row>
@@ -177,18 +174,18 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
       </Container>
       <Row class="w-full px-1 gap-2 items-center">
         <Text style={{ fontFamily: geist }} class={HINT}>
-          {tx('Saved to snippets.json', '已保存到 snippets.json')}
+          {t('settings.snippets.savedTo')}
         </Text>
         <Spacer />
         {helpButton(
           'spark-snippets-help-btn',
-          tx('Help', '帮助'),
+          t('settings.nav.help'),
           actions.openHelp('snippets'),
         )}
         <KitButton variant="glass" size="sm" onClick={actions.openSnippetsFile}>
           <Row class="gap-1.5 items-center">
             <Text style={{ fontFamily: geist }} class="text-[12px] font-medium">
-              {tx('Open JSON', '打开 JSON')}
+              {t('settings.snippets.openJson')}
             </Text>
             <ArrowSquareOutIcon className={`size-3.5 ${MUTED}`} />
           </Row>
@@ -196,7 +193,7 @@ export function SnippetsPanel({ tx }: { tx: Tx }) {
       </Row>
       {model.snippets.isEmpty().branch(
         <Text style={{ fontFamily: geist }} class={HINT}>
-          {tx('No snippets yet', '还没有片段')}
+          {t('settings.snippets.empty')}
         </Text>,
         <Container class="w-full rounded-xl overflow-hidden bg-white/84 dark:bg-white/5 border border-[#151618]/8 dark:border-white/10">
           <Column class="w-full">

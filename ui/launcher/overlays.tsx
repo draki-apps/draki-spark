@@ -11,11 +11,11 @@ import { KitButton, KitDialog, KitInput } from '@draki/gpui-kit';
 import { WarningCircleIcon } from '@phosphor-icons/react/ssr';
 import { actions, model } from '../../app/.draki/page.gen';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { CHOICE_BTN, FIELD, HINT } from './styles';
 
-type Tx = (english: string, chinese: string) => unknown;
-
-export function LauncherOverlays({ tx }: { tx: Tx }) {
+export function LauncherOverlays() {
+  const { t } = useSparkI18n();
   return (
     <>
       {model.show_snippet_fill.branch(
@@ -37,7 +37,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                   style={{ fontFamily: geistMono }}
                   class="text-[10px] text-[#8b8e95]"
                 >
-                  Tab / ⇧Tab switch · ↵ copy · Esc cancel
+                  {t('snippetFill.hint')}
                 </Text>
               </Row>
               <Container
@@ -172,14 +172,14 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                   style={{ fontFamily: geist }}
                   class="text-[14px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
                 >
-                  Vim / Leap
+                  {t('cheatsheet.title')}
                 </Text>
                 <Spacer />
                 <Text
                   style={{ fontFamily: geistMono }}
                   class="text-[10px] text-[#8b8e95]"
                 >
-                  Shift+/
+                  {t('cheatsheet.shortcut')}
                 </Text>
               </Row>
               <Row class="w-full gap-4 items-start">
@@ -188,52 +188,52 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                     style={{ fontFamily: geist }}
                     class="text-[11px] font-semibold text-[#b45309] dark:text-[#fbbf24]"
                   >
-                    {tx('Normal', '普通模式')}
+                    {t('cheatsheet.normalTitle')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    i / Insert
+                    {t('cheatsheet.normalInsert')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Jump: 1–9 left list
+                    {t('cheatsheet.normalJumpLeft')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Jump: T–N right dir preview · m / ' marks
+                    {t('cheatsheet.normalJumpRightMarks')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Instant: Q–R query toggles
+                    {t('cheatsheet.normalQueryToggles')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Instant: A–G footer actions
+                    {t('cheatsheet.normalFooterActions')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Instant: Space control / preview
+                    {t('cheatsheet.normalSpaceControl')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Tab / ⇧Tab mode and tool switch
+                    {t('cheatsheet.normalTabSwitch')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    ⌘K Action Drawer
+                    {t('cheatsheet.normalActionDrawer')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    j k Down / up
+                    {t('cheatsheet.normalMove')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    h l Back / preview
+                    {t('cheatsheet.normalPreview')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    0 G First / last
+                    {t('cheatsheet.normalEnds')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Ctrl+f b Page
+                    {t('cheatsheet.normalPage')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Ctrl+d u Half page
+                    {t('cheatsheet.normalHalfPage')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Ctrl+o i Jump list
+                    {t('cheatsheet.normalJumpList')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Space Preview · y Yank
+                    {t('cheatsheet.normalPreviewYank')}
                   </Text>
                 </Column>
                 <Column class="w-full gap-1">
@@ -241,22 +241,22 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                     style={{ fontFamily: geist }}
                     class="text-[11px] font-semibold text-[#005cd4] dark:text-[#8ec4ff]"
                   >
-                    {tx('Insert', '插入模式')}
+                    {t('cheatsheet.insertTitle')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Ctrl+[ Normal
+                    {t('cheatsheet.insertNormal')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Ctrl+n j Down
+                    {t('cheatsheet.insertDown')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Ctrl+p k Up
+                    {t('cheatsheet.insertUp')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Ctrl+u Clear query
+                    {t('cheatsheet.insertClear')}
                   </Text>
                   <Text style={{ fontFamily: geist }} class={HINT}>
-                    Esc Normal, then hide
+                    {t('cheatsheet.insertEscape')}
                   </Text>
                 </Column>
               </Row>
@@ -265,20 +265,16 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
         </Container>,
       )}
 
-      {/* Dedicated First-Run Hotkey Onboarding Dialog (separate from Settings) */}
       <KitDialog
         open={model.show_onboarding}
         onClose={batch(
           actions.onboardingAction('dismiss'),
           focus('spark-query'),
         )}
-        title="Choose your launcher hotkey"
+        title={t('onboarding.title')}
         description={model.hotkey_guidance
           .isEmpty()
-          .select(
-            'Replace macOS Spotlight (Cmd+Space) or keep Spotlight and bind another shortcut.',
-            model.hotkey_guidance,
-          )}
+          .select(t('onboarding.description'), model.hotkey_guidance)}
         footer={
           <Row class="w-full items-center">
             <KitButton
@@ -294,7 +290,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium"
               >
-                Not now
+                {t('onboarding.notNow')}
               </Text>
             </KitButton>
             <Spacer />
@@ -307,7 +303,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium text-white"
               >
-                Replace Spotlight (Cmd+Space)
+                {t('onboarding.replaceSpotlight')}
               </Text>
             </KitButton>
           </Row>
@@ -322,7 +318,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                   style={{ fontFamily: geist }}
                   class="text-[12px] text-[#8a4b00] dark:text-[#f5a756]"
                 >
-                  Cmd+Space currently belongs to Spotlight or Input Sources.
+                  {t('onboarding.conflict')}
                 </Text>
               </Row>
             </Container>,
@@ -332,7 +328,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
               style={{ fontFamily: geist }}
               class="text-[12px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
             >
-              Or keep Spotlight and use a custom hotkey:
+              {t('onboarding.customHeading')}
             </Text>
             <Row class="w-full gap-1.5 flex-wrap items-center">
               <KitButton
@@ -386,7 +382,7 @@ export function LauncherOverlays({ tx }: { tx: Tx }) {
                   style={{ fontFamily: geist }}
                   class="text-[12px] font-medium"
                 >
-                  Keyboard Settings
+                  {t('onboarding.keyboardSettings')}
                 </Text>
               </KitButton>
             </Row>

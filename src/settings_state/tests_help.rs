@@ -191,3 +191,68 @@ fn every_core_and_bundled_plugin_maps_to_unified_help_route_and_mdx_file() {
         "ALL_HELP_DOCS entry count in ui/help/registry.ts must match HELP_INDEX"
     );
 }
+
+#[test]
+fn help_topics_resolve_from_locale_files_and_ts_sources_have_no_inline_translations() {
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    assert!(
+        !manifest_dir.join("ui").join("i18n").exists(),
+        "legacy inline TypeScript translation directory `ui/i18n/` must remain removed"
+    );
+
+    for id in help::all_help_ids() {
+        let title_key = format!("help.titles.{id}");
+        let summary_key = format!("help.summaries.{id}");
+        for locale in ["en", "zh-CN"] {
+            let title = spark_core::i18n::t_for(locale, &title_key);
+            let summary = spark_core::i18n::t_for(locale, &summary_key);
+            assert!(
+                !title.is_empty() && title != title_key,
+                "missing `{title_key}` in locale `{locale}`"
+            );
+            assert!(
+                !summary.is_empty() && summary != summary_key,
+                "missing `{summary_key}` in locale `{locale}`"
+            );
+        }
+    }
+
+    // Walk `app/` and `ui/` `.ts`/`.tsx` source files to ensure inline `tx(...)` and CJK literals never return.
+    fn collect_ts_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read ts dir") {
+            let path = entry.expect("ts dir entry").path();
+            if path.file_name().and_then(|n| n.to_str()) == Some(".draki") {
+                continue;
+            }
+            if path.is_dir() {
+                collect_ts_files(&path, out);
+            } else if matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("ts" | "tsx")
+            ) {
+                out.push(path);
+            }
+        }
+    }
+
+    let mut ts_files = Vec::new();
+    collect_ts_files(&manifest_dir.join("app"), &mut ts_files);
+    collect_ts_files(&manifest_dir.join("ui"), &mut ts_files);
+    assert!(!ts_files.is_empty());
+
+    for file in ts_files {
+        let rel = file.strip_prefix(&manifest_dir).unwrap_or(&file);
+        let src = std::fs::read_to_string(&file).expect("read ts file");
+        assert!(
+            !src.contains("tx("),
+            "inline bilingual `tx(...)` helper found in {}",
+            rel.display()
+        );
+        assert!(
+            !src.chars()
+                .any(|ch| ('\u{4E00}'..='\u{9FFF}').contains(&ch)),
+            "inline CJK translation string found in {}; move translations to locales/*.json",
+            rel.display()
+        );
+    }
+}

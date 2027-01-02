@@ -159,7 +159,7 @@ fn main() {
             .with_close_policy(draki_plugin_multi_window::ClosePolicy::KeepAlive),
     )
     .expect("multi-window config");
-    let i18n = draki_plugin_i18n::I18nPlugin::new("en").expect("i18n plugin");
+    let i18n = spark_core::i18n::plugin();
 
     builder
         .plugin(multi_window)

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{DEFAULT_LOCALE, FormatValue, ZH_CN_LOCALE, format_for, t_for};
 use crate::model::{ItemAction, ItemKind, SearchItem};
 
 mod cache;
@@ -57,6 +58,28 @@ pub struct OsPermissionStatus {
 
 /// Historical name for [`OsPermissionStatus`].
 pub type OsPermissionCard = OsPermissionStatus;
+
+pub(crate) fn localized_permission_card(
+    id: &str,
+    i18n_prefix: &str,
+    status: PermissionState,
+    settings_url: &str,
+) -> OsPermissionStatus {
+    let title_key = format!("permissions.{i18n_prefix}Title");
+    let desc_key = format!("permissions.{i18n_prefix}Description");
+    let feat_key = format!("permissions.{i18n_prefix}Features");
+    OsPermissionStatus {
+        id: id.to_string(),
+        title_en: t_for(DEFAULT_LOCALE, &title_key),
+        title_zh: t_for(ZH_CN_LOCALE, &title_key),
+        description_en: t_for(DEFAULT_LOCALE, &desc_key),
+        description_zh: t_for(ZH_CN_LOCALE, &desc_key),
+        features_en: t_for(DEFAULT_LOCALE, &feat_key),
+        features_zh: t_for(ZH_CN_LOCALE, &feat_key),
+        status,
+        settings_url: settings_url.to_string(),
+    }
+}
 
 /// Drops the cached probe so the next read hits the operating system.
 pub fn invalidate_os_permission_cache() {
@@ -218,25 +241,36 @@ fn guidance_copy(
     plugin_name: &str,
     zh: bool,
 ) -> (String, String, String) {
-    if zh {
+    let (locale, perm_title, perm_desc) = if zh {
         (
-            format!("授予「{}」权限以使用{plugin_name}", perm.title_zh),
-            format!(
-                "{}。按回车打开系统设置",
-                perm.description_zh.trim().trim_end_matches('。')
-            ),
-            "需要权限".to_string(),
+            ZH_CN_LOCALE,
+            perm.title_zh.as_str(),
+            perm.description_zh
+                .trim()
+                .trim_end_matches(['.', '\u{3002}']),
         )
     } else {
         (
-            format!("Grant {} for {plugin_name}", perm.title_en),
-            format!(
-                "{}. Press Enter to open System Settings",
-                perm.description_en.trim().trim_end_matches('.')
-            ),
-            "Permission".to_string(),
+            DEFAULT_LOCALE,
+            perm.title_en.as_str(),
+            perm.description_en.trim().trim_end_matches('.'),
         )
-    }
+    };
+    let title = format_for(
+        locale,
+        "permissions.guidanceTitle",
+        &[
+            ("permission", FormatValue::from(perm_title)),
+            ("plugin", FormatValue::from(plugin_name)),
+        ],
+    );
+    let subtitle = format_for(
+        locale,
+        "permissions.guidanceSubtitle",
+        &[("description", FormatValue::from(perm_desc))],
+    );
+    let badge = t_for(locale, "permissions.guidanceBadge");
+    (title, subtitle, badge)
 }
 
 fn load_permission_cards() -> Vec<OsPermissionStatus> {
@@ -252,15 +286,10 @@ fn load_permission_cards() -> Vec<OsPermissionStatus> {
 
 #[cfg(not(target_os = "macos"))]
 fn non_macos_permissions() -> Vec<OsPermissionStatus> {
-    vec![OsPermissionStatus {
-        id: "desktop-integration".to_string(),
-        title_en: "Desktop Permissions".to_string(),
-        title_zh: "桌面系统权限".to_string(),
-        description_en: "macOS TCC privacy prompts are not required on this platform.".to_string(),
-        description_zh: "当前操作系统不需要 macOS TCC 隐私授权。".to_string(),
-        features_en: "Files · Clipboard · Plugins".to_string(),
-        features_zh: "文件 · 剪贴板 · 插件".to_string(),
-        status: PermissionState::NotApplicable,
-        settings_url: String::new(),
-    }]
+    vec![localized_permission_card(
+        "desktop-integration",
+        "desktopIntegration",
+        PermissionState::NotApplicable,
+        "",
+    )]
 }

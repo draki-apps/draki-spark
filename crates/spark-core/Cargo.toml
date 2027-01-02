@@ -8,6 +8,7 @@ description = "GUI-free domain engine for Draki Spark: search, calculator, apps,
 [dependencies]
 anyhow.workspace = true
 dirs.workspace = true
+draki-plugin-i18n.workspace = true
 nucleo-matcher.workspace = true
 numbat.workspace = true
 reqwest.workspace = true

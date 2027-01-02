@@ -247,7 +247,11 @@ fn system_commands_render_bilingual_titles() {
     );
     assert_eq!(command_item_for_locale(lock, 10, true).title, "锁定屏幕");
     for cmd in COMMANDS {
-        assert!(!cmd.title_zh.is_empty());
-        assert!(!cmd.subtitle_zh.is_empty());
+        let en_item = command_item_for_locale(cmd, 10, false);
+        let zh_item = command_item_for_locale(cmd, 10, true);
+        assert!(!en_item.title.is_empty() && en_item.title != cmd.title_key);
+        assert!(!en_item.subtitle.is_empty() && en_item.subtitle != cmd.subtitle_key);
+        assert!(!zh_item.title.is_empty() && zh_item.title != cmd.title_key);
+        assert!(!zh_item.subtitle.is_empty() && zh_item.subtitle != cmd.subtitle_key);
     }
 }

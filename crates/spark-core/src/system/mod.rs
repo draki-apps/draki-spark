@@ -3,6 +3,7 @@
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
+use crate::i18n::{DEFAULT_LOCALE, ZH_CN_LOCALE, t_for};
 use crate::model::{ItemAction, ItemKind, SearchItem};
 
 use catalog::COMMANDS;
@@ -63,14 +64,15 @@ fn score_command<'a>(
     matcher: &mut Matcher,
     buffer: &mut Vec<char>,
 ) -> Option<(i64, &'a SystemCommand)> {
+    let en_title = t_for(DEFAULT_LOCALE, command.title_key);
     let mut best: Option<u32> = None;
-    consider_field(command.title, pattern, matcher, buffer, &mut best);
+    consider_field(&en_title, pattern, matcher, buffer, &mut best);
     consider_field(command.id, pattern, matcher, buffer, &mut best);
     for keyword in command.keywords {
         consider_field(keyword, pattern, matcher, buffer, &mut best);
     }
     let id_exact = command.id.eq_ignore_ascii_case(query);
-    let title_exact = command.title.eq_ignore_ascii_case(query);
+    let title_exact = en_title.eq_ignore_ascii_case(query);
     let keyword_exact = command
         .keywords
         .iter()
@@ -133,15 +135,11 @@ fn command_item(command: &SystemCommand, score: i64) -> SearchItem {
 }
 
 fn command_item_for_locale(command: &SystemCommand, score: i64, zh: bool) -> SearchItem {
+    let locale = if zh { ZH_CN_LOCALE } else { DEFAULT_LOCALE };
     SearchItem {
         id: format!("system:{}", command.id),
-        title: if zh { command.title_zh } else { command.title }.to_string(),
-        subtitle: if zh {
-            command.subtitle_zh
-        } else {
-            command.subtitle
-        }
-        .to_string(),
+        title: t_for(locale, command.title_key),
+        subtitle: t_for(locale, command.subtitle_key),
         kind: ItemKind::SystemCommand,
         icon_key: command.icon_key.to_string(),
         path: None,
@@ -153,7 +151,6 @@ fn command_item_for_locale(command: &SystemCommand, score: i64, zh: bool) -> Sea
             command_id: command.id.to_string(),
         },
         secondary_actions: Vec::new(),
-
         control: None,
     }
 }

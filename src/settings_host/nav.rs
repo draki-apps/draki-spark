@@ -1,5 +1,9 @@
 use std::sync::{Mutex, OnceLock};
 
+fn default_help_title(locale: &str) -> String {
+    spark_core::i18n::t_for(locale, "help.indexTitle")
+}
+
 #[derive(Debug, Clone)]
 struct SettingsNavState {
     active_tab: String,
@@ -13,8 +17,8 @@ impl Default for SettingsNavState {
         Self {
             active_tab: "general".to_string(),
             return_to_help_index: false,
-            help_title_en: "Help & Guides".to_string(),
-            help_title_zh: "帮助文档".to_string(),
+            help_title_en: default_help_title(spark_core::i18n::DEFAULT_LOCALE),
+            help_title_zh: default_help_title(spark_core::i18n::ZH_CN_LOCALE),
         }
     }
 }
@@ -49,12 +53,12 @@ pub fn current_settings_tab() -> String {
 pub fn save_help_titles(title_en: &str, title_zh: &str) {
     let mut guard = crate::runtime_bridge::lock_mutex(nav_state());
     guard.help_title_en = if title_en.trim().is_empty() {
-        "Help & Guides".to_string()
+        default_help_title(spark_core::i18n::DEFAULT_LOCALE)
     } else {
         title_en.trim().to_string()
     };
     guard.help_title_zh = if title_zh.trim().is_empty() {
-        "帮助文档".to_string()
+        default_help_title(spark_core::i18n::ZH_CN_LOCALE)
     } else {
         title_zh.trim().to_string()
     };

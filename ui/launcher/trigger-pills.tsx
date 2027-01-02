@@ -39,6 +39,7 @@ import Youtube from '@thesvg/react/youtube';
 import { SiGoogle } from 'react-icons/si';
 import { model } from '../../app/.draki/page.gen';
 import { geist } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { logoPill } from './pills';
 import {
   DUCK_PILL,
@@ -51,10 +52,10 @@ import {
   YOUTUBE_PILL,
 } from './styles';
 
-type Tx = (english: string, chinese: string) => unknown;
 const ICON = `size-3.5 ${INK_ICON}`;
 
-export function TriggerPills({ tx }: { tx: Tx }) {
+export function TriggerPills() {
+  const { t } = useSparkI18n();
   return model.trigger_kind
     .eq('none')
     .branch(
@@ -65,7 +66,7 @@ export function TriggerPills({ tx }: { tx: Tx }) {
           logoPill(
             GOOGLE_PILL,
             <SiGoogle className="size-3.5 text-[#4285F4]" />,
-            tx('Google', '谷歌'),
+            t('triggers.googleLabel'),
           ),
           model.trigger_kind
             .eq('duckduckgo')
@@ -76,7 +77,7 @@ export function TriggerPills({ tx }: { tx: Tx }) {
                   variant="mono"
                   className="size-3.5 text-[#DE5833]"
                 />,
-                tx('DuckDuckGo', 'DuckDuckGo'),
+                t('triggers.ddgLabel'),
               ),
               model.trigger_kind
                 .eq('github')
@@ -105,7 +106,7 @@ export function TriggerPills({ tx }: { tx: Tx }) {
                             />,
                             'YouTube',
                           ),
-                          <DynamicTriggerPill tx={tx} />,
+                          <DynamicTriggerPill />,
                         ),
                     ),
                 ),
@@ -122,10 +123,11 @@ function SearchMark() {
   );
 }
 
-function DynamicTriggerPill({ tx }: { tx: Tx }) {
+function DynamicTriggerPill() {
+  const { t } = useSparkI18n();
   const label = model.trigger_kind
     .eq('files')
-    .select(tx('Files', '文件'), model.trigger_label);
+    .select(t('triggers.filesLabel'), model.trigger_label);
   return (
     <Container data-testid="spark-trigger-pill" class={TONE_NEUTRAL_PILL}>
       <Row class="gap-1.5 items-center">

@@ -1,11 +1,11 @@
 import { type BoolExpr, Column, Container, Row, Text } from '@draki/core';
 import { KitButton } from '@draki/gpui-kit';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { type SparkI18nHandle, useSparkI18n } from '../../app/i18n.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
 import { helpButton } from './bits';
 import { CARD, HINT, TITLE } from './styles';
 
-type Tx = (english: string, chinese: string) => unknown;
 type StatusExpr = { eq: (value: string) => BoolExpr };
 
 const GRANTED =
@@ -17,8 +17,9 @@ const MANAGED =
 const TAG =
   'px-2 py-0.5 rounded-full bg-[#eef3f7] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10';
 
-export function PermissionsPanel({ tx }: { tx: Tx }) {
-  const zh = model.effective_locale.eq('zh-CN');
+export function PermissionsPanel() {
+  const i18n = useSparkI18n();
+  const { t, pick } = i18n;
   const capable = model.plugins.filter(plugin =>
     plugin.enabled
       .and(plugin.category.toLower().eq('wasm'))
@@ -35,11 +36,11 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
               style={{ fontFamily: geist }}
               class={`${TITLE} flex-1 min-w-0 truncate`}
             >
-              {tx('System Permissions', '系统权限')}
+              {t('settings.permissions.systemTitle')}
             </Text>
             {helpButton(
               'spark-permissions-help-btn',
-              tx('Help', '帮助'),
+              t('settings.nav.help'),
               actions.openHelp('permissions'),
             )}
             <KitButton
@@ -52,15 +53,12 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium"
               >
-                {tx('Refresh', '刷新状态')}
+                {t('settings.permissions.refresh')}
               </Text>
             </KitButton>
           </Row>
           <Text style={{ fontFamily: geist }} class={HINT}>
-            {tx(
-              'Window tiling (wm), the switcher (win), and menu search (menu) need Accessibility on macOS.',
-              '窗口平铺（wm）、窗口切换（win）和菜单搜索（menu）在 macOS 上需要辅助功能权限。',
-            )}
+            {t('settings.permissions.macosHint')}
           </Text>
         </Column>
       </Container>
@@ -74,17 +72,20 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
                   style={{ fontFamily: geist }}
                   class={`${TITLE} flex-1 min-w-0 truncate`}
                 >
-                  {zh.select(perm.title_zh, perm.title_en)}
+                  {pick({ en: perm.title_en, 'zh-CN': perm.title_zh })}
                 </Text>
-                {statusPill(perm.status, tx)}
+                {statusPill(perm.status, i18n)}
               </Row>
               <Text style={{ fontFamily: geist }} class={HINT}>
-                {zh.select(perm.description_zh, perm.description_en)}
+                {pick({
+                  en: perm.description_en,
+                  'zh-CN': perm.description_zh,
+                })}
               </Text>
               <Row class="w-full items-center">
                 <Container class={TAG}>
                   <Text style={{ fontFamily: geistMono }} class={HINT}>
-                    {zh.select(perm.features_zh, perm.features_en)}
+                    {pick({ en: perm.features_en, 'zh-CN': perm.features_zh })}
                   </Text>
                 </Container>
               </Row>
@@ -102,7 +103,7 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
                         style={{ fontFamily: geist }}
                         class="text-[12px] font-medium text-white"
                       >
-                        {tx('Grant / Open Settings', '授权 / 前往设置')}
+                        {t('settings.permissions.grantOpenSettings')}
                       </Text>
                     </KitButton>
                   </Row>,
@@ -116,21 +117,15 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
         <Column class="w-full gap-2.5">
           <Column class="gap-1">
             <Text style={{ fontFamily: geist }} class={TITLE}>
-              {tx('Plugin Capability Permissions', '插件能力权限')}
+              {t('settings.permissions.pluginTitle')}
             </Text>
             <Text style={{ fontFamily: geist }} class={HINT}>
-              {tx(
-                'Plugins are default-deny. Badges are the only host access an enabled plugin may use. Turn them off in the Plugins tab.',
-                '插件默认拒绝所有能力。徽章是已启用插件唯一可用的宿主权限，可在「插件」页关闭。',
-              )}
+              {t('settings.permissions.pluginHint')}
             </Text>
           </Column>
           {capable.isEmpty().branch(
             <Text style={{ fontFamily: geist }} class={HINT}>
-              {tx(
-                'No enabled plugins declare host permissions.',
-                '没有已启用的插件声明宿主权限。',
-              )}
+              {t('settings.permissions.noPluginPermissions')}
             </Text>,
             <Column class="w-full gap-2">
               {capable.each(
@@ -175,7 +170,7 @@ export function PermissionsPanel({ tx }: { tx: Tx }) {
   );
 }
 
-function statusPill(status: StatusExpr, tx: Tx) {
+function statusPill(status: StatusExpr, { t }: SparkI18nHandle) {
   return status.eq('granted').branch(
     <Container class={GRANTED}>
       <Text
@@ -183,7 +178,7 @@ function statusPill(status: StatusExpr, tx: Tx) {
         style={{ fontFamily: geist }}
         class="text-[10px] font-semibold text-[#137333] dark:text-[#8ee0aa]"
       >
-        {tx('Granted', '已授权')}
+        {t('settings.permissions.statusGranted')}
       </Text>
     </Container>,
     status.eq('not_applicable').branch(
@@ -193,7 +188,7 @@ function statusPill(status: StatusExpr, tx: Tx) {
           style={{ fontFamily: geist }}
           class="text-[10px] font-semibold text-[#5a5c60] dark:text-[#a1a5ae]"
         >
-          {tx('System Managed', '系统管理')}
+          {t('settings.permissions.statusSystemManaged')}
         </Text>
       </Container>,
       <Container class={DENIED}>
@@ -202,7 +197,7 @@ function statusPill(status: StatusExpr, tx: Tx) {
           style={{ fontFamily: geist }}
           class="text-[10px] font-semibold text-[#9a6200] dark:text-[#f5c16c]"
         >
-          {tx('Not Granted', '未授权')}
+          {t('settings.permissions.statusNotGranted')}
         </Text>
       </Container>,
     ),

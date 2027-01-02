@@ -1,13 +1,13 @@
 import { Column, Container, Row, Switch, Text } from '@draki/core';
 import { KitButton, KitInput } from '@draki/gpui-kit';
 import { geist } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
 import { helpButton } from './bits';
 import { CARD, FIELD, HINT, TITLE } from './styles';
 
-type Tx = (english: string, chinese: string) => unknown;
-
-export function SyncPanel({ tx }: { tx: Tx }) {
+export function SyncPanel() {
+  const { t } = useSparkI18n();
   return (
     <Column class="w-full gap-3.5">
       <Container class={CARD}>
@@ -18,38 +18,35 @@ export function SyncPanel({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class={`${TITLE} flex-1 min-w-0 truncate`}
               >
-                {tx('WebDAV Config Sync', 'WebDAV 配置同步')}
+                {t('settings.sync.cardTitle')}
               </Text>
               {helpButton(
                 'spark-sync-help-btn',
-                tx('Help', '帮助'),
+                t('settings.nav.help'),
                 actions.openHelp('sync'),
               )}
             </Row>
             <Text style={{ fontFamily: geist }} class={HINT}>
-              {tx(
-                'Encrypted totp_vault.enc.json syncs as ciphertext.',
-                '加密的 totp_vault.enc.json 会以密文同步。',
-              )}
+              {t('settings.sync.vaultHint')}
             </Text>
           </Column>
           <Column class="w-full gap-1.5">
             <Text style={{ fontFamily: geist }} class={HINT}>
-              {tx('Server URL', '服务器 URL')}
+              {t('settings.sync.serverUrl')}
             </Text>
             <KitInput
               id="webdav-url"
               data-testid="webdav-url"
               value={model.webdav_server_url}
               onChange={actions.setWebdavServerUrl}
-              placeholder="https://dav.example.com/remote.php/dav/files/user/"
+              placeholder={t('settings.sync.urlPlaceholder')}
               className={FIELD}
             />
           </Column>
           <Row class="w-full gap-3">
             <Column class="flex-1 min-w-0 gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
-                {tx('Username', '用户名')}
+                {t('settings.sync.username')}
               </Text>
               <KitInput
                 id="webdav-user"
@@ -61,7 +58,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
             </Column>
             <Column class="flex-1 min-w-0 gap-1.5">
               <Text style={{ fontFamily: geist }} class={HINT}>
-                {tx('Password', '密码')}
+                {t('settings.sync.password')}
               </Text>
               <KitInput
                 id="webdav-password"
@@ -74,7 +71,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
           </Row>
           <Column class="w-full gap-1.5">
             <Text style={{ fontFamily: geist }} class={HINT}>
-              {tx('Remote Path', '远程路径')}
+              {t('settings.sync.remotePath')}
             </Text>
             <KitInput
               id="webdav-path"
@@ -87,13 +84,10 @@ export function SyncPanel({ tx }: { tx: Tx }) {
           <Row class="w-full gap-4 pt-1 items-center">
             <Column class="flex-1 min-w-0 gap-1">
               <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
-                {tx('Auto-Sync', '自动同步')}
+                {t('settings.sync.auto')}
               </Text>
               <Text style={{ fontFamily: geist }} class={HINT}>
-                {tx(
-                  'Push local changes and pull remote changes in the background',
-                  '在后台推送本地更改并拉取远程更改',
-                )}
+                {t('settings.sync.autoHint')}
               </Text>
             </Column>
             <Container class="shrink-0">
@@ -115,7 +109,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium text-white"
               >
-                {tx('Save', '保存')}
+                {t('settings.sync.save')}
               </Text>
             </KitButton>
             <KitButton
@@ -128,7 +122,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium"
               >
-                {tx('Test Connection', '测试连接')}
+                {t('settings.sync.test')}
               </Text>
             </KitButton>
             <KitButton
@@ -142,7 +136,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium"
               >
-                {tx('Push Now', '立即推送')}
+                {t('settings.sync.pushNow')}
               </Text>
             </KitButton>
             <KitButton
@@ -156,7 +150,7 @@ export function SyncPanel({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium"
               >
-                {tx('Pull & Restore', '拉取并恢复')}
+                {t('settings.sync.pullRestore')}
               </Text>
             </KitButton>
           </Row>

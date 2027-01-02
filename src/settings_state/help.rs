@@ -2,108 +2,67 @@ use super::super::*;
 
 struct HelpMeta {
     id: &'static str,
-    title_en: &'static str,
-    title_zh: &'static str,
     trigger: &'static str,
 }
 
-const fn entry(
-    id: &'static str,
-    title_en: &'static str,
-    title_zh: &'static str,
-    trigger: &'static str,
-) -> HelpMeta {
-    HelpMeta {
-        id,
-        title_en,
-        title_zh,
-        trigger,
-    }
+const fn entry(id: &'static str, trigger: &'static str) -> HelpMeta {
+    HelpMeta { id, trigger }
 }
 
 const HELP_INDEX: &[HelpMeta] = &[
-    entry(
-        "marks",
-        "Global Single-Letter Marks",
-        "全局单字母标记",
-        "mk / '",
-    ),
-    entry(
-        "hotkeys",
-        "Hotkeys & Vim / Leap Mode",
-        "快捷键与 Vim / Leap 模式",
-        "Alt+Space",
-    ),
-    entry("sync", "WebDAV Config Sync", "WebDAV 配置同步", "Sync"),
-    entry(
-        "permissions",
-        "Permissions & Sandbox",
-        "权限与沙箱",
-        "macOS TCC",
-    ),
-    entry("web-search", "Web Search", "网页搜索", "gg / ddg"),
-    entry("calculator", "Calculator & Units", "计算器与单位换算", "="),
-    entry("clipboard", "Clipboard History", "剪贴板历史", "cb"),
-    entry(
-        "files",
-        "File Search, Browsing & Buffer",
-        "文件搜索、目录浏览与缓冲区",
-        "f / ~ / buf",
-    ),
-    entry("ai", "AI Chat & Models", "AI 对话与模型", "gpt"),
-    entry(
-        "archive-compress",
-        "Archive & Compress",
-        "归档与压缩",
-        "zip",
-    ),
-    entry("bitwarden", "Bitwarden", "Bitwarden 密码库", "bw"),
-    entry("bookmarks", "Bookmarks", "浏览器书签", "bm"),
-    entry("browser-history", "Browser History", "浏览器历史", "hist"),
-    entry("browser-tabs", "Browser Tabs", "浏览器标签页", "tab"),
-    entry("case-converter", "Case Converter", "命名格式转换", "case"),
-    entry("color-picker", "Color Picker", "取色器与颜色转换", "color"),
-    entry("devtools", "Devtools", "开发者工具集", "dev"),
-    entry("docker-manager", "Docker", "Docker 容器管理", "dk"),
-    entry("editor-projects", "Editor Projects", "编辑器项目", "proj"),
-    entry("emoji", "Emoji", "Emoji 表情", "em"),
-    entry("github", "GitHub", "GitHub 搜索", "gh"),
-    entry("hash-tools", "Hash & Base64", "哈希校验与 Base64", "hash"),
-    entry("image-tools", "Image Tools", "图片工具", "img"),
-    entry("jwt-cert", "JWT & Certificates", "JWT 与证书解析", "jwt"),
-    entry("k8s-manager", "Kubernetes", "Kubernetes 管理", "k8s"),
-    entry("kill-process", "Kill Process", "结束进程", "kill"),
-    entry("live-grep", "Live Grep", "实时全文检索", "rg"),
-    entry("menu-bar", "Menu Bar Search", "菜单栏搜索", "menu"),
-    entry("ocr-qr", "OCR & QR", "OCR 识字与扫码", "ocr"),
-    entry("os-system", "System", "macOS 系统控制", "sys"),
-    entry("pdf-tools", "PDF Tools", "PDF 工具", "pdf"),
-    entry(
-        "pkg-registry",
-        "Package Registry",
-        "包仓库与依赖审计",
-        "crate",
-    ),
-    entry("port-killer", "Port Killer", "端口查杀", "port"),
-    entry("process-manager", "Process Manager", "进程监控", "top"),
-    entry("qr-code", "QR Code", "二维码生成", "qr"),
-    entry("quicklinks", "Quicklinks", "快速链接", "ql"),
-    entry("snippets", "Snippets", "文本片段", "snip"),
-    entry("ssh-connect", "SSH Connect", "SSH 连接", "ssh"),
-    entry("tailscale", "Tailscale", "Tailscale 节点", "ts"),
-    entry("tmux", "tmux", "tmux 窗格与上下文", "tmux"),
-    entry("totp-vault", "TOTP Vault", "TOTP 加密保险库", "otp"),
-    entry("translate", "Translate", "翻译与词典", "tr"),
-    entry("web-clipper", "Web Clipper", "网页剪藏与链接净化", "clip"),
-    entry("window-manager", "Window Management", "窗口管理", "wm"),
-    entry("window-switcher", "Window Switcher", "窗口切换", "win"),
+    entry("marks", "mk / '"),
+    entry("hotkeys", "Alt+Space"),
+    entry("sync", "Sync"),
+    entry("permissions", "macOS TCC"),
+    entry("web-search", "gg / ddg"),
+    entry("calculator", "="),
+    entry("clipboard", "cb"),
+    entry("files", "f / ~ / buf"),
+    entry("ai", "gpt"),
+    entry("archive-compress", "zip"),
+    entry("bitwarden", "bw"),
+    entry("bookmarks", "bm"),
+    entry("browser-history", "hist"),
+    entry("browser-tabs", "tab"),
+    entry("case-converter", "case"),
+    entry("color-picker", "color"),
+    entry("devtools", "dev"),
+    entry("docker-manager", "dk"),
+    entry("editor-projects", "proj"),
+    entry("emoji", "em"),
+    entry("github", "gh"),
+    entry("hash-tools", "hash"),
+    entry("image-tools", "img"),
+    entry("jwt-cert", "jwt"),
+    entry("k8s-manager", "k8s"),
+    entry("kill-process", "kill"),
+    entry("live-grep", "rg"),
+    entry("menu-bar", "menu"),
+    entry("ocr-qr", "ocr"),
+    entry("os-system", "sys"),
+    entry("pdf-tools", "pdf"),
+    entry("pkg-registry", "crate"),
+    entry("port-killer", "port"),
+    entry("process-manager", "top"),
+    entry("qr-code", "qr"),
+    entry("quicklinks", "ql"),
+    entry("snippets", "snip"),
+    entry("ssh-connect", "ssh"),
+    entry("tailscale", "ts"),
+    entry("tmux", "tmux"),
+    entry("totp-vault", "otp"),
+    entry("translate", "tr"),
+    entry("web-clipper", "clip"),
+    entry("window-manager", "wm"),
+    entry("window-switcher", "win"),
 ];
 
-pub(crate) fn lookup_help_meta(topic: &str) -> Option<(&'static str, &'static str, &'static str)> {
-    HELP_INDEX
-        .iter()
-        .find(|entry| entry.id == topic)
-        .map(|entry| (entry.title_en, entry.title_zh, entry.trigger))
+pub(crate) fn lookup_help_meta(topic: &str) -> Option<(String, String, &'static str)> {
+    let meta = HELP_INDEX.iter().find(|entry| entry.id == topic)?;
+    let key = format!("help.titles.{}", meta.id);
+    let title_en = spark_core::i18n::t_for(spark_core::i18n::DEFAULT_LOCALE, &key);
+    let title_zh = spark_core::i18n::t_for(spark_core::i18n::ZH_CN_LOCALE, &key);
+    Some((title_en, title_zh, meta.trigger))
 }
 
 pub(crate) fn help_route_for(topic: &str) -> Option<String> {
@@ -134,21 +93,25 @@ impl State {
             trimmed
         };
         if target == "index" {
+            let title_en =
+                spark_core::i18n::t_for(spark_core::i18n::DEFAULT_LOCALE, "help.indexTitle");
+            let title_zh =
+                spark_core::i18n::t_for(spark_core::i18n::ZH_CN_LOCALE, "help.indexTitle");
             self.help_topic = target;
-            self.help_title_en = "Help & Guides".to_string();
-            self.help_title_zh = "帮助文档".to_string();
+            crate::runtime_bridge::save_help_titles(&title_en, &title_zh);
+            self.help_title_en = title_en;
+            self.help_title_zh = title_zh;
             self.help_trigger.clear();
             self.help_found = true;
-            crate::runtime_bridge::save_help_titles("Help & Guides", "帮助文档");
             return;
         }
         if let Some((title_en, title_zh, trigger)) = lookup_help_meta(&target) {
             self.help_topic = target.clone();
-            self.help_title_en = title_en.to_string();
-            self.help_title_zh = title_zh.to_string();
+            crate::runtime_bridge::save_help_titles(&title_en, &title_zh);
+            self.help_title_en = title_en;
+            self.help_title_zh = title_zh;
             self.help_trigger = trigger.to_string();
             self.help_found = true;
-            crate::runtime_bridge::save_help_titles(title_en, title_zh);
             if let Some(route) = help_route_for(&target) {
                 crate::runtime_bridge::navigate_settings(&route);
             }

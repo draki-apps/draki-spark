@@ -73,12 +73,11 @@ impl State {
         self.status_toast = formatted;
     }
     fn format_autostart_ui_error(&self, detail: &str) -> String {
-        let prefix = if self.effective_locale.eq_ignore_ascii_case("zh-CN") {
-            "无法更新开机自启"
-        } else {
-            "Could not update Launch at Login"
-        };
-        format!("{prefix}: {detail}")
+        spark_core::i18n::format_for(
+            &self.effective_locale,
+            "errors.autostartUpdate",
+            &[("detail", spark_core::i18n::FormatValue::from(detail))],
+        )
     }
     pub(crate) fn do_toggle_vim_mode(&mut self) {
         self.vim_mode = !self.vim_mode;

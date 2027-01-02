@@ -13,32 +13,27 @@ import { Motion, springs } from '@draki/motion';
 import { CaretRightIcon, FolderOpenIcon } from '@phosphor-icons/react/ssr';
 import { actions, model } from '../../app/.draki/page.gen';
 import { geist } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { secondaryChip } from './glyphs';
 import { PreviewPane } from './preview-pane';
 import { footerHint, osCmdOrCtrl, resultRow } from './rows';
 import { resultsScroll } from './scrolls';
 import { HINT } from './styles';
 
-type Tx = (english: string, chinese: string) => unknown;
-
 export function LauncherResults({
-  tx,
-  i18n,
   backgroundScrollEnabled,
   showSplitPreview,
   showRichPreview,
 }: {
-  tx: Tx;
-  i18n: { t: (key: string) => unknown };
   backgroundScrollEnabled: BoolExpr;
   showSplitPreview: BoolExpr;
   showRichPreview: BoolExpr;
 }) {
+  const { t } = useSparkI18n();
   const rightNavHint = model.query_input
     .isEmpty()
     .select('→', osCmdOrCtrl('→'));
   const leftNavHint = model.query_input.isEmpty().select('←', osCmdOrCtrl('←'));
-
   return (
     <>
       {model.items.isEmpty().branch(
@@ -51,26 +46,17 @@ export function LauncherResults({
               .isEmpty()
               .and(model.searching.not())
               .select(
-                i18n.t('settings.product'),
+                t('settings.product'),
                 model.searching.select(
-                  tx('Searching…', '正在搜索…'),
-                  tx('No matching results', '没有匹配结果'),
+                  t('shell.searching'),
+                  t('shell.noMatchingResults'),
                 ),
               )}
           </Text>
           <Text style={{ fontFamily: geist }} class={HINT}>
             {model.query
               .isEmpty()
-              .select(
-                tx(
-                  'Search apps, files, math, or type gg · ddg · gpt · gh · cb · /',
-                  '搜索应用、文件、数学，或输入 gg · ddg · gpt · gh · cb · /',
-                ),
-                tx(
-                  'Try gg, ddg, gpt, gh, em, dev, tr, cb, or /',
-                  '试试 gg、ddg、gpt、gh、em、dev、tr、cb 或 /',
-                ),
-              )}
+              .select(t('shell.emptyQueryHint'), t('shell.tryTriggersHint'))}
           </Text>
         </Column>,
         <Row class="w-full flex-1 min-h-0 gap-0 overflow-hidden">
@@ -155,14 +141,14 @@ export function LauncherResults({
           {model.status_toast.isEmpty().branch(
             model.searching.branch(
               <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
-                Searching…
+                {t('shell.searching')}
               </Text>,
               model.items.isEmpty().branch(
                 <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
-                  Search apps, files, or gg · ddg · /
+                  {t('shell.emptyHint')}
                 </Text>,
                 <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
-                  {model.items.len()} results
+                  {t('shell.resultsCount', { count: model.items.len() })}
                 </Text>,
               ),
             ),
@@ -185,7 +171,7 @@ export function LauncherResults({
                 focus('spark-query'),
               )}
             >
-              {footerHint(tx('Actions', '操作'), osCmdOrCtrl('K'))}
+              {footerHint(t('shell.footer.actions'), osCmdOrCtrl('K'))}
             </Button>,
             <Button
               data-testid="spark-actions-pill"
@@ -195,7 +181,7 @@ export function LauncherResults({
                 focus('spark-drawer-query'),
               )}
             >
-              {footerHint(tx('Actions', '操作'), osCmdOrCtrl('K'))}
+              {footerHint(t('shell.footer.actions'), osCmdOrCtrl('K'))}
             </Button>,
           )}
           {model.selected_actions.each(
@@ -209,7 +195,7 @@ export function LauncherResults({
               class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
               onClick={actions.previewSelected}
             >
-              {footerHint(tx('Preview', '预览'), rightNavHint)}
+              {footerHint(t('shell.footer.preview'), rightNavHint)}
             </Button>,
           )}
           {model.can_drill_right
@@ -225,7 +211,7 @@ export function LauncherResults({
                 class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
                 onClick={actions.drillIntoSelected}
               >
-                {footerHint(tx('Browse', '浏览'), rightNavHint)}
+                {footerHint(t('shell.footer.browse'), rightNavHint)}
               </Button>,
             )}
           {model.can_drill_right.and(model.selected_path.isEmpty()).branch(
@@ -234,7 +220,7 @@ export function LauncherResults({
               class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
               onClick={actions.drillIntoSelected}
             >
-              {footerHint(tx('Drill', '进入'), rightNavHint)}
+              {footerHint(t('shell.footer.drill'), rightNavHint)}
             </Button>,
           )}
           {model.selected_can_preview
@@ -248,7 +234,7 @@ export function LauncherResults({
                 class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
                 onClick={actions.stepBack}
               >
-                {footerHint(tx('Close', '关闭'), leftNavHint)}
+                {footerHint(t('shell.footer.close'), leftNavHint)}
               </Button>,
             )}
           {model.selected_primary_label.isEmpty().branch(
@@ -257,7 +243,7 @@ export function LauncherResults({
               class="px-1 py-0.5 rounded-md bg-transparent hover:bg-[#101213]/5 dark:hover:bg-white/8"
               onClick={actions.runCommand('settings')}
             >
-              {footerHint(tx('Settings', '设置'), osCmdOrCtrl(','))}
+              {footerHint(t('shell.footer.settings'), osCmdOrCtrl(','))}
             </Button>,
           )}
         </Row>

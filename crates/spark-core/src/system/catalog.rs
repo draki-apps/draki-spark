@@ -1,11 +1,9 @@
-//! Allowlisted system command catalog with bilingual display strings.
+//! Allowlisted system command catalog referencing external locale translation keys.
 
 pub(super) struct SystemCommand {
     pub(super) id: &'static str,
-    pub(super) title: &'static str,
-    pub(super) title_zh: &'static str,
-    pub(super) subtitle: &'static str,
-    pub(super) subtitle_zh: &'static str,
+    pub(super) title_key: &'static str,
+    pub(super) subtitle_key: &'static str,
     pub(super) keywords: &'static [&'static str],
     pub(super) icon_key: &'static str,
 }
@@ -13,10 +11,8 @@ pub(super) struct SystemCommand {
 pub(super) const COMMANDS: &[SystemCommand] = &[
     SystemCommand {
         id: "lock",
-        title: "Lock Screen",
-        title_zh: "锁定屏幕",
-        subtitle: "Lock this computer",
-        subtitle_zh: "立即锁定这台电脑",
+        title_key: "system.lockTitle",
+        subtitle_key: "system.lockSubtitle",
         keywords: &[
             "lock",
             "screen",
@@ -30,19 +26,15 @@ pub(super) const COMMANDS: &[SystemCommand] = &[
     },
     SystemCommand {
         id: "sleep",
-        title: "Sleep",
-        title_zh: "睡眠",
-        subtitle: "Put the computer to sleep",
-        subtitle_zh: "让电脑进入睡眠状态",
+        title_key: "system.sleepTitle",
+        subtitle_key: "system.sleepSubtitle",
         keywords: &["sleep", "睡眠", "休眠", "睡觉", "shuimian", "xiumian"],
         icon_key: "sleep",
     },
     SystemCommand {
         id: "sleepdisplays",
-        title: "Sleep Displays",
-        title_zh: "关闭显示器",
-        subtitle: "Turn the displays off",
-        subtitle_zh: "让显示器进入休眠状态",
+        title_key: "system.sleepdisplaysTitle",
+        subtitle_key: "system.sleepdisplaysSubtitle",
         keywords: &[
             "sleep",
             "display",
@@ -56,10 +48,8 @@ pub(super) const COMMANDS: &[SystemCommand] = &[
     },
     SystemCommand {
         id: "emptytrash",
-        title: "Empty Trash",
-        title_zh: "清倒废纸篓",
-        subtitle: "Delete items in the trash",
-        subtitle_zh: "永久清空废纸篓中的所有项目",
+        title_key: "system.emptytrashTitle",
+        subtitle_key: "system.emptytrashSubtitle",
         keywords: &[
             "trash",
             "empty",
@@ -76,10 +66,8 @@ pub(super) const COMMANDS: &[SystemCommand] = &[
     },
     SystemCommand {
         id: "restart",
-        title: "Restart",
-        title_zh: "重新启动",
-        subtitle: "Restart the computer",
-        subtitle_zh: "重新启动这台电脑",
+        title_key: "system.restartTitle",
+        subtitle_key: "system.restartSubtitle",
         keywords: &[
             "restart",
             "reboot",
@@ -92,10 +80,8 @@ pub(super) const COMMANDS: &[SystemCommand] = &[
     },
     SystemCommand {
         id: "shutdown",
-        title: "Shutdown",
-        title_zh: "关机",
-        subtitle: "Shut the computer down",
-        subtitle_zh: "关闭这台电脑",
+        title_key: "system.shutdownTitle",
+        subtitle_key: "system.shutdownSubtitle",
         keywords: &[
             "shutdown",
             "poweroff",
@@ -109,10 +95,8 @@ pub(super) const COMMANDS: &[SystemCommand] = &[
     },
     SystemCommand {
         id: "settings",
-        title: "System Settings",
-        title_zh: "系统设置",
-        subtitle: "Open system settings",
-        subtitle_zh: "打开系统设置",
+        title_key: "system.settingsTitle",
+        subtitle_key: "system.settingsSubtitle",
         keywords: &[
             "settings",
             "preferences",
@@ -128,10 +112,8 @@ pub(super) const COMMANDS: &[SystemCommand] = &[
     },
     SystemCommand {
         id: "theme",
-        title: "Toggle Theme",
-        title_zh: "切换深色模式",
-        subtitle: "Toggle light and dark appearance",
-        subtitle_zh: "在浅色与深色外观之间切换",
+        title_key: "system.themeTitle",
+        subtitle_key: "system.themeSubtitle",
         keywords: &[
             "theme",
             "dark",
@@ -151,10 +133,8 @@ pub(super) const COMMANDS: &[SystemCommand] = &[
     },
     SystemCommand {
         id: "reload",
-        title: "Reload App Index",
-        title_zh: "重新索引应用",
-        subtitle: "Rescan installed applications",
-        subtitle_zh: "重新扫描已安装的应用与系统设置",
+        title_key: "system.reloadTitle",
+        subtitle_key: "system.reloadSubtitle",
         keywords: &[
             "reload",
             "apps",

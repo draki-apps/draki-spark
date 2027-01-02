@@ -13,21 +13,21 @@ import { Motion, springs } from '@draki/motion';
 import { GearSixIcon, XIcon } from '@phosphor-icons/react/ssr';
 import { actions, model } from '../../app/.draki/page.gen';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { MarksChips } from './marks-chips';
 import { ModePills, QueryPathPill, QueryToggles } from './query-chrome';
 import { osCmdOrCtrl } from './rows';
 import { ICON_BTN, INK_ICON, MUTED_ICON } from './styles';
 import { TriggerPills } from './trigger-pills';
 
-type Tx = (english: string, chinese: string) => unknown;
-
-export function LauncherQueryBar({ tx }: { tx: Tx }) {
+export function LauncherQueryBar() {
+  const { t } = useSparkI18n();
   return (
     <>
       <Container class="w-full px-4 py-3.5 bg-white/32 dark:bg-white/3">
         <Row class="w-full gap-2.5 items-center">
           <Row class="shrink-0 gap-1.5 items-center">
-            <TriggerPills tx={tx} />
+            <TriggerPills />
             <QueryPathPill />
           </Row>
 
@@ -46,7 +46,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
                 placeholder={model.trigger_placeholder
                   .isEmpty()
                   .select(
-                    'Search apps, files, math, or gg · ddg · gpt · gh · cb · /',
+                    t('shell.searchPlaceholder'),
                     model.trigger_placeholder,
                   )}
                 value={model.query_input}
@@ -82,7 +82,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
                   style={{ fontFamily: geistMono }}
                   class="text-[10px] font-bold whitespace-nowrap text-[#6d28d9] dark:text-[#c4b5fd]"
                 >
-                  MARKS · 'a-z
+                  MARKS · &apos;a-z
                 </Text>
               </Container>,
             ),
@@ -90,7 +90,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
           <QueryToggles />
           {model.buffer_count.gt(0).branch(
             <Container class="shrink-0">
-              <Tooltip content="Show file buffer">
+              <Tooltip content={t('shell.showFileBuffer')}>
                 <Button
                   data-testid="spark-buffer-pill"
                   class="shrink-0 px-2 py-0.5 rounded-full bg-[#ed8100]/14 border border-[#ed8100]/28"
@@ -104,7 +104,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
                     style={{ fontFamily: geist }}
                     class="text-[11px] font-medium whitespace-nowrap text-[#c46a00] dark:text-[#f5a756]"
                   >
-                    {model.buffer_count} buffered
+                    {t('shell.bufferedCount', { count: model.buffer_count })}
                   </Text>
                 </Button>
               </Tooltip>
@@ -147,7 +147,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
                 style={{ fontFamily: geist }}
                 class="text-[11px] font-medium whitespace-nowrap text-[#005cd4] dark:text-[#8ec4ff]"
               >
-                Searching…
+                {t('shell.searching')}
               </Text>
             </GlassCapsule>,
           )}
@@ -163,7 +163,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
                   transition={springs.snappy}
                 >
                   {model.trigger_kind.eq('none').branch(
-                    <Tooltip content="Clear query">
+                    <Tooltip content={t('shell.clearQuery')}>
                       <KitButton
                         data-testid="spark-clear-btn"
                         variant="ghost"
@@ -177,7 +177,7 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
                         <XIcon className={`size-3.5 ${MUTED_ICON}`} />
                       </KitButton>
                     </Tooltip>,
-                    <Tooltip content="Clear trigger">
+                    <Tooltip content={t('shell.clearTrigger')}>
                       <KitButton
                         data-testid="spark-clear-trigger-btn"
                         variant="ghost"
@@ -203,10 +203,9 @@ export function LauncherQueryBar({ tx }: { tx: Tx }) {
               transition={springs.snappy}
             >
               <Tooltip
-                content={tx(
-                  `Settings (${osCmdOrCtrl(',')})`,
-                  `设置 (${osCmdOrCtrl(',')})`,
-                )}
+                content={t('shell.settingsTooltip', {
+                  shortcut: osCmdOrCtrl(','),
+                })}
               >
                 <KitButton
                   data-testid="spark-settings-btn"

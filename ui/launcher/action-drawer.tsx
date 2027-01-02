@@ -13,10 +13,12 @@ import {
 import { KitInput } from '@draki/gpui-kit';
 import { actions, model } from '../../app/.draki/page.gen';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { OS_ALT_PREFIX, osCmdOrCtrl } from './rows';
 import { KBD_CHIP, KBD_TEXT } from './styles';
 
 export function ActionDrawer() {
+  const { t } = useSparkI18n();
   const drawerNormal = model.vim_mode.and(model.action_drawer_normal);
   return model.show_action_drawer.branch(
     <Column class="w-full h-full">
@@ -33,7 +35,7 @@ export function ActionDrawer() {
                 style={{ fontFamily: geist }}
                 class="text-[13px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
               >
-                Actions
+                {t('actionDrawer.title')}
               </Text>
               <Spacer />
               {drawerNormal.branch(
@@ -67,7 +69,7 @@ export function ActionDrawer() {
                 data-testid="spark-drawer-query"
                 style={{ fontFamily: geist }}
                 disabled={model.action_drawer_normal}
-                placeholder="Filter actions"
+                placeholder={t('actionDrawer.filterPlaceholder')}
                 value={model.action_drawer_query}
                 onChange={actions.setActionDrawerQuery}
                 className="w-full text-[13px]"

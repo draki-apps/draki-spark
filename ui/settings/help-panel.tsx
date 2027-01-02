@@ -15,17 +15,17 @@ import {
   CaretRightIcon,
 } from '@phosphor-icons/react/ssr';
 import { geist, geistMono } from '../../app/fonts.ts';
+import { useSparkI18n } from '../../app/i18n.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
 import { HELP_DOCS_META, type HelpDocMeta } from '../help/meta';
 import { CARD, HINT, MUTED, SEG, SEG_TRACK, TITLE } from './styles';
-
-type Tx = (english: string, chinese: string) => unknown;
 
 const FEATURE_DOCS = HELP_DOCS_META.filter(d => d.category === 'feature');
 const CORE_DOCS = HELP_DOCS_META.filter(d => d.category === 'core');
 const WASM_DOCS = HELP_DOCS_META.filter(d => d.category === 'wasm');
 
-function HelpDocRow({ doc, tx }: { doc: HelpDocMeta; tx: Tx }) {
+function HelpDocRow({ doc }: { doc: HelpDocMeta }) {
+  const { t } = useSparkI18n();
   return (
     <Button
       data-testid={`spark-help-entry-${doc.id}`}
@@ -36,7 +36,7 @@ function HelpDocRow({ doc, tx }: { doc: HelpDocMeta; tx: Tx }) {
         <Column class="flex-1 min-w-0 gap-0.5">
           <Row class="w-full gap-2 items-center">
             <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
-              {tx(doc.title, doc.titleZh)}
+              {t(doc.titleKey)}
             </Text>
             <Container class="shrink-0 px-1.5 py-0.5 rounded bg-[#eef2f6] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10">
               <Text
@@ -48,7 +48,7 @@ function HelpDocRow({ doc, tx }: { doc: HelpDocMeta; tx: Tx }) {
             </Container>
           </Row>
           <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
-            {tx(doc.summary, doc.summaryZh)}
+            {t(doc.summaryKey)}
           </Text>
         </Column>
         <CaretRightIcon className={`size-3.5 shrink-0 ${MUTED}`} />
@@ -60,11 +60,9 @@ function HelpDocRow({ doc, tx }: { doc: HelpDocMeta; tx: Tx }) {
 function HelpSectionGroup({
   label,
   docs,
-  tx,
 }: {
   label: unknown;
   docs: readonly HelpDocMeta[];
-  tx: Tx;
 }) {
   return (
     <Column class="w-full gap-2">
@@ -85,7 +83,7 @@ function HelpSectionGroup({
       <Container class="w-full rounded-xl overflow-hidden bg-white/84 dark:bg-white/5 border border-[#151618]/8 dark:border-white/10">
         <Column class="w-full">
           {docs.map(doc => (
-            <HelpDocRow key={doc.id} doc={doc} tx={tx} />
+            <HelpDocRow key={doc.id} doc={doc} />
           ))}
         </Column>
       </Container>
@@ -93,7 +91,8 @@ function HelpSectionGroup({
   );
 }
 
-export function HelpPanel({ tx }: { tx: Tx }) {
+export function HelpPanel() {
+  const { t } = useSparkI18n();
   const [helpCategory, setHelpCategory] = useUiState('all', 'helpCategory');
 
   return (
@@ -114,7 +113,7 @@ export function HelpPanel({ tx }: { tx: Tx }) {
                     style={{ fontFamily: geist }}
                     class={`${TITLE} truncate`}
                   >
-                    {tx('Global Single-Letter Marks', '全局单字母标记')}
+                    {t('help.featuredMarksTitle')}
                   </Text>
                   <Container class="shrink-0 px-1.5 py-0.5 rounded bg-[#f59e0b]/18 border border-[#f59e0b]/35">
                     <Text
@@ -126,10 +125,7 @@ export function HelpPanel({ tx }: { tx: Tx }) {
                   </Container>
                 </Row>
                 <Text style={{ fontFamily: geist }} class={`${HINT} truncate`}>
-                  {tx(
-                    "Pin folders, files, apps & URLs to 'a–'z for instant jumps",
-                    "把文件夹、文件、应用和网址固定到 'a–'z，随时瞬时跳转",
-                  )}
+                  {t('help.featuredMarksHint')}
                 </Text>
               </Column>
               <KitButton
@@ -143,7 +139,7 @@ export function HelpPanel({ tx }: { tx: Tx }) {
                   style={{ fontFamily: geist }}
                   class="text-[12px] font-medium text-white"
                 >
-                  {tx('Read Guide', '查看指南')}
+                  {t('help.readGuide')}
                 </Text>
               </KitButton>
             </Row>
@@ -161,7 +157,7 @@ export function HelpPanel({ tx }: { tx: Tx }) {
                     style={{ fontFamily: geist }}
                     class="text-[11px] font-medium"
                   >
-                    {tx('All', '全部')}
+                    {t('help.filterAll')}
                   </Text>
                 </Button>
                 <Button
@@ -173,7 +169,7 @@ export function HelpPanel({ tx }: { tx: Tx }) {
                     style={{ fontFamily: geist }}
                     class="text-[11px] font-medium"
                   >
-                    {tx('Features', '内置功能')}
+                    {t('help.filterFeatures')}
                   </Text>
                 </Button>
                 <Button
@@ -185,7 +181,7 @@ export function HelpPanel({ tx }: { tx: Tx }) {
                     style={{ fontFamily: geist }}
                     class="text-[11px] font-medium"
                   >
-                    {tx('Core', '核心')}
+                    {t('help.filterCore')}
                   </Text>
                 </Button>
                 <Button
@@ -197,37 +193,28 @@ export function HelpPanel({ tx }: { tx: Tx }) {
                     style={{ fontFamily: geist }}
                     class="text-[11px] font-medium"
                   >
-                    WASM
+                    {t('help.filterWasm')}
                   </Text>
                 </Button>
               </Row>
             </Container>
             <Spacer />
             <Text style={{ fontFamily: geistMono }} class={HINT}>
-              {String(HELP_DOCS_META.length)} {tx('guides', '篇文档')}
+              {t('help.guidesCount', { count: HELP_DOCS_META.length })}
             </Text>
           </Row>
 
           <Show when={helpCategory.eq('all').or(helpCategory.eq('feature'))}>
             <HelpSectionGroup
-              label={tx('Built-in Features', '内置功能')}
+              label={t('help.sectionFeatures')}
               docs={FEATURE_DOCS}
-              tx={tx}
             />
           </Show>
           <Show when={helpCategory.eq('all').or(helpCategory.eq('core'))}>
-            <HelpSectionGroup
-              label={tx('Core Capabilities', '核心能力')}
-              docs={CORE_DOCS}
-              tx={tx}
-            />
+            <HelpSectionGroup label={t('help.sectionCore')} docs={CORE_DOCS} />
           </Show>
           <Show when={helpCategory.eq('all').or(helpCategory.eq('wasm'))}>
-            <HelpSectionGroup
-              label={tx('WASM Plugins', 'WASM 插件')}
-              docs={WASM_DOCS}
-              tx={tx}
-            />
+            <HelpSectionGroup label={t('help.sectionWasm')} docs={WASM_DOCS} />
           </Show>
         </Column>
       </Show>
@@ -240,17 +227,11 @@ export function HelpPanel({ tx }: { tx: Tx }) {
             <Row class="w-full gap-2 items-center">
               <BookOpenIcon className={`size-4 ${MUTED}`} />
               <Text style={{ fontFamily: geist }} class={TITLE}>
-                {tx(
-                  'No bundled help guide for this plugin',
-                  '该插件暂无内置帮助文档',
-                )}
+                {t('help.notFoundTitle')}
               </Text>
             </Row>
             <Text style={{ fontFamily: geist }} class={HINT}>
-              {tx(
-                'Browse the built-in guides for all core features and bundled plugins.',
-                '你可以浏览所有核心功能与内置插件的帮助指南。',
-              )}
+              {t('help.notFoundHint')}
             </Text>
             <Row class="w-full items-center">
               <KitButton
@@ -262,7 +243,7 @@ export function HelpPanel({ tx }: { tx: Tx }) {
                   style={{ fontFamily: geist }}
                   class="text-[12px] font-medium text-white"
                 >
-                  {tx('Browse All Guides', '浏览全部文档')}
+                  {t('help.browseAllGuides')}
                 </Text>
               </KitButton>
             </Row>
