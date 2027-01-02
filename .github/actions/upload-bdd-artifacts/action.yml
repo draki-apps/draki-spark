@@ -1,0 +1,38 @@
+name: Upload Spark BDD artifacts
+description: Upload recorded BDD MP4 videos, HTML review dashboard, logs, failure PNGs, and failure DevTools traces.
+
+inputs:
+  label:
+    description: Platform/shard suffix for artifact names (e.g. linux-core_search, macos, windows).
+    required: true
+  job-status:
+    description: Current job status (pass ${{ job.status }}).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Upload BDD videos and review dashboard
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: bdd-videos-${{ inputs.label }}
+        if-no-files-found: error
+        include-hidden-files: true
+        retention-days: 14
+        path: |
+          tests/bdd/ci-artifacts/videos
+          tests/bdd/ci-artifacts/review.html
+          tests/bdd/ci-artifacts/results.json
+          tests/bdd/ci-artifacts/logs
+          tests/bdd/ci-artifacts/failure_*.png
+
+    - name: Upload failure DevTools traces
+      if: ${{ inputs.job-status == 'failure' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: bdd-traces-${{ inputs.label }}
+        if-no-files-found: ignore
+        include-hidden-files: true
+        retention-days: 7
+        path: tests/bdd/ci-artifacts/traces

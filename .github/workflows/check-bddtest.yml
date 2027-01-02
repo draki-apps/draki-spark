@@ -216,7 +216,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install Linux runtime, Xvfb, Vulkan, ffmpeg, and ripgrep
+      - name: Install Linux runtime, Xvfb, Vulkan, CJK fonts, ffmpeg, and ripgrep
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -224,62 +224,13 @@ jobs:
             libx11-6 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libwayland-client0 \
             libvulkan1 libasound2t64 libdbus-1-3 libgl1 libglx-mesa0 mesa-vulkan-drivers \
             xvfb openbox xdotool x11-utils xclip wmctrl dbus-x11 dunst ffmpeg ripgrep \
-            fonts-dejavu-core fonts-liberation fonts-noto-core
+            fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-cjk
           fc-cache -f
 
-      - name: Setup Python
-        uses: actions/setup-python@v7
+      - name: Stage prebuilt BDD runner
+        uses: ./.github/actions/stage-bdd-runner
         with:
-          python-version: "3.12"
-
-      - name: Install Python BDD dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install "behave>=1.2.6" "requests>=2.32" "Pillow>=10.0"
-
-      - name: Download WASM plugins
-        uses: actions/download-artifact@v8
-        with:
-          name: bdd-wasm-plugins
-          path: dist/wasm-plugins
-
-      - name: Download Linux devtools host
-        uses: actions/download-artifact@v8
-        with:
-          name: bdd-host-linux
-          path: dist/bdd-host
-
-      - name: Stage prebuilt plugins and host
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          min_plugins=37
-          count=0
-          host_dir="plugins/target/wasm32-wasip2/release"
-          root_dir="target/wasm32-wasip2/release"
-          mkdir -p "$host_dir" "$root_dir" target/debug
-          for wasm in dist/wasm-plugins/*/*.wasm; do
-            entry="$(basename "$wasm")"
-            plugin_dir="plugins/$(basename "$(dirname "$wasm")")"
-            mkdir -p "${plugin_dir}/target/wasm32-wasip2/release"
-            cp "$wasm" "${host_dir}/${entry}"
-            cp "$wasm" "${root_dir}/${entry}"
-            cp "$wasm" "${plugin_dir}/target/wasm32-wasip2/release/${entry}"
-            count=$((count + 1))
-          done
-          if [ "$count" -lt "$min_plugins" ]; then
-            echo "::error::installed ${count} wasm plugins, expected at least ${min_plugins}"
-            exit 1
-          fi
-          spark="$(find dist/bdd-host -type f -name spark | head -n 1)"
-          test -n "$spark"
-          cp "$spark" target/debug/spark
-          chmod +x target/debug/spark
-          codemap="$(find dist/bdd-host -type f -name 'spark.draki-codemap.json' | head -n 1 || true)"
-          if [ -n "$codemap" ]; then
-            mkdir -p .draki/gpui
-            cp "$codemap" .draki/gpui/spark.draki-codemap.json
-          fi
+          host-artifact: bdd-host-linux
 
       - name: Run BDD shard under Xvfb
         run: |
@@ -318,30 +269,12 @@ jobs:
           python3 tests/bdd/scripts/ci_summary.py "${DRAKI_BDD_ARTIFACTS_DIR}/results.json" "linux-${{ matrix.shard }}" || true
           exit "$rc"
 
-      - name: Upload BDD videos and review dashboard
+      - name: Upload BDD artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload-bdd-artifacts
         with:
-          name: bdd-videos-linux-${{ matrix.shard }}
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 14
-          path: |
-            tests/bdd/ci-artifacts/videos
-            tests/bdd/ci-artifacts/review.html
-            tests/bdd/ci-artifacts/results.json
-            tests/bdd/ci-artifacts/logs
-            tests/bdd/ci-artifacts/failure_*.png
-
-      - name: Upload failure DevTools traces
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: bdd-traces-linux-${{ matrix.shard }}
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 7
-          path: tests/bdd/ci-artifacts/traces
+          label: linux-${{ matrix.shard }}
+          job-status: ${{ job.status }}
 
   bddtest-macos:
     name: bddtest macos
@@ -363,52 +296,10 @@ jobs:
           ffmpeg -version
           rg --version
 
-      - name: Setup Python
-        uses: actions/setup-python@v7
+      - name: Stage prebuilt BDD runner
+        uses: ./.github/actions/stage-bdd-runner
         with:
-          python-version: "3.12"
-
-      - name: Install Python BDD dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install "behave>=1.2.6" "requests>=2.32" "Pillow>=10.0"
-
-      - name: Download WASM plugins
-        uses: actions/download-artifact@v8
-        with:
-          name: bdd-wasm-plugins
-          path: dist/wasm-plugins
-
-      - name: Download macOS devtools host
-        uses: actions/download-artifact@v8
-        with:
-          name: bdd-host-macos
-          path: dist/bdd-host
-
-      - name: Stage prebuilt plugins and host
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          host_dir="plugins/target/wasm32-wasip2/release"
-          root_dir="target/wasm32-wasip2/release"
-          mkdir -p "$host_dir" "$root_dir" target/debug
-          for wasm in dist/wasm-plugins/*/*.wasm; do
-            entry="$(basename "$wasm")"
-            plugin_dir="plugins/$(basename "$(dirname "$wasm")")"
-            mkdir -p "${plugin_dir}/target/wasm32-wasip2/release"
-            cp "$wasm" "${host_dir}/${entry}"
-            cp "$wasm" "${root_dir}/${entry}"
-            cp "$wasm" "${plugin_dir}/target/wasm32-wasip2/release/${entry}"
-          done
-          spark="$(find dist/bdd-host -type f -name spark | head -n 1)"
-          test -n "$spark"
-          cp "$spark" target/debug/spark
-          chmod +x target/debug/spark
-          codemap="$(find dist/bdd-host -type f -name 'spark.draki-codemap.json' | head -n 1 || true)"
-          if [ -n "$codemap" ]; then
-            mkdir -p .draki/gpui
-            cp "$codemap" .draki/gpui/spark.draki-codemap.json
-          fi
+          host-artifact: bdd-host-macos
 
       - name: Run full recorded E2E BDD suite
         run: |
@@ -420,30 +311,12 @@ jobs:
           python3 tests/bdd/scripts/ci_summary.py "${DRAKI_BDD_ARTIFACTS_DIR}/results.json" "macos" || true
           exit "$rc"
 
-      - name: Upload BDD videos and review dashboard
+      - name: Upload BDD artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload-bdd-artifacts
         with:
-          name: bdd-videos-macos
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 14
-          path: |
-            tests/bdd/ci-artifacts/videos
-            tests/bdd/ci-artifacts/review.html
-            tests/bdd/ci-artifacts/results.json
-            tests/bdd/ci-artifacts/logs
-            tests/bdd/ci-artifacts/failure_*.png
-
-      - name: Upload failure DevTools traces
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: bdd-traces-macos
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 7
-          path: tests/bdd/ci-artifacts/traces
+          label: macos
+          job-status: ${{ job.status }}
 
   bddtest-windows:
     name: bddtest windows
@@ -454,128 +327,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Ensure ffmpeg, ripgrep, and desktop resolution
-        shell: pwsh
-        run: |
-          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
-            choco install ffmpeg -y --no-progress
-            "$env:ChocolateyInstall\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-            $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
-          }
-          if (-not (Get-Command rg -ErrorAction SilentlyContinue)) {
-            choco install ripgrep -y --no-progress
-            "$env:ChocolateyInstall\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-            $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
-          }
-          ffmpeg -version
-          rg --version
-          Add-Type @"
-          using System;
-          using System.Runtime.InteropServices;
-          public class DisplayHelper {
-            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-            public struct DEVMODE {
-              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
-              public short dmSpecVersion; public short dmDriverVersion; public short dmSize;
-              public short dmDriverExtra; public int dmFields;
-              public int dmPositionX; public int dmPositionY; public int dmDisplayOrientation; public int dmDisplayFixedOutput;
-              public short dmColor; public short dmDuplex; public short dmYResolution; public short dmTTOption; public short dmCollate;
-              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
-              public short dmLogPixels; public int dmBitsPerPel; public int dmPelsWidth; public int dmPelsHeight;
-              public int dmDisplayFlags; public int dmDisplayFrequency;
-              public int dmICMMethod; public int dmICMIntent; public int dmMediaType; public int dmDitherType;
-              public int dmReserved1; public int dmReserved2; public int dmPanningWidth; public int dmPanningHeight;
-            }
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-            public static extern bool EnumDisplaySettingsW(string dev, int mode, ref DEVMODE dm);
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-            public static extern int ChangeDisplaySettingsW(ref DEVMODE dm, int flags);
-            public static void EnsureResolution(int minW, int minH) {
-              DEVMODE cur = new DEVMODE();
-              cur.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
-              if (EnumDisplaySettingsW(null, -1, ref cur)) {
-                Console.WriteLine("Current display: " + cur.dmPelsWidth + "x" + cur.dmPelsHeight);
-                if (cur.dmPelsWidth >= minW && cur.dmPelsHeight >= minH) return;
-              }
-              DEVMODE best = new DEVMODE();
-              bool found = false;
-              int i = 0;
-              while (true) {
-                DEVMODE m = new DEVMODE();
-                m.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
-                if (!EnumDisplaySettingsW(null, i++, ref m)) break;
-                if (m.dmPelsWidth >= minW && m.dmPelsHeight >= minH && m.dmBitsPerPel == 32) {
-                  if (!found || (m.dmPelsWidth * m.dmPelsHeight < best.dmPelsWidth * best.dmPelsHeight)) {
-                    best = m; found = true;
-                  }
-                }
-              }
-              if (found) {
-                int rc = ChangeDisplaySettingsW(ref best, 0);
-                Console.WriteLine("Switched display to " + best.dmPelsWidth + "x" + best.dmPelsHeight + " (rc=" + rc + ")");
-              } else {
-                Console.WriteLine("No display mode >= " + minW + "x" + minH + " found");
-              }
-            }
-          }
-          "@
-          [DisplayHelper]::EnsureResolution(1360, 900)
+      - name: Setup Windows BDD host environment
+        uses: ./.github/actions/setup-windows-bdd
 
-      - name: Setup Python
-        uses: actions/setup-python@v7
+      - name: Stage prebuilt BDD runner
+        uses: ./.github/actions/stage-bdd-runner
         with:
-          python-version: "3.12"
-
-      - name: Ensure python3 is on PATH
-        run: |
-          set -euo pipefail
-          if ! command -v python3 >/dev/null 2>&1; then
-            python_bin="$(command -v python)"
-            bindir="$(dirname "$python_bin")"
-            cp "$python_bin" "$bindir/python3.exe" 2>/dev/null || cp "$python_bin" "$bindir/python3"
-          fi
-          python3 --version
-
-      - name: Install Python BDD dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install "behave>=1.2.6" "requests>=2.32" "Pillow>=10.0"
-
-      - name: Download WASM plugins
-        uses: actions/download-artifact@v8
-        with:
-          name: bdd-wasm-plugins
-          path: dist/wasm-plugins
-
-      - name: Download Windows devtools host
-        uses: actions/download-artifact@v8
-        with:
-          name: bdd-host-windows
-          path: dist/bdd-host
-
-      - name: Stage prebuilt plugins and host
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          host_dir="plugins/target/wasm32-wasip2/release"
-          root_dir="target/wasm32-wasip2/release"
-          mkdir -p "$host_dir" "$root_dir" target/debug
-          for wasm in dist/wasm-plugins/*/*.wasm; do
-            entry="$(basename "$wasm")"
-            plugin_dir="plugins/$(basename "$(dirname "$wasm")")"
-            mkdir -p "${plugin_dir}/target/wasm32-wasip2/release"
-            cp "$wasm" "${host_dir}/${entry}"
-            cp "$wasm" "${root_dir}/${entry}"
-            cp "$wasm" "${plugin_dir}/target/wasm32-wasip2/release/${entry}"
-          done
-          spark="$(find dist/bdd-host -type f -name spark.exe | head -n 1)"
-          test -n "$spark"
-          cp "$spark" target/debug/spark.exe
-          codemap="$(find dist/bdd-host -type f -name 'spark.draki-codemap.json' | head -n 1 || true)"
-          if [ -n "$codemap" ]; then
-            mkdir -p .draki/gpui
-            cp "$codemap" .draki/gpui/spark.draki-codemap.json
-          fi
+          host-artifact: bdd-host-windows
 
       - name: Run full recorded E2E BDD suite
         run: |
@@ -587,30 +345,12 @@ jobs:
           python3 tests/bdd/scripts/ci_summary.py "${DRAKI_BDD_ARTIFACTS_DIR}/results.json" "windows" || true
           exit "$rc"
 
-      - name: Upload BDD videos and review dashboard
+      - name: Upload BDD artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload-bdd-artifacts
         with:
-          name: bdd-videos-windows
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 14
-          path: |
-            tests/bdd/ci-artifacts/videos
-            tests/bdd/ci-artifacts/review.html
-            tests/bdd/ci-artifacts/results.json
-            tests/bdd/ci-artifacts/logs
-            tests/bdd/ci-artifacts/failure_*.png
-
-      - name: Upload failure DevTools traces
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: bdd-traces-windows
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 7
-          path: tests/bdd/ci-artifacts/traces
+          label: windows
+          job-status: ${{ job.status }}
 
   bddtest:
     name: bddtest

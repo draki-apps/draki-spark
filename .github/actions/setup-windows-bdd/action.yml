@@ -1,0 +1,72 @@
+name: Setup Windows BDD host environment
+description: Ensure ffmpeg, ripgrep, and at least 1360x900 desktop resolution on Windows runners.
+
+runs:
+  using: composite
+  steps:
+    - name: Ensure ffmpeg, ripgrep, and desktop resolution
+      shell: pwsh
+      run: |
+        if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+          choco install ffmpeg -y --no-progress
+          "$env:ChocolateyInstall\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
+        }
+        if (-not (Get-Command rg -ErrorAction SilentlyContinue)) {
+          choco install ripgrep -y --no-progress
+          "$env:ChocolateyInstall\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
+        }
+        ffmpeg -version
+        rg --version
+        Add-Type @"
+        using System;
+        using System.Runtime.InteropServices;
+        public class DisplayHelper {
+          [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+          public struct DEVMODE {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+            public short dmSpecVersion; public short dmDriverVersion; public short dmSize;
+            public short dmDriverExtra; public int dmFields;
+            public int dmPositionX; public int dmPositionY; public int dmDisplayOrientation; public int dmDisplayFixedOutput;
+            public short dmColor; public short dmDuplex; public short dmYResolution; public short dmTTOption; public short dmCollate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+            public short dmLogPixels; public int dmBitsPerPel; public int dmPelsWidth; public int dmPelsHeight;
+            public int dmDisplayFlags; public int dmDisplayFrequency;
+            public int dmICMMethod; public int dmICMIntent; public int dmMediaType; public int dmDitherType;
+            public int dmReserved1; public int dmReserved2; public int dmPanningWidth; public int dmPanningHeight;
+          }
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+          public static extern bool EnumDisplaySettingsW(string dev, int mode, ref DEVMODE dm);
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+          public static extern int ChangeDisplaySettingsW(ref DEVMODE dm, int flags);
+          public static void EnsureResolution(int minW, int minH) {
+            DEVMODE cur = new DEVMODE();
+            cur.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+            if (EnumDisplaySettingsW(null, -1, ref cur)) {
+              Console.WriteLine("Current display: " + cur.dmPelsWidth + "x" + cur.dmPelsHeight);
+              if (cur.dmPelsWidth >= minW && cur.dmPelsHeight >= minH) return;
+            }
+            DEVMODE best = new DEVMODE();
+            bool found = false;
+            int i = 0;
+            while (true) {
+              DEVMODE m = new DEVMODE();
+              m.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+              if (!EnumDisplaySettingsW(null, i++, ref m)) break;
+              if (m.dmPelsWidth >= minW && m.dmPelsHeight >= minH && m.dmBitsPerPel == 32) {
+                if (!found || (m.dmPelsWidth * m.dmPelsHeight < best.dmPelsWidth * best.dmPelsHeight)) {
+                  best = m; found = true;
+                }
+              }
+            }
+            if (found) {
+              int rc = ChangeDisplaySettingsW(ref best, 0);
+              Console.WriteLine("Switched display to " + best.dmPelsWidth + "x" + best.dmPelsHeight + " (rc=" + rc + ")");
+            } else {
+              Console.WriteLine("No display mode >= " + minW + "x" + minH + " found");
+            }
+          }
+        }
+        "@
+        [DisplayHelper]::EnsureResolution(1360, 900)

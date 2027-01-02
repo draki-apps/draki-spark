@@ -8,8 +8,10 @@ use std::hash::{Hash, Hasher};
 use std::io::{ErrorKind, Read};
 #[cfg(any(target_os = "linux", test))]
 use std::process::{Child, Command, Stdio};
+#[cfg(any(target_os = "linux", all(test, unix)))]
+use std::sync::mpsc;
 #[cfg(any(target_os = "linux", test))]
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{Mutex, OnceLock};
 #[cfg(any(target_os = "linux", test))]
 use std::thread;
 #[cfg(any(target_os = "linux", test))]
@@ -21,9 +23,9 @@ const MAX_WINDOW_TEXT_CHARS: usize = 512;
 const MAX_FOCUS_COMMAND_TIMEOUT: Duration = Duration::from_millis(500);
 #[cfg(any(target_os = "linux", test))]
 pub(in crate::window_focus) const MAX_FOCUS_STDOUT_BYTES: usize = 32 * 1024;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 const MAX_FOCUS_DRAIN_BYTES: usize = 128 * 1024;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 const READER_GRACE_AFTER_EXIT: Duration = Duration::from_millis(25);
 #[cfg(any(target_os = "linux", test))]
 const MAX_MISSING_BINARIES: usize = 64;
@@ -176,7 +178,7 @@ pub(in crate::window_focus) fn read_bounded_stream<R: Read>(
     output
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 pub(in crate::window_focus) fn run_bounded_bytes(
     program: &str,
     args: &[&str],

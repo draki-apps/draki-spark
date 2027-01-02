@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::appimage::{resolve_autostart_exe_with, validate_linux_appimage_path};
+#[cfg(unix)]
 use super::{AutostartConfig, SPARK_AUTOSTART_APP_ID};
 
 #[test]

@@ -1,6 +1,8 @@
 use std::ffi::OsStr;
 use std::io::Cursor;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use super::frontmost::{FrontmostApp, external_frontmost, is_finder_frontmost};
 use super::linux::{
@@ -11,10 +13,11 @@ use super::paste::{
     INPUT_KEYBOARD, KEYEVENTF_KEYUP, VK_CONTROL, VK_V, WinInput, build_ctrl_v_inputs,
     linux_paste_candidates,
 };
+#[cfg(unix)]
+use super::subproc::run_bounded_bytes;
 use super::subproc::{
     MAX_FOCUS_STDOUT_BYTES, is_known_missing_binary, non_option_arg, path_fingerprint,
-    read_bounded_stream, record_missing_binary, run_bounded_bytes, run_status_bounded,
-    sanitize_window_text,
+    read_bounded_stream, record_missing_binary, run_status_bounded, sanitize_window_text,
 };
 use super::windows::{exe_display_name, frontmost_from_win32};
 

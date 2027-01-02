@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use super::sandbox;
 use crate::{fs_read_bytes, fs_stat, fs_write_bytes};
 
@@ -16,6 +14,7 @@ fn rejects_parent_dir_and_nul() {
     {
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
+        use std::path::PathBuf;
         let raw = dir.path().as_os_str().as_bytes();
         let mut bytes = raw.to_vec();
         bytes.extend_from_slice(b"/a\0b");

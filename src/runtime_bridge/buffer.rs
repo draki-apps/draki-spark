@@ -22,7 +22,7 @@ use super::tests_support::TestTemp;
 use super::triggers::lock_mutex;
 use super::types::CLIPBOARD_IMAGE_FALLBACK;
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(test)))]
 #[link(name = "user32")]
 unsafe extern "system" {
     fn GetClipboardSequenceNumber() -> u32;
@@ -220,7 +220,7 @@ pub(in crate::runtime_bridge) fn pasteboard_image_changed(
 pub(in crate::runtime_bridge) fn clipboard_sequence_change_count(seq: u32) -> Option<isize> {
     (seq != 0).then_some(seq as isize)
 }
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(test)))]
 pub(in crate::runtime_bridge) fn windows_clipboard_sequence_number() -> Option<isize> {
     clipboard_sequence_change_count(unsafe { GetClipboardSequenceNumber() })
 }

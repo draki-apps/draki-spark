@@ -289,6 +289,80 @@ class V04LocalizationAndPresetsTests(unittest.TestCase):
             finally:
                 world.workspace.cleanup()
 
+    def test_close_via_escape_handles_single_tier_tabs_and_two_tier_help_view(self) -> None:
+        general_nodes = [
+            _node("s#0", "spark-settings-overlay", "Container", None, 0, 0, 680, 540, "settings"),
+            _node("s#1", "spark-tab-general", "Button", "常规", 20, 80, 110, 28, "settings"),
+            _node("m#0", "spark-shell", "Container", "操作", 0, 0, 720, 520, "main"),
+        ]
+        help_viewer_only = [
+            *general_nodes,
+            _node("s#3", "spark-help-viewer", "Column", None, 190, 60, 460, 440, "settings"),
+        ]
+        help_back_only = [
+            *general_nodes,
+            _node("s#2", "spark-help-back-btn", "Button", "返回", 200, 16, 56, 24, "settings"),
+        ]
+        closed_nodes = [_node("m#0", "spark-shell", "Container", "操作", 0, 0, 720, 520, "main")]
+
+        with FixtureWorkspace() as ws:
+            app = SparkAppDriver(workspace=ws, platform_backend=DevToolsBackend(platform_name="macos"))
+            client = MagicMock()
+            app.client = client
+
+            state: dict[str, object] = {"view": "general", "stuck": False}
+            escapes: list[tuple[str, object, object, object]] = []
+
+            def _nodes_for_state(*_args: object, **_kwargs: object) -> LiveNodesResponse:
+                if state["view"] == "help_viewer":
+                    return _live_nodes(help_viewer_only)
+                if state["view"] == "help_back":
+                    return _live_nodes(help_back_only)
+                if state["view"] == "general":
+                    return _live_nodes(general_nodes)
+                return _live_nodes(closed_nodes)
+
+            def _press_key(key: str, **kwargs: object) -> dict[str, object]:
+                if key == "escape":
+                    view = str(state["view"])
+                    escapes.append(
+                        (
+                            view,
+                            kwargs.get("window_label"),
+                            kwargs.get("modifiers"),
+                            kwargs.get("await_frame"),
+                        )
+                    )
+                    if not state["stuck"] and kwargs.get("window_label") == "settings":
+                        state["view"] = "general" if view.startswith("help") else "closed"
+                return {"ok": True}
+
+            client.nodes.side_effect = _nodes_for_state
+            client.press_key.side_effect = _press_key
+
+            app.settings.close_via_escape()
+            self.assertEqual(escapes, [("general", "settings", [], True)])
+            self.assertEqual(state["view"], "closed")
+
+            for help_state in ("help_viewer", "help_back"):
+                escapes.clear()
+                state["view"] = help_state
+                app.settings.close_via_escape()
+                self.assertEqual(
+                    escapes,
+                    [
+                        (help_state, "settings", [], True),
+                        ("general", "settings", [], True),
+                    ],
+                )
+                self.assertEqual(state["view"], "closed")
+
+            escapes.clear()
+            state["view"] = "general"
+            state["stuck"] = True
+            with self.assertRaisesRegex(AssertionError, "spark-settings-overlay"):
+                app.settings.close_via_escape(timeout=0.02)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
@@ -7,7 +8,9 @@ use super::linux_x11::{
     parse_xdotool_shell_geometry, parse_xprop_window_props, parse_xprop_workarea,
     xdotool_move_resize_args,
 };
-use super::subprocess::{CooldownFlag, ToolAvailabilityCache, run_cmd_bounded};
+#[cfg(unix)]
+use super::subprocess::run_cmd_bounded;
+use super::subprocess::{CooldownFlag, ToolAvailabilityCache};
 use super::windows::{WinRect, compensate_dwm_frame, exe_stem};
 use crate::layout::{MAX_SAVED_LAYOUT_FRAMES, WindowPreset, commit_layout_memory, saved_frame};
 use crate::types::AxRect;

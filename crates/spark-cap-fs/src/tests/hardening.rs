@@ -1,4 +1,6 @@
+#[cfg(unix)]
 use super::sandbox;
+#[cfg(unix)]
 use crate::{fs_read_bytes, fs_stat, fs_write_bytes};
 
 #[cfg(unix)]

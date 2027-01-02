@@ -164,9 +164,13 @@ class SettingsWindowPage(SettingsWebDavMixin, BasePage):
     def visible_texts(self) -> list[str]:
         return [node.text.strip() for node in self.visible_nodes() if node.text and node.text.strip()]
 
-    def close_via_escape(self) -> None:
+    def close_via_escape(self, *, timeout: float = config.UI_TIMEOUT) -> None:
+        if self.find_node("spark-help-viewer") is not None or self.find_node("spark-help-back-btn") is not None:
+            self.press_key("escape")
+            self.wait_until_gone("spark-help-viewer", timeout=timeout)
+            self.wait_until_gone("spark-help-back-btn", timeout=timeout)
         self.press_key("escape")
-        self.wait_closed(timeout=config.UI_TIMEOUT)
+        self.wait_closed(timeout=timeout)
 
     def toggle_plugin(self, name: str, *, expected_enabled: bool | None = None) -> None:
         if self.find_node("spark-plugin-name") is None:
