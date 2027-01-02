@@ -242,5 +242,9 @@ impl ContextProvider for ThirdPartyFileManagerProvider {
     }
 }
 
+pub(crate) mod focus_target;
+
+#[cfg(test)]
+mod nautilus_tests;
 #[cfg(test)]
 mod registry_tests;

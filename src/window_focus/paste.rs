@@ -99,13 +99,13 @@ pub(in crate::window_focus) fn linux_paste_candidates(
 }
 
 /// Restores focus to the captured pre-summon window before pasting.
-#[cfg(any(target_os = "windows", target_os = "linux", test))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn restore_previous_focus() -> bool {
     spark_core::SummonContext::restore_last_focus()
 }
 
 /// Synthesizes a platform paste shortcut (`Ctrl+V` on Windows/Linux).
-#[cfg(any(target_os = "windows", target_os = "linux", test))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn synthesize_paste_keystroke() -> bool {
     #[cfg(target_os = "windows")]
     {

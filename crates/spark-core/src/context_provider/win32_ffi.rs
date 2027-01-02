@@ -3,6 +3,7 @@ use crate::context_rank::{SummonContext, is_text_input_role};
 const SW_RESTORE: i32 = 9;
 const GUI_CARETBLINKING: u32 = 1;
 
+#[allow(dead_code)]
 #[repr(C)]
 struct GuiThreadInfo {
     cb_size: u32,
@@ -77,16 +78,22 @@ fn resolve_target_hwnd(window_handle: u64, pid: Option<i32>) -> isize {
         return 0;
     };
     unsafe extern "system" fn visit(hwnd: isize, lparam: isize) -> i32 {
-        let slot = unsafe { &mut *(lparam as *mut (u32, isize)) };
-        let mut owner = 0u32;
-        unsafe {
-            let _ = GetWindowThreadProcessId(hwnd, &raw mut owner);
-            if owner == slot.0 && (IsWindowVisible(hwnd) != 0 || IsIconic(hwnd) != 0) {
-                slot.1 = hwnd;
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if lparam == 0 {
                 return 0;
             }
-        }
-        1
+            let slot = unsafe { &mut *(lparam as *mut (u32, isize)) };
+            let mut owner = 0u32;
+            unsafe {
+                let _ = GetWindowThreadProcessId(hwnd, &raw mut owner);
+                if owner == slot.0 && (IsWindowVisible(hwnd) != 0 || IsIconic(hwnd) != 0) {
+                    slot.1 = hwnd;
+                    return 0;
+                }
+            }
+            1
+        }))
+        .unwrap_or(0)
     }
     let mut slot = (target_pid, 0isize);
     unsafe {
@@ -95,12 +102,27 @@ fn resolve_target_hwnd(window_handle: u64, pid: Option<i32>) -> isize {
     slot.1
 }
 
-pub(crate) fn query_windows_focus() -> SummonContext {
+pub(crate) fn external_foreground_window() -> isize {
+    let fg = unsafe { GetForegroundWindow() };
+    if fg == 0 {
+        return 0;
+    }
+    let mut fg_pid = 0u32;
     unsafe {
-        let fg = GetForegroundWindow();
-        let tid = (fg != 0)
-            .then(|| GetWindowThreadProcessId(fg, std::ptr::null_mut()))
-            .unwrap_or(0);
+        let _ = GetWindowThreadProcessId(fg, &raw mut fg_pid);
+    }
+    if fg_pid == std::process::id() { 0 } else { fg }
+}
+
+pub(crate) fn query_windows_focus(pre_summon_hwnd: Option<isize>) -> SummonContext {
+    unsafe {
+        let fg = pre_summon_hwnd
+            .filter(|hwnd| *hwnd != 0)
+            .unwrap_or_else(external_foreground_window);
+        if fg == 0 {
+            return SummonContext::default();
+        }
+        let tid = GetWindowThreadProcessId(fg, std::ptr::null_mut());
         let mut info: GuiThreadInfo = std::mem::zeroed();
         info.cb_size = std::mem::size_of::<GuiThreadInfo>() as u32;
         let mut in_text = false;
@@ -131,23 +153,18 @@ pub(crate) fn window_class_name(hwnd: isize) -> Option<String> {
     (len > 0).then(|| String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]))
 }
 
-pub(crate) fn foreground_explorer_hwnd() -> (Option<isize>, bool) {
-    let hwnd = unsafe { GetForegroundWindow() };
-    let Some(class) = window_class_name(hwnd) else {
-        return (None, false);
-    };
-    if matches!(class.as_str(), "CabinetWClass" | "ExploreWClass") {
-        (Some(hwnd), false)
-    } else if matches!(class.as_str(), "Progman" | "WorkerW") {
-        (None, true)
-    } else {
-        (None, false)
-    }
-}
-
 pub(crate) fn window_title_for_pid(pid: i32) -> Option<String> {
     let target = u32::try_from(pid).ok().filter(|v| *v > 0)?;
-    let fg = unsafe { GetForegroundWindow() };
+    let (captured_hwnd, captured_pid, _, captured_title) = SummonContext::last_focus_target();
+    if captured_pid == Some(pid) {
+        if let Some(title) = captured_title {
+            return Some(title);
+        }
+        if let Some(title) = read_hwnd_title(captured_hwnd as isize) {
+            return Some(title);
+        }
+    }
+    let fg = external_foreground_window();
     if fg != 0 {
         let mut fg_pid = 0u32;
         unsafe {

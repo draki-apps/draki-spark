@@ -40,7 +40,8 @@ impl Drop for ProcessHandle {
 }
 
 #[cfg(target_os = "windows")]
-pub(in crate::window_focus) fn frontmost_app_with_handle() -> Option<(FrontmostApp, u64)> {
+pub(in crate::window_focus) fn frontmost_app_with_handle()
+-> Option<(FrontmostApp, u64, Option<String>)> {
     #[cfg(test)]
     {
         None
@@ -57,7 +58,7 @@ pub(in crate::window_focus) fn frontmost_app_with_handle() -> Option<(FrontmostA
         let exe_path = query_process_image_path(raw_pid);
         let title = read_window_title(hwnd);
         let app = frontmost_from_win32(pid, exe_path.as_deref(), title.as_deref())?;
-        Some((app, hwnd as usize as u64))
+        Some((app, hwnd as usize as u64, title))
     }
 }
 

@@ -17,10 +17,10 @@ pub fn frontmost_app_info() -> Option<(Option<String>, Option<String>)> {
     frontmost_app_identity().map(|app| (app.bundle_id, app.name))
 }
 
-fn frontmost_with_handle() -> Option<(FrontmostApp, u64)> {
+fn frontmost_with_handle() -> Option<(FrontmostApp, u64, Option<String>)> {
     #[cfg(target_os = "macos")]
     {
-        super::macos::frontmost_app_identity().map(|app| (app, 0))
+        super::macos::frontmost_app_identity().map(|app| (app, 0, None))
     }
     #[cfg(target_os = "windows")]
     {
@@ -41,7 +41,7 @@ fn frontmost_with_handle() -> Option<(FrontmostApp, u64)> {
 /// Reads `processIdentifier` on `NSRunningApplication` on macOS, Win32 foreground window
 /// process image on Windows, and GNOME Shell D-Bus / X11 `_NET_ACTIVE_WINDOW` on Linux.
 pub fn frontmost_app_identity() -> Option<FrontmostApp> {
-    frontmost_with_handle().map(|(app, _)| app)
+    frontmost_with_handle().map(|(app, _, _)| app)
 }
 
 /// Drops Spark's own process so a summon records the previously focused app.
@@ -51,13 +51,18 @@ pub fn external_frontmost(app: Option<FrontmostApp>, self_pid: i32) -> Option<Fr
 
 /// [`frontmost_app_identity`] with this process filtered out.
 ///
-/// Also snapshots the native window handle / XID / sequence in [`SummonContext`] so
-/// paste-to-frontmost and focus restoration return focus to the exact pre-summon window.
+/// Also snapshots the native window handle / XID / sequence and window title in [`SummonContext`]
+/// before Spark activates its own panel, preventing post-summon foreground races.
 pub fn external_frontmost_app() -> Option<FrontmostApp> {
     let self_pid = std::process::id() as i32;
-    let (app, handle) = frontmost_with_handle()?;
+    let (app, handle, title) = frontmost_with_handle()?;
     let app = external_frontmost(Some(app), self_pid)?;
-    SummonContext::remember_focus_target(handle, Some(app.pid), app.bundle_id.as_deref());
+    SummonContext::remember_focus_target_with_title(
+        handle,
+        Some(app.pid),
+        app.bundle_id.as_deref(),
+        title.as_deref(),
+    );
     Some(app)
 }
 

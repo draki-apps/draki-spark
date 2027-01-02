@@ -26,6 +26,7 @@ mod support;
 
 #[cfg(target_os = "linux")]
 pub(crate) use platform::run_command_utf8;
+pub(crate) use provider::focus_target;
 pub use provider::{
     ActiveContext, ContextProvider, ContextProviderRegistry, EditorProvider, FinderProvider,
     FrontmostAppRef, TerminalProvider, ThirdPartyFileManagerProvider,

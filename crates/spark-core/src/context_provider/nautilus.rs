@@ -7,8 +7,16 @@ use super::{ActiveContext, FrontmostAppRef};
 
 #[cfg(target_os = "linux")]
 const NAUTILUS_TIMEOUT: Duration = Duration::from_millis(220);
-#[cfg(target_os = "linux")]
-const GNOME_FOCUS_TITLE_EVAL: &str = "(() => { const w = global.display.get_focus_window(); return w ? (w.get_title() || '') : ''; })()";
+
+pub(super) fn select_nautilus_window_title(
+    pre_summon_title: Option<String>,
+    live_title: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if let Some(title) = pre_summon_title.filter(|text| !text.trim().is_empty()) {
+        return Some(title);
+    }
+    live_title()
+}
 
 #[cfg(target_os = "linux")]
 pub(super) fn probe_gnome_nautilus(app: &FrontmostAppRef) -> Option<ActiveContext> {
@@ -17,7 +25,10 @@ pub(super) fn probe_gnome_nautilus(app: &FrontmostAppRef) -> Option<ActiveContex
         .into_iter()
         .filter_map(|uri| resolve_uri_or_gvfs_path(&uri))
         .collect();
-    let title = query_focused_nautilus_title();
+    let title = select_nautilus_window_title(
+        crate::SummonContext::pre_summon_title_for(app),
+        query_focused_nautilus_title,
+    );
     let home = dirs::home_dir();
     let proc_cwd = app
         .pid
@@ -135,20 +146,66 @@ fn clean_nautilus_title(raw: &str) -> Option<&str> {
 
 pub(super) fn parse_gdbus_open_locations(stdout: &str) -> Vec<String> {
     let mut uris = Vec::new();
-    let mut rest = stdout;
-    while let Some(idx) = rest.find(['\'', '"']) {
-        let quote = rest.as_bytes()[idx] as char;
-        let after = &rest[idx + 1..];
-        let Some(end) = after.find(quote) else {
+    let mut chars = stdout.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\'' && ch != '"' {
+            continue;
+        }
+        let quote = ch;
+        let mut unescaped = String::new();
+        let mut closed = false;
+        while let Some(inner) = chars.next() {
+            if inner == '\\' {
+                if let Some(escaped) = chars.next() {
+                    unescaped.push(escaped);
+                }
+                continue;
+            }
+            if inner == quote {
+                closed = true;
+                break;
+            }
+            unescaped.push(inner);
+        }
+        if !closed {
             break;
-        };
-        let token = after[..end].trim();
+        }
+        let token = unescaped.trim();
         if token.contains("://") && !uris.iter().any(|existing| existing == token) {
             uris.push(token.to_owned());
         }
-        rest = &after[end + 1..];
     }
     uris
+}
+
+pub(super) fn unquote_gvariant_scalar(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let quote = trimmed
+        .chars()
+        .next()
+        .filter(|ch| matches!(ch, '\'' | '"'))?;
+    let inner = trimmed.strip_prefix(quote)?.strip_suffix(quote)?;
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(escaped) = chars.next() {
+                out.push(escaped);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    (!out.trim().is_empty()).then(|| out.trim().to_owned())
+}
+
+pub(super) fn gio_info_argv(uri: &str) -> [&str; 4] {
+    [
+        "info",
+        "--attributes=standard::display-name,standard::type",
+        "--",
+        uri,
+    ]
 }
 
 pub(super) fn parse_gio_info_local_path(stdout: &str) -> Option<PathBuf> {
@@ -210,12 +267,16 @@ fn resolve_uri_or_gvfs_path(uri: &str) -> Option<PathBuf> {
     {
         return parsed.to_file_path().ok().map(super::paths::normalize_path);
     }
-    let info = super::platform::run_command_utf8("gio", &["info", uri], NAUTILUS_TIMEOUT)?;
+    let info = super::platform::run_command_utf8("gio", &gio_info_argv(uri), NAUTILUS_TIMEOUT)?;
     parse_gio_info_local_path(&info)
 }
 
 #[cfg(target_os = "linux")]
 fn query_focused_nautilus_title() -> Option<String> {
+    let self_pid = std::process::id();
+    let eval = format!(
+        "(() => {{ const w = global.display.get_focus_window(); return (w && w.get_pid() !== {self_pid}) ? (w.get_title() || '') : ''; }})()"
+    );
     if let Some(out) = super::platform::run_command_utf8(
         "gdbus",
         &[
@@ -227,15 +288,14 @@ fn query_focused_nautilus_title() -> Option<String> {
             "/org/gnome/Shell",
             "--method",
             "org.gnome.Shell.Eval",
-            GNOME_FOCUS_TITLE_EVAL,
+            &eval,
         ],
         NAUTILUS_TIMEOUT,
     ) && let Some(inner) = out.trim().strip_prefix("(true,")
+        && let Some(scalar) = inner.strip_suffix(')')
+        && let Some(title) = unquote_gvariant_scalar(scalar)
     {
-        let title = inner.trim_end_matches(')').trim().trim_matches(['\'', '"']);
-        if !title.is_empty() {
-            return Some(title.to_owned());
-        }
+        return Some(title);
     }
     let root = super::platform::run_command_utf8(
         "xprop",
@@ -248,11 +308,32 @@ fn query_focused_nautilus_title() -> Option<String> {
         .trim_end_matches(',');
     let props = super::platform::run_command_utf8(
         "xprop",
-        &["-id", hex, "-notype", "_NET_WM_NAME", "WM_NAME"],
+        &[
+            "-id",
+            hex,
+            "-notype",
+            "_NET_WM_PID",
+            "_NET_WM_NAME",
+            "WM_NAME",
+        ],
         NAUTILUS_TIMEOUT,
     )?;
+    let is_self = props.lines().any(|line| {
+        line.trim()
+            .strip_prefix("_NET_WM_PID")
+            .and_then(|rest| rest.split_once('='))
+            .and_then(|(_, rhs)| rhs.trim().parse::<u32>().ok())
+            == Some(self_pid)
+    });
+    if is_self {
+        return None;
+    }
     props.lines().find_map(|line| {
-        let title = line.split_once('=')?.1.trim().trim_matches('"');
+        let trimmed = line.trim();
+        if !trimmed.starts_with("_NET_WM_NAME") && !trimmed.starts_with("WM_NAME") {
+            return None;
+        }
+        let title = trimmed.split_once('=')?.1.trim().trim_matches('"');
         (!title.is_empty()).then(|| title.to_owned())
     })
 }
@@ -278,89 +359,4 @@ fn read_runtime_nautilus_selection() -> Vec<PathBuf> {
         .as_deref()
         .map(parse_selection_lines)
         .unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::{Path, PathBuf};
-
-    use super::super::support::app_ref;
-    use super::*;
-
-    #[test]
-    fn parses_nautilus_dbus_gio_and_resolves_selection_title_and_cwd() {
-        let gdbus =
-            "(<['file:///var/tmp/alpha', 'file:///var/tmp/beta%20docs', 'sftp://box/srv']>,)";
-        assert_eq!(
-            parse_gdbus_open_locations(gdbus),
-            vec![
-                "file:///var/tmp/alpha",
-                "file:///var/tmp/beta%20docs",
-                "sftp://box/srv"
-            ]
-        );
-        assert_eq!(
-            parse_gio_info_local_path(
-                "type: dir\nlocal path: /run/user/1000/gvfs/sftp:host=box/srv/\n"
-            ),
-            Some(PathBuf::from("/run/user/1000/gvfs/sftp:host=box/srv"))
-        );
-        #[cfg(unix)]
-        assert_eq!(
-            parse_selection_lines("file:///var/tmp/beta%20docs/a.rs\n/var/tmp/alpha/b.rs\n"),
-            vec![
-                PathBuf::from("/var/tmp/beta docs/a.rs"),
-                PathBuf::from("/var/tmp/alpha/b.rs")
-            ]
-        );
-
-        let app = app_ref(Some("org.gnome.Nautilus"), Some("Files"));
-        let home = PathBuf::from("/var/tmp/mock-account");
-        let downloads = home.join("Downloads");
-        let alpha = PathBuf::from("/opt/work/alpha");
-        let beta = PathBuf::from("/opt/work/beta");
-        let item = beta.join("Cargo.toml");
-        let dirs = [home.clone(), downloads.clone(), alpha.clone(), beta.clone()];
-        let exists = |p: &Path| p == item || dirs.iter().any(|d| d == p);
-        let is_dir = |p: &Path| dirs.iter().any(|d| d == p);
-        let probe = |sel: &[PathBuf], open: &[PathBuf], title: Option<&str>| {
-            nautilus_context_from_inputs(
-                &app,
-                &NautilusInputs {
-                    selection: sel,
-                    open_dirs: open,
-                    window_title: title,
-                    home_dir: Some(&home),
-                    proc_cwd: Some(&alpha),
-                },
-                exists,
-                is_dir,
-            )
-            .unwrap()
-        };
-
-        let sel_ctx = probe(
-            std::slice::from_ref(&item),
-            &[alpha.clone(), beta.clone()],
-            Some("alpha"),
-        );
-        assert_eq!(sel_ctx.active_dir.as_deref(), Some(beta.as_path()));
-        assert_eq!(sel_ctx.selected_files, vec![item.clone()]);
-        assert_eq!(
-            probe(&[], &[alpha.clone(), beta.clone()], Some("beta — Files"))
-                .active_dir
-                .as_deref(),
-            Some(beta.as_path())
-        );
-        assert_eq!(
-            probe(&[], &[], Some("Downloads - Files"))
-                .active_dir
-                .as_deref(),
-            Some(downloads.as_path())
-        );
-        assert_eq!(
-            probe(&[], &[], Some("Files")).active_dir.as_deref(),
-            Some(alpha.as_path())
-        );
-    }
 }

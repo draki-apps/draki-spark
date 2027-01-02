@@ -91,6 +91,20 @@ pub(super) fn parse_windows_terminal_title_cwd(title: &str) -> Option<PathBuf> {
     None
 }
 
+/// Decodes a `CURDIR.DosPath` UTF-16 buffer read from an external process PEB,
+/// truncating at the first interior NUL in case `SetCurrentDirectoryW` raced concurrently.
+pub(super) fn decode_peb_cwd_utf16(utf16: &[u16]) -> Option<PathBuf> {
+    let end = utf16.iter().position(|&ch| ch == 0).unwrap_or(utf16.len());
+    let raw_text = String::from_utf16_lossy(&utf16[..end]);
+    let trimmed = raw_text.trim();
+    let cleaned = if trimmed.len() > 3 {
+        trimmed.trim_end_matches('\\')
+    } else {
+        trimmed
+    };
+    (!cleaned.is_empty()).then(|| PathBuf::from(cleaned))
+}
+
 #[cfg(target_os = "windows")]
 pub(super) fn probe_windows_terminal_cwd(root_pid: i32) -> Option<PathBuf> {
     if root_pid <= 0 {
@@ -127,6 +141,7 @@ fn snapshot_win_processes() -> Vec<WinProcRow> {
     const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
     const INVALID_HANDLE: isize = -1;
 
+    #[allow(dead_code)]
     #[repr(C)]
     struct ProcessEntry32W {
         size: u32,
@@ -196,6 +211,7 @@ unsafe fn read_win32_peb_cwd(pid: u32) -> Option<PathBuf> {
     #[cfg(target_pointer_width = "32")]
     const CURDIR_DOSPATH_OFFSET: usize = 0x24;
 
+    #[allow(dead_code)]
     #[repr(C)]
     struct ProcessBasicInformation {
         reserved1: usize,
@@ -205,6 +221,7 @@ unsafe fn read_win32_peb_cwd(pid: u32) -> Option<PathBuf> {
         reserved3: usize,
     }
 
+    #[allow(dead_code)]
     #[repr(C)]
     struct UnicodeString {
         length: u16,
@@ -217,6 +234,7 @@ unsafe fn read_win32_peb_cwd(pid: u32) -> Option<PathBuf> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        fn IsWow64Process(process: isize, wow64_process: *mut i32) -> i32;
         fn ReadProcessMemory(
             process: isize,
             base: *const std::ffi::c_void,
@@ -255,6 +273,10 @@ unsafe fn read_win32_peb_cwd(pid: u32) -> Option<PathBuf> {
         return None;
     }
     let proc_handle = Handle(raw);
+    let mut is_wow64 = 0i32;
+    if unsafe { IsWow64Process(proc_handle.0, &raw mut is_wow64) } == 0 || is_wow64 != 0 {
+        return None;
+    }
     let mut pbi: ProcessBasicInformation = unsafe { std::mem::zeroed() };
     let mut ret_len = 0u32;
     let status = unsafe {
@@ -269,53 +291,58 @@ unsafe fn read_win32_peb_cwd(pid: u32) -> Option<PathBuf> {
     if status != 0 || pbi.peb_base_address == 0 {
         return None;
     }
+    let params_addr = pbi.peb_base_address.checked_add(PEB_PARAMS_OFFSET)?;
+    let expected_params = std::mem::size_of::<usize>();
     let mut params_ptr = 0usize;
     let mut bytes_read = 0usize;
     let ok_params = unsafe {
         ReadProcessMemory(
             proc_handle.0,
-            (pbi.peb_base_address + PEB_PARAMS_OFFSET) as *const _,
+            params_addr as *const _,
             (&raw mut params_ptr).cast(),
-            std::mem::size_of::<usize>(),
+            expected_params,
             &raw mut bytes_read,
         )
     };
-    if ok_params == 0 || params_ptr == 0 {
+    if ok_params == 0 || bytes_read != expected_params || params_ptr == 0 {
         return None;
     }
+    let curdir_addr = params_ptr.checked_add(CURDIR_DOSPATH_OFFSET)?;
+    let expected_curdir = std::mem::size_of::<UnicodeString>();
     let mut dos_path: UnicodeString = unsafe { std::mem::zeroed() };
+    bytes_read = 0;
     let ok_curdir = unsafe {
         ReadProcessMemory(
             proc_handle.0,
-            (params_ptr + CURDIR_DOSPATH_OFFSET) as *const _,
+            curdir_addr as *const _,
             (&raw mut dos_path).cast(),
-            std::mem::size_of::<UnicodeString>(),
+            expected_curdir,
             &raw mut bytes_read,
         )
     };
     let u16_len = (dos_path.length as usize) / 2;
-    if ok_curdir == 0 || dos_path.buffer == 0 || u16_len == 0 || u16_len > 16_384 {
+    if ok_curdir == 0
+        || bytes_read != expected_curdir
+        || dos_path.buffer == 0
+        || u16_len == 0
+        || u16_len > 16_384
+    {
         return None;
     }
+    let expected_str = u16_len.checked_mul(2)?;
     let mut utf16 = vec![0u16; u16_len];
+    bytes_read = 0;
     let ok_str = unsafe {
         ReadProcessMemory(
             proc_handle.0,
             dos_path.buffer as *const _,
             utf16.as_mut_ptr().cast(),
-            u16_len * 2,
+            expected_str,
             &raw mut bytes_read,
         )
     };
-    if ok_str == 0 {
+    if ok_str == 0 || bytes_read != expected_str {
         return None;
     }
-    let raw_text = String::from_utf16_lossy(&utf16);
-    let trimmed = raw_text.trim();
-    let cleaned = if trimmed.len() > 3 {
-        trimmed.trim_end_matches('\\')
-    } else {
-        trimmed
-    };
-    (!cleaned.is_empty()).then(|| PathBuf::from(cleaned))
+    decode_peb_cwd_utf16(&utf16)
 }

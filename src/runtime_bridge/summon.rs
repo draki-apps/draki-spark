@@ -177,7 +177,9 @@ pub(in crate::runtime_bridge) fn queue_plain_summon(
             PlainSummonPlan::ActiveContext => PendingSummon::ActiveContext(
                 spawn_active_context_probe(&runtime.tokio, Arc::clone(&runtime.hub), app.clone()),
             ),
-            PlainSummonPlan::Context => PendingSummon::Context(spawn_context_probe(&runtime.tokio)),
+            PlainSummonPlan::Context => {
+                PendingSummon::Context(spawn_context_probe(&runtime.tokio, app.clone()))
+            }
             PlainSummonPlan::Empty => PendingSummon::Empty,
         };
     replace_pending(runtime, pending);
@@ -289,8 +291,9 @@ pub(in crate::runtime_bridge) fn spawn_active_context_probe(
 }
 pub(in crate::runtime_bridge) fn spawn_context_probe(
     runtime: &tokio::runtime::Runtime,
+    app: FrontmostAppRef,
 ) -> tokio::task::JoinHandle<SummonContext> {
-    runtime.spawn(detect_summon_context())
+    runtime.spawn(SummonContext::detect_for_app(Some(app)))
 }
 pub(in crate::runtime_bridge) fn replace_pending(runtime: &SparkRuntime, next: PendingSummon) {
     if let Some(previous) = lock_mutex(&runtime.pending_summon).replace(next) {

@@ -186,6 +186,5 @@ pub use frontmost::{
     FrontmostApp, external_frontmost, external_frontmost_app, frontmost_app_identity,
     frontmost_app_info, is_finder_frontmost,
 };
-#[cfg(any(target_os = "windows", target_os = "linux", test))]
-#[allow(unused_imports)]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub use paste::{restore_previous_focus, synthesize_paste_keystroke};

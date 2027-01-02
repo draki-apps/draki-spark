@@ -1,23 +1,12 @@
-use std::sync::{Mutex, OnceLock};
+#[cfg(any(not(target_os = "windows"), test))]
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::context_provider::focus_target;
+
+#[cfg(any(not(target_os = "windows"), test))]
 const FOCUS_PROBE_TIMEOUT: Duration = Duration::from_millis(80);
-#[cfg(target_os = "linux")]
-const FOCUS_RESTORE_TIMEOUT: Duration = Duration::from_millis(250);
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct CapturedFocusTarget {
-    window_handle: u64,
-    pid: Option<i32>,
-    app_id: Option<String>,
-}
-
-fn focus_target_slot() -> &'static Mutex<CapturedFocusTarget> {
-    static TARGET: OnceLock<Mutex<CapturedFocusTarget>> = OnceLock::new();
-    TARGET.get_or_init(|| Mutex::new(CapturedFocusTarget::default()))
-}
 
 /// Snapshot of the focused UI element at the moment Spark is summoned.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,25 +22,62 @@ impl SummonContext {
     /// Records the pre-summon window handle / XID / sequence and process identity
     /// so focus can be restored after Spark hides its launcher panel.
     pub fn remember_focus_target(window_handle: u64, pid: Option<i32>, app_id: Option<&str>) {
-        let mut guard = focus_target_slot()
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
-        *guard = CapturedFocusTarget {
-            window_handle,
-            pid: pid.filter(|v| *v > 0),
-            app_id: app_id
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(ToOwned::to_owned),
-        };
+        Self::remember_focus_target_with_title(window_handle, pid, app_id, None);
+    }
+
+    /// Records the pre-summon window identity and title synchronously before Spark
+    /// activates its launcher window and steals foreground focus.
+    pub fn remember_focus_target_with_title(
+        window_handle: u64,
+        pid: Option<i32>,
+        app_id: Option<&str>,
+        window_title: Option<&str>,
+    ) {
+        focus_target::remember_focus_target_with_title(window_handle, pid, app_id, window_title);
+    }
+
+    /// Returns the most recently captured `(window_handle, pid, app_id, window_title)`.
+    pub fn last_focus_target() -> (u64, Option<i32>, Option<String>, Option<String>) {
+        let snap = focus_target::snapshot_focus_target();
+        (snap.window_handle, snap.pid, snap.app_id, snap.window_title)
+    }
+
+    /// Pre-summon native window handle when the captured snapshot belongs to `app`.
+    pub fn pre_summon_hwnd_for(app: &crate::FrontmostAppRef) -> Option<u64> {
+        focus_target::pre_summon_hwnd_for(app)
+    }
+
+    /// Pre-summon window title when the captured snapshot belongs to `app`.
+    pub fn pre_summon_title_for(app: &crate::FrontmostAppRef) -> Option<String> {
+        focus_target::pre_summon_title_for(app)
+    }
+
+    /// Best-effort focus probe scoped to the pre-summon `app` when available.
+    pub async fn detect_for_app(app: Option<crate::FrontmostAppRef>) -> Self {
+        if let Some(fixture) = crate::bdd_fixture::active()
+            && let Some(summon) = fixture.summon_context()
+        {
+            return summon;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = app;
+            run_focus_probe(query_macos_focus()).await
+        }
+        #[cfg(target_os = "windows")]
+        {
+            focus_target::detect_windows_focus_for_app(app).await
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let _ = app;
+            run_focus_probe(async { Ok(Self::default()) }).await
+        }
     }
 
     /// Restores OS keyboard focus to the most recently remembered external window.
     pub fn restore_last_focus() -> bool {
-        let snap = focus_target_slot()
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .clone();
+        let snap = focus_target::snapshot_focus_target();
         Self::restore_window_focus(snap.window_handle, snap.pid, snap.app_id.as_deref())
     }
 
@@ -65,20 +91,7 @@ impl SummonContext {
         pid: Option<i32>,
         app_id: Option<&str>,
     ) -> bool {
-        #[cfg(target_os = "windows")]
-        {
-            let _ = app_id;
-            crate::context_provider::win32_ffi::restore_windows_focus(window_handle, pid)
-        }
-        #[cfg(target_os = "linux")]
-        {
-            restore_linux_focus(window_handle, pid, app_id)
-        }
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        {
-            let _ = (window_handle, pid, app_id);
-            false
-        }
+        focus_target::restore_window_focus(window_handle, pid, app_id)
     }
 }
 
@@ -111,36 +124,19 @@ pub fn is_text_input_role(role: &str) -> bool {
 
 /// Best-effort focus probe. Never blocks the caller for more than 80ms.
 pub async fn detect_summon_context() -> SummonContext {
-    if let Some(fixture) = crate::bdd_fixture::active()
-        && let Some(summon) = fixture.summon_context()
-    {
-        return summon;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        tokio::time::timeout(FOCUS_PROBE_TIMEOUT, query_macos_focus())
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or_default()
-    }
-    #[cfg(target_os = "windows")]
-    {
-        tokio::time::timeout(
-            FOCUS_PROBE_TIMEOUT,
-            tokio::task::spawn_blocking(crate::context_provider::win32_ffi::query_windows_focus),
-        )
+    SummonContext::detect_for_app(None).await
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+async fn run_focus_probe<F>(probe: F) -> SummonContext
+where
+    F: std::future::Future<Output = std::io::Result<SummonContext>>,
+{
+    tokio::time::timeout(FOCUS_PROBE_TIMEOUT, probe)
         .await
         .ok()
         .and_then(Result::ok)
         .unwrap_or_default()
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        tokio::time::timeout(FOCUS_PROBE_TIMEOUT, async { SummonContext::default() })
-            .await
-            .unwrap_or_default()
-    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -175,161 +171,13 @@ async fn query_macos_focus() -> std::io::Result<SummonContext> {
     })
 }
 
-#[cfg(any(target_os = "linux", test))]
-fn format_x11_window_hex(window_handle: u64) -> Option<String> {
-    u32::try_from(window_handle)
-        .ok()
-        .filter(|id| *id != 0)
-        .map(|id| format!("0x{id:08x}"))
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn parse_wmctrl_window_for_pid(stdout: &str, target_pid: i32) -> Option<String> {
-    (target_pid > 0).then_some(())?;
-    stdout.lines().find_map(|line| {
-        let mut c = line.split_whitespace();
-        let (id, desk, pid) = (c.next()?, c.next()?, c.next()?);
-        (desk != "-1" && id.starts_with("0x") && pid.parse::<i32>().ok() == Some(target_pid))
-            .then(|| id.to_owned())
-    })
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn gnome_activate_eval_script(window_handle: u64, pid: Option<i32>) -> Option<String> {
-    let p = pid.filter(|v| *v > 0).unwrap_or(0);
-    (window_handle != 0 || p != 0).then(|| {
-        format!(
-            "(() => {{ let t = null; for (const a of global.get_window_actors()) {{ const w = a.meta_window; if (!w) continue; if ({window_handle} > 0 && w.get_stable_sequence() === {window_handle}) {{ t = w; break; }} if (!t && {p} > 0 && w.get_pid() === {p}) t = w; }} if (!t) return 'miss'; if (t.minimized) t.unminimize(); t.activate(global.get_current_time()); return 'ok'; }})()"
-        )
-    })
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn freedesktop_dbus_app_path(app_id: &str) -> Option<(String, String)> {
-    let base = app_id.trim().trim_end_matches(".desktop");
-    let valid = base.split('.').count() >= 2
-        && !base.contains('/')
-        && base
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'));
-    valid.then(|| {
-        (
-            base.to_owned(),
-            format!("/{}", base.replace('.', "/").replace('-', "_")),
-        )
-    })
-}
-
-#[cfg(target_os = "linux")]
-fn restore_linux_focus(window_handle: u64, pid: Option<i32>, app_id: Option<&str>) -> bool {
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
-        || std::env::var("XDG_SESSION_TYPE")
-            .ok()
-            .is_some_and(|s| s.eq_ignore_ascii_case("wayland"));
-    if wayland && restore_gnome_focus(window_handle, pid, app_id) {
-        return true;
-    }
-    restore_x11_focus(window_handle, pid)
-        || (!wayland && restore_gnome_focus(window_handle, pid, app_id))
-}
-
-#[cfg(target_os = "linux")]
-fn restore_gnome_focus(window_handle: u64, pid: Option<i32>, app_id: Option<&str>) -> bool {
-    use crate::context_provider::run_command_utf8 as run;
-    if let Ok(seq) = u32::try_from(window_handle)
-        && seq > 0
-        && run(
-            "gdbus",
-            &[
-                "call",
-                "--session",
-                "--dest",
-                "org.gnome.Shell",
-                "--object-path",
-                "/org/gnome/Shell/Extensions/Windows",
-                "--method",
-                "org.gnome.Shell.Extensions.Windows.Activate",
-                &seq.to_string(),
-            ],
-            FOCUS_RESTORE_TIMEOUT,
-        )
-        .is_some()
-    {
-        return true;
-    }
-    if let Some(script) = gnome_activate_eval_script(window_handle, pid)
-        && run(
-            "gdbus",
-            &[
-                "call",
-                "--session",
-                "--dest",
-                "org.gnome.Shell",
-                "--object-path",
-                "/org/gnome/Shell",
-                "--method",
-                "org.gnome.Shell.Eval",
-                &script,
-            ],
-            FOCUS_RESTORE_TIMEOUT,
-        )
-        .is_some_and(|out| out.contains("true") && out.contains("ok"))
-    {
-        return true;
-    }
-    app_id
-        .and_then(freedesktop_dbus_app_path)
-        .is_some_and(|(bus, path)| {
-            run(
-                "gdbus",
-                &[
-                    "call",
-                    "--session",
-                    "--dest",
-                    &bus,
-                    "--object-path",
-                    &path,
-                    "--method",
-                    "org.freedesktop.Application.Activate",
-                    "{}",
-                ],
-                FOCUS_RESTORE_TIMEOUT,
-            )
-            .is_some()
-        })
-}
-
-#[cfg(target_os = "linux")]
-fn restore_x11_focus(window_handle: u64, pid: Option<i32>) -> bool {
-    use crate::context_provider::run_command_utf8 as run;
-    let hex = format_x11_window_hex(window_handle).or_else(|| {
-        parse_wmctrl_window_for_pid(&run("wmctrl", &["-lp"], FOCUS_RESTORE_TIMEOUT)?, pid?)
-    });
-    if let Some(ref id) = hex
-        && (run("wmctrl", &["-i", "-a", id], FOCUS_RESTORE_TIMEOUT).is_some()
-            || run("xdotool", &["windowactivate", id], FOCUS_RESTORE_TIMEOUT).is_some())
-    {
-        return true;
-    }
-    pid.filter(|v| *v > 0).is_some_and(|p| {
-        run(
-            "xdotool",
-            &[
-                "search",
-                "--onlyvisible",
-                "--pid",
-                &p.to_string(),
-                "windowactivate",
-            ],
-            FOCUS_RESTORE_TIMEOUT,
-        )
-        .is_some()
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context_provider::focus_target::{
+        FocusSlotTestGuard, format_x11_window_hex, freedesktop_dbus_app_path,
+        gnome_activate_eval_script, parse_wmctrl_window_for_pid,
+    };
 
     #[test]
     fn text_input_roles_and_focus_helpers_parse_cleanly() {
@@ -365,13 +213,20 @@ mod tests {
             Some("0x02a00007")
         );
         assert!(format_x11_window_hex(0).is_none());
+        assert!(format_x11_window_hex(u64::from(u32::MAX) + 1).is_none());
         let wmctrl = "0x01200003 -1 1000 host Desktop\n0x0340000a 0 4242 host Editor\n";
         assert_eq!(
             parse_wmctrl_window_for_pid(wmctrl, 4242).as_deref(),
             Some("0x0340000a")
         );
         assert!(parse_wmctrl_window_for_pid(wmctrl, 1000).is_none());
-        assert!(gnome_activate_eval_script(17, Some(4242)).is_some());
+        let script = gnome_activate_eval_script(17, Some(4242)).expect("eval script");
+        assert!(script.contains("w.get_stable_sequence() === 17"));
+        assert!(script.contains("w.get_pid() === 4242"));
+        assert!(script.contains("t.activate(global.get_current_time())"));
+        assert!(script.contains("return 'ok'"));
+        assert!(gnome_activate_eval_script(0, None).is_none());
+        assert!(gnome_activate_eval_script(0, Some(-1)).is_none());
         assert_eq!(
             freedesktop_dbus_app_path("org.gnome.Nautilus.desktop"),
             Some((
@@ -383,9 +238,124 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn detect_summon_context_returns_within_bound() {
-        let started = std::time::Instant::now();
-        let _ = detect_summon_context().await;
-        assert!(started.elapsed() < Duration::from_secs(2));
+    async fn focus_probe_resolves_output_and_falls_back_on_error_or_timeout() {
+        let ok_ctx =
+            run_focus_probe(async { Ok(parse_focus_output("Notes\nAXTextField\n")) }).await;
+        assert_eq!(
+            ok_ctx,
+            SummonContext {
+                focused_in_text_input: true,
+                frontmost_app: Some("Notes".to_owned()),
+                pin_path: None,
+            }
+        );
+        let err_ctx = run_focus_probe(async { Err(std::io::Error::other("ax denied")) }).await;
+        assert_eq!(err_ctx, SummonContext::default());
+        let timed_out =
+            run_focus_probe(std::future::pending::<std::io::Result<SummonContext>>()).await;
+        assert_eq!(timed_out, SummonContext::default());
+
+        let fixture = crate::bdd_fixture::BddFixture {
+            active_context: Some(crate::bdd_fixture::FixtureContext {
+                frontmost_app: Some("Editor".to_owned()),
+                text_field_focused: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let runtime = crate::bdd_fixture::BddFixtureRuntime::new(fixture);
+        let detected =
+            crate::bdd_fixture::with_test_fixture_async(runtime, detect_summon_context()).await;
+        assert_eq!(
+            detected,
+            SummonContext {
+                focused_in_text_input: true,
+                frontmost_app: Some("Editor".to_owned()),
+                pin_path: None,
+            }
+        );
+    }
+
+    #[test]
+    fn focus_target_snapshot_matches_pid_or_app_id_and_rejects_stale_apps() {
+        let _guard = FocusSlotTestGuard::acquire();
+        SummonContext::remember_focus_target_with_title(
+            0x30030,
+            Some(9182),
+            Some("org.gnome.Nautilus.desktop"),
+            Some("  beta — Files  "),
+        );
+        assert_eq!(
+            SummonContext::last_focus_target(),
+            (
+                0x30030,
+                Some(9182),
+                Some("org.gnome.Nautilus.desktop".to_owned()),
+                Some("beta — Files".to_owned())
+            )
+        );
+        let same_pid = crate::FrontmostAppRef {
+            pid: Some(9182),
+            bundle_id: Some("org.gnome.Nautilus".to_owned()),
+            name: Some("Files".to_owned()),
+        };
+        let other_pid = crate::FrontmostAppRef {
+            pid: Some(7777),
+            bundle_id: Some("org.gnome.Nautilus".to_owned()),
+            name: Some("Files".to_owned()),
+        };
+        assert_eq!(SummonContext::pre_summon_hwnd_for(&same_pid), Some(0x30030));
+        assert_eq!(
+            SummonContext::pre_summon_title_for(&same_pid).as_deref(),
+            Some("beta — Files")
+        );
+        assert_eq!(SummonContext::pre_summon_hwnd_for(&other_pid), None);
+        assert_eq!(SummonContext::pre_summon_title_for(&other_pid), None);
+
+        SummonContext::remember_focus_target_with_title(
+            0x02a0_0007,
+            Some(0),
+            Some("org.gnome.Nautilus.desktop"),
+            Some("Downloads"),
+        );
+        let x11_no_pid = crate::FrontmostAppRef {
+            pid: Some(0),
+            bundle_id: Some("org.gnome.Nautilus".to_owned()),
+            name: Some("Files".to_owned()),
+        };
+        assert_eq!(
+            SummonContext::pre_summon_hwnd_for(&x11_no_pid),
+            Some(0x02a0_0007)
+        );
+        assert_eq!(
+            SummonContext::pre_summon_title_for(&x11_no_pid).as_deref(),
+            Some("Downloads")
+        );
+
+        let missing_pid = crate::FrontmostAppRef {
+            pid: None,
+            bundle_id: Some("org.gnome.Nautilus".to_owned()),
+            name: Some("Files".to_owned()),
+        };
+        SummonContext::remember_focus_target_with_title(
+            0x30030,
+            Some(9182),
+            Some("org.gnome.Nautilus.desktop"),
+            Some("beta — Files"),
+        );
+        assert_eq!(SummonContext::pre_summon_hwnd_for(&missing_pid), None);
+        assert_eq!(SummonContext::pre_summon_title_for(&missing_pid), None);
+
+        SummonContext::remember_focus_target_with_title(
+            0,
+            Some(0),
+            Some("org.gnome.Nautilus.desktop"),
+            Some("Downloads"),
+        );
+        assert_eq!(SummonContext::pre_summon_hwnd_for(&x11_no_pid), None);
+        assert_eq!(
+            SummonContext::pre_summon_title_for(&x11_no_pid).as_deref(),
+            Some("Downloads")
+        );
     }
 }

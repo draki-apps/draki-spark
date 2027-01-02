@@ -15,12 +15,14 @@ const GNOME_FRONTMOST_EVAL: &str = r#"(() => {
   const pid = w.get_pid();
   const seq = w.get_stable_sequence ? w.get_stable_sequence() : 0;
   const app_id = app ? app.get_id() : (w.get_gtk_application_id() || w.get_wm_class() || '');
-  const name = app ? app.get_name() : (w.get_wm_class() || w.get_title() || '');
-  return JSON.stringify({ pid, seq, app_id, name });
+  const title = w.get_title ? (w.get_title() || '') : '';
+  const name = app ? app.get_name() : (w.get_wm_class() || title);
+  return JSON.stringify({ pid, seq, app_id, name, title });
 })()"#;
 
 #[cfg(target_os = "linux")]
-pub(in crate::window_focus) fn frontmost_app_with_handle() -> Option<(FrontmostApp, u64)> {
+pub(in crate::window_focus) fn frontmost_app_with_handle()
+-> Option<(FrontmostApp, u64, Option<String>)> {
     #[cfg(test)]
     {
         None
@@ -157,11 +159,13 @@ struct GnomeFocusPayload {
     app_id: String,
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    title: String,
 }
 
 pub(in crate::window_focus) fn parse_gdbus_frontmost_tuple(
     stdout: &str,
-) -> Option<(FrontmostApp, u64)> {
+) -> Option<(FrontmostApp, u64, Option<String>)> {
     let trimmed = stdout.trim();
     if !trimmed.starts_with("(true,") {
         return None;
@@ -173,6 +177,7 @@ pub(in crate::window_focus) fn parse_gdbus_frontmost_tuple(
     let payload: GnomeFocusPayload = serde_json::from_str(&json_text).ok()?;
     let bundle_id = normalize_linux_app_id(&payload.app_id);
     let name = (!payload.name.trim().is_empty()).then(|| payload.name.trim().to_owned());
+    let title = (!payload.title.trim().is_empty()).then(|| payload.title.trim().to_owned());
     if payload.pid <= 0 && bundle_id.is_none() && name.is_none() {
         return None;
     }
@@ -183,6 +188,7 @@ pub(in crate::window_focus) fn parse_gdbus_frontmost_tuple(
             name,
         },
         payload.seq,
+        title,
     ))
 }
 
@@ -255,7 +261,7 @@ fn read_proc_identity(pid: i32) -> (Option<String>, Option<String>) {
 }
 
 #[cfg(all(target_os = "linux", not(test)))]
-fn query_gnome_wayland_frontmost() -> Option<(FrontmostApp, u64)> {
+fn query_gnome_wayland_frontmost() -> Option<(FrontmostApp, u64, Option<String>)> {
     let out = run_timed(
         "gdbus",
         &[
@@ -270,7 +276,7 @@ fn query_gnome_wayland_frontmost() -> Option<(FrontmostApp, u64)> {
             GNOME_FRONTMOST_EVAL,
         ],
     )?;
-    let (parsed, seq) = parse_gdbus_frontmost_tuple(&out)?;
+    let (parsed, seq, title) = parse_gdbus_frontmost_tuple(&out)?;
     let (comm, exe) = read_proc_identity(parsed.pid);
     let merged = merge_linux_identity(
         parsed.pid,
@@ -279,11 +285,11 @@ fn query_gnome_wayland_frontmost() -> Option<(FrontmostApp, u64)> {
         comm.as_deref(),
         exe.as_deref(),
     )?;
-    Some((merged, seq))
+    Some((merged, seq, title))
 }
 
 #[cfg(all(target_os = "linux", not(test)))]
-fn query_x11_frontmost() -> Option<(FrontmostApp, u64)> {
+fn query_x11_frontmost() -> Option<(FrontmostApp, u64, Option<String>)> {
     let root_out = run_timed("xprop", &["-root", "-notype", "_NET_ACTIVE_WINDOW"])?;
     let win_id = parse_xprop_active_window_id(&root_out)?;
     let hex_id = format!("0x{win_id:x}");
@@ -302,10 +308,10 @@ fn query_x11_frontmost() -> Option<(FrontmostApp, u64)> {
     let (pid_opt, wm_class, title) = parse_xprop_window_props(&props_out);
     let pid = pid_opt.unwrap_or(0);
     let (comm, exe) = read_proc_identity(pid);
-    let display_name = wm_class.clone().or(comm.clone()).or(title);
+    let display_name = wm_class.clone().or(comm.clone()).or(title.clone());
     let merged =
         merge_linux_identity(pid, wm_class, display_name, comm.as_deref(), exe.as_deref())?;
-    Some((merged, win_id))
+    Some((merged, win_id, title))
 }
 
 #[cfg(all(target_os = "linux", not(test)))]

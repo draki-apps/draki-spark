@@ -72,13 +72,23 @@ WM_NAME = \"Fallback\"\n";
 
 #[test]
 fn gnome_wayland_gdbus_tuple_parses_and_handles_locked_down_eval() {
-    let tuple =
-        r#"(true, '{"pid":5120,"seq":19,"app_id":"org.gnome.Console.desktop","name":"Console"}')"#;
-    let (app, seq) = parse_gdbus_frontmost_tuple(tuple).expect("gnome tuple");
+    let tuple = r#"(true, '{"pid":5120,"seq":19,"app_id":"org.gnome.Nautilus.desktop","name":"Files","title":"beta — Files"}')"#;
+    let (app, seq, title) = parse_gdbus_frontmost_tuple(tuple).expect("gnome tuple");
     assert_eq!(app.pid, 5120);
     assert_eq!(seq, 19);
-    assert_eq!(app.bundle_id.as_deref(), Some("org.gnome.Console"));
-    assert_eq!(app.name.as_deref(), Some("Console"));
+    assert_eq!(app.bundle_id.as_deref(), Some("org.gnome.Nautilus"));
+    assert_eq!(app.name.as_deref(), Some("Files"));
+    assert_eq!(title.as_deref(), Some("beta — Files"));
+
+    let escaped_title = r#"(true, '{"pid":5120,"seq":21,"app_id":"org.gnome.Nautilus.desktop","name":"Files","title":"O\'Brien — Files"}')"#;
+    let (_, esc_seq, esc_title) = parse_gdbus_frontmost_tuple(escaped_title).expect("escaped");
+    assert_eq!(esc_seq, 21);
+    assert_eq!(esc_title.as_deref(), Some("O'Brien — Files"));
+
+    let without_title =
+        r#"(true, '{"pid":5120,"seq":19,"app_id":"org.gnome.Console.desktop","name":"Console"}')"#;
+    let (_, _, missing_title) = parse_gdbus_frontmost_tuple(without_title).expect("legacy tuple");
+    assert!(missing_title.is_none());
 
     assert!(parse_gdbus_frontmost_tuple("(false, '')").is_none());
     assert!(parse_gdbus_frontmost_tuple("(true, '')").is_none());
@@ -114,23 +124,33 @@ fn paste_input_sequence_matches_win32_abi_and_linux_session_order() {
         assert_eq!(std::mem::size_of::<WinInput>(), 40);
     }
     let chord = build_ctrl_v_inputs();
-    unsafe {
-        assert_eq!(chord[0].input_type, INPUT_KEYBOARD);
-        assert_eq!(chord[0].payload.keybd.vk, VK_CONTROL);
-        assert_eq!(chord[0].payload.keybd.flags, 0);
-        assert_eq!(chord[1].payload.keybd.vk, VK_V);
-        assert_eq!(chord[1].payload.keybd.flags, 0);
-        assert_eq!(chord[2].payload.keybd.vk, VK_V);
-        assert_eq!(chord[2].payload.keybd.flags, KEYEVENTF_KEYUP);
-        assert_eq!(chord[3].payload.keybd.vk, VK_CONTROL);
-        assert_eq!(chord[3].payload.keybd.flags, KEYEVENTF_KEYUP);
+    let expected = [
+        (VK_CONTROL, 0),
+        (VK_V, 0),
+        (VK_V, KEYEVENTF_KEYUP),
+        (VK_CONTROL, KEYEVENTF_KEYUP),
+    ];
+    for (input, (vk, flags)) in chord.iter().zip(expected) {
+        assert_eq!(input.input_type, INPUT_KEYBOARD);
+        unsafe {
+            assert_eq!(input.payload.keybd.vk, vk);
+            assert_eq!(input.payload.keybd.flags, flags);
+        }
     }
-    assert_eq!(linux_paste_candidates(true)[0].0, "wtype");
-    assert_eq!(linux_paste_candidates(true)[1].0, "ydotool");
-    assert_eq!(linux_paste_candidates(false)[0].0, "xdotool");
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    {
-        assert!(!super::restore_previous_focus());
-        assert!(!super::synthesize_paste_keystroke());
-    }
+    assert_eq!(
+        linux_paste_candidates(true),
+        &[
+            ("wtype", &["-M", "ctrl", "-k", "v", "-m", "ctrl"][..]),
+            ("ydotool", &["key", "29:1", "47:1", "47:0", "29:0"][..]),
+            ("xdotool", &["key", "--clearmodifiers", "ctrl+v"][..]),
+        ]
+    );
+    assert_eq!(
+        linux_paste_candidates(false),
+        &[
+            ("xdotool", &["key", "--clearmodifiers", "ctrl+v"][..]),
+            ("wtype", &["-M", "ctrl", "-k", "v", "-m", "ctrl"][..]),
+            ("ydotool", &["key", "29:1", "47:1", "47:0", "29:0"][..]),
+        ]
+    );
 }

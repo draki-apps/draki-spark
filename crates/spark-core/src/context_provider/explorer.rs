@@ -45,9 +45,36 @@ if ($win) {
 Write-Output "---desktop---"
 Write-Output ([Environment]::GetFolderPath('Desktop'))"#;
 
+pub(super) fn resolve_explorer_hwnd_target(
+    pre_summon_hwnd: Option<isize>,
+    live_hwnd: impl FnOnce() -> isize,
+    class_of: impl Fn(isize) -> Option<String>,
+) -> (Option<isize>, bool) {
+    let hwnd = pre_summon_hwnd
+        .filter(|handle| *handle != 0)
+        .unwrap_or_else(live_hwnd);
+    let Some(class) = class_of(hwnd) else {
+        return (None, false);
+    };
+    if matches!(class.as_str(), "CabinetWClass" | "ExploreWClass") {
+        (Some(hwnd), false)
+    } else if matches!(class.as_str(), "Progman" | "WorkerW") {
+        (None, true)
+    } else {
+        (None, false)
+    }
+}
+
 #[cfg(target_os = "windows")]
 pub(super) fn probe_windows_explorer(app: &FrontmostAppRef) -> Option<ActiveContext> {
-    let (target_hwnd, is_desktop) = super::win32_ffi::foreground_explorer_hwnd();
+    let pre_hwnd = crate::SummonContext::pre_summon_hwnd_for(app)
+        .map(|handle| handle as isize)
+        .filter(|handle| *handle != 0);
+    let (target_hwnd, is_desktop) = resolve_explorer_hwnd_target(
+        pre_hwnd,
+        super::win32_ffi::external_foreground_window,
+        super::win32_ffi::window_class_name,
+    );
     if is_desktop
         && target_hwnd.is_none()
         && let Some(desktop) = dirs::desktop_dir().filter(|dir| dir.is_dir())
@@ -257,10 +284,14 @@ fn dedup_paths(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::path::{Path, PathBuf};
 
     use super::super::support::app_ref;
-    use super::{explorer_context_from_output, parse_windows_explorer_path, windows_parent_path};
+    use super::{
+        explorer_context_from_output, parse_windows_explorer_path, resolve_explorer_hwnd_target,
+        windows_parent_path,
+    };
 
     #[test]
     fn parses_windows_explorer_paths_file_urls_unc_and_rejects_clsids() {
@@ -314,5 +345,40 @@ mod tests {
         let desk_ctx =
             explorer_context_from_output(clsid_window, &app, exists, is_dir).expect("desktop");
         assert_eq!(desk_ctx.active_dir.as_deref(), Some(desktop.as_path()));
+    }
+
+    #[test]
+    fn pre_summon_explorer_hwnd_takes_precedence_over_post_summon_foreground_window() {
+        let class_of = |hwnd: isize| match hwnd {
+            0x30030 => Some("CabinetWClass".to_owned()),
+            0x30031 => Some("ExploreWClass".to_owned()),
+            0x10010 => Some("WorkerW".to_owned()),
+            0x99999 => Some("SparkLauncherWindow".to_owned()),
+            _ => None,
+        };
+        let probe = |pre: Option<isize>, live: isize| {
+            let called = Cell::new(false);
+            let res = resolve_explorer_hwnd_target(
+                pre,
+                || {
+                    called.set(true);
+                    live
+                },
+                class_of,
+            );
+            (res, called.get())
+        };
+        assert_eq!(
+            probe(Some(0x30030), 0x99999),
+            ((Some(0x30030), false), false)
+        );
+        assert_eq!(
+            probe(Some(0x30031), 0x99999),
+            ((Some(0x30031), false), false)
+        );
+        assert_eq!(probe(Some(0x10010), 0x99999), ((None, true), false));
+        assert_eq!(probe(Some(0xdead), 0x30030), ((None, false), false));
+        assert_eq!(probe(Some(0), 0x30030), ((Some(0x30030), false), true));
+        assert_eq!(probe(None, 0x99999), ((None, false), true));
     }
 }

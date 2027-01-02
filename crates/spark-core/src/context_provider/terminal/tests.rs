@@ -8,7 +8,8 @@ use super::linux_proc::{
     resolve_procfs_terminal_cwd_at,
 };
 use super::windows_cwd::{
-    WinProcRow, choose_windows_terminal_target, parse_windows_terminal_title_cwd,
+    WinProcRow, choose_windows_terminal_target, decode_peb_cwd_utf16,
+    parse_windows_terminal_title_cwd,
 };
 use super::{
     Descendant, accept_directory, choose_descendant, is_interactive_shell, parse_lsof_cwd,
@@ -231,6 +232,36 @@ fn windows_terminal_tree_and_title_cwd_helpers_resolve_active_shell() {
         Some(PathBuf::from(r"D:\Repos\App"))
     );
     assert!(parse_windows_terminal_title_cwd("Windows PowerShell").is_none());
+}
+
+#[test]
+fn peb_cwd_utf16_decoder_truncates_at_interior_nul_and_preserves_drive_root() {
+    let mut raced: Vec<u16> = r"C:\Work\Spark\".encode_utf16().collect();
+    raced.push(0);
+    raced.extend(r"Stale\Subdir\".encode_utf16());
+    assert_eq!(
+        decode_peb_cwd_utf16(&raced),
+        Some(PathBuf::from(r"C:\Work\Spark"))
+    );
+
+    let mut root_raced: Vec<u16> = r"C:\".encode_utf16().collect();
+    root_raced.push(0);
+    root_raced.extend(r"OldDir".encode_utf16());
+    assert_eq!(
+        decode_peb_cwd_utf16(&root_raced),
+        Some(PathBuf::from(r"C:\"))
+    );
+
+    let clean: Vec<u16> = r"D:\Repos\App\".encode_utf16().collect();
+    assert_eq!(
+        decode_peb_cwd_utf16(&clean),
+        Some(PathBuf::from(r"D:\Repos\App"))
+    );
+
+    let mut leading_nul = vec![0u16];
+    leading_nul.extend(r"C:\Work".encode_utf16());
+    assert_eq!(decode_peb_cwd_utf16(&leading_nul), None);
+    assert_eq!(decode_peb_cwd_utf16(&[]), None);
 }
 
 #[test]
