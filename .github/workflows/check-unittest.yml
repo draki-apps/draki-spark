@@ -113,8 +113,8 @@ jobs:
 
       - name: Install Linux desktop dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=120 update
+          sudo apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=120 install -y --no-install-recommends \
             pkg-config libgtk-3-dev libssl-dev libclang-dev \
             libpipewire-0.3-dev libspa-0.2-dev \
             libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev \
@@ -215,8 +215,8 @@ jobs:
 
       - name: Install Linux desktop dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=120 update
+          sudo apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=120 install -y --no-install-recommends \
             pkg-config libgtk-3-dev libssl-dev libclang-dev \
             libpipewire-0.3-dev libspa-0.2-dev \
             libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev \
@@ -248,8 +248,8 @@ jobs:
       matrix:
         os:
           - ubuntu-24.04
-          - macos-15
-          - windows-2022
+          - macos-latest
+          - windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -257,8 +257,8 @@ jobs:
       - name: Install Linux desktop dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=120 update
+          sudo apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=120 install -y --no-install-recommends \
             pkg-config libgtk-3-dev libssl-dev libclang-dev \
             libpipewire-0.3-dev libspa-0.2-dev \
             libxcb1-dev libxcb-randr0-dev libxcb-res0-dev libxcb-xfixes0-dev \

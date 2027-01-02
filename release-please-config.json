@@ -25,6 +25,15 @@
           "jsonpath": "$.version"
         },
         {
+          "type": "json",
+          "path": "website/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "generic",
+          "path": "website/src/data/downloads.ts"
+        },
+        {
           "type": "toml",
           "path": "plugins/spark-plugin-ai/spark-plugin.toml",
           "jsonpath": "$.version"
@@ -157,6 +166,11 @@
         {
           "type": "toml",
           "path": "plugins/spark-plugin-qr/spark-plugin.toml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "plugins/spark-plugin-quick-notes/spark-plugin.toml",
           "jsonpath": "$.version"
         },
         {

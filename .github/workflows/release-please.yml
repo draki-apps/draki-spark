@@ -22,6 +22,7 @@ jobs:
     outputs:
       releases_created: ${{ steps.release.outputs.releases_created }}
       tag_name: ${{ steps.tag.outputs.tag }}
+      fallback_publish: ${{ steps.dispatch-mode.outputs.fallback_publish }}
     steps:
       - name: Run release-please
         id: release
@@ -87,10 +88,27 @@ jobs:
           fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
+      - name: Determine whether tag push already triggered publish-release
+        id: dispatch-mode
+        if: steps.release.outputs.releases_created == 'true'
+        env:
+          RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -n "${RELEASE_PLEASE_TOKEN:-}" ]; then
+            echo "fallback_publish=false" >> "$GITHUB_OUTPUT"
+            echo "RELEASE_PLEASE_TOKEN pushed the release tag; top-level publish-release workflow runs on tag push."
+          else
+            echo "fallback_publish=true" >> "$GITHUB_OUTPUT"
+            echo "GITHUB_TOKEN pushed the release tag; invoking publish-release via fallback workflow_call."
+          fi
+
   publish-release:
     name: Publish release
     needs: release-please
-    if: needs.release-please.outputs.releases_created == 'true'
+    if: >-
+      needs.release-please.outputs.releases_created == 'true' &&
+      needs.release-please.outputs.fallback_publish == 'true'
     uses: ./.github/workflows/publish-release.yml
     with:
       release_tag: ${{ needs.release-please.outputs.tag_name }}

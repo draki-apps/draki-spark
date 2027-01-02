@@ -3,8 +3,9 @@ description: Setup Python 3.12, install BDD dependencies, download prebuilt WASM
 
 inputs:
   host-artifact:
-    description: Artifact name containing the prebuilt DevTools spark binary (e.g. bdd-host-linux).
-    required: true
+    description: Optional artifact name containing a prebuilt DevTools spark binary (e.g. bdd-host-linux). Leave empty when spark was built in the current job.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -39,6 +40,7 @@ runs:
         path: dist/wasm-plugins
 
     - name: Download DevTools host
+      if: inputs.host-artifact != ''
       uses: actions/download-artifact@v8
       with:
         name: ${{ inputs.host-artifact }}
@@ -46,6 +48,8 @@ runs:
 
     - name: Stage prebuilt plugins and host
       shell: bash
+      env:
+        HOST_ARTIFACT: ${{ inputs.host-artifact }}
       run: |
         set -euo pipefail
         shopt -s nullglob
@@ -67,18 +71,24 @@ runs:
           echo "::error::installed ${count} wasm plugins, expected at least ${min_plugins}"
           exit 1
         fi
-        if [ "${RUNNER_OS}" = "Windows" ]; then
-          spark="$(find dist/bdd-host -type f -name spark.exe | head -n 1)"
-          test -n "$spark"
-          cp "$spark" target/debug/spark.exe
+        if [ -n "${HOST_ARTIFACT}" ]; then
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            spark="$(find dist/bdd-host -type f -name spark.exe | head -n 1)"
+            test -n "$spark"
+            cp "$spark" target/debug/spark.exe
+          else
+            spark="$(find dist/bdd-host -type f -name spark | head -n 1)"
+            test -n "$spark"
+            cp "$spark" target/debug/spark
+            chmod +x target/debug/spark
+          fi
+          codemap="$(find dist/bdd-host -type f -name 'spark.draki-codemap.json' | head -n 1 || true)"
+          if [ -n "$codemap" ]; then
+            mkdir -p .draki/gpui
+            cp "$codemap" .draki/gpui/spark.draki-codemap.json
+          fi
+        elif [ "${RUNNER_OS}" = "Windows" ]; then
+          test -f target/debug/spark.exe
         else
-          spark="$(find dist/bdd-host -type f -name spark | head -n 1)"
-          test -n "$spark"
-          cp "$spark" target/debug/spark
-          chmod +x target/debug/spark
-        fi
-        codemap="$(find dist/bdd-host -type f -name 'spark.draki-codemap.json' | head -n 1 || true)"
-        if [ -n "$codemap" ]; then
-          mkdir -p .draki/gpui
-          cp "$codemap" .draki/gpui/spark.draki-codemap.json
+          test -x target/debug/spark
         fi

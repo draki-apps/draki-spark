@@ -112,7 +112,27 @@ fn every_core_and_bundled_plugin_maps_to_unified_help_route_and_mdx_file() {
     }
 
     // Every bundled WASM plugin manifest in `plugins/spark-plugin-*/spark-plugin.toml`.
+    let release_please_raw =
+        std::fs::read_to_string(manifest_dir.join("release-please-config.json"))
+            .expect("read release-please-config.json");
+    let release_please_cfg: serde_json::Value =
+        serde_json::from_str(&release_please_raw).expect("parse release-please-config.json");
+    let extra_files = release_please_cfg["packages"]["."]["extra-files"]
+        .as_array()
+        .expect("release-please-config.json packages['.']['extra-files'] must be an array");
+    for item in extra_files {
+        let rel_path = item["path"]
+            .as_str()
+            .expect("extra-files entry must declare string `path`");
+        assert!(
+            manifest_dir.join(rel_path).is_file(),
+            "release-please-config.json extra-files references missing file `{rel_path}`"
+        );
+    }
+
+    let expected_version = env!("CARGO_PKG_VERSION");
     let plugins_dir = manifest_dir.join("plugins");
+    let discovered = spark_plugin_host::discover_plugins(std::slice::from_ref(&plugins_dir));
     let mut plugin_count = 0usize;
     for entry in std::fs::read_dir(&plugins_dir).expect("read plugins dir") {
         let entry = entry.expect("dir entry");
@@ -120,16 +140,41 @@ fn every_core_and_bundled_plugin_maps_to_unified_help_route_and_mdx_file() {
         if !toml_path.is_file() {
             continue;
         }
-        let raw = std::fs::read_to_string(&toml_path).expect("read spark-plugin.toml");
-        let id = raw
-            .lines()
-            .find_map(|line| {
-                let trimmed = line.trim();
-                trimmed
-                    .strip_prefix("id = \"")
-                    .and_then(|rest| rest.strip_suffix('"'))
-            })
-            .unwrap_or_else(|| panic!("could not parse plugin id from {}", toml_path.display()));
+        let dir_name = entry.file_name().to_string_lossy().into_owned();
+        let rel_manifest = format!("plugins/{dir_name}/spark-plugin.toml");
+        let record = discovered
+            .iter()
+            .find(|rec| rec.manifest_path == toml_path)
+            .unwrap_or_else(|| {
+                panic!(
+                    "spark_plugin_host::discover_plugins failed to load or deduplicated {}",
+                    toml_path.display()
+                )
+            });
+        let id = record.manifest.id.as_str();
+        let version = record.manifest.version.as_str();
+        assert_eq!(
+            version, expected_version,
+            "bundled plugin `{id}` ({rel_manifest}) version `{version}` drifted from workspace `{expected_version}`"
+        );
+        let extra_entry = extra_files
+            .iter()
+            .find(|item| item["path"].as_str() == Some(rel_manifest.as_str()))
+            .unwrap_or_else(|| {
+                panic!(
+                    "bundled plugin manifest `{rel_manifest}` must be listed in release-please-config.json extra-files"
+                )
+            });
+        assert_eq!(
+            extra_entry["type"].as_str(),
+            Some("toml"),
+            "`{rel_manifest}` in release-please-config.json must declare `\"type\": \"toml\"`"
+        );
+        assert_eq!(
+            extra_entry["jsonpath"].as_str(),
+            Some("$.version"),
+            "`{rel_manifest}` in release-please-config.json must declare `\"jsonpath\": \"$.version\"`"
+        );
         assert!(
             help::lookup_help_meta(id).is_some(),
             "bundled plugin `{id}` (from {}) is missing from HELP_INDEX",
@@ -143,9 +188,14 @@ fn every_core_and_bundled_plugin_maps_to_unified_help_route_and_mdx_file() {
         );
         plugin_count += 1;
     }
+    assert_eq!(
+        discovered.len(),
+        plugin_count,
+        "discovered plugin count must match on-disk spark-plugin.toml count"
+    );
     assert!(
-        plugin_count >= 35,
-        "expected at least 35 bundled WASM plugins, found {plugin_count}"
+        plugin_count >= 37,
+        "expected at least 37 bundled WASM plugins, found {plugin_count}"
     );
 
     // Unified `/settings/help` route (`app/settings/help/page.{tsx,rs}`) replaces split workaround routes.

@@ -1,5 +1,5 @@
 const SPARK_REPO_URL = 'https://github.com/draki-apps/spark';
-const SPARK_VERSION = '0.3.1';
+const SPARK_VERSION = '0.3.2'; // x-release-please-version
 const SPARK_TAG = `v${SPARK_VERSION}`;
 
 export const SPARK_RELEASE = {
