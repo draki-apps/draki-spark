@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
-use super::io::write_atomic;
+use super::io::{
+    MAX_STORE_FILE_BYTES, StoreFileRead, backup_corrupt_file, read_store_file, write_atomic,
+};
 
 const FILE_NAME: &str = "marks.json";
 const SCHEMA_VERSION: u32 = 1;
@@ -68,29 +70,33 @@ impl MarkStore {
         ch.is_ascii_alphabetic()
     }
 
-    /// Loads `<config_dir>/marks.json`.
+    /// Loads `<config_dir>/marks.json` with bounded file size.
     ///
-    /// Missing or corrupt files yield an empty store without overwriting disk.
-    /// When `marks.json` does not exist yet and a BDD fixture specifies `marks_seed`,
-    /// those entries are normalized and loaded.
+    /// Missing files yield an empty store (or normalized BDD `marks_seed` when
+    /// active). Corrupt or oversized JSON files are backed up to
+    /// `marks.json.corrupt` and yield a clean empty fallback store.
     pub fn load(config_dir: &Path) -> Self {
         let path = Self::file_path(config_dir);
-        if !path.exists() {
-            if let Some(fixture) = crate::bdd_fixture::active() {
-                let seed = fixture.marks_seed();
-                if !seed.is_empty() {
-                    return Self::from_raw_entries(seed.iter().cloned());
+        match read_store_file(&path, MAX_STORE_FILE_BYTES) {
+            StoreFileRead::Missing => {
+                if let Some(fixture) = crate::bdd_fixture::active() {
+                    let seed = fixture.marks_seed();
+                    if !seed.is_empty() {
+                        return Self::from_raw_entries(seed.iter().cloned());
+                    }
+                }
+                Self::default()
+            }
+            StoreFileRead::Bytes(bytes) => {
+                if let Some(entries) = decode_entries(&bytes) {
+                    Self::from_raw_entries(entries)
+                } else {
+                    backup_corrupt_file(&path, Some(&bytes));
+                    Self::default()
                 }
             }
-            return Self::default();
+            StoreFileRead::CorruptOrOversized | StoreFileRead::IoError => Self::default(),
         }
-        let Ok(bytes) = std::fs::read(&path) else {
-            return Self::default();
-        };
-        let Some(entries) = decode_entries(&bytes) else {
-            return Self::default();
-        };
-        Self::from_raw_entries(entries)
     }
 
     /// Atomically writes `<config_dir>/marks.json` in deterministic slot order.

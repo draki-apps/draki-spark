@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use draki_plugin_updater::{AvailableUpdate, UpdateInstaller, UpdaterError};
 
@@ -8,9 +8,11 @@ use super::baseline::{BaselineCache, DefaultUpdatesRoot, resolve_default_updates
 use super::engine::lock_mutex;
 pub use super::fs_util::sanitize_artifact_filename;
 pub(in crate::updater) use super::fs_util::{
-    artifact_filename, install_io, make_executable, spawn_launch, unsafe_filename, write_atomic,
+    artifact_filename, cleanup_orphaned_staging, ensure_not_symlink,
+    ensure_regular_non_symlink_file, install_io, make_executable, spawn_launch,
+    sweep_orphaned_entries_in_dir, unsafe_filename, write_atomic,
 };
-use super::macos_swap::{MacosInstallOutcome, install_macos_app_archive};
+use super::macos_swap::{MacosInstallOutcome, MacosSwapRequest, install_macos_app_archive};
 
 /// Recognized installer or self-update archive formats per host OS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +36,8 @@ pub struct LaunchRequest {
     pub args: Vec<String>,
     pub make_executable: bool,
 }
+
+type LaunchHook = Arc<dyn Fn(&LaunchRequest) -> Result<(), UpdaterError> + Send + Sync>;
 
 /// Classifies `path` into a supported [`PackageFormat`] for `os`.
 pub fn detect_package_format(path: &Path, os: &str) -> Result<PackageFormat, UpdaterError> {
@@ -143,6 +147,7 @@ pub struct SparkPackageInstaller {
     default_root: OnceLock<DefaultUpdatesRoot>,
     macos_target_app: Option<PathBuf>,
     dry_run: bool,
+    launcher: Option<LaunchHook>,
     launches: Mutex<Vec<LaunchRequest>>,
 }
 
@@ -155,6 +160,7 @@ impl SparkPackageInstaller {
             default_root: OnceLock::new(),
             macos_target_app: None,
             dry_run: false,
+            launcher: None,
             launches: Mutex::new(Vec::new()),
         }
     }
@@ -167,38 +173,65 @@ impl SparkPackageInstaller {
             default_root: OnceLock::new(),
             macos_target_app: None,
             dry_run: true,
+            launcher: None,
             launches: Mutex::new(Vec::new()),
         }
     }
 
     /// Overrides the macOS `.app` bundle path replaced by `.app.tar.gz` installs.
-    #[cfg_attr(not(all(target_os = "macos", test)), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn with_macos_target_app(mut self, target_app: impl Into<PathBuf>) -> Self {
         self.macos_target_app = Some(target_app.into());
         self
     }
 
-    /// Launch plans captured while `dry_run` is set.
+    /// Overrides the package launcher callback (used in tests to verify relaunch rollback).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn with_launcher(
+        mut self,
+        hook: impl Fn(&LaunchRequest) -> Result<(), UpdaterError> + Send + Sync + 'static,
+    ) -> Self {
+        self.launcher = Some(Arc::new(hook));
+        self
+    }
+
+    /// Launch plans captured while `dry_run` or a custom launcher hook is set.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn launches(&self) -> Vec<LaunchRequest> {
         lock_mutex(&self.launches).clone()
     }
 
-    pub(in crate::updater) fn updates_root(&self) -> Result<PathBuf, UpdaterError> {
+    /// Sweeps orphaned `.pending`/`.tmp`/`.spark-app-*` staging files left by
+    /// interrupted updates without creating new directories when uninitialized.
+    pub(in crate::updater) fn cleanup_startup_staging(&self) {
         if let Some(root) = &self.root {
-            return Ok(root.clone());
+            cleanup_orphaned_staging(root);
+        } else if let Ok(root) = self.updates_root() {
+            cleanup_orphaned_staging(&root);
         }
-        if let Some(cached) = self.default_root.get() {
-            return Ok(cached.path().to_path_buf());
+        if let Some(target_app) = &self.macos_target_app
+            && let Some(parent) = target_app.parent()
+        {
+            sweep_orphaned_entries_in_dir(parent, true);
         }
-        let resolved = resolve_default_updates_root()?;
-        let fallback = resolved.path().to_path_buf();
-        let _ = self.default_root.set(resolved);
-        Ok(self
-            .default_root
-            .get()
-            .map(|root| root.path().to_path_buf())
-            .unwrap_or(fallback))
+    }
+
+    pub(in crate::updater) fn updates_root(&self) -> Result<PathBuf, UpdaterError> {
+        let root = if let Some(root) = &self.root {
+            root.clone()
+        } else if let Some(cached) = self.default_root.get() {
+            cached.path().to_path_buf()
+        } else {
+            let resolved = resolve_default_updates_root()?;
+            let fallback = resolved.path().to_path_buf();
+            let _ = self.default_root.set(resolved);
+            self.default_root
+                .get()
+                .map(|root| root.path().to_path_buf())
+                .unwrap_or(fallback)
+        };
+        ensure_not_symlink(&root)?;
+        Ok(root)
     }
 
     pub(in crate::updater) fn baseline_cache(&self) -> Result<BaselineCache, UpdaterError> {
@@ -206,7 +239,22 @@ impl SparkPackageInstaller {
     }
 
     pub(in crate::updater) fn version_dir(&self, version: &str) -> Result<PathBuf, UpdaterError> {
-        Ok(self.updates_root()?.join(version))
+        let safe_version = sanitize_artifact_filename(version)?;
+        let dir = self.updates_root()?.join(safe_version);
+        ensure_not_symlink(&dir)?;
+        Ok(dir)
+    }
+
+    fn execute_launch(&self, plan: &LaunchRequest) -> Result<(), UpdaterError> {
+        if let Some(hook) = &self.launcher {
+            lock_mutex(&self.launches).push(plan.clone());
+            return hook(plan);
+        }
+        if self.dry_run {
+            lock_mutex(&self.launches).push(plan.clone());
+            return Ok(());
+        }
+        spawn_launch(plan)
     }
 
     fn install_macos_archive(
@@ -218,42 +266,29 @@ impl SparkPackageInstaller {
     ) -> Result<(), UpdaterError> {
         let version_dir = self.version_dir(version)?;
         let archive_path = write_atomic(&version_dir, file_name, artifact_bytes)?;
-        let outcome = match install_macos_app_archive(
-            &archive_path,
-            &version_dir,
-            self.macos_target_app.as_deref(),
-            self.dry_run,
-        ) {
-            Ok(outcome) => outcome,
-            Err(err) => {
-                let _ = fs::remove_file(&archive_path);
-                let _ = fs::remove_dir(&version_dir);
-                return Err(err);
-            }
-        };
-        self.baseline_cache()?
-            .store(version, &update.platform_key, file_name, artifact_bytes)?;
+        let swap_result = install_macos_app_archive(
+            MacosSwapRequest {
+                archive_path: &archive_path,
+                version_dir: &version_dir,
+                target_app_override: self.macos_target_app.as_deref(),
+                dry_run: self.dry_run,
+            },
+            |outcome| {
+                let app_path = match outcome {
+                    MacosInstallOutcome::SwappedInPlace(path)
+                    | MacosInstallOutcome::ExtractedToCache(path) => path,
+                };
+                let plan = plan_package_launch(app_path, "macos")?;
+                self.execute_launch(&plan)
+            },
+        );
         let _ = fs::remove_file(&archive_path);
         let _ = fs::remove_dir(&version_dir);
-
-        match outcome {
-            MacosInstallOutcome::SwappedInPlace(app_path) => {
-                if self.dry_run {
-                    let plan = plan_package_launch(&app_path, "macos")?;
-                    lock_mutex(&self.launches).push(plan);
-                }
-                Ok(())
-            }
-            MacosInstallOutcome::ExtractedToCache(app_path) => {
-                let plan = plan_package_launch(&app_path, "macos")?;
-                if self.dry_run {
-                    lock_mutex(&self.launches).push(plan);
-                    Ok(())
-                } else {
-                    spawn_launch(&plan)
-                }
-            }
-        }
+        swap_result?;
+        let _ = self.baseline_cache().and_then(|cache| {
+            cache.store(version, &update.platform_key, file_name, artifact_bytes)
+        });
+        Ok(())
     }
 }
 
@@ -278,17 +313,21 @@ impl UpdateInstaller for SparkPackageInstaller {
 
         let version_dir = self.version_dir(&version)?;
         let path = write_atomic(&version_dir, &file_name, artifact_bytes)?;
+        ensure_regular_non_symlink_file(&path)?;
         let plan = plan_package_launch(&path, std::env::consts::OS)?;
-        if plan.make_executable {
-            make_executable(&path)?;
+        if let Err(err) = (|| -> Result<(), UpdaterError> {
+            if plan.make_executable {
+                make_executable(&path)?;
+            }
+            self.execute_launch(&plan)
+        })() {
+            let _ = fs::remove_file(&path);
+            let _ = fs::remove_dir(&version_dir);
+            return Err(err);
         }
-        if self.dry_run {
-            lock_mutex(&self.launches).push(plan);
-        } else {
-            spawn_launch(&plan)?;
-        }
-        self.baseline_cache()?
-            .store(&version, &update.platform_key, &file_name, artifact_bytes)?;
+        let _ = self.baseline_cache().and_then(|cache| {
+            cache.store(&version, &update.platform_key, &file_name, artifact_bytes)
+        });
         Ok(())
     }
 }

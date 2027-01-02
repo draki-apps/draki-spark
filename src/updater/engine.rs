@@ -5,7 +5,7 @@ use draki_plugin_updater::{
     UpdateCheckResult, UpdateInstaller, UpdaterConfig, UpdaterEngine, UpdaterError, UpdaterPlugin,
 };
 use draki_runtime::AppHandle;
-use url::Url;
+use url::{Host, Url};
 
 use super::package::{LaunchRequest, SparkPackageInstaller};
 use super::state::{HubListener, PendingUpdate, SparkUpdateState, UpdateHub, pending_or_check};
@@ -84,17 +84,24 @@ impl SparkUpdater {
     }
 
     pub fn with_settings(settings: SparkUpdaterSettings) -> Result<Self, UpdaterError> {
+        let parsed_manifest = Url::parse(&settings.manifest_url)
+            .map_err(|err| UpdaterError::Transport(format!("invalid manifest URL: {err}")))?;
+        release_url_allowed(&parsed_manifest, settings.allow_insecure_http)
+            .map_err(UpdaterError::Transport)?;
+
         let platform_key = current_manifest_platform().to_owned();
+        let allow_loopback_http = cfg!(test) && settings.allow_insecure_http;
         let mut config = UpdaterConfig::new(&settings.current_version, &settings.manifest_url)?
             .with_platform_key(&platform_key)
-            .allow_insecure_http(settings.allow_insecure_http);
+            .allow_insecure_http(allow_loopback_http);
         if let Some(key) = settings.verifying_key {
             config = config.with_verifying_key(key);
         }
         config.validate()?;
+        settings.installer.cleanup_startup_staging();
         let transport = ReqwestUpdateTransport::with_https_only(
             &settings.current_version,
-            !settings.allow_insecure_http,
+            !allow_loopback_http,
         )?;
         let baseline_cache = settings.installer.baseline_cache().ok();
         let hub = Arc::new(UpdateHub::new(
@@ -167,15 +174,17 @@ impl SparkUpdater {
             let PendingUpdate::Ready(update) = pending_or_check(&engine, &hub) else {
                 return;
             };
-            let baseline = if update.release.blockmap_url.is_some() {
+            let had_blockmap = update.release.blockmap_url.is_some();
+            let baseline = if had_blockmap {
                 hub.baseline_bytes()
             } else {
                 None
             };
+            let had_baseline = baseline.is_some();
             if let Ok(summary) =
                 engine.download_and_install_differential(&update, baseline.as_deref())
             {
-                hub.note_install_summary(&summary);
+                hub.note_install_summary(&summary, had_blockmap, had_baseline);
             }
         })
         .await;
@@ -221,28 +230,44 @@ pub(in crate::updater) fn trusted_release_host(host: &str) -> bool {
         || host.ends_with(".githubusercontent.com")
 }
 
+pub(in crate::updater) fn is_loopback_url_host(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(Host::Domain(domain)) => domain
+            .trim_end_matches('.')
+            .eq_ignore_ascii_case("localhost"),
+        None => false,
+    }
+}
+
+/// Enforces `https://` onto trusted GitHub release hosts for all remote update
+/// URLs. Plaintext `http://` is permitted strictly for loopback addresses
+/// (`127.0.0.1`, `localhost`, `[::1]`) during unit tests.
 pub(in crate::updater) fn release_url_allowed(
     url: &Url,
     allow_insecure_http: bool,
 ) -> Result<(), String> {
-    match url.scheme() {
-        "https" => {}
-        "http" if allow_insecure_http => {}
-        "http" => {
-            return Err(format!("refusing insecure URL {url}; HTTPS is required"));
-        }
-        other => return Err(format!("refusing unsupported URL scheme {other}")),
-    }
-    if allow_insecure_http {
-        return Ok(());
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(format!(
+            "refusing update URL with embedded credentials: {url}"
+        ));
     }
     let Some(host) = url.host_str() else {
         return Err(format!("refusing URL without a host: {url}"));
     };
-    if trusted_release_host(host) {
-        Ok(())
-    } else {
-        Err(format!("refusing untrusted update host {host}"))
+    let loopback_test_ok = cfg!(test) && allow_insecure_http && is_loopback_url_host(url);
+    match url.scheme() {
+        "https" => {
+            if trusted_release_host(host) || loopback_test_ok {
+                Ok(())
+            } else {
+                Err(format!("refusing untrusted update host {host}"))
+            }
+        }
+        "http" if loopback_test_ok => Ok(()),
+        "http" => Err(format!("refusing insecure URL {url}; HTTPS is required")),
+        other => Err(format!("refusing unsupported URL scheme {other}")),
     }
 }
 

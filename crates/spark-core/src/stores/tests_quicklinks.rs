@@ -1,7 +1,8 @@
+use super::io::corrupt_backup_path;
 use super::*;
 
 #[test]
-fn seeds_three_defaults_and_does_not_overwrite_invalid_or_custom_json() {
+fn seeds_three_defaults_backs_up_corrupt_json_and_recovers_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     let nested = dir.path().join("config");
     let store = QuicklinkStore::new(&nested);
@@ -35,19 +36,25 @@ fn seeds_three_defaults_and_does_not_overwrite_invalid_or_custom_json() {
     assert_eq!(store.list(), entries);
     assert_eq!(std::fs::read(store.file_path()).unwrap(), seeded);
 
-    let custom = br#"[{"id":"hi","name":"Hello","keyword":"hi","url_template":"https://example.com/{query}"}]"#;
+    let custom =
+        br#"[{"id":"hi","name":"Hello","keyword":"hi","url_template":"https://example.com/{query}"}]"#;
     std::fs::write(store.file_path(), custom).unwrap();
     assert_eq!(store.list().len(), 1);
     assert_eq!(store.list()[0].id, "hi");
     assert_eq!(std::fs::read(store.file_path()).unwrap(), custom);
 
-    std::fs::write(store.file_path(), b"{").unwrap();
-    assert!(store.list().is_empty());
-    assert_eq!(std::fs::read(store.file_path()).unwrap(), b"{");
+    // Corrupt JSON is preserved in quicklinks.json.corrupt and falls back to defaults.
+    std::fs::write(store.file_path(), b"{broken-quicklinks").unwrap();
+    let recovered = store.list();
+    assert_eq!(recovered.len(), 3);
+    assert_eq!(
+        std::fs::read(corrupt_backup_path(&store.file_path())).unwrap(),
+        b"{broken-quicklinks"
+    );
 }
 
 #[test]
-fn crud_rejects_dangerous_schemes_and_roundtrips() {
+fn crud_rejects_dangerous_schemes_roundtrips_and_recovers_from_corrupt_or_poisoned_state() {
     let dir = tempfile::tempdir().unwrap();
     let store = QuicklinkStore::new(dir.path());
     let path = store.file_path();
@@ -107,7 +114,10 @@ fn crud_rejects_dangerous_schemes_and_roundtrips() {
     assert_eq!(hello.id, "hello-world");
     assert_eq!(hello.keyword, "docs");
     assert_eq!(hello.url_template, "https://example.com/search?q={query}");
-    assert!(!path.with_file_name("quicklinks.json.tmp").exists());
+    for entry in std::fs::read_dir(dir.path()).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        assert!(!name.ends_with(".tmp"), "unexpected temp file {name}");
+    }
 
     let again = store
         .upsert(
@@ -222,18 +232,26 @@ fn crud_rejects_dangerous_schemes_and_roundtrips() {
     assert!(store.delete("missing").is_err());
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 
-    std::fs::write(&path, b"{").unwrap();
-    let err = store
+    // Mutation on a corrupt quicklinks.json backs up to .corrupt and recovers defaults + new entry.
+    std::fs::write(&path, b"{corrupt-before-upsert").unwrap();
+    let healed = store
         .upsert(
             None,
             "Keep".into(),
             "keep".into(),
             "https://example.com".into(),
         )
-        .unwrap_err();
-    assert!(err.to_string().contains("invalid"));
-    assert_eq!(std::fs::read(&path).unwrap(), b"{");
-    assert!(store.delete("npm").is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), b"{");
-    assert!(store.list().is_empty());
+        .unwrap();
+    assert_eq!(healed.len(), 4);
+    assert_eq!(
+        std::fs::read(corrupt_backup_path(&path)).unwrap(),
+        b"{corrupt-before-upsert"
+    );
+
+    // Poisoned store mutex recovers without panicking.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = store.io.lock().unwrap();
+        panic!("simulate poisoned quicklink mutex");
+    }));
+    assert_eq!(store.list().len(), 4);
 }

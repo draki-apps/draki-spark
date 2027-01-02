@@ -8,6 +8,7 @@ use super::package::{install_io, sanitize_artifact_filename, unsafe_filename, wr
 
 pub(in crate::updater) const BASELINE_DIR_NAME: &str = "baseline";
 pub(in crate::updater) const BASELINE_METADATA_FILE: &str = "baseline.json";
+const MAX_BASELINE_METADATA_BYTES: u64 = 64 * 1024;
 
 /// Metadata persisted alongside the cached baseline update package so future
 /// differential downloads only diff against a verified archive for the active
@@ -76,28 +77,86 @@ impl BaselineCache {
             UpdaterError::InstallFailed(format!("failed to encode baseline metadata: {err}"))
         })?;
 
-        write_atomic(&self.dir, &safe_filename, bytes)?;
-        write_atomic(&self.dir, BASELINE_METADATA_FILE, &encoded)?;
+        self.repair_corrupt_dir_entry();
+        if self.write_pair(&safe_filename, bytes, &encoded).is_err() {
+            self.clear();
+            self.write_pair(&safe_filename, bytes, &encoded)?;
+        }
         self.prune_except(&safe_filename);
         Ok(metadata)
+    }
+
+    fn write_pair(
+        &self,
+        safe_filename: &str,
+        bytes: &[u8],
+        encoded_meta: &[u8],
+    ) -> Result<(), UpdaterError> {
+        write_atomic(&self.dir, safe_filename, bytes)?;
+        write_atomic(&self.dir, BASELINE_METADATA_FILE, encoded_meta)?;
+        Ok(())
+    }
+
+    fn repair_corrupt_dir_entry(&self) {
+        if let Ok(meta) = fs::symlink_metadata(&self.dir)
+            && (meta.file_type().is_symlink() || !meta.file_type().is_dir())
+        {
+            remove_entry(&self.dir);
+        }
+        if let Ok(meta) = fs::symlink_metadata(self.metadata_path())
+            && (meta.file_type().is_symlink() || meta.file_type().is_dir())
+        {
+            remove_entry(&self.metadata_path());
+        }
     }
 
     /// Reads [`BaselineMetadata`] if present and valid JSON.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn read_metadata(&self) -> Option<BaselineMetadata> {
-        let raw = fs::read(self.metadata_path()).ok()?;
+        let meta_path = self.metadata_path();
+        let meta = fs::symlink_metadata(&meta_path).ok()?;
+        if !meta.file_type().is_file()
+            || meta.len() == 0
+            || meta.len() > MAX_BASELINE_METADATA_BYTES
+        {
+            return None;
+        }
+        let raw = fs::read(&meta_path).ok()?;
         serde_json::from_slice(&raw).ok()
     }
 
     /// Returns the cached archive bytes only when metadata matches
     /// `expected_version` and `expected_platform` and the on-disk archive passes
-    /// filename, file-type, size, and SHA-256 checks.
+    /// filename, file-type, size, and SHA-256 checks. Corrupt or interrupted
+    /// baseline files self-heal via removal so subsequent updates never stall.
     pub fn load_matching(
         &self,
         expected_version: &str,
         expected_platform: &str,
     ) -> Option<Vec<u8>> {
-        let meta_bytes = fs::read(self.metadata_path()).ok()?;
+        let Ok(dir_meta) = fs::symlink_metadata(&self.dir) else {
+            return None;
+        };
+        if dir_meta.file_type().is_symlink() || !dir_meta.file_type().is_dir() {
+            remove_entry(&self.dir);
+            return None;
+        }
+        let meta_path = self.metadata_path();
+        let Ok(meta_stat) = fs::symlink_metadata(&meta_path) else {
+            self.clear();
+            return None;
+        };
+        if !meta_stat.file_type().is_file()
+            || meta_stat.len() == 0
+            || meta_stat.len() > MAX_BASELINE_METADATA_BYTES
+        {
+            self.clear();
+            return None;
+        }
+        let Ok(meta_bytes) = fs::read(&meta_path) else {
+            self.clear();
+            return None;
+        };
         let Ok(metadata) = serde_json::from_slice::<BaselineMetadata>(&meta_bytes) else {
             self.clear();
             return None;
@@ -106,14 +165,15 @@ impl BaselineCache {
             self.clear();
             return None;
         };
-        if metadata.version.trim() != expected_version.trim()
-            || metadata.platform.trim() != expected_platform.trim()
-        {
+        if !is_valid_sha256_hex(metadata.sha256.trim()) {
+            self.clear();
             return None;
         }
+        self.prune_except(&safe_filename);
 
         let archive_path = self.dir.join(&safe_filename);
         let Ok(fs_meta) = fs::symlink_metadata(&archive_path) else {
+            self.clear();
             return None;
         };
         if !fs_meta.file_type().is_file()
@@ -123,7 +183,15 @@ impl BaselineCache {
             self.clear();
             return None;
         }
-        let bytes = fs::read(&archive_path).ok()?;
+        if metadata.version.trim() != expected_version.trim()
+            || metadata.platform.trim() != expected_platform.trim()
+        {
+            return None;
+        }
+        let Ok(bytes) = fs::read(&archive_path) else {
+            self.clear();
+            return None;
+        };
         let byte_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         if byte_len == 0
             || byte_len > DEFAULT_MAX_ARTIFACT_BYTES
@@ -153,8 +221,12 @@ impl BaselineCache {
     }
 
     fn clear(&self) {
-        let _ = fs::remove_dir_all(&self.dir);
+        remove_entry(&self.dir);
     }
+}
+
+fn is_valid_sha256_hex(hex: &str) -> bool {
+    hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn validate_baseline_filename(filename: &str) -> Result<String, UpdaterError> {
@@ -166,9 +238,10 @@ fn validate_baseline_filename(filename: &str) -> Result<String, UpdaterError> {
 }
 
 fn remove_entry(path: &Path) {
-    if let Ok(meta) = fs::symlink_metadata(path)
-        && meta.file_type().is_dir()
-    {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.file_type().is_dir() {
         let _ = fs::remove_dir_all(path);
     } else {
         let _ = fs::remove_file(path);

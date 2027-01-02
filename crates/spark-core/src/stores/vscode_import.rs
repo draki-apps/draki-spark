@@ -162,7 +162,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_to_overwrite_corrupt_snippets_file() {
+    fn backs_up_corrupt_snippets_file_and_recovers_on_import() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("rust.json");
         std::fs::write(
@@ -172,9 +172,16 @@ mod tests {
         .unwrap();
         let store = dir.path().join("snippets.json");
         std::fs::write(&store, b"{").unwrap();
-        let err = import_vscode_into(&store, &source).expect_err("corrupt store");
-        assert!(err.to_string().contains("invalid"));
-        assert_eq!(std::fs::read(&store).unwrap(), b"{");
+        let report = import_vscode_into(&store, &source).expect("recover corrupt store");
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.total_snippets, 7);
+        assert_eq!(
+            std::fs::read(dir.path().join("snippets.json.corrupt")).unwrap(),
+            b"{"
+        );
+        let recovered = SnippetStore::new(dir.path()).list();
+        assert!(recovered.iter().any(|s| s.id == "vscode:rust:fn"));
+        assert!(recovered.iter().any(|s| s.id == "date"));
     }
 
     #[test]

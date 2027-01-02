@@ -1,30 +1,24 @@
-#![allow(unused_imports)]
-use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use draki_plugin_updater::{
-    AvailableUpdate, ByteRange, InstallSummary, UpdateCheckResult, UpdateInstaller, UpdateListener,
-    UpdateProgress, UpdateTransport, UpdaterConfig, UpdaterEngine, UpdaterError, UpdaterPlugin,
+    ByteRange, DEFAULT_MAX_ARTIFACT_BYTES, UpdateProgress, UpdateTransport, UpdaterError,
 };
-use draki_runtime::AppHandle;
-use serde::{Deserialize, Serialize};
 use url::Url;
 
-use super::engine::*;
-use super::http::*;
-use super::package::*;
-use super::state::*;
+use super::engine::{RejectedReleaseUrl, release_url_allowed};
+use super::http::{ArtifactEvent, HttpJob, HttpWorkerConfig, http_worker, usize_to_u64};
 
 /// GitHub latest-download root for Spark release manifests and packages.
 pub const DEFAULT_RELEASE_BASE_URL: &str =
     "https://github.com/draki-apps/spark/releases/latest/download";
-pub(in crate::updater) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub(in crate::updater) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub(in crate::updater) const READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(in crate::updater) const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+pub(in crate::updater) const MAX_BLOCKMAP_BYTES: u64 = 8 * 1024 * 1024;
+pub(in crate::updater) const MAX_REDIRECT_HOPS: usize = 10;
+
 /// Maps an operating system and CPU architecture to a Spark manifest platform id.
 ///
 /// Unknown targets return `"unknown"` so callers never invent a download triple.
@@ -39,15 +33,35 @@ pub fn manifest_platform_for(os: &str, arch: &str) -> &'static str {
         _ => "unknown",
     }
 }
+
 /// Manifest platform id for the binary currently being compiled.
 pub fn current_manifest_platform() -> &'static str {
     manifest_platform_for(std::env::consts::OS, std::env::consts::ARCH)
 }
+
 /// Default HTTPS manifest URL for this host's platform triple.
 pub fn default_manifest_url() -> String {
     let platform = current_manifest_platform();
     format!("{DEFAULT_RELEASE_BASE_URL}/update-manifest-{platform}.json")
 }
+
+pub(in crate::updater) fn validate_redirect_hop(
+    previous: &[Url],
+    target: &Url,
+    allow_insecure_http: bool,
+) -> Result<(), String> {
+    if previous.len() >= MAX_REDIRECT_HOPS {
+        return Err("too many update redirects".to_owned());
+    }
+    if previous.iter().any(|url| url.scheme() == "https") && target.scheme() != "https" {
+        return Err(format!(
+            "refusing redirect scheme downgrade from HTTPS to {}",
+            target.scheme()
+        ));
+    }
+    release_url_allowed(target, allow_insecure_http)
+}
+
 /// HTTPS client that satisfies [`UpdateTransport`], including differential byte ranges.
 ///
 /// The workspace `reqwest` client is async-only, so requests run on a private
@@ -58,6 +72,7 @@ pub struct ReqwestUpdateTransport {
     thread: Option<JoinHandle<()>>,
     https_only: bool,
 }
+
 impl ReqwestUpdateTransport {
     /// Builds an HTTPS-only transport whose `User-Agent` is `draki-spark/{version}`.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -69,19 +84,26 @@ impl ReqwestUpdateTransport {
     ///
     /// Tests pass `false` so a loopback mock server can serve manifests.
     pub fn with_https_only(version: &str, https_only: bool) -> Result<Self, UpdaterError> {
-        let restrict_hosts = https_only;
+        Self::with_timeouts(version, https_only, CONNECT_TIMEOUT, READ_TIMEOUT)
+    }
+
+    pub(in crate::updater) fn with_timeouts(
+        version: &str,
+        https_only: bool,
+        connect_timeout: Duration,
+        read_timeout: Duration,
+    ) -> Result<Self, UpdaterError> {
+        let allow_insecure_http = !https_only;
         let client = reqwest::Client::builder()
             .user_agent(format!("draki-spark/{version}"))
-            .timeout(REQUEST_TIMEOUT)
-            .connect_timeout(REQUEST_TIMEOUT)
+            .connect_timeout(connect_timeout)
+            .read_timeout(read_timeout)
             .https_only(https_only)
             .http1_only()
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                if attempt.previous().len() > 10 {
-                    return attempt
-                        .error(RejectedReleaseUrl("too many update redirects".to_owned()));
-                }
-                if restrict_hosts && let Err(message) = release_url_allowed(attempt.url(), false) {
+                if let Err(message) =
+                    validate_redirect_hop(attempt.previous(), attempt.url(), allow_insecure_http)
+                {
                     return attempt.error(RejectedReleaseUrl(message));
                 }
                 attempt.follow()
@@ -90,11 +112,16 @@ impl ReqwestUpdateTransport {
             .map_err(|err| {
                 UpdaterError::Transport(format!("failed to build HTTP client: {err}"))
             })?;
+        let worker_cfg = HttpWorkerConfig {
+            client,
+            allow_insecure_http,
+            read_timeout,
+        };
         let (tx, rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("spark-updater-http".to_owned())
-            .spawn(move || http_worker(client, rx, ready_tx))
+            .spawn(move || http_worker(worker_cfg, rx, ready_tx))
             .map_err(|err| {
                 UpdaterError::Transport(format!("failed to start updater HTTP thread: {err}"))
             })?;
@@ -148,6 +175,7 @@ impl ReqwestUpdateTransport {
             .map_err(|_| UpdaterError::Transport("updater HTTP worker stopped".to_owned()))?
     }
 }
+
 impl Drop for ReqwestUpdateTransport {
     fn drop(&mut self) {
         self.tx.take();
@@ -156,6 +184,7 @@ impl Drop for ReqwestUpdateTransport {
         }
     }
 }
+
 impl UpdateTransport for ReqwestUpdateTransport {
     fn fetch_manifest(&self, endpoint: &Url) -> Result<String, UpdaterError> {
         let bytes = self.fetch_limited(endpoint, None, MAX_MANIFEST_BYTES)?;
@@ -186,7 +215,7 @@ impl UpdateTransport for ReqwestUpdateTransport {
     }
 
     fn download_blockmap(&self, url: &Url) -> Result<Vec<u8>, UpdaterError> {
-        self.fetch_limited(url, None, draki_plugin_updater::DEFAULT_MAX_ARTIFACT_BYTES)
+        self.fetch_limited(url, None, MAX_BLOCKMAP_BYTES)
     }
 
     fn download_ranges(
@@ -196,13 +225,26 @@ impl UpdateTransport for ReqwestUpdateTransport {
     ) -> Result<Vec<Vec<u8>>, UpdaterError> {
         self.ensure_url(url)?;
         let mut bodies = Vec::with_capacity(ranges.len());
+        let mut total_downloaded = 0u64;
         for range in ranges {
+            if range.end < range.start {
+                return Err(UpdaterError::Transport(format!(
+                    "invalid byte range {}-{}",
+                    range.start, range.end
+                )));
+            }
+            let expected = range.len();
+            total_downloaded = total_downloaded.saturating_add(expected);
+            if total_downloaded > DEFAULT_MAX_ARTIFACT_BYTES {
+                return Err(UpdaterError::Transport(
+                    "differential range download exceeds the configured limit".to_owned(),
+                ));
+            }
             let bytes = self.fetch_limited(
                 url,
                 Some((range.start, range.end)),
-                draki_plugin_updater::DEFAULT_MAX_ARTIFACT_BYTES,
+                DEFAULT_MAX_ARTIFACT_BYTES,
             )?;
-            let expected = range.len();
             if usize_to_u64(bytes.len()) != expected {
                 return Err(UpdaterError::Transport(format!(
                     "range {}-{} returned {} bytes, expected {expected}",

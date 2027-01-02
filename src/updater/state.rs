@@ -122,21 +122,23 @@ impl UpdateHub {
         });
     }
 
-    pub(in crate::updater) fn note_install_summary(&self, summary: &InstallSummary) {
+    pub(in crate::updater) fn note_install_summary(
+        &self,
+        summary: &InstallSummary,
+        had_blockmap: bool,
+        had_baseline: bool,
+    ) {
         let differential = summary.used_differential;
         let downloaded = summary.downloaded_bytes;
         let total = summary.total_bytes;
+        let message = format_install_message(summary, had_blockmap, had_baseline);
         self.publish(|state| {
             state.status = "installed".to_owned();
             state.used_differential = differential;
             state.downloaded_bytes = downloaded;
             state.total_bytes = total;
             state.progress_percent = 100;
-            state.message = if differential {
-                "Installed a differential update".to_owned()
-            } else {
-                "Installed update".to_owned()
-            };
+            state.message = message;
         });
     }
 
@@ -151,6 +153,54 @@ impl UpdateHub {
             .as_ref()?
             .load_matching(&self.current_version, &self.platform_key)
     }
+}
+
+pub(in crate::updater) fn format_byte_count(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = 1024 * KIB;
+    const GIB: u64 = 1024 * MIB;
+    if bytes >= GIB {
+        format!("{:.2} GiB", bytes as f64 / GIB as f64)
+    } else if bytes >= MIB {
+        format!("{:.1} MiB", bytes as f64 / MIB as f64)
+    } else if bytes >= KIB {
+        format!("{:.1} KiB", bytes as f64 / KIB as f64)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub(in crate::updater) fn format_install_message(
+    summary: &InstallSummary,
+    had_blockmap: bool,
+    had_baseline: bool,
+) -> String {
+    let downloaded = summary.downloaded_bytes;
+    let total = summary.total_bytes;
+    if summary.used_differential {
+        if total > 0 {
+            let saved = total.saturating_sub(downloaded);
+            let saved_pct = (saved as f64 * 100.0) / (total as f64);
+            return format!(
+                "Installed differential update (downloaded {} of {}, saved {} / {saved_pct:.1}%)",
+                format_byte_count(downloaded),
+                format_byte_count(total),
+                format_byte_count(saved),
+            );
+        }
+        return "Installed differential update".to_owned();
+    }
+    if had_blockmap {
+        let size = format_byte_count(total.max(downloaded));
+        if had_baseline {
+            return format!("Installed update via full download fallback ({size})");
+        }
+        return format!("Installed full update ({size}; no cached baseline for delta)");
+    }
+    if total > 0 {
+        return format!("Installed full update ({})", format_byte_count(total));
+    }
+    "Installed update".to_owned()
 }
 
 pub(in crate::updater) struct HubListener {
@@ -189,7 +239,15 @@ impl UpdateListener for HubListener {
             state.total_bytes = progress.total_bytes;
             state.progress_percent =
                 progress_percent(progress.downloaded_bytes, progress.total_bytes);
-            state.message = "Downloading update".to_owned();
+            state.message = if progress.total_bytes > 0 {
+                format!(
+                    "Downloading update ({} / {})",
+                    format_byte_count(progress.downloaded_bytes),
+                    format_byte_count(progress.total_bytes),
+                )
+            } else {
+                "Downloading update".to_owned()
+            };
         });
     }
 

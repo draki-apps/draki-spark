@@ -6,7 +6,10 @@ use std::sync::Mutex;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
-use super::io::write_atomic;
+use super::io::{
+    MAX_STORE_FILE_BYTES, StoreFileRead, backup_corrupt_file, lock_poison_tolerant,
+    read_store_file, write_atomic,
+};
 
 const FILE_NAME: &str = "quicklinks.json";
 
@@ -24,16 +27,10 @@ pub struct QuicklinkEntry {
     pub url_template: String,
 }
 
-enum LoadResult {
-    Ready(Vec<QuicklinkEntry>),
-    Invalid,
-    Empty,
-}
-
 /// Atomic reader and writer for `quicklinks.json`.
 pub struct QuicklinkStore {
     path: PathBuf,
-    io: Mutex<()>,
+    pub(super) io: Mutex<()>,
 }
 
 impl QuicklinkStore {
@@ -49,11 +46,8 @@ impl QuicklinkStore {
     }
 
     pub fn list(&self) -> Vec<QuicklinkEntry> {
-        let _guard = lock(&self.io);
-        match load_quicklinks(&self.path) {
-            LoadResult::Ready(entries) => entries,
-            LoadResult::Invalid | LoadResult::Empty => Vec::new(),
-        }
+        let _guard = lock_poison_tolerant(&self.io);
+        load_or_recover_quicklinks(&self.path, true)
     }
 
     pub fn upsert(
@@ -63,41 +57,38 @@ impl QuicklinkStore {
         keyword: String,
         url_template: String,
     ) -> anyhow::Result<Vec<QuicklinkEntry>> {
-        let _guard = lock(&self.io);
+        let _guard = lock_poison_tolerant(&self.io);
         upsert_at(&self.path, id, name, keyword, url_template)
     }
 
     pub fn delete(&self, id: &str) -> anyhow::Result<Vec<QuicklinkEntry>> {
-        let _guard = lock(&self.io);
+        let _guard = lock_poison_tolerant(&self.io);
         delete_at(&self.path, id)
     }
 }
 
-fn lock(mutex: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
-    mutex.lock().expect("quicklink store mutex poisoned")
+fn load_or_recover_quicklinks(path: &Path, persist_seed: bool) -> Vec<QuicklinkEntry> {
+    match read_store_file(path, MAX_STORE_FILE_BYTES) {
+        StoreFileRead::Missing => seed_defaults(path, persist_seed),
+        StoreFileRead::Bytes(bytes) => {
+            if let Some(entries) = decode_entries(&bytes) {
+                entries
+            } else {
+                backup_corrupt_file(path, Some(&bytes));
+                seed_defaults(path, persist_seed)
+            }
+        }
+        StoreFileRead::CorruptOrOversized => seed_defaults(path, persist_seed),
+        StoreFileRead::IoError => Vec::new(),
+    }
 }
 
-fn load_quicklinks(path: &Path) -> LoadResult {
-    if !path.exists() {
-        let entries = default_entries();
-        match serde_json::to_vec_pretty(&QuicklinkFile {
-            quicklinks: entries.clone(),
-        }) {
-            Ok(bytes) => match write_atomic(path, &bytes) {
-                Ok(()) => LoadResult::Ready(entries),
-                Err(_) => LoadResult::Ready(entries),
-            },
-            Err(_) => LoadResult::Ready(entries),
-        }
-    } else {
-        match std::fs::read(path) {
-            Ok(bytes) => match decode_entries(&bytes) {
-                Some(entries) => LoadResult::Ready(entries),
-                None => LoadResult::Invalid,
-            },
-            Err(_) => LoadResult::Empty,
-        }
+fn seed_defaults(path: &Path, persist: bool) -> Vec<QuicklinkEntry> {
+    let entries = default_entries();
+    if persist {
+        let _ = write_entries(path, &entries);
     }
+    entries
 }
 
 fn decode_entries(bytes: &[u8]) -> Option<Vec<QuicklinkEntry>> {
@@ -206,11 +197,21 @@ fn delete_at(path: &Path, id: &str) -> anyhow::Result<Vec<QuicklinkEntry>> {
 }
 
 fn load_for_mutation(path: &Path) -> anyhow::Result<Vec<QuicklinkEntry>> {
-    if !path.exists() {
-        return Ok(default_entries());
+    match read_store_file(path, MAX_STORE_FILE_BYTES) {
+        StoreFileRead::Missing => Ok(default_entries()),
+        StoreFileRead::Bytes(bytes) => {
+            if let Some(entries) = decode_entries(&bytes) {
+                Ok(entries)
+            } else {
+                backup_corrupt_file(path, Some(&bytes));
+                Ok(default_entries())
+            }
+        }
+        StoreFileRead::CorruptOrOversized => Ok(default_entries()),
+        StoreFileRead::IoError => {
+            anyhow::bail!("failed to read `{}`", path.display())
+        }
     }
-    let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
-    decode_entries(&bytes).context("quicklinks.json is invalid")
 }
 
 fn write_entries(path: &Path, entries: &[QuicklinkEntry]) -> anyhow::Result<()> {

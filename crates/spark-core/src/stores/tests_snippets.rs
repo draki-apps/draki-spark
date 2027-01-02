@@ -1,7 +1,8 @@
+use super::io::corrupt_backup_path;
 use super::*;
 
 #[test]
-fn seeds_six_defaults_and_does_not_overwrite() {
+fn seeds_six_defaults_backs_up_corrupt_json_and_recovers_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     let store = SnippetStore::new(dir.path());
     let path = store.file_path();
@@ -22,13 +23,17 @@ fn seeds_six_defaults_and_does_not_overwrite() {
     assert_eq!(loaded[0].id, "hi");
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 
-    std::fs::write(&path, b"{").unwrap();
-    assert!(store.list().is_empty());
-    assert_eq!(std::fs::read(&path).unwrap(), b"{");
+    std::fs::write(&path, b"{corrupt-snippets").unwrap();
+    let recovered = store.list();
+    assert_eq!(recovered.len(), 6);
+    assert_eq!(
+        std::fs::read(corrupt_backup_path(&path)).unwrap(),
+        b"{corrupt-snippets"
+    );
 }
 
 #[test]
-fn crud_validates_creates_unique_ids_updates_and_deletes() {
+fn crud_validates_creates_unique_ids_updates_deletes_and_recovers_poisoned_lock() {
     let dir = tempfile::tempdir().unwrap();
     let store = SnippetStore::new(dir.path());
     let path = store.file_path();
@@ -58,6 +63,11 @@ fn crud_validates_creates_unique_ids_updates_and_deletes() {
     assert_eq!(hello.id, "hello-world");
     assert_eq!(hello.body, "hello");
     assert_eq!(hello.keywords, vec!["hi".to_owned(), "wave".to_owned()]);
+    for entry in std::fs::read_dir(dir.path()).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        assert!(!name.ends_with(".tmp"), "unexpected temp file {name}");
+    }
+
     let again = store
         .upsert(None, "Hello World".into(), vec![], "again".into())
         .unwrap();
@@ -108,12 +118,23 @@ fn crud_validates_creates_unique_ids_updates_and_deletes() {
     assert!(store.delete("missing").is_err());
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 
-    std::fs::write(&path, b"{").unwrap();
-    let err = store
-        .upsert(None, "Keep".into(), vec![], "safe".into())
-        .unwrap_err();
-    assert!(err.to_string().contains("invalid"));
-    assert_eq!(std::fs::read(&path).unwrap(), b"{");
-    assert!(store.list().is_empty());
+    // Corrupt file on upsert is backed up to snippets.json.corrupt and recovered cleanly.
+    std::fs::write(&path, b"{truncated").unwrap();
+    let healed = store
+        .upsert(None, "Keep".into(), vec!["keep".into()], "safe".into())
+        .unwrap();
+    assert_eq!(healed.len(), 7);
+    assert_eq!(
+        std::fs::read(corrupt_backup_path(&path)).unwrap(),
+        b"{truncated"
+    );
+    assert_eq!(store.get("keep").unwrap().body, "safe");
+
+    // Poisoned store mutex recovers cleanly without panicking.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = store.io.lock().unwrap();
+        panic!("simulate poisoned snippet mutex");
+    }));
+    assert_eq!(store.list().len(), 7);
     assert!(path.ends_with("snippets.json"));
 }

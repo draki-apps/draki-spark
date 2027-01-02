@@ -1,24 +1,15 @@
-#![allow(unused_imports)]
-use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
-use draki_plugin_updater::{
-    AvailableUpdate, ByteRange, InstallSummary, UpdateCheckResult, UpdateInstaller, UpdateListener,
-    UpdateProgress, UpdateTransport, UpdaterConfig, UpdaterEngine, UpdaterError, UpdaterPlugin,
-};
-use draki_runtime::AppHandle;
-use serde::{Deserialize, Serialize};
-use url::Url;
+use draki_plugin_updater::{DEFAULT_MAX_ARTIFACT_BYTES, UpdateProgress, UpdaterError};
 
-use super::engine::*;
-use super::package::*;
-use super::state::*;
-use super::transport::*;
+use super::engine::release_url_allowed;
+
+pub(in crate::updater) struct HttpWorkerConfig {
+    pub(in crate::updater) client: reqwest::Client,
+    pub(in crate::updater) allow_insecure_http: bool,
+    pub(in crate::updater) read_timeout: Duration,
+}
 
 pub(in crate::updater) enum HttpJob {
     Bytes {
@@ -32,12 +23,14 @@ pub(in crate::updater) enum HttpJob {
         events: Sender<ArtifactEvent>,
     },
 }
+
 pub(in crate::updater) enum ArtifactEvent {
     Progress(UpdateProgress),
     Finished(Result<Vec<u8>, UpdaterError>),
 }
+
 pub(in crate::updater) fn http_worker(
-    client: reqwest::Client,
+    config: HttpWorkerConfig,
     rx: Receiver<HttpJob>,
     ready: Sender<Result<(), String>>,
 ) {
@@ -55,10 +48,11 @@ pub(in crate::updater) fn http_worker(
         return;
     }
     while let Ok(job) = rx.recv() {
-        runtime.block_on(execute_job(&client, job));
+        runtime.block_on(execute_job(&config, job));
     }
 }
-pub(in crate::updater) async fn execute_job(client: &reqwest::Client, job: HttpJob) {
+
+pub(in crate::updater) async fn execute_job(config: &HttpWorkerConfig, job: HttpJob) {
     match job {
         HttpJob::Bytes {
             url,
@@ -66,17 +60,18 @@ pub(in crate::updater) async fn execute_job(client: &reqwest::Client, job: HttpJ
             max_bytes,
             reply,
         } => {
-            let result = fetch_bytes(client, &url, range, max_bytes).await;
+            let result = fetch_bytes(config, &url, range, max_bytes).await;
             let _ = reply.send(result);
         }
         HttpJob::Artifact { url, events } => {
-            let result = fetch_artifact(client, &url, &events).await;
+            let result = fetch_artifact(config, &url, &events).await;
             let _ = events.send(ArtifactEvent::Finished(result));
         }
     }
 }
+
 pub(in crate::updater) async fn fetch_bytes(
-    client: &reqwest::Client,
+    config: &HttpWorkerConfig,
     url: &str,
     range: Option<(u64, u64)>,
     max_bytes: u64,
@@ -88,10 +83,14 @@ pub(in crate::updater) async fn fetch_bytes(
             "invalid byte range {start}-{end}"
         )));
     }
-    let response = send_get(client, url, range).await?;
+    let response = send_get(config, url, range).await?;
     ensure_success(&response, url)?;
     let status = response.status().as_u16();
-    let body = read_capped(response, max_bytes).await?;
+    let effective_max = match range {
+        Some((start, end)) if status == 206 => (end - start + 1).min(max_bytes),
+        _ => max_bytes,
+    };
+    let body = read_capped(response, effective_max, config.read_timeout).await?;
     let Some((start, end)) = range else {
         return Ok(body);
     };
@@ -109,27 +108,37 @@ pub(in crate::updater) async fn fetch_bytes(
         body.len()
     )))
 }
+
 pub(in crate::updater) async fn fetch_artifact(
-    client: &reqwest::Client,
+    config: &HttpWorkerConfig,
     url: &str,
     events: &Sender<ArtifactEvent>,
 ) -> Result<Vec<u8>, UpdaterError> {
-    let response = send_get(client, url, None).await?;
+    let response = send_get(config, url, None).await?;
     ensure_success(&response, url)?;
     let declared = response.content_length().unwrap_or(0);
-    if declared > draki_plugin_updater::DEFAULT_MAX_ARTIFACT_BYTES {
+    if declared > DEFAULT_MAX_ARTIFACT_BYTES {
         return Err(UpdaterError::Transport(format!(
             "artifact of {declared} bytes exceeds the configured limit"
         )));
     }
     let mut response = response;
-    let mut body = Vec::new();
+    let initial_cap = usize::try_from(declared.min(64 * 1024)).unwrap_or(0);
+    let mut body = Vec::with_capacity(initial_cap);
     let mut downloaded = 0u64;
     loop {
-        match response.chunk().await {
+        let next_chunk = tokio::time::timeout(config.read_timeout, response.chunk())
+            .await
+            .map_err(|_| {
+                UpdaterError::Transport(format!(
+                    "update download timed out after {}ms without progress",
+                    config.read_timeout.as_millis()
+                ))
+            })?;
+        match next_chunk {
             Ok(Some(chunk)) => {
                 downloaded = downloaded.saturating_add(usize_to_u64(chunk.len()));
-                if downloaded > draki_plugin_updater::DEFAULT_MAX_ARTIFACT_BYTES {
+                if downloaded > DEFAULT_MAX_ARTIFACT_BYTES {
                     return Err(UpdaterError::Transport(
                         "artifact download exceeds the configured limit".to_owned(),
                     ));
@@ -146,20 +155,30 @@ pub(in crate::updater) async fn fetch_artifact(
         }
     }
 }
+
 pub(in crate::updater) async fn send_get(
-    client: &reqwest::Client,
+    config: &HttpWorkerConfig,
     url: &str,
     range: Option<(u64, u64)>,
 ) -> Result<reqwest::Response, UpdaterError> {
-    let mut request = client.get(url);
+    let mut request = config.client.get(url);
     if let Some((start, end)) = range {
         request = request.header("Range", format!("bytes={start}-{end}"));
     }
-    request
-        .send()
+    let response = tokio::time::timeout(config.read_timeout, request.send())
         .await
-        .map_err(|err| UpdaterError::Transport(err.to_string()))
+        .map_err(|_| {
+            UpdaterError::Transport(format!(
+                "update request to {url} timed out after {}ms",
+                config.read_timeout.as_millis()
+            ))
+        })?
+        .map_err(|err| UpdaterError::Transport(err.to_string()))?;
+    release_url_allowed(response.url(), config.allow_insecure_http)
+        .map_err(UpdaterError::Transport)?;
+    Ok(response)
 }
+
 pub(in crate::updater) fn ensure_success(
     response: &reqwest::Response,
     url: &str,
@@ -171,18 +190,30 @@ pub(in crate::updater) fn ensure_success(
         Err(UpdaterError::Transport(format!("HTTP {status} for {url}")))
     }
 }
+
 pub(in crate::updater) async fn read_capped(
     mut response: reqwest::Response,
     max_bytes: u64,
+    read_timeout: Duration,
 ) -> Result<Vec<u8>, UpdaterError> {
-    if response.content_length().is_some_and(|len| len > max_bytes) {
+    let declared = response.content_length().unwrap_or(0);
+    if declared > max_bytes {
         return Err(UpdaterError::Transport(format!(
-            "response exceeds limit of {max_bytes} bytes"
+            "response of {declared} bytes exceeds limit of {max_bytes} bytes"
         )));
     }
-    let mut body = Vec::new();
+    let initial_cap = usize::try_from(declared.min(64 * 1024)).unwrap_or(0);
+    let mut body = Vec::with_capacity(initial_cap);
     loop {
-        match response.chunk().await {
+        let next_chunk = tokio::time::timeout(read_timeout, response.chunk())
+            .await
+            .map_err(|_| {
+                UpdaterError::Transport(format!(
+                    "update response read timed out after {}ms",
+                    read_timeout.as_millis()
+                ))
+            })?;
+        match next_chunk {
             Ok(Some(chunk)) => {
                 let next = usize_to_u64(body.len()).saturating_add(usize_to_u64(chunk.len()));
                 if next > max_bytes {
@@ -197,6 +228,7 @@ pub(in crate::updater) async fn read_capped(
         }
     }
 }
+
 pub(in crate::updater) fn slice_inclusive(
     body: &[u8],
     start: u64,
@@ -209,11 +241,13 @@ pub(in crate::updater) fn slice_inclusive(
     }
     Ok(Some(body[start_index..=end_index].to_vec()))
 }
+
 pub(in crate::updater) fn u64_to_usize(value: u64) -> Result<usize, UpdaterError> {
     usize::try_from(value).map_err(|_| {
         UpdaterError::Transport(format!("byte offset {value} is too large for this process"))
     })
 }
+
 pub(in crate::updater) fn usize_to_u64(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }

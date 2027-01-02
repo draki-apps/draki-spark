@@ -249,7 +249,7 @@ fn strip_jsonc(input: &str) -> String {
         }
         if ch == '/' && index + 1 < chars.len() && chars[index + 1] == '*' {
             index += 2;
-            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
+            while index + 1 < chars.len() && (chars[index] != '*' || chars[index + 1] != '/') {
                 index += 1;
             }
             index = if index + 1 < chars.len() {

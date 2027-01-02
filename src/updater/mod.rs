@@ -12,6 +12,7 @@ mod fs_util;
 mod http;
 mod macos_bundle;
 mod macos_swap;
+mod macos_verify;
 mod package;
 mod state;
 mod transport;
@@ -44,3 +45,7 @@ mod tests_part3;
 mod tests_part4;
 #[cfg(test)]
 mod tests_part5;
+#[cfg(test)]
+mod tests_part6;
+#[cfg(test)]
+mod tests_part7;

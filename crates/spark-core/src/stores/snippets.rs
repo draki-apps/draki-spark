@@ -6,7 +6,10 @@ use std::sync::Mutex;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
-use super::io::write_atomic;
+use super::io::{
+    MAX_STORE_FILE_BYTES, StoreFileRead, backup_corrupt_file, lock_poison_tolerant,
+    read_store_file, write_atomic,
+};
 use super::vscode_import::import_vscode_into;
 
 const FILE_NAME: &str = "snippets.json";
@@ -26,16 +29,10 @@ pub struct SnippetEntry {
     pub body: String,
 }
 
-enum LoadResult {
-    Ready(Vec<SnippetEntry>),
-    Invalid,
-    Empty,
-}
-
 /// Atomic reader and writer for `snippets.json`.
 pub struct SnippetStore {
     path: PathBuf,
-    io: Mutex<()>,
+    pub(super) io: Mutex<()>,
 }
 
 impl SnippetStore {
@@ -50,13 +47,11 @@ impl SnippetStore {
         self.path.clone()
     }
 
-    /// Loads snippets, seeding defaults when the file is missing.
+    /// Loads snippets, seeding defaults when the file is missing or recovering
+    /// after backing up corrupt JSON to `snippets.json.corrupt`.
     pub fn list(&self) -> Vec<SnippetEntry> {
-        let _guard = lock(&self.io);
-        match load_snippets(&self.path) {
-            LoadResult::Ready(snippets) => snippets,
-            LoadResult::Invalid | LoadResult::Empty => Vec::new(),
-        }
+        let _guard = lock_poison_tolerant(&self.io);
+        load_or_recover_snippets(&self.path, true)
     }
 
     pub fn get(&self, id: &str) -> Option<SnippetEntry> {
@@ -70,17 +65,17 @@ impl SnippetStore {
         keywords: Vec<String>,
         body: String,
     ) -> anyhow::Result<Vec<SnippetEntry>> {
-        let _guard = lock(&self.io);
+        let _guard = lock_poison_tolerant(&self.io);
         upsert_entry(&self.path, id, name, keywords, body)
     }
 
     pub fn delete(&self, id: &str) -> anyhow::Result<Vec<SnippetEntry>> {
-        let _guard = lock(&self.io);
+        let _guard = lock_poison_tolerant(&self.io);
         delete_entry(&self.path, id)
     }
 
     pub fn import_vscode(&self, source: &Path) -> anyhow::Result<super::SnippetImportReport> {
-        let _guard = lock(&self.io);
+        let _guard = lock_poison_tolerant(&self.io);
         import_vscode_into(&self.path, source)
     }
 }
@@ -90,11 +85,19 @@ pub(super) fn stored_file_path(config_dir: &Path) -> PathBuf {
 }
 
 pub(super) fn load_for_mutation(path: &Path) -> anyhow::Result<Vec<SnippetEntry>> {
-    if !path.exists() {
-        return Ok(default_snippets());
+    match read_store_file(path, MAX_STORE_FILE_BYTES) {
+        StoreFileRead::Missing => Ok(default_snippets()),
+        StoreFileRead::Bytes(bytes) => {
+            if let Some(snippets) = decode_snippets(&bytes) {
+                Ok(snippets)
+            } else {
+                backup_corrupt_file(path, Some(&bytes));
+                Ok(default_snippets())
+            }
+        }
+        StoreFileRead::CorruptOrOversized => Ok(default_snippets()),
+        StoreFileRead::IoError => anyhow::bail!("failed to read `{}`", path.display()),
     }
-    let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
-    decode_snippets(&bytes).context("snippets.json is invalid")
 }
 
 pub(super) fn write_entries(path: &Path, snippets: &[SnippetEntry]) -> anyhow::Result<()> {
@@ -121,34 +124,34 @@ pub(super) fn normalize_keywords(keywords: Vec<String>) -> Vec<String> {
     normalized
 }
 
-fn lock(mutex: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
-    mutex.lock().expect("snippet store mutex poisoned")
-}
-
-fn load_snippets(path: &Path) -> LoadResult {
-    if !path.exists() {
-        let snippets = default_snippets();
-        match serde_json::to_vec_pretty(&SnippetFile {
-            snippets: snippets.clone(),
-        }) {
-            Ok(bytes) => match write_atomic(path, &bytes) {
-                Ok(()) => LoadResult::Ready(snippets),
-                Err(_) => LoadResult::Ready(snippets),
-            },
-            Err(_) => LoadResult::Ready(snippets),
+fn load_or_recover_snippets(path: &Path, persist_seed: bool) -> Vec<SnippetEntry> {
+    match read_store_file(path, MAX_STORE_FILE_BYTES) {
+        StoreFileRead::Missing => seed_defaults(path, persist_seed),
+        StoreFileRead::Bytes(bytes) => {
+            if let Some(snippets) = decode_snippets(&bytes) {
+                snippets
+            } else {
+                backup_corrupt_file(path, Some(&bytes));
+                seed_defaults(path, persist_seed)
+            }
         }
-    } else {
-        match std::fs::read(path) {
-            Ok(bytes) => match decode_snippets(&bytes) {
-                Some(snippets) => LoadResult::Ready(snippets),
-                None => LoadResult::Invalid,
-            },
-            Err(_) => LoadResult::Empty,
-        }
+        StoreFileRead::CorruptOrOversized => seed_defaults(path, persist_seed),
+        StoreFileRead::IoError => Vec::new(),
     }
 }
 
+fn seed_defaults(path: &Path, persist: bool) -> Vec<SnippetEntry> {
+    let snippets = default_snippets();
+    if persist {
+        let _ = write_entries(path, &snippets);
+    }
+    snippets
+}
+
 fn decode_snippets(bytes: &[u8]) -> Option<Vec<SnippetEntry>> {
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return None;
+    }
     if let Ok(file) = serde_json::from_slice::<SnippetFile>(bytes) {
         return Some(file.snippets);
     }

@@ -1,3 +1,4 @@
+use super::io::{StoreFileRead, corrupt_backup_path, read_bounded_bytes, read_store_file};
 use super::*;
 
 fn sample_mark(slot: char, label: &str, kind: MarkKind, target: &str) -> MarkEntry {
@@ -60,7 +61,10 @@ fn load_save_roundtrip_and_deterministic_slot_ordering() {
     store.save(&config_dir).unwrap();
     let path = MarkStore::file_path(&config_dir);
     assert!(path.exists());
-    assert!(!path.with_file_name("marks.json.tmp").exists());
+    for entry in std::fs::read_dir(&config_dir).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        assert!(!name.ends_with(".tmp"), "unexpected temp file {name}");
+    }
 
     let raw: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).expect("valid marks.json");
@@ -92,7 +96,6 @@ fn load_save_roundtrip_and_deterministic_slot_ordering() {
     assert_eq!(z.icon_key, "globe");
     assert_eq!(z.kind, MarkKind::Url);
 
-    // Overwrite existing marks.json cleanly after mutating the store.
     store.remove('c');
     store
         .set(sample_mark(
@@ -200,18 +203,20 @@ fn remove_clear_find_slot_and_stacked_chips_behave_deterministically() {
 }
 
 #[test]
-fn load_resilience_handles_corrupt_bare_array_defaults_and_deduplication() {
+fn load_resilience_backs_up_corrupt_json_and_handles_bare_array_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let path = MarkStore::file_path(dir.path());
+    let backup = corrupt_backup_path(&path);
 
     std::fs::write(&path, b"{corrupt json").unwrap();
     assert!(MarkStore::load(dir.path()).is_empty());
-    assert_eq!(std::fs::read(&path).unwrap(), b"{corrupt json");
+    assert_eq!(std::fs::read(&backup).unwrap(), b"{corrupt json");
+    assert!(!path.exists());
 
     std::fs::write(&path, b"   \n\t ").unwrap();
     assert!(MarkStore::load(dir.path()).is_empty());
+    assert_eq!(std::fs::read(&backup).unwrap(), b"   \n\t ");
 
-    // Bare JSON array fallback with omitted optional fields (`icon_key`, `pinned_at_ms`).
     let bare = r#"[
         {"slot": "K", "label": "Repo", "kind": "dir", "target": "/workspace/repo"}
     ]"#;
@@ -243,4 +248,44 @@ fn load_resilience_handles_corrupt_bare_array_defaults_and_deduplication() {
     assert_eq!(loaded.get('b').unwrap().label, "New");
     assert_eq!(loaded.get('b').unwrap().target, "/tmp/new");
     assert_eq!(loaded.get('a').unwrap().label, "Keep");
+}
+
+#[test]
+fn bounded_reads_and_atomic_persistence_guard_oversized_and_symlink_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let oversized = dir.path().join("big.json");
+    std::fs::write(&oversized, vec![b'x'; 2048]).unwrap();
+
+    let err = read_bounded_bytes(&oversized, 1024).unwrap_err();
+    assert!(err.to_string().contains("exceeds maximum size"), "{err}");
+
+    assert!(matches!(
+        read_store_file(&oversized, 1024),
+        StoreFileRead::CorruptOrOversized
+    ));
+    assert!(!oversized.exists());
+    assert_eq!(
+        std::fs::read(corrupt_backup_path(&oversized))
+            .unwrap()
+            .len(),
+        2048
+    );
+
+    #[cfg(unix)]
+    {
+        let outside = dir.path().join("outside.json");
+        std::fs::write(&outside, b"keep-safe").unwrap();
+        let cfg_dir = dir.path().join("cfg");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        let linked = MarkStore::file_path(&cfg_dir);
+        std::os::unix::fs::symlink(&outside, &linked).unwrap();
+
+        let mut store = MarkStore::new();
+        store
+            .set(sample_mark('a', "Work", MarkKind::Dir, "/workspace"))
+            .unwrap();
+        let save_err = store.save(&cfg_dir).unwrap_err();
+        assert!(save_err.to_string().contains("symlink"), "{save_err}");
+        assert_eq!(std::fs::read(&outside).unwrap(), b"keep-safe");
+    }
 }

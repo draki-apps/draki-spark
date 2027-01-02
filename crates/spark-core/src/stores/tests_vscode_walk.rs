@@ -2,11 +2,11 @@ use super::*;
 
 #[test]
 fn discovers_editor_snippet_roots_and_nested_files() {
-    let home = Path::new("/Users/ada");
+    let home = Path::new("/mac-fixture/ada");
     let macos = platform_snippet_roots(&RootEnv {
         os: HostOs::Macos,
         home: Some(home),
-        xdg_config_home: Some("/Users/ada/.config"),
+        xdg_config_home: Some("/mac-fixture/ada/.config"),
         local_app_data: None,
         roaming_app_data: None,
     });
@@ -28,7 +28,7 @@ fn discovers_editor_snippet_roots_and_nested_files() {
     }));
     assert!(macos.iter().any(|root| root.id == "nvim-xdg"));
 
-    let linux_home = Path::new("/home/ada");
+    let linux_home = Path::new("/linux-fixture/ada");
     let linux = platform_snippet_roots(&RootEnv {
         os: HostOs::Linux,
         home: Some(linux_home),
@@ -51,7 +51,7 @@ fn discovers_editor_snippet_roots_and_nested_files() {
     let roaming = Path::new("/roaming");
     let windows = platform_snippet_roots(&RootEnv {
         os: HostOs::Windows,
-        home: Some(Path::new("/home")),
+        home: Some(Path::new("/win-fixture")),
         xdg_config_home: None,
         local_app_data: Some(local),
         roaming_app_data: Some(roaming),

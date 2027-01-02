@@ -100,12 +100,13 @@ fn parse_snippet_files(walk: &SnippetWalk) -> ScannedSnippets {
 }
 
 fn absorb_snippet_file(path: &Path, scanned: &mut ScannedSnippets) {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(_) => {
-            scanned.skipped += 1;
-            return;
-        }
+    let Ok(bytes) = super::io::read_bounded_bytes(path, super::io::MAX_IMPORT_SNIPPET_BYTES) else {
+        scanned.skipped += 1;
+        return;
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
+        scanned.skipped += 1;
+        return;
     };
     let stem = raw_file_stem(path);
     let Ok((snippets, skipped_entries)) = parse_vscode_snippets_detailed(&text, &stem) else {

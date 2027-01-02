@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 use draki_plugin_updater::UpdaterError;
@@ -90,18 +91,74 @@ pub(in crate::updater) fn install_io(err: std::io::Error) -> UpdaterError {
     UpdaterError::InstallFailed(err.to_string())
 }
 
+pub(in crate::updater) fn ensure_not_symlink(path: &Path) -> Result<(), UpdaterError> {
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(UpdaterError::InstallFailed(format!(
+            "refusing symlinked update path `{}`",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+pub(in crate::updater) fn ensure_regular_non_symlink_file(path: &Path) -> Result<(), UpdaterError> {
+    let meta = fs::symlink_metadata(path).map_err(install_io)?;
+    if meta.file_type().is_symlink() {
+        return Err(UpdaterError::InstallFailed(format!(
+            "refusing symlinked binary or package path `{}`",
+            path.display()
+        )));
+    }
+    if !meta.file_type().is_file() {
+        return Err(UpdaterError::InstallFailed(format!(
+            "refusing non-regular package path `{}`",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 pub(in crate::updater) fn write_atomic(
     dir: &Path,
     file_name: &str,
     bytes: &[u8],
 ) -> Result<PathBuf, UpdaterError> {
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    ensure_not_symlink(dir)?;
     fs::create_dir_all(dir).map_err(install_io)?;
+    let dir_meta = fs::symlink_metadata(dir).map_err(install_io)?;
+    if dir_meta.file_type().is_symlink() || !dir_meta.file_type().is_dir() {
+        return Err(UpdaterError::InstallFailed(format!(
+            "refusing invalid update directory `{}`",
+            dir.display()
+        )));
+    }
     let dest = dir.join(file_name);
+    if let Ok(dest_meta) = fs::symlink_metadata(&dest) {
+        if dest_meta.file_type().is_symlink() {
+            return Err(UpdaterError::InstallFailed(format!(
+                "refusing symlinked target path `{}`",
+                dest.display()
+            )));
+        }
+        if dest_meta.file_type().is_dir() {
+            return Err(UpdaterError::InstallFailed(format!(
+                "refusing directory target path `{}`",
+                dest.display()
+            )));
+        }
+    }
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    let tmp = dir.join(format!(".{file_name}.{}.{nanos:x}.tmp", std::process::id()));
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(
+        ".{file_name}.{}.{nanos:x}.{seq:x}.tmp",
+        std::process::id()
+    ));
     let write_result = (|| -> std::io::Result<()> {
         let mut file = fs::File::create(&tmp)?;
         file.write_all(bytes)?;
@@ -109,12 +166,6 @@ pub(in crate::updater) fn write_atomic(
         Ok(())
     })();
     if let Err(err) = write_result {
-        let _ = fs::remove_file(&tmp);
-        return Err(install_io(err));
-    }
-    if dest.exists()
-        && let Err(err) = fs::remove_file(&dest)
-    {
         let _ = fs::remove_file(&tmp);
         return Err(install_io(err));
     }
@@ -126,17 +177,19 @@ pub(in crate::updater) fn write_atomic(
 }
 
 pub(in crate::updater) fn make_executable(path: &Path) -> Result<(), UpdaterError> {
+    ensure_regular_non_symlink_file(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut permissions = fs::metadata(path).map_err(install_io)?.permissions();
+        let mut permissions = fs::symlink_metadata(path)
+            .map_err(install_io)?
+            .permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(path, permissions).map_err(install_io)?;
         Ok(())
     }
     #[cfg(not(unix))]
     {
-        let _ = path;
         Ok(())
     }
 }
@@ -155,4 +208,88 @@ pub(in crate::updater) fn spawn_launch(plan: &LaunchRequest) -> Result<(), Updat
         let _ = child.wait();
     });
     Ok(())
+}
+
+pub(in crate::updater) fn is_orphaned_staging_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with(".spark-app-stage")
+        || lower.starts_with(".spark-app-backup")
+        || lower.ends_with(".tmp")
+        || lower.ends_with(".pending")
+        || lower.starts_with(".pending-")
+        || lower.starts_with(".tmp-")
+}
+
+pub(in crate::updater) fn sweep_orphaned_entries_in_dir(dir: &Path, only_app_swap_prefixes: bool) {
+    let Ok(meta) = fs::symlink_metadata(dir) else {
+        return;
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        let matches = if only_app_swap_prefixes {
+            let lower = name.to_ascii_lowercase();
+            lower.starts_with(".spark-app-stage") || lower.starts_with(".spark-app-backup")
+        } else {
+            is_orphaned_staging_name(name)
+        };
+        if matches {
+            remove_staging_path(&entry.path());
+        }
+    }
+}
+
+/// Cleans up orphaned `.pending`, `.tmp`, `.spark-app-stage*`, and
+/// `.spark-app-backup*` staging artifacts under `updates_root` on startup.
+pub(in crate::updater) fn cleanup_orphaned_staging(updates_root: &Path) {
+    let Ok(root_meta) = fs::symlink_metadata(updates_root) else {
+        return;
+    };
+    if root_meta.file_type().is_symlink() || !root_meta.file_type().is_dir() {
+        return;
+    }
+    sweep_orphaned_entries_in_dir(updates_root, false);
+    let Ok(entries) = fs::read_dir(updates_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let sub_path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&sub_path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            continue;
+        }
+        sweep_orphaned_entries_in_dir(&sub_path, false);
+        let is_baseline = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name == "baseline");
+        if !is_baseline
+            && fs::read_dir(&sub_path)
+                .ok()
+                .is_some_and(|mut iter| iter.next().is_none())
+        {
+            let _ = fs::remove_dir(&sub_path);
+        }
+    }
+}
+
+fn remove_staging_path(path: &Path) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.file_type().is_dir() {
+        let _ = fs::remove_dir_all(path);
+    } else {
+        let _ = fs::remove_file(path);
+    }
 }
