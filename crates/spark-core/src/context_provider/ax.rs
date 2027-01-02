@@ -25,13 +25,27 @@ pub(super) fn focused_document(pid: i32) -> Option<String> {
         return None;
     }
     let app = CfRef::from_owned(unsafe { AXUIElementCreateApplication(pid) })?;
-    unsafe { AXUIElementSetMessagingTimeout(app.as_ptr(), 0.3) };
+    unsafe { AXUIElementSetMessagingTimeout(app.as_ptr(), 0.25) };
     let window_attr = cf_string("AXFocusedWindow")?;
     let window = copy_value(app.as_ptr(), window_attr.as_ptr())?;
-    unsafe { AXUIElementSetMessagingTimeout(window.as_ptr(), 0.3) };
+    unsafe { AXUIElementSetMessagingTimeout(window.as_ptr(), 0.25) };
     let document_attr = cf_string("AXDocument")?;
     let document = copy_value(window.as_ptr(), document_attr.as_ptr())?;
     cf_to_string(document.as_ptr())
+}
+
+pub(super) fn focused_element_role(pid: i32) -> Option<String> {
+    if pid <= 0 || unsafe { AXIsProcessTrusted() } == 0 {
+        return None;
+    }
+    let app = CfRef::from_owned(unsafe { AXUIElementCreateApplication(pid) })?;
+    unsafe { AXUIElementSetMessagingTimeout(app.as_ptr(), 0.06) };
+    let focused_attr = cf_string("AXFocusedUIElement")?;
+    let focused = copy_value(app.as_ptr(), focused_attr.as_ptr())?;
+    unsafe { AXUIElementSetMessagingTimeout(focused.as_ptr(), 0.06) };
+    let role_attr = cf_string("AXRole")?;
+    let role = copy_value(focused.as_ptr(), role_attr.as_ptr())?;
+    cf_to_string(role.as_ptr())
 }
 
 fn copy_value(element: *mut c_void, attribute: *const c_void) -> Option<CfRef> {
@@ -58,14 +72,20 @@ fn cf_to_string(value: *const c_void) -> Option<String> {
         return Some(text);
     }
     let length = unsafe { CFStringGetLength(value) };
-    if length < 0 {
+    let Ok(length_u) = usize::try_from(length) else {
+        return None;
+    };
+    if length_u > 65_536 {
         return None;
     }
     let max = unsafe { CFStringGetMaximumSizeForEncoding(length, CF_STRING_UTF8) };
-    if max < 0 {
+    let Ok(max_u) = usize::try_from(max) else {
+        return None;
+    };
+    if max_u > 262_144 {
         return None;
     }
-    let mut buffer = vec![0u8; max as usize + 1];
+    let mut buffer = vec![0u8; max_u + 1];
     let ok = unsafe {
         CFStringGetCString(
             value,
@@ -131,4 +151,22 @@ unsafe extern "C" {
         value: *mut *const c_void,
     ) -> i32;
     fn AXUIElementSetMessagingTimeout(element: *mut c_void, timeout_seconds: f32) -> i32;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{c_string_from_buf, focused_document, focused_element_role};
+
+    #[test]
+    fn ax_helpers_reject_nonpositive_pids_and_decode_utf8_buffers() {
+        assert!(focused_document(0).is_none());
+        assert!(focused_document(-5).is_none());
+        assert!(focused_element_role(0).is_none());
+        assert!(focused_element_role(-1).is_none());
+        assert_eq!(
+            c_string_from_buf(b"file:///var/tmp/\xE6\x96\x87\xE6\xA1\xA3\0trailing").as_deref(),
+            Some("file:///var/tmp/文档")
+        );
+        assert!(c_string_from_buf(&[0xff, 0xfe, 0x00]).is_none());
+    }
 }

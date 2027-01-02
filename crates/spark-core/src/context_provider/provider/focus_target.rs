@@ -43,11 +43,14 @@ fn focus_target_slot() -> &'static Mutex<CapturedFocusTarget> {
     TARGET.get_or_init(|| Mutex::new(CapturedFocusTarget::default()))
 }
 
-pub(crate) fn snapshot_focus_target() -> CapturedFocusTarget {
+fn lock_focus_target() -> std::sync::MutexGuard<'static, CapturedFocusTarget> {
     focus_target_slot()
         .lock()
-        .expect("focus target mutex poisoned")
-        .clone()
+        .unwrap_or_else(|err| err.into_inner())
+}
+
+pub(crate) fn snapshot_focus_target() -> CapturedFocusTarget {
+    lock_focus_target().clone()
 }
 
 pub(crate) fn remember_focus_target_with_title(
@@ -64,20 +67,18 @@ pub(crate) fn remember_focus_target_with_title(
     #[cfg(not(target_os = "windows"))]
     let focused_in_text_input = None;
 
-    let mut guard = focus_target_slot()
-        .lock()
-        .expect("focus target mutex poisoned");
+    let clean_text = |raw: Option<&str>| {
+        raw.map(str::trim)
+            .filter(|v| !v.is_empty() && !v.chars().any(char::is_control))
+            .map(ToOwned::to_owned)
+    };
+
+    let mut guard = lock_focus_target();
     *guard = CapturedFocusTarget {
         window_handle,
         pid: pid.filter(|v| *v > 0),
-        app_id: app_id
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(ToOwned::to_owned),
-        window_title: window_title
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(ToOwned::to_owned),
+        app_id: clean_text(app_id),
+        window_title: clean_text(window_title),
         focused_in_text_input,
     };
 }
@@ -162,13 +163,27 @@ pub(crate) fn format_x11_window_hex(window_handle: u64) -> Option<String> {
 }
 
 #[cfg(any(target_os = "linux", test))]
+fn parse_valid_x11_hex_token(token: &str) -> Option<String> {
+    let hex = token
+        .strip_prefix("0x")
+        .or_else(|| token.strip_prefix("0X"))?;
+    if hex.is_empty() || hex.len() > 8 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let id = u32::from_str_radix(hex, 16).ok().filter(|v| *v != 0)?;
+    Some(format!("0x{id:08x}"))
+}
+
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn parse_wmctrl_window_for_pid(stdout: &str, target_pid: i32) -> Option<String> {
     (target_pid > 0).then_some(())?;
     stdout.lines().find_map(|line| {
         let mut c = line.split_whitespace();
         let (id, desk, pid) = (c.next()?, c.next()?, c.next()?);
-        (desk != "-1" && id.starts_with("0x") && pid.parse::<i32>().ok() == Some(target_pid))
-            .then(|| id.to_owned())
+        if desk == "-1" || pid.parse::<i32>().ok() != Some(target_pid) {
+            return None;
+        }
+        parse_valid_x11_hex_token(id)
     })
 }
 
@@ -185,7 +200,8 @@ pub(crate) fn gnome_activate_eval_script(window_handle: u64, pid: Option<i32>) -
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn freedesktop_dbus_app_path(app_id: &str) -> Option<(String, String)> {
     let base = app_id.trim().trim_end_matches(".desktop");
-    let valid = base.split('.').count() >= 2
+    let valid = !base.starts_with('-')
+        && base.split('.').count() >= 2
         && !base.contains('/')
         && base
             .chars()
@@ -213,6 +229,9 @@ fn restore_linux_focus(window_handle: u64, pid: Option<i32>, app_id: Option<&str
 
 #[cfg(target_os = "linux")]
 fn gdbus_session_call(dest: &str, path: &str, method: &str, arg: &str) -> Option<String> {
+    if dest.starts_with('-') || !path.starts_with('/') || method.starts_with('-') {
+        return None;
+    }
     crate::context_provider::run_command_utf8(
         "gdbus",
         &[
@@ -270,7 +289,12 @@ fn restore_x11_focus(window_handle: u64, pid: Option<i32>) -> bool {
     });
     if let Some(ref id) = hex
         && (run("wmctrl", &["-i", "-a", id], FOCUS_RESTORE_TIMEOUT).is_some()
-            || run("xdotool", &["windowactivate", id], FOCUS_RESTORE_TIMEOUT).is_some())
+            || run(
+                "xdotool",
+                &["windowactivate", "--", id],
+                FOCUS_RESTORE_TIMEOUT,
+            )
+            .is_some())
     {
         return true;
     }
@@ -301,11 +325,7 @@ impl FocusSlotTestGuard {
     pub(crate) fn acquire() -> Self {
         static TEST_LOCK: Mutex<()> = Mutex::new(());
         let lock = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
-        let previous = std::mem::take(
-            &mut *focus_target_slot()
-                .lock()
-                .expect("focus target mutex poisoned"),
-        );
+        let previous = std::mem::take(&mut *lock_focus_target());
         Self {
             _lock: lock,
             previous,
@@ -316,8 +336,6 @@ impl FocusSlotTestGuard {
 #[cfg(test)]
 impl Drop for FocusSlotTestGuard {
     fn drop(&mut self) {
-        *focus_target_slot()
-            .lock()
-            .expect("focus target mutex poisoned") = self.previous.clone();
+        *lock_focus_target() = self.previous.clone();
     }
 }

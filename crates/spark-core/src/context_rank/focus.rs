@@ -7,6 +7,8 @@ use crate::context_provider::focus_target;
 
 #[cfg(any(not(target_os = "windows"), test))]
 const FOCUS_PROBE_TIMEOUT: Duration = Duration::from_millis(80);
+#[cfg(target_os = "macos")]
+const MAX_FOCUS_STDOUT_BYTES: u64 = 4096;
 
 /// Snapshot of the focused UI element at the moment Spark is summoned.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,8 +63,7 @@ impl SummonContext {
         }
         #[cfg(target_os = "macos")]
         {
-            let _ = app;
-            run_focus_probe(query_macos_focus()).await
+            run_focus_probe(query_macos_focus_for_app(app)).await
         }
         #[cfg(target_os = "windows")]
         {
@@ -96,29 +97,38 @@ impl SummonContext {
 }
 
 /// Returns whether an accessibility role or Win32 control class is editable text.
+///
+/// Uses a fixed 24-byte stack buffer so hot-path summon checks perform zero heap allocations.
 pub fn is_text_input_role(role: &str) -> bool {
-    let compact: String = role
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
-        .map(|ch| ch.to_ascii_lowercase())
-        .collect();
-    let key = compact.strip_prefix("ax").unwrap_or(compact.as_str());
+    let mut buf = [0u8; 24];
+    let mut len = 0_usize;
+    for byte in role.bytes() {
+        if byte.is_ascii_alphanumeric() {
+            if len >= buf.len() {
+                return false;
+            }
+            buf[len] = byte.to_ascii_lowercase();
+            len += 1;
+        }
+    }
+    let slice = &buf[..len];
+    let key = slice.strip_prefix(b"ax").unwrap_or(slice);
     matches!(
         key,
-        "textfield"
-            | "textarea"
-            | "combobox"
-            | "searchfield"
-            | "securetextfield"
-            | "textview"
-            | "editabletext"
-            | "textinput"
-            | "edit"
-            | "richedit"
-            | "richedit20w"
-            | "richedit50w"
-            | "richeditd2dpt"
-            | "scintilla"
+        b"textfield"
+            | b"textarea"
+            | b"combobox"
+            | b"searchfield"
+            | b"securetextfield"
+            | b"textview"
+            | b"editabletext"
+            | b"textinput"
+            | b"edit"
+            | b"richedit"
+            | b"richedit20w"
+            | b"richedit50w"
+            | b"richeditd2dpt"
+            | b"scintilla"
     )
 }
 
@@ -145,7 +155,7 @@ fn parse_focus_output(stdout: &str) -> SummonContext {
     let frontmost_app = lines
         .next()
         .map(str::trim)
-        .filter(|line| !line.is_empty())
+        .filter(|line| !line.is_empty() && !line.chars().any(char::is_control))
         .map(ToString::to_string);
     let role = lines.next().unwrap_or("").trim();
     SummonContext {
@@ -156,206 +166,56 @@ fn parse_focus_output(stdout: &str) -> SummonContext {
 }
 
 #[cfg(target_os = "macos")]
-async fn query_macos_focus() -> std::io::Result<SummonContext> {
+async fn query_macos_focus_for_app(
+    app: Option<crate::FrontmostAppRef>,
+) -> std::io::Result<SummonContext> {
+    if let Some(target) = app
+        && let Some(pid) = target.pid.filter(|v| *v > 0)
+    {
+        let frontmost_app = target.name;
+        if let Ok(Some(ctx)) = tokio::task::spawn_blocking(move || {
+            crate::context_provider::read_focused_ax_role(pid).map(|role| SummonContext {
+                focused_in_text_input: is_text_input_role(&role),
+                frontmost_app,
+                pin_path: None,
+            })
+        })
+        .await
+        {
+            return Ok(ctx);
+        }
+    }
+    query_macos_focus_osascript().await
+}
+
+#[cfg(target_os = "macos")]
+async fn query_macos_focus_osascript() -> std::io::Result<SummonContext> {
+    use std::process::Stdio;
+    use tokio::io::AsyncReadExt;
+
     let script = "tell application \"System Events\"\n  set fp to first application process whose frontmost is true\n  set r to \"\"\n  try\n    set r to role of (value of attribute \"AXFocusedUIElement\" of fp)\n  end try\n  return (name of fp) & linefeed & r\nend tell";
-    let out = tokio::process::Command::new("/usr/bin/osascript")
+    let mut child = tokio::process::Command::new("/usr/bin/osascript")
         .args(["-e", script])
-        .stdin(std::process::Stdio::null())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
         .kill_on_drop(true)
-        .output()
-        .await?;
-    Ok(if out.status.success() {
-        parse_focus_output(&String::from_utf8_lossy(&out.stdout))
+        .spawn()?;
+    let mut buf = Vec::with_capacity(128);
+    if let Some(stdout) = child.stdout.take() {
+        let _ = stdout
+            .take(MAX_FOCUS_STDOUT_BYTES)
+            .read_to_end(&mut buf)
+            .await;
+    }
+    let status = child.wait().await?;
+    Ok(if status.success() {
+        parse_focus_output(&String::from_utf8_lossy(&buf))
     } else {
         SummonContext::default()
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::context_provider::focus_target::{
-        FocusSlotTestGuard, format_x11_window_hex, freedesktop_dbus_app_path,
-        gnome_activate_eval_script, parse_wmctrl_window_for_pid,
-    };
-
-    #[test]
-    fn text_input_roles_and_focus_helpers_parse_cleanly() {
-        for role in [
-            "AXTextField",
-            "AXTextArea",
-            "AXComboBox",
-            "AXSearchField",
-            "AXSecureTextField",
-            "AXTextView",
-            "text field",
-            "editable text",
-            "Edit",
-            "RichEdit20W",
-            "Scintilla",
-        ] {
-            assert!(is_text_input_role(role), "{role}");
-        }
-        for role in ["", "AXStaticText", "AXButton", "AXWindow", "button"] {
-            assert!(!is_text_input_role(role), "{role}");
-        }
-        let focused = parse_focus_output("Notes\nAXTextField\n");
-        assert!(focused.focused_in_text_input);
-        assert_eq!(focused.frontmost_app.as_deref(), Some("Notes"));
-        assert!(!parse_focus_output("Finder\nAXWindow\n").focused_in_text_input);
-        assert_eq!(parse_focus_output("   \n"), SummonContext::default());
-        let ctx: SummonContext =
-            serde_json::from_str(r#"{"focused_in_text_input":true,"frontmost_app":"Notes"}"#)
-                .unwrap();
-        assert!(ctx.focused_in_text_input && ctx.pin_path.is_none());
-        assert_eq!(
-            format_x11_window_hex(0x02a0_0007).as_deref(),
-            Some("0x02a00007")
-        );
-        assert!(format_x11_window_hex(0).is_none());
-        assert!(format_x11_window_hex(u64::from(u32::MAX) + 1).is_none());
-        let wmctrl = "0x01200003 -1 1000 host Desktop\n0x0340000a 0 4242 host Editor\n";
-        assert_eq!(
-            parse_wmctrl_window_for_pid(wmctrl, 4242).as_deref(),
-            Some("0x0340000a")
-        );
-        assert!(parse_wmctrl_window_for_pid(wmctrl, 1000).is_none());
-        let script = gnome_activate_eval_script(17, Some(4242)).expect("eval script");
-        assert!(script.contains("w.get_stable_sequence() === 17"));
-        assert!(script.contains("w.get_pid() === 4242"));
-        assert!(script.contains("t.activate(global.get_current_time())"));
-        assert!(script.contains("return 'ok'"));
-        assert!(gnome_activate_eval_script(0, None).is_none());
-        assert!(gnome_activate_eval_script(0, Some(-1)).is_none());
-        assert_eq!(
-            freedesktop_dbus_app_path("org.gnome.Nautilus.desktop"),
-            Some((
-                "org.gnome.Nautilus".to_owned(),
-                "/org/gnome/Nautilus".to_owned()
-            ))
-        );
-        assert!(freedesktop_dbus_app_path("/usr/bin/nautilus").is_none());
-    }
-
-    #[tokio::test]
-    async fn focus_probe_resolves_output_and_falls_back_on_error_or_timeout() {
-        let ok_ctx =
-            run_focus_probe(async { Ok(parse_focus_output("Notes\nAXTextField\n")) }).await;
-        assert_eq!(
-            ok_ctx,
-            SummonContext {
-                focused_in_text_input: true,
-                frontmost_app: Some("Notes".to_owned()),
-                pin_path: None,
-            }
-        );
-        let err_ctx = run_focus_probe(async { Err(std::io::Error::other("ax denied")) }).await;
-        assert_eq!(err_ctx, SummonContext::default());
-        let timed_out =
-            run_focus_probe(std::future::pending::<std::io::Result<SummonContext>>()).await;
-        assert_eq!(timed_out, SummonContext::default());
-
-        let fixture = crate::bdd_fixture::BddFixture {
-            active_context: Some(crate::bdd_fixture::FixtureContext {
-                frontmost_app: Some("Editor".to_owned()),
-                text_field_focused: true,
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let runtime = crate::bdd_fixture::BddFixtureRuntime::new(fixture);
-        let detected =
-            crate::bdd_fixture::with_test_fixture_async(runtime, detect_summon_context()).await;
-        assert_eq!(
-            detected,
-            SummonContext {
-                focused_in_text_input: true,
-                frontmost_app: Some("Editor".to_owned()),
-                pin_path: None,
-            }
-        );
-    }
-
-    #[test]
-    fn focus_target_snapshot_matches_pid_or_app_id_and_rejects_stale_apps() {
-        let _guard = FocusSlotTestGuard::acquire();
-        SummonContext::remember_focus_target_with_title(
-            0x30030,
-            Some(9182),
-            Some("org.gnome.Nautilus.desktop"),
-            Some("  beta — Files  "),
-        );
-        assert_eq!(
-            SummonContext::last_focus_target(),
-            (
-                0x30030,
-                Some(9182),
-                Some("org.gnome.Nautilus.desktop".to_owned()),
-                Some("beta — Files".to_owned())
-            )
-        );
-        let same_pid = crate::FrontmostAppRef {
-            pid: Some(9182),
-            bundle_id: Some("org.gnome.Nautilus".to_owned()),
-            name: Some("Files".to_owned()),
-        };
-        let other_pid = crate::FrontmostAppRef {
-            pid: Some(7777),
-            bundle_id: Some("org.gnome.Nautilus".to_owned()),
-            name: Some("Files".to_owned()),
-        };
-        assert_eq!(SummonContext::pre_summon_hwnd_for(&same_pid), Some(0x30030));
-        assert_eq!(
-            SummonContext::pre_summon_title_for(&same_pid).as_deref(),
-            Some("beta — Files")
-        );
-        assert_eq!(SummonContext::pre_summon_hwnd_for(&other_pid), None);
-        assert_eq!(SummonContext::pre_summon_title_for(&other_pid), None);
-
-        SummonContext::remember_focus_target_with_title(
-            0x02a0_0007,
-            Some(0),
-            Some("org.gnome.Nautilus.desktop"),
-            Some("Downloads"),
-        );
-        let x11_no_pid = crate::FrontmostAppRef {
-            pid: Some(0),
-            bundle_id: Some("org.gnome.Nautilus".to_owned()),
-            name: Some("Files".to_owned()),
-        };
-        assert_eq!(
-            SummonContext::pre_summon_hwnd_for(&x11_no_pid),
-            Some(0x02a0_0007)
-        );
-        assert_eq!(
-            SummonContext::pre_summon_title_for(&x11_no_pid).as_deref(),
-            Some("Downloads")
-        );
-
-        let missing_pid = crate::FrontmostAppRef {
-            pid: None,
-            bundle_id: Some("org.gnome.Nautilus".to_owned()),
-            name: Some("Files".to_owned()),
-        };
-        SummonContext::remember_focus_target_with_title(
-            0x30030,
-            Some(9182),
-            Some("org.gnome.Nautilus.desktop"),
-            Some("beta — Files"),
-        );
-        assert_eq!(SummonContext::pre_summon_hwnd_for(&missing_pid), None);
-        assert_eq!(SummonContext::pre_summon_title_for(&missing_pid), None);
-
-        SummonContext::remember_focus_target_with_title(
-            0,
-            Some(0),
-            Some("org.gnome.Nautilus.desktop"),
-            Some("Downloads"),
-        );
-        assert_eq!(SummonContext::pre_summon_hwnd_for(&x11_no_pid), None);
-        assert_eq!(
-            SummonContext::pre_summon_title_for(&x11_no_pid).as_deref(),
-            Some("Downloads")
-        );
-    }
-}
+#[path = "focus_tests.rs"]
+mod tests;

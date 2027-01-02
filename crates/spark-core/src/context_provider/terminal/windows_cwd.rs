@@ -66,7 +66,7 @@ pub(super) fn choose_windows_terminal_target(rows: &[WinProcRow], root_pid: i32)
 /// `PS C:\Work\Spark>`, `Administrator: PowerShell - C:\Work\Spark`, or `C:\Work\Spark`.
 pub(super) fn parse_windows_terminal_title_cwd(title: &str) -> Option<PathBuf> {
     let trimmed = title.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || super::super::paths::str_has_control_chars(trimmed) {
         return None;
     }
     let bytes = trimmed.as_bytes();
@@ -76,14 +76,16 @@ pub(super) fn parse_windows_terminal_title_cwd(title: &str) -> Option<PathBuf> {
             && matches!(bytes[idx + 2], b'\\' | b'/')
         {
             let slice = &trimmed[idx..];
-            let end = slice.find(['>', '|', '"', '<', '*']).unwrap_or(slice.len());
+            let end = slice
+                .find(['>', '|', '"', '<', '*', '?'])
+                .unwrap_or(slice.len());
             let candidate = slice[..end].trim().replace('/', "\\");
             let cleaned = if candidate.len() > 3 {
                 candidate.trim_end_matches('\\').to_owned()
             } else {
                 candidate
             };
-            if !cleaned.is_empty() {
+            if !cleaned.is_empty() && !super::super::paths::str_has_control_chars(&cleaned) {
                 return Some(PathBuf::from(cleaned));
             }
         }
@@ -102,7 +104,8 @@ pub(super) fn decode_peb_cwd_utf16(utf16: &[u16]) -> Option<PathBuf> {
     } else {
         trimmed
     };
-    (!cleaned.is_empty()).then(|| PathBuf::from(cleaned))
+    (!cleaned.is_empty() && !super::super::paths::str_has_control_chars(cleaned))
+        .then(|| PathBuf::from(cleaned))
 }
 
 #[cfg(target_os = "windows")]

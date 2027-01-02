@@ -165,7 +165,10 @@ pub(super) fn explorer_context_from_output(
 fn parse_explorer_output(stdout: &str) -> ExplorerPaths {
     let mut section = Section::None;
     let mut paths = ExplorerPaths::default();
-    for line in stdout.lines() {
+    for line in stdout.split(['\n', '\r']) {
+        if line.is_empty() {
+            continue;
+        }
         let trimmed = line.trim();
         match trimmed {
             SELECTION_MARK => {
@@ -197,7 +200,11 @@ fn parse_explorer_output(stdout: &str) -> ExplorerPaths {
 
 pub(super) fn parse_windows_explorer_path(raw: &str) -> Option<PathBuf> {
     let trimmed = raw.trim().trim_matches('"');
-    if trimmed.is_empty() || trimmed.starts_with("::{") || trimmed.starts_with("shell:") {
+    if trimmed.is_empty()
+        || trimmed.starts_with("::{")
+        || trimmed.starts_with("shell:")
+        || super::paths::str_has_control_chars(trimmed)
+    {
         return None;
     }
     if let Some(rest) = trimmed
@@ -220,11 +227,14 @@ pub(super) fn parse_windows_explorer_path(raw: &str) -> Option<PathBuf> {
 }
 
 fn normalize_win_path(raw: &str) -> Option<PathBuf> {
+    if super::paths::str_has_control_chars(raw) {
+        return None;
+    }
     let unified = raw.replace('/', "\\");
     let bytes = unified.as_bytes();
     let is_drive =
         bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
-    let is_unc = unified.starts_with(r"\\") && unified.len() > 3;
+    let is_unc = is_valid_unc_share_path(&unified);
     if !is_drive && !is_unc {
         return None;
     }
@@ -233,7 +243,21 @@ fn normalize_win_path(raw: &str) -> Option<PathBuf> {
     } else {
         unified.trim_end_matches('\\').to_owned()
     };
+    if is_unc && !is_valid_unc_share_path(&cleaned) {
+        return None;
+    }
     (!cleaned.is_empty()).then(|| PathBuf::from(cleaned))
+}
+
+fn is_valid_unc_share_path(unified: &str) -> bool {
+    let Some(rest) = unified.strip_prefix(r"\\") else {
+        return false;
+    };
+    let Some((server, share_and_rest)) = rest.split_once('\\') else {
+        return false;
+    };
+    let share = share_and_rest.split('\\').next().unwrap_or("");
+    !server.is_empty() && !share.is_empty()
 }
 
 pub(super) fn windows_parent_path(raw: &str) -> Option<PathBuf> {
@@ -247,10 +271,11 @@ pub(super) fn windows_parent_path(raw: &str) -> Option<PathBuf> {
     if idx == 2 && bytes.get(1) == Some(&b':') {
         return Some(PathBuf::from(&text[..=2]));
     }
-    if text.starts_with(r"\\") && idx <= 2 {
+    let parent = &text[..idx];
+    if text.starts_with(r"\\") && !is_valid_unc_share_path(parent) {
         return None;
     }
-    Some(PathBuf::from(&text[..idx]))
+    Some(PathBuf::from(parent))
 }
 
 fn percent_decode_utf8(input: &str) -> Option<String> {
@@ -268,7 +293,8 @@ fn percent_decode_utf8(input: &str) -> Option<String> {
             i += 1;
         }
     }
-    String::from_utf8(out).ok()
+    let decoded = String::from_utf8(out).ok()?;
+    (!super::paths::str_has_control_chars(&decoded)).then_some(decoded)
 }
 
 fn dedup_paths(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
@@ -283,102 +309,5 @@ fn dedup_paths(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::cell::Cell;
-    use std::path::{Path, PathBuf};
-
-    use super::super::support::app_ref;
-    use super::{
-        explorer_context_from_output, parse_windows_explorer_path, resolve_explorer_hwnd_target,
-        windows_parent_path,
-    };
-
-    #[test]
-    fn parses_windows_explorer_paths_file_urls_unc_and_rejects_clsids() {
-        assert_eq!(
-            parse_windows_explorer_path(r"C:\Work\Spark\Cargo.toml"),
-            Some(PathBuf::from(r"C:\Work\Spark\Cargo.toml"))
-        );
-        assert_eq!(
-            parse_windows_explorer_path("file:///C:/Work/My%20Docs/%E8%AF%B4%E6%98%8E.txt"),
-            Some(PathBuf::from(r"C:\Work\My Docs\说明.txt"))
-        );
-        assert_eq!(
-            parse_windows_explorer_path(r"\\nas\team\releases\"),
-            Some(PathBuf::from(r"\\nas\team\releases"))
-        );
-        assert_eq!(
-            parse_windows_explorer_path("file://nas/team/releases/app.zip"),
-            Some(PathBuf::from(r"\\nas\team\releases\app.zip"))
-        );
-        assert_eq!(
-            windows_parent_path(r"C:\notes.txt"),
-            Some(PathBuf::from(r"C:\"))
-        );
-        assert!(parse_windows_explorer_path("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}").is_none());
-        assert!(parse_windows_explorer_path("shell:RecycleBinFolder").is_none());
-    }
-
-    #[test]
-    fn explorer_context_resolves_selection_window_url_and_desktop_fallback() {
-        let app = app_ref(Some(r"C:\Windows\explorer.exe"), Some("File Explorer"));
-        let docs = PathBuf::from(r"C:\Work\Docs");
-        let desktop = PathBuf::from(r"C:\Work\Desktop");
-        let report = PathBuf::from(r"C:\Work\Docs\report.pdf");
-        let dirs = [docs.clone(), desktop.clone()];
-        let files = [report.clone()];
-        let exists = |p: &Path| dirs.iter().any(|d| d == p) || files.iter().any(|f| f == p);
-        let is_dir = |p: &Path| dirs.iter().any(|d| d == p);
-
-        let with_sel = "---selection---\r\nC:\\Work\\Docs\\report.pdf\r\nC:\\Work\\Docs\\report.pdf\r\n---window---\r\nC:\\Work\\Docs\r\n---desktop---\r\nC:\\Work\\Desktop\r\n";
-        let ctx = explorer_context_from_output(with_sel, &app, exists, is_dir).expect("selection");
-        assert_eq!(ctx.provider_id, "finder");
-        assert_eq!(ctx.active_dir.as_deref(), Some(docs.as_path()));
-        assert_eq!(ctx.selected_files, vec![report]);
-
-        let url_only = "---selection---\n---window---\nfile:///C:/Work/Docs/\n---desktop---\n";
-        let win_ctx = explorer_context_from_output(url_only, &app, exists, is_dir).expect("url");
-        assert_eq!(win_ctx.active_dir.as_deref(), Some(docs.as_path()));
-        assert!(win_ctx.selected_files.is_empty());
-
-        let clsid_window = "---selection---\n---window---\n::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\n---desktop---\nC:\\Work\\Desktop\n";
-        let desk_ctx =
-            explorer_context_from_output(clsid_window, &app, exists, is_dir).expect("desktop");
-        assert_eq!(desk_ctx.active_dir.as_deref(), Some(desktop.as_path()));
-    }
-
-    #[test]
-    fn pre_summon_explorer_hwnd_takes_precedence_over_post_summon_foreground_window() {
-        let class_of = |hwnd: isize| match hwnd {
-            0x30030 => Some("CabinetWClass".to_owned()),
-            0x30031 => Some("ExploreWClass".to_owned()),
-            0x10010 => Some("WorkerW".to_owned()),
-            0x99999 => Some("SparkLauncherWindow".to_owned()),
-            _ => None,
-        };
-        let probe = |pre: Option<isize>, live: isize| {
-            let called = Cell::new(false);
-            let res = resolve_explorer_hwnd_target(
-                pre,
-                || {
-                    called.set(true);
-                    live
-                },
-                class_of,
-            );
-            (res, called.get())
-        };
-        assert_eq!(
-            probe(Some(0x30030), 0x99999),
-            ((Some(0x30030), false), false)
-        );
-        assert_eq!(
-            probe(Some(0x30031), 0x99999),
-            ((Some(0x30031), false), false)
-        );
-        assert_eq!(probe(Some(0x10010), 0x99999), ((None, true), false));
-        assert_eq!(probe(Some(0xdead), 0x30030), ((None, false), false));
-        assert_eq!(probe(Some(0), 0x30030), ((Some(0x30030), false), true));
-        assert_eq!(probe(None, 0x99999), ((None, false), true));
-    }
-}
+#[path = "explorer_tests.rs"]
+mod tests;

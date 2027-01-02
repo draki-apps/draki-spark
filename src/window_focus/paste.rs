@@ -87,13 +87,13 @@ pub(in crate::window_focus) fn linux_paste_candidates(
 ) -> &'static [(&'static str, &'static [&'static str])] {
     const WAYLAND_ORDER: &[(&str, &[&str])] = &[
         ("wtype", &["-M", "ctrl", "-k", "v", "-m", "ctrl"]),
-        ("ydotool", &["key", "29:1", "47:1", "47:0", "29:0"]),
-        ("xdotool", &["key", "--clearmodifiers", "ctrl+v"]),
+        ("ydotool", &["key", "--", "29:1", "47:1", "47:0", "29:0"]),
+        ("xdotool", &["key", "--clearmodifiers", "--", "ctrl+v"]),
     ];
     const X11_ORDER: &[(&str, &[&str])] = &[
-        ("xdotool", &["key", "--clearmodifiers", "ctrl+v"]),
+        ("xdotool", &["key", "--clearmodifiers", "--", "ctrl+v"]),
         ("wtype", &["-M", "ctrl", "-k", "v", "-m", "ctrl"]),
-        ("ydotool", &["key", "29:1", "47:1", "47:0", "29:0"]),
+        ("ydotool", &["key", "--", "29:1", "47:1", "47:0", "29:0"]),
     ];
     if wayland { WAYLAND_ORDER } else { X11_ORDER }
 }
@@ -146,37 +146,9 @@ fn send_ctrl_v_linux() -> bool {
         std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
     );
     for (program, args) in linux_paste_candidates(wayland) {
-        if run_paste_helper(program, args) {
+        if super::subproc::run_status_bounded(program, args, PASTE_CMD_TIMEOUT) {
             return true;
         }
     }
     false
-}
-
-#[cfg(target_os = "linux")]
-fn run_paste_helper(program: &str, args: &[&str]) -> bool {
-    use std::process::{Command, Stdio};
-
-    let Ok(mut child) = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return false;
-    };
-    let started = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
-            Ok(None) if started.elapsed() >= PASTE_CMD_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return false;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(8)),
-            Err(_) => return false,
-        }
-    }
 }

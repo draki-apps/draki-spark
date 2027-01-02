@@ -5,8 +5,14 @@ use std::time::Duration;
 
 use super::{ActiveContext, FrontmostAppRef};
 
+#[path = "nautilus_parsers.rs"]
+mod parsers;
+pub(super) use parsers::*;
+
 #[cfg(target_os = "linux")]
 const NAUTILUS_TIMEOUT: Duration = Duration::from_millis(220);
+#[cfg(target_os = "linux")]
+const MAX_RUNTIME_SELECTION_BYTES: u64 = 64 * 1024;
 
 pub(super) fn select_nautilus_window_title(
     pre_summon_title: Option<String>,
@@ -33,7 +39,8 @@ pub(super) fn probe_gnome_nautilus(app: &FrontmostAppRef) -> Option<ActiveContex
     let proc_cwd = app
         .pid
         .filter(|pid| *pid > 0)
-        .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).ok());
+        .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).ok())
+        .filter(|path| !super::paths::path_has_control_chars(path));
     let inputs = NautilusInputs {
         selection: &selection,
         open_dirs: &open_dirs,
@@ -62,7 +69,9 @@ pub(super) fn nautilus_context_from_inputs(
     let selected: Vec<PathBuf> = inputs
         .selection
         .iter()
-        .filter(|p| exists(p) && seen.insert((*p).clone()))
+        .filter(|p| {
+            !super::paths::path_has_control_chars(p) && exists(p) && seen.insert((*p).clone())
+        })
         .cloned()
         .collect();
     if let Some(first) = selected.first()
@@ -98,7 +107,9 @@ pub(super) fn resolve_nautilus_directory(
     proc_cwd: Option<&Path>,
     is_dir: impl Fn(&Path) -> bool,
 ) -> Option<PathBuf> {
-    if let Some(title) = window_title.and_then(clean_nautilus_title) {
+    if let Some(title) = window_title.and_then(clean_nautilus_title)
+        && !super::paths::str_has_control_chars(title)
+    {
         if title.starts_with('/') {
             let direct = super::paths::normalize_path(PathBuf::from(title));
             if is_dir(&direct) {
@@ -127,9 +138,13 @@ pub(super) fn resolve_nautilus_directory(
     }
     open_dirs
         .iter()
-        .find(|dir| is_dir(dir))
+        .find(|dir| !super::paths::path_has_control_chars(dir) && is_dir(dir))
         .cloned()
-        .or_else(|| proc_cwd.filter(|dir| is_dir(dir)).map(Path::to_path_buf))
+        .or_else(|| {
+            proc_cwd
+                .filter(|dir| !super::paths::path_has_control_chars(dir) && is_dir(dir))
+                .map(Path::to_path_buf)
+        })
 }
 
 fn clean_nautilus_title(raw: &str) -> Option<&str> {
@@ -142,99 +157,6 @@ fn clean_nautilus_title(raw: &str) -> Option<&str> {
         .unwrap_or(trimmed)
         .trim();
     (!stripped.is_empty() && !matches!(stripped, "Files" | "Nautilus")).then_some(stripped)
-}
-
-pub(super) fn parse_gdbus_open_locations(stdout: &str) -> Vec<String> {
-    let mut uris = Vec::new();
-    let mut chars = stdout.chars();
-    while let Some(ch) = chars.next() {
-        if ch != '\'' && ch != '"' {
-            continue;
-        }
-        let quote = ch;
-        let mut unescaped = String::new();
-        let mut closed = false;
-        while let Some(inner) = chars.next() {
-            if inner == '\\' {
-                if let Some(escaped) = chars.next() {
-                    unescaped.push(escaped);
-                }
-                continue;
-            }
-            if inner == quote {
-                closed = true;
-                break;
-            }
-            unescaped.push(inner);
-        }
-        if !closed {
-            break;
-        }
-        let token = unescaped.trim();
-        if token.contains("://") && !uris.iter().any(|existing| existing == token) {
-            uris.push(token.to_owned());
-        }
-    }
-    uris
-}
-
-pub(super) fn unquote_gvariant_scalar(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    let quote = trimmed
-        .chars()
-        .next()
-        .filter(|ch| matches!(ch, '\'' | '"'))?;
-    let inner = trimmed.strip_prefix(quote)?.strip_suffix(quote)?;
-    let mut out = String::with_capacity(inner.len());
-    let mut chars = inner.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            if let Some(escaped) = chars.next() {
-                out.push(escaped);
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    (!out.trim().is_empty()).then(|| out.trim().to_owned())
-}
-
-pub(super) fn gio_info_argv(uri: &str) -> [&str; 4] {
-    [
-        "info",
-        "--attributes=standard::display-name,standard::type",
-        "--",
-        uri,
-    ]
-}
-
-pub(super) fn parse_gio_info_local_path(stdout: &str) -> Option<PathBuf> {
-    stdout.lines().find_map(|line| {
-        let path = line.trim().strip_prefix("local path:")?.trim();
-        path.starts_with('/')
-            .then(|| super::paths::normalize_path(PathBuf::from(path)))
-    })
-}
-
-#[cfg_attr(not(any(target_os = "linux", all(test, unix))), allow(dead_code))]
-pub(super) fn parse_selection_lines(text: &str) -> Vec<PathBuf> {
-    text.lines()
-        .filter_map(|line| {
-            let t = line.trim();
-            if t.is_empty() || t.starts_with('#') {
-                return None;
-            }
-            if let Ok(url) = url::Url::parse(t) {
-                (url.scheme() == "file")
-                    .then(|| url.to_file_path().ok())
-                    .flatten()
-                    .map(super::paths::normalize_path)
-            } else {
-                t.starts_with('/')
-                    .then(|| super::paths::normalize_path(PathBuf::from(t)))
-            }
-        })
-        .collect()
 }
 
 #[cfg(target_os = "linux")]
@@ -262,12 +184,20 @@ fn query_file_manager1_open_locations() -> Vec<String> {
 
 #[cfg(target_os = "linux")]
 fn resolve_uri_or_gvfs_path(uri: &str) -> Option<PathBuf> {
-    if let Ok(parsed) = url::Url::parse(uri)
+    let trimmed = uri.trim();
+    if trimmed.is_empty() || super::paths::str_has_control_chars(trimmed) {
+        return None;
+    }
+    if let Ok(parsed) = url::Url::parse(trimmed)
         && parsed.scheme() == "file"
     {
-        return parsed.to_file_path().ok().map(super::paths::normalize_path);
+        return parsed
+            .to_file_path()
+            .ok()
+            .map(super::paths::normalize_path)
+            .filter(|p| !super::paths::path_has_control_chars(p));
     }
-    let info = super::platform::run_command_utf8("gio", &gio_info_argv(uri), NAUTILUS_TIMEOUT)?;
+    let info = super::platform::run_command_utf8("gio", &gio_info_argv(trimmed), NAUTILUS_TIMEOUT)?;
     parse_gio_info_local_path(&info)
 }
 
@@ -304,8 +234,8 @@ fn query_focused_nautilus_title() -> Option<String> {
     )?;
     let hex = root
         .split_whitespace()
-        .find(|tok| tok.starts_with("0x") && *tok != "0x0")?
-        .trim_end_matches(',');
+        .map(|tok| tok.trim_end_matches(','))
+        .find(|tok| is_valid_x11_hex_id(tok))?;
     let props = super::platform::run_command_utf8(
         "xprop",
         &[
@@ -328,14 +258,7 @@ fn query_focused_nautilus_title() -> Option<String> {
     if is_self {
         return None;
     }
-    props.lines().find_map(|line| {
-        let trimmed = line.trim();
-        if !trimmed.starts_with("_NET_WM_NAME") && !trimmed.starts_with("WM_NAME") {
-            return None;
-        }
-        let title = trimmed.split_once('=')?.1.trim().trim_matches('"');
-        (!title.is_empty()).then(|| title.to_owned())
-    })
+    extract_xprop_title(&props)
 }
 
 #[cfg(target_os = "linux")]
@@ -346,12 +269,15 @@ fn read_runtime_nautilus_selection() -> Vec<PathBuf> {
     let path = Path::new(&runtime_dir)
         .join("spark")
         .join("nautilus-selection");
-    let fresh = std::fs::metadata(&path)
-        .ok()
-        .and_then(|m| m.modified().ok())
-        .and_then(|m| m.elapsed().ok())
-        .is_some_and(|age| age <= Duration::from_secs(30));
-    if !fresh {
+    let valid_file = std::fs::metadata(&path).ok().is_some_and(|m| {
+        m.is_file()
+            && m.len() <= MAX_RUNTIME_SELECTION_BYTES
+            && m.modified()
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age <= Duration::from_secs(30))
+    });
+    if !valid_file {
         return Vec::new();
     }
     std::fs::read_to_string(path)

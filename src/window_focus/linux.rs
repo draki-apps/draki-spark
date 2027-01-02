@@ -2,6 +2,7 @@
 use std::time::Duration;
 
 use super::FrontmostApp;
+use super::subproc::{has_control_chars, non_option_arg, sanitize_window_text};
 
 #[cfg(all(target_os = "linux", not(test)))]
 const PROBE_TIMEOUT: Duration = Duration::from_millis(120);
@@ -53,11 +54,9 @@ pub(in crate::window_focus) fn is_wayland_env(
 
 pub(in crate::window_focus) fn normalize_linux_app_id(raw: &str) -> Option<String> {
     let trimmed = raw.trim().trim_matches('"');
-    if trimmed.is_empty() {
-        return None;
-    }
-    let normalized = trimmed.strip_suffix(".desktop").unwrap_or(trimmed).trim();
-    (!normalized.is_empty()).then(|| normalized.to_owned())
+    let clean = non_option_arg(trimmed)?;
+    let normalized = clean.strip_suffix(".desktop").unwrap_or(clean).trim();
+    non_option_arg(normalized).map(ToOwned::to_owned)
 }
 
 pub(in crate::window_focus) fn parse_xprop_active_window_id(stdout: &str) -> Option<u64> {
@@ -71,10 +70,13 @@ pub(in crate::window_focus) fn parse_xprop_active_window_id(stdout: &str) -> Opt
         if let Some(hex) = token
             .strip_prefix("0x")
             .or_else(|| token.strip_prefix("0X"))
-            && let Ok(id) = u64::from_str_radix(hex, 16)
+            && !hex.is_empty()
+            && hex.len() <= 8
+            && hex.bytes().all(|b| b.is_ascii_hexdigit())
+            && let Ok(id) = u32::from_str_radix(hex, 16)
             && id != 0
         {
-            return Some(id);
+            return Some(u64::from(id));
         }
     }
     None
@@ -100,26 +102,32 @@ pub(in crate::window_focus) fn parse_xprop_window_props(
         } else if let Some(rest) = trimmed.strip_prefix("WM_CLASS") {
             if let Some((_, rhs)) = rest.split_once('=') {
                 let quoted = extract_quoted_strings(rhs);
-                if let Some(chosen) = quoted.last().or_else(|| quoted.first())
-                    && !chosen.trim().is_empty()
+                if let Some(chosen) = quoted
+                    .last()
+                    .or_else(|| quoted.first())
+                    .and_then(|val| normalize_linux_app_id(val))
                 {
-                    wm_class = Some(chosen.trim().to_owned());
+                    wm_class = Some(chosen);
                 }
             }
         } else if let Some(rest) = trimmed.strip_prefix("_NET_WM_NAME") {
             if let Some((_, rhs)) = rest.split_once('=')
-                && let Some(first) = extract_quoted_strings(rhs).into_iter().next()
-                && !first.trim().is_empty()
+                && let Some(first) = extract_quoted_strings(rhs)
+                    .into_iter()
+                    .next()
+                    .and_then(|val| sanitize_window_text(&val))
             {
-                title = Some(first.trim().to_owned());
+                title = Some(first);
             }
         } else if title.is_none()
             && let Some(rest) = trimmed.strip_prefix("WM_NAME")
             && let Some((_, rhs)) = rest.split_once('=')
-            && let Some(first) = extract_quoted_strings(rhs).into_iter().next()
-            && !first.trim().is_empty()
+            && let Some(first) = extract_quoted_strings(rhs)
+                .into_iter()
+                .next()
+                .and_then(|val| sanitize_window_text(&val))
         {
-            title = Some(first.trim().to_owned());
+            title = Some(first);
         }
     }
     (pid, wm_class, title)
@@ -176,8 +184,8 @@ pub(in crate::window_focus) fn parse_gdbus_frontmost_tuple(
     }
     let payload: GnomeFocusPayload = serde_json::from_str(&json_text).ok()?;
     let bundle_id = normalize_linux_app_id(&payload.app_id);
-    let name = (!payload.name.trim().is_empty()).then(|| payload.name.trim().to_owned());
-    let title = (!payload.title.trim().is_empty()).then(|| payload.title.trim().to_owned());
+    let name = sanitize_window_text(&payload.name);
+    let title = sanitize_window_text(&payload.title);
     if payload.pid <= 0 && bundle_id.is_none() && name.is_none() {
         return None;
     }
@@ -220,18 +228,22 @@ pub(in crate::window_focus) fn merge_linux_identity(
     proc_comm: Option<&str>,
     proc_exe: Option<&str>,
 ) -> Option<FrontmostApp> {
-    let comm = proc_comm.map(str::trim).filter(|val| !val.is_empty());
-    let exe = proc_exe.map(str::trim).filter(|val| !val.is_empty());
+    let comm = proc_comm
+        .map(str::trim)
+        .filter(|val| !val.is_empty() && !has_control_chars(val) && !val.starts_with('-'));
+    let exe = proc_exe
+        .map(str::trim)
+        .filter(|val| !val.is_empty() && !has_control_chars(val) && !val.starts_with('-'));
     let exe_base = exe
         .and_then(|path| path.rsplit('/').next())
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty() && !s.starts_with('-'));
     let bundle_id = app_id
         .and_then(|val| normalize_linux_app_id(&val))
         .or_else(|| exe.map(ToOwned::to_owned))
         .or_else(|| comm.map(ToOwned::to_owned));
     let resolved_name = name
-        .map(|val| val.trim().to_owned())
-        .filter(|val| !val.is_empty())
+        .as_deref()
+        .and_then(sanitize_window_text)
         .or_else(|| comm.map(ToOwned::to_owned))
         .or_else(|| exe_base.map(ToOwned::to_owned));
     if pid <= 0 && bundle_id.is_none() && resolved_name.is_none() {
@@ -252,17 +264,17 @@ fn read_proc_identity(pid: i32) -> (Option<String>, Option<String>) {
     let comm = std::fs::read_to_string(format!("/proc/{pid}/comm"))
         .ok()
         .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty());
+        .filter(|text| !text.is_empty() && !has_control_chars(text));
     let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
         .ok()
         .map(|path| path.to_string_lossy().into_owned())
-        .filter(|text| !text.is_empty());
+        .filter(|text| !text.is_empty() && !has_control_chars(text));
     (comm, exe)
 }
 
 #[cfg(all(target_os = "linux", not(test)))]
 fn query_gnome_wayland_frontmost() -> Option<(FrontmostApp, u64, Option<String>)> {
-    let out = run_timed(
+    let out = super::subproc::run_bounded_utf8(
         "gdbus",
         &[
             "call",
@@ -275,6 +287,7 @@ fn query_gnome_wayland_frontmost() -> Option<(FrontmostApp, u64, Option<String>)
             "org.gnome.Shell.Eval",
             GNOME_FRONTMOST_EVAL,
         ],
+        PROBE_TIMEOUT,
     )?;
     let (parsed, seq, title) = parse_gdbus_frontmost_tuple(&out)?;
     let (comm, exe) = read_proc_identity(parsed.pid);
@@ -290,10 +303,14 @@ fn query_gnome_wayland_frontmost() -> Option<(FrontmostApp, u64, Option<String>)
 
 #[cfg(all(target_os = "linux", not(test)))]
 fn query_x11_frontmost() -> Option<(FrontmostApp, u64, Option<String>)> {
-    let root_out = run_timed("xprop", &["-root", "-notype", "_NET_ACTIVE_WINDOW"])?;
+    let root_out = super::subproc::run_bounded_utf8(
+        "xprop",
+        &["-root", "-notype", "_NET_ACTIVE_WINDOW"],
+        PROBE_TIMEOUT,
+    )?;
     let win_id = parse_xprop_active_window_id(&root_out)?;
-    let hex_id = format!("0x{win_id:x}");
-    let props_out = run_timed(
+    let hex_id = format!("0x{win_id:08x}");
+    let props_out = super::subproc::run_bounded_utf8(
         "xprop",
         &[
             "-id",
@@ -304,6 +321,7 @@ fn query_x11_frontmost() -> Option<(FrontmostApp, u64, Option<String>)> {
             "_NET_WM_NAME",
             "WM_NAME",
         ],
+        PROBE_TIMEOUT,
     )?;
     let (pid_opt, wm_class, title) = parse_xprop_window_props(&props_out);
     let pid = pid_opt.unwrap_or(0);
@@ -312,39 +330,4 @@ fn query_x11_frontmost() -> Option<(FrontmostApp, u64, Option<String>)> {
     let merged =
         merge_linux_identity(pid, wm_class, display_name, comm.as_deref(), exe.as_deref())?;
     Some((merged, win_id, title))
-}
-
-#[cfg(all(target_os = "linux", not(test)))]
-fn run_timed(program: &str, args: &[&str]) -> Option<String> {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
-
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout.read_to_end(&mut bytes);
-        bytes
-    });
-    let started = std::time::Instant::now();
-    let ok = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) if started.elapsed() >= PROBE_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(8)),
-            Err(_) => break false,
-        }
-    };
-    let bytes = reader.join().ok()?;
-    ok.then(|| String::from_utf8_lossy(&bytes).into_owned())
 }

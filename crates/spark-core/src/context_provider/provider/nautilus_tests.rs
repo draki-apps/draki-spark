@@ -7,8 +7,9 @@ use super::super::explorer::resolve_explorer_hwnd_target;
 #[cfg(unix)]
 use super::super::nautilus::parse_selection_lines;
 use super::super::nautilus::{
-    NautilusInputs, gio_info_argv, nautilus_context_from_inputs, parse_gdbus_open_locations,
-    parse_gio_info_local_path, select_nautilus_window_title, unquote_gvariant_scalar,
+    NautilusInputs, extract_xprop_title, gio_info_argv, is_valid_x11_hex_id,
+    nautilus_context_from_inputs, parse_gdbus_open_locations, parse_gio_info_local_path,
+    select_nautilus_window_title, unquote_gvariant_scalar,
 };
 use super::super::support::app_ref;
 use super::FrontmostAppRef;
@@ -88,7 +89,7 @@ fn parses_nautilus_dbus_gio_and_resolves_selection_title_and_cwd() {
             exists,
             is_dir,
         )
-        .unwrap()
+        .expect("nautilus context")
     };
 
     let sel_ctx = probe(
@@ -114,6 +115,52 @@ fn parses_nautilus_dbus_gio_and_resolves_selection_title_and_cwd() {
         probe(&[], &[], Some("Files")).active_dir.as_deref(),
         Some(alpha.as_path())
     );
+}
+
+#[test]
+fn nautilus_parsers_handle_cjk_spaces_x11_hex_guards_and_reject_control_chars() {
+    assert!(is_valid_x11_hex_id("0x02a00007"));
+    assert!(is_valid_x11_hex_id("0X1a"));
+    assert!(!is_valid_x11_hex_id("0x0"));
+    assert!(!is_valid_x11_hex_id("0x00000000"));
+    assert!(!is_valid_x11_hex_id("-root"));
+    assert!(!is_valid_x11_hex_id("0x123;--bad"));
+
+    let xprop = "WM_NAME = \"Fallback\"\n_NET_WM_NAME = \"\\\"项目 文档\\\" — Files\"\n";
+    assert_eq!(
+        extract_xprop_title(xprop).as_deref(),
+        Some("\"项目 文档\" — Files")
+    );
+    assert!(extract_xprop_title("_NET_WM_NAME = \"bad\x07title\"\n").is_none());
+    assert!(unquote_gvariant_scalar("'bad\x1btitle'").is_none());
+    assert!(parse_gio_info_local_path("local path: /var/tmp/bad\x07dir\n").is_none());
+
+    #[cfg(unix)]
+    {
+        let lines = "file:///var/tmp/%E8%AE%BE%E8%AE%A1%20%E6%96%87%E6%A1%A3/%E8%AF%B4%E6%98%8E.md\nfile:///var/tmp/bad%00nul.md\n/var/tmp/bad\x07bell.md\n";
+        assert_eq!(
+            parse_selection_lines(lines),
+            vec![PathBuf::from("/var/tmp/设计 文档/说明.md")]
+        );
+    }
+
+    let app = app_ref(Some("org.gnome.Nautilus"), Some("Files"));
+    let home = PathBuf::from("/var/tmp/mock-account");
+    let cjk_dir = home.join("设计 文档");
+    let ctx = nautilus_context_from_inputs(
+        &app,
+        &NautilusInputs {
+            selection: &[],
+            open_dirs: std::slice::from_ref(&cjk_dir),
+            window_title: Some("设计 文档 — Files"),
+            home_dir: Some(&home),
+            proc_cwd: None,
+        },
+        |p| p == cjk_dir,
+        |p| p == cjk_dir,
+    )
+    .expect("cjk nautilus");
+    assert_eq!(ctx.active_dir.as_deref(), Some(cjk_dir.as_path()));
 }
 
 #[test]

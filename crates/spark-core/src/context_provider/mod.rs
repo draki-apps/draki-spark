@@ -17,6 +17,7 @@ mod paths;
 mod platform;
 mod provider;
 mod rules;
+mod subproc;
 mod terminal;
 #[cfg(target_os = "windows")]
 pub(crate) mod win32_ffi;
@@ -24,6 +25,8 @@ pub(crate) mod win32_ffi;
 #[cfg(test)]
 mod support;
 
+#[cfg(target_os = "macos")]
+pub(crate) use platform::read_focused_ax_role;
 #[cfg(target_os = "linux")]
 pub(crate) use platform::run_command_utf8;
 pub(crate) use provider::focus_target;

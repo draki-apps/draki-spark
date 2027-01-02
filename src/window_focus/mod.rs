@@ -49,7 +49,7 @@ impl FocusHideController {
     /// still hide on a later real blur once the guard expires.
     pub fn note_summon(&mut self, at: Instant) {
         self.hidden = false;
-        self.guard_until = Some(at + SUMMON_FOCUS_GUARD);
+        self.guard_until = at.checked_add(SUMMON_FOCUS_GUARD);
     }
 
     pub fn on_activation(&mut self, focused: bool, at: Instant) -> FocusDecision {
@@ -74,9 +74,7 @@ impl FocusHideController {
 
 fn controller() -> std::sync::MutexGuard<'static, FocusHideController> {
     static CONTROLLER: Mutex<FocusHideController> = Mutex::new(FocusHideController::new(true));
-    CONTROLLER
-        .lock()
-        .expect("window focus controller mutex poisoned")
+    CONTROLLER.lock().unwrap_or_else(|err| err.into_inner())
 }
 
 pub fn set_auto_hide_enabled(enabled: bool) {
@@ -89,7 +87,7 @@ pub fn note_launcher_shown() {
 
 fn auto_hide_deadline() -> std::sync::MutexGuard<'static, Option<Instant>> {
     static DEADLINE: Mutex<Option<Instant>> = Mutex::new(None);
-    DEADLINE.lock().expect("auto-hide deadline mutex poisoned")
+    DEADLINE.lock().unwrap_or_else(|err| err.into_inner())
 }
 
 /// Ignore blur until `duration` elapses. Dock and Finder restarts resign key
@@ -99,7 +97,9 @@ pub fn suppress_auto_hide_for(duration: Duration) {
 }
 
 pub(crate) fn suppress_auto_hide_at(at: Instant, duration: Duration) {
-    let until = at + duration;
+    let Some(until) = at.checked_add(duration) else {
+        return;
+    };
     let mut deadline = auto_hide_deadline();
     let next = match *deadline {
         Some(existing) if existing > until => existing,
@@ -173,6 +173,7 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod paste;
+mod subproc;
 #[cfg(any(target_os = "windows", test))]
 mod windows;
 

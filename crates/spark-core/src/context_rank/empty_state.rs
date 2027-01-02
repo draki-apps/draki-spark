@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use super::SummonContext;
@@ -85,6 +86,15 @@ const ROW_FILES: BuiltinDrill = BuiltinDrill {
     completion: "~/",
 };
 
+#[inline]
+fn ascii_lower_cow(text: &str) -> Cow<'_, str> {
+    if text.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(text.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 /// Lightweight drill-down rows for an empty query. Performs no I/O.
 pub fn build_lazy_empty_state_items(
     ctx: &SummonContext,
@@ -94,9 +104,10 @@ pub fn build_lazy_empty_state_items(
     files_enabled: bool,
     frecency_items: &[SearchItem],
 ) -> Vec<SearchItem> {
-    let mut items = Vec::new();
-    let mut seen = HashSet::new();
-    let mut seen_ids = HashSet::new();
+    let cap = 7 + frecency_items.len().min(MAX_FRECENCY_ITEMS) + enabled_triggers.len();
+    let mut items = Vec::with_capacity(cap);
+    let mut seen: HashSet<Cow<'_, str>> = HashSet::with_capacity(cap);
+    let mut seen_ids: HashSet<Cow<'_, str>> = HashSet::with_capacity(cap);
     let paste_priority = ctx.focused_in_text_input && clipboard_enabled;
 
     if paste_priority {
@@ -111,7 +122,7 @@ pub fn build_lazy_empty_state_items(
         if frecency_count >= MAX_FRECENCY_ITEMS {
             break;
         }
-        if candidate.id.is_empty() || !seen_ids.insert(candidate.id.clone()) {
+        if candidate.id.is_empty() || !seen_ids.insert(Cow::Borrowed(candidate.id.as_str())) {
             continue;
         }
         let mut item = candidate.clone();
@@ -133,9 +144,11 @@ pub fn build_lazy_empty_state_items(
         push_builtin(&mut items, &mut seen, &mut seen_ids, ROW_SNIP_DEFAULT);
     }
 
-    let mut seen_plugins = HashSet::from(["ai".to_string()]);
+    let mut seen_plugins: HashSet<Cow<'_, str>> =
+        HashSet::with_capacity(enabled_triggers.len() + 2);
+    seen_plugins.insert(Cow::Borrowed("ai"));
     if snippets_enabled {
-        seen_plugins.insert("snippets".to_string());
+        seen_plugins.insert(Cow::Borrowed("snippets"));
     }
 
     let mut plugin_score = SCORE_PLUGIN_BASE;
@@ -144,13 +157,22 @@ pub fn build_lazy_empty_state_items(
         if trigger.is_empty() {
             continue;
         }
-        let plugin_key = meta.plugin_id.trim().to_ascii_lowercase();
+        let raw_plugin_id = meta.plugin_id.trim();
+        let plugin_key = ascii_lower_cow(raw_plugin_id);
         if !plugin_key.is_empty() && !seen_plugins.insert(plugin_key) {
             continue;
         }
-        let key = trigger.to_ascii_lowercase();
-        let row_id = format!("empty:plugin:{}", meta.plugin_id);
-        if key.is_empty() || !seen.insert(key) || !seen_ids.insert(row_id.clone()) {
+        let key = ascii_lower_cow(trigger);
+        if key.is_empty() || !seen.insert(key.clone()) {
+            continue;
+        }
+        let id_suffix = if raw_plugin_id.is_empty() {
+            key.as_ref()
+        } else {
+            raw_plugin_id
+        };
+        let row_id = format!("empty:plugin:{id_suffix}");
+        if !seen_ids.insert(Cow::Owned(row_id.clone())) {
             continue;
         }
         let query = format!("{trigger} ");
@@ -160,9 +182,15 @@ pub fn build_lazy_empty_state_items(
         } else {
             format!("{trigger} · {placeholder}")
         };
+        let display_name = meta.name.trim();
+        let title = if display_name.is_empty() {
+            trigger.to_string()
+        } else {
+            meta.name.clone()
+        };
         items.push(SearchItem {
             id: row_id,
-            title: meta.name.clone(),
+            title,
             subtitle,
             kind: ItemKind::Plugin,
             icon_key: meta.icon_key.clone(),
@@ -194,14 +222,14 @@ struct BuiltinDrill {
     completion: &'static str,
 }
 
-fn push_builtin(
+fn push_builtin<'a>(
     items: &mut Vec<SearchItem>,
-    seen: &mut HashSet<String>,
-    seen_ids: &mut HashSet<String>,
+    seen: &mut HashSet<Cow<'a, str>>,
+    seen_ids: &mut HashSet<Cow<'a, str>>,
     row: BuiltinDrill,
 ) {
-    let key = row.trigger.trim().to_ascii_lowercase();
-    if key.is_empty() || !seen.insert(key) || !seen_ids.insert(row.id.to_string()) {
+    let key = ascii_lower_cow(row.trigger.trim());
+    if key.is_empty() || !seen.insert(key) || !seen_ids.insert(Cow::Borrowed(row.id)) {
         return;
     }
     let query = row.completion.to_string();
@@ -223,130 +251,5 @@ fn push_builtin(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::SummonContext;
-    use super::build_lazy_empty_state_items;
-    use crate::model::{ItemAction, ItemKind, PluginTriggerMeta, SearchItem};
-
-    fn plugin_meta(id: &str, name: &str, trigger: &str) -> PluginTriggerMeta {
-        PluginTriggerMeta {
-            plugin_id: id.to_string(),
-            name: name.to_string(),
-            trigger: trigger.to_string(),
-            icon_key: format!("icon-{id}"),
-            accent_hex: "#336699".to_string(),
-            placeholder: "Search".to_string(),
-            debounce_ms: 40,
-        }
-    }
-
-    fn frecency_app(id: &str, title: &str) -> SearchItem {
-        let path = format!("/Applications/{title}.app");
-        SearchItem {
-            id: id.to_string(),
-            title: title.to_string(),
-            subtitle: path.clone(),
-            kind: ItemKind::Application,
-            icon_key: "app".to_string(),
-            path: Some(path.clone()),
-            preview_text: None,
-            badge: None,
-            autocomplete: Some(title.to_string()),
-            score: 1,
-            primary_action: ItemAction::OpenPath { path },
-            secondary_actions: Vec::new(),
-            control: None,
-        }
-    }
-
-    fn query_of(item: &SearchItem) -> &str {
-        match &item.primary_action {
-            ItemAction::CompleteQuery { query } => query,
-            other => panic!("expected CompleteQuery, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn focused_text_input_puts_clipboard_then_snippets_first() {
-        let ctx = SummonContext {
-            focused_in_text_input: true,
-            frontmost_app: Some("Notes".to_string()),
-            ..SummonContext::default()
-        };
-        let triggers = vec![
-            plugin_meta("github", "GitHub", "gh"),
-            plugin_meta("clip-dup", "Clip Dup", "cb"),
-        ];
-        let items = build_lazy_empty_state_items(&ctx, &triggers, true, true, true, &[]);
-        assert_eq!(items[0].title, "Clipboard History");
-        assert_eq!(items[0].score, 20_000);
-        assert_eq!(items[0].badge.as_deref(), Some("→ Paste"));
-        assert_eq!(query_of(&items[0]), "cb ");
-        assert_eq!(items[0].kind, ItemKind::Clipboard);
-        assert_eq!(items[1].title, "Snippets");
-        assert_eq!(items[1].score, 19_000);
-        assert_eq!(query_of(&items[1]), "snip ");
-        assert!(items.iter().all(|item| item.title != "Clip Dup"));
-        assert!(
-            items
-                .iter()
-                .all(|item| !item.subtitle.contains("Press → or Enter to open"))
-        );
-        assert!(items.windows(2).all(|pair| pair[0].score >= pair[1].score));
-    }
-
-    #[test]
-    fn unfocused_empty_state_uses_slash_browse_files_and_surfaces_top_four_frecency() {
-        let ctx = SummonContext::default();
-        let triggers = vec![plugin_meta("github", "GitHub", "gh")];
-        let items = build_lazy_empty_state_items(&ctx, &triggers, true, false, true, &[]);
-        let titles: Vec<_> = items.iter().map(|item| item.title.as_str()).collect();
-        assert_eq!(
-            titles,
-            vec![
-                "AI Chat",
-                "Web Search",
-                "Browse Files",
-                "Clipboard History",
-                "GitHub"
-            ]
-        );
-        assert_eq!(query_of(&items[2]), "~/");
-        assert_eq!(items[2].autocomplete.as_deref(), Some("~/"));
-        assert_eq!(items[2].subtitle, "~/");
-
-        let recents = vec![
-            frecency_app("app:1", "iTerm2"),
-            frecency_app("app:2", "WeChat"),
-            frecency_app("app:3", "Safari"),
-            frecency_app("app:4", "OneNote"),
-            frecency_app("app:5", "DroppedFifth"),
-        ];
-        let with_recents =
-            build_lazy_empty_state_items(&ctx, &triggers, true, false, true, &recents);
-        let top_titles: Vec<_> = with_recents
-            .iter()
-            .take(5)
-            .map(|item| item.title.as_str())
-            .collect();
-        assert_eq!(
-            top_titles,
-            vec!["iTerm2", "WeChat", "Safari", "OneNote", "AI Chat"]
-        );
-        assert!(with_recents.iter().all(|item| item.title != "DroppedFifth"));
-    }
-
-    #[test]
-    fn focused_without_clipboard_and_disabled_files_behave_cleanly() {
-        let focused = SummonContext {
-            focused_in_text_input: true,
-            ..SummonContext::default()
-        };
-        let items = build_lazy_empty_state_items(&focused, &[], false, true, true, &[]);
-        assert_eq!(items[0].title, "Snippets");
-        assert!(items.iter().all(|item| item.title != "Clipboard History"));
-        let no_files =
-            build_lazy_empty_state_items(&SummonContext::default(), &[], true, true, false, &[]);
-        assert!(no_files.iter().all(|item| item.id != "empty:files"));
-    }
-}
+#[path = "empty_state_tests.rs"]
+mod tests;

@@ -1,7 +1,7 @@
 #[cfg(target_os = "macos")]
 use std::path::Path;
 use std::path::{Path as StdPath, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -65,15 +65,24 @@ pub struct ContextProviderRegistry {
     providers: Vec<Arc<dyn ContextProvider>>,
 }
 
+fn default_provider_arcs() -> &'static [Arc<dyn ContextProvider>; 4] {
+    static DEFAULTS: OnceLock<[Arc<dyn ContextProvider>; 4]> = OnceLock::new();
+    DEFAULTS.get_or_init(|| {
+        [
+            Arc::new(FinderProvider),
+            Arc::new(TerminalProvider),
+            Arc::new(EditorProvider),
+            Arc::new(ThirdPartyFileManagerProvider),
+        ]
+    })
+}
+
 impl ContextProviderRegistry {
     /// Finder/Explorer/Nautilus, then terminals, editors, and third-party file managers.
     pub fn with_defaults() -> Self {
-        let mut registry = Self::default();
-        registry.register(Arc::new(ThirdPartyFileManagerProvider));
-        registry.register(Arc::new(EditorProvider));
-        registry.register(Arc::new(TerminalProvider));
-        registry.register(Arc::new(FinderProvider));
-        registry
+        Self {
+            providers: default_provider_arcs().to_vec(),
+        }
     }
 
     /// Inserts a provider at the front of the probe order.

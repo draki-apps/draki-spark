@@ -79,13 +79,15 @@ pub(super) fn finder_context_from_output(
 }
 
 fn parse_finder_output(stdout: &str) -> FinderPaths {
-    let normalized = stdout.replace("\r\n", "\n").replace('\r', "\n");
     let mut section = FinderSection::None;
     let mut selection = Vec::new();
     let mut window = None;
     let mut desktop = None;
-    for line in normalized.lines() {
-        let trimmed = line.trim();
+    for raw_line in stdout.split(['\n', '\r']) {
+        if raw_line.is_empty() {
+            continue;
+        }
+        let trimmed = raw_line.trim();
         match trimmed {
             SELECTION_MARK => {
                 section = FinderSection::Selection;
@@ -128,7 +130,7 @@ enum FinderSection {
 
 fn absolute_path(line: &str) -> Option<PathBuf> {
     let trimmed = line.trim();
-    if !trimmed.starts_with('/') {
+    if !trimmed.starts_with('/') || super::paths::str_has_control_chars(trimmed) {
         return None;
     }
     Some(super::paths::normalize_path(PathBuf::from(trimmed)))
@@ -179,10 +181,10 @@ mod tests {
 
     #[test]
     fn finder_parser_covers_selection_window_and_desktop() {
-        let docs = PathBuf::from("/Users/test/Docs");
+        let docs = PathBuf::from("/var/tmp/spark-test/Docs");
         let projects = docs.join("Projects");
-        let desktop = PathBuf::from("/Users/test/Desktop");
-        let downloads = PathBuf::from("/Users/test/Downloads");
+        let desktop = PathBuf::from("/var/tmp/spark-test/Desktop");
+        let downloads = PathBuf::from("/var/tmp/spark-test/Downloads");
         let notes = docs.join("notes.txt");
         let first = docs.join("a.txt");
         let second = docs.join("b.txt");
@@ -301,5 +303,22 @@ mod tests {
         };
         assert!(empty.is_empty());
         assert_eq!(empty.effective_dir(), None);
+    }
+
+    #[test]
+    fn finder_parser_handles_cjk_spaces_cr_endings_and_drops_control_chars() {
+        let app = finder_app();
+        let dir = PathBuf::from("/var/tmp/spark-test/设计 文档");
+        let cjk_file = dir.join("发布 说明 v2.md");
+        let raw = format!(
+            "---selection---\r/var/tmp/spark-test/bad\x07bell.txt\r{cjk}\r\n---window---\r\n{dir}/\r---desktop---\r",
+            cjk = cjk_file.to_string_lossy().replace('\\', "/"),
+            dir = dir.to_string_lossy().replace('\\', "/"),
+        );
+        let ctx =
+            finder_context_from_output(&raw, &app, |p| p == cjk_file || p == dir, |p| p == dir)
+                .expect("cjk finder context");
+        assert_eq!(ctx.active_dir.as_deref(), Some(dir.as_path()));
+        assert_eq!(ctx.selected_files, vec![cjk_file]);
     }
 }

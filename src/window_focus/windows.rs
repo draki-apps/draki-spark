@@ -1,4 +1,5 @@
 use super::FrontmostApp;
+use super::subproc::{has_control_chars, sanitize_window_text};
 
 #[cfg(all(target_os = "windows", not(test)))]
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
@@ -78,7 +79,7 @@ unsafe fn query_process_image_path(pid: u32) -> Option<String> {
     let len = (size as usize).min(buf.len());
     let path = String::from_utf16_lossy(&buf[..len]);
     let trimmed = path.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    (!trimmed.is_empty() && !has_control_chars(trimmed)).then(|| trimmed.to_owned())
 }
 
 #[cfg(all(target_os = "windows", not(test)))]
@@ -89,13 +90,12 @@ unsafe fn read_window_title(hwnd: isize) -> Option<String> {
         return None;
     }
     let title = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
-    let trimmed = title.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    sanitize_window_text(&title)
 }
 
 pub(in crate::window_focus) fn exe_display_name(exe_path: &str) -> Option<String> {
     let trimmed = exe_path.trim().trim_matches('"');
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || has_control_chars(trimmed) {
         return None;
     }
     let base = trimmed
@@ -117,7 +117,7 @@ pub(in crate::window_focus) fn exe_display_name(exe_path: &str) -> Option<String
         })
         .unwrap_or(base)
         .trim();
-    (!stem.is_empty()).then(|| stem.to_owned())
+    (!stem.is_empty() && !has_control_chars(stem)).then(|| stem.to_owned())
 }
 
 pub(in crate::window_focus) fn frontmost_from_win32(
@@ -130,14 +130,12 @@ pub(in crate::window_focus) fn frontmost_from_win32(
     }
     let bundle_id = exe_path
         .map(str::trim)
-        .filter(|path| !path.is_empty())
+        .filter(|path| !path.is_empty() && !has_control_chars(path))
         .map(ToOwned::to_owned);
-    let name = bundle_id.as_deref().and_then(exe_display_name).or_else(|| {
-        window_title
-            .map(str::trim)
-            .filter(|title| !title.is_empty())
-            .map(ToOwned::to_owned)
-    });
+    let name = bundle_id
+        .as_deref()
+        .and_then(exe_display_name)
+        .or_else(|| window_title.and_then(sanitize_window_text));
     if bundle_id.is_none() && name.is_none() {
         return None;
     }

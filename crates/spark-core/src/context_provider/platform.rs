@@ -38,63 +38,13 @@ pub(super) fn run_command_with_env(
     envs: &[(&str, &str)],
     timeout: Duration,
 ) -> Option<Vec<u8>> {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
-    use std::thread;
-    use std::time::Instant;
-
-    struct KillOnDrop(Option<std::process::Child>);
-    impl Drop for KillOnDrop {
-        fn drop(&mut self) {
-            if let Some(mut child) = self.0.take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
-    }
-
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    for (key, val) in envs {
-        command.env(key, val);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    let mut child = command.spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = thread::spawn(move || {
-        let mut output = Vec::new();
-        let _ = stdout.read_to_end(&mut output);
-        output
-    });
-    let mut guard = KillOnDrop(Some(child));
-    let started = Instant::now();
-    let status = loop {
-        let Some(child) = guard.0.as_mut() else {
-            break None;
-        };
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() >= timeout => break None,
-            Ok(None) => thread::sleep(Duration::from_millis(8)),
-            Err(_) => break None,
-        }
-    };
-    let succeeded = status.is_some_and(|status| status.success());
-    if succeeded {
-        drop(guard.0.take());
-    }
-    drop(guard);
-    let output = reader.join().ok()?;
-    succeeded.then_some(output)
+    super::subproc::run_command_bounded(
+        program,
+        args,
+        envs,
+        timeout,
+        super::subproc::MAX_COMMAND_STDOUT_BYTES,
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -231,6 +181,11 @@ pub(super) fn read_focused_ax_document(pid: i32) -> Option<String> {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn read_focused_ax_role(pid: i32) -> Option<String> {
+    super::ax::focused_element_role(pid)
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(target_os = "macos")]
@@ -239,14 +194,16 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn proc_pidinfo_reads_this_process_cwd() {
-        let expected = std::env::current_dir().unwrap();
-        let actual =
-            super::cwd_from_proc_pidinfo(std::process::id() as i32).expect("proc_pidinfo cwd");
+        let expected = std::env::current_dir().expect("current_dir");
+        let pid = i32::try_from(std::process::id()).expect("pid");
+        let actual = super::cwd_from_proc_pidinfo(pid).expect("proc_pidinfo cwd");
         assert!(actual.is_dir());
         assert_eq!(
-            fs::canonicalize(&actual).unwrap(),
-            fs::canonicalize(&expected).unwrap(),
+            fs::canonicalize(&actual).expect("canonical actual"),
+            fs::canonicalize(&expected).expect("canonical expected"),
             "proc_pidinfo returned {actual:?}, current_dir is {expected:?}"
         );
+        assert!(super::cwd_from_proc_pidinfo(0).is_none());
+        assert!(super::cwd_from_proc_pidinfo(-1).is_none());
     }
 }
