@@ -76,7 +76,7 @@ fn bounded_runner_enforces_timeout_kill_on_drop_capture_cap_and_fallbacks() {
 
     // 1. Timeout + kill-on-drop terminates a hung child promptly without hanging tests.
     let sleeper = tmp.path().join("hang-helper");
-    std::fs::write(&sleeper, "#!/bin/sh\nsleep 30\n").expect("write sleeper");
+    std::fs::write(&sleeper, "#!/bin/sh\nexec sleep 30\n").expect("write sleeper");
     std::fs::set_permissions(&sleeper, std::fs::Permissions::from_mode(0o755)).expect("chmod");
 
     let sleeper_str = sleeper.to_string_lossy().into_owned();
@@ -96,7 +96,7 @@ fn bounded_runner_enforces_timeout_kill_on_drop_capture_cap_and_fallbacks() {
     let flooder = tmp.path().join("flood-helper");
     std::fs::write(
         &flooder,
-        "#!/bin/sh\nhead -c 65536 /dev/zero | tr '\\0' 'A'\nhead -c 32768 /dev/zero | tr '\\0' 'E' >&2\n",
+        "#!/bin/sh\nhead -c 262144 /dev/zero | tr '\\0' 'A'\nhead -c 131072 /dev/zero | tr '\\0' 'E' >&2\n",
     )
     .expect("write flooder");
     std::fs::set_permissions(&flooder, std::fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -175,5 +175,7 @@ fn cross_os_bilingual_aliases_and_long_cjk_queries_match_deterministically() {
 
     // Multi-KiB CJK and ASCII pastes clamp safely on UTF-8 boundaries without panicking.
     let huge_cjk = format!("深色模式{}", "系统主题测试".repeat(400));
-    let _ = search_system_commands(&huge_cjk, 5);
+    let clamped_hits = search_system_commands(&huge_cjk, 5);
+    assert!(!clamped_hits.is_empty());
+    assert_eq!(clamped_hits[0].id, "system:theme");
 }

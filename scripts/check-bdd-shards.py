@@ -19,12 +19,6 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-try:
-    import yaml
-except ImportError:  # pragma: no cover - runners install PyYAML
-    yaml = None  # type: ignore[assignment]
-
-
 _KEYWORD = re.compile(
     r"^(Feature|Rule|Background|Scenario Outline|Scenario Template|Scenario|Examples|Scenarios)\s*:\s*(.*)$"
 )
@@ -246,13 +240,19 @@ def pair_recorded(status: str, feature_rel: str, scenario_name: str) -> bool:
 
 
 def evaluate(root: Path) -> tuple[list[str], Counter]:
+    bdd_src = str(root / "tests/bdd/src")
+    if bdd_src not in sys.path:
+        sys.path.insert(0, bdd_src)
+    from spark_bdd.ci_manifest_audit import (
+        audit_composite_actions_dir,
+        parse_yaml_mapping,
+    )
+
     workflow_path = root / ".github/workflows/check-bddtest.yml"
-    if yaml is None:
-        raise SystemExit(
-            "PyYAML is required to read .github/workflows/check-bddtest.yml"
-        )
-    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
-    names = shard_names_from_workflow(workflow)
+    workflow_doc = parse_yaml_mapping(workflow_path.read_text(encoding="utf-8"))
+    if not isinstance(workflow_doc, dict):
+        raise SystemExit("check-bddtest.yml must parse to a YAML mapping")
+    names = shard_names_from_workflow(workflow_doc)
     shards = {f"bdd_{name}" for name in names}
     features_dir = root / "tests/bdd/features"
     status_path = root / "tests/bdd/BDD_STATUS.md"
@@ -303,11 +303,6 @@ def evaluate(root: Path) -> tuple[list[str], Counter]:
         print(f"{shard}: {counts[shard]} scenarios")
     actions_dir = root / ".github/actions"
     if actions_dir.is_dir():
-        bdd_src = str(root / "tests/bdd/src")
-        if bdd_src not in sys.path:
-            sys.path.insert(0, bdd_src)
-        from spark_bdd.ci_manifest_audit import audit_composite_actions_dir
-
         for issue in audit_composite_actions_dir(actions_dir):
             errors.append(f".github/actions/{issue}")
     return errors, counts

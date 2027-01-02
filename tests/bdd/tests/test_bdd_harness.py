@@ -224,7 +224,7 @@ class HarnessTests(unittest.TestCase):
             "      if: always() && matrix.os == 'ubuntu-24.04'\n"
             "      run: echo ${{ secrets['API_TOKEN'] }}\n"
             "    - shell: bash\n"
-            "      if: 'skipped' != needs.build.result && 'linux' == 'linux'\n"
+            "      if: inputs.job-status != 'skipped' && needs.build.result != 'linux'\n"
             "      run: echo hi\n"
         )
         valid_sample = (
@@ -241,11 +241,12 @@ class HarnessTests(unittest.TestCase):
             "      if: runner.os == 'Linux' && inputs.job-status != 'job.status'\n"
             "      uses: actions/upload-artifact@v7\n"
             "      with:\n"
-            "        name: artifact-${{ steps.run-job.outputs.ver }}\n"
+            "        name: artifact-${{ github.run_id }}-${{ steps.run-job.outputs.ver }}\n"
         )
         for prefer_pyyaml in (True, False):
             with self.subTest(prefer_pyyaml=prefer_pyyaml):
                 bad_issues = find_composite_action_issues(bad_sample, prefer_pyyaml=prefer_pyyaml)
+                self.assertEqual(len(bad_issues), 7, bad_issues)
                 self.assertTrue(any("env: top-level `env`" in i for i in bad_issues), bad_issues)
                 self.assertTrue(
                     any("inputs.job-status.description: metadata field" in i for i in bad_issues),
@@ -265,6 +266,10 @@ class HarnessTests(unittest.TestCase):
                     bad_issues,
                 )
                 self.assertTrue(any("disallowed context `secrets[`" in i for i in bad_issues), bad_issues)
+                self.assertEqual(
+                    find_composite_action_issues("", prefer_pyyaml=prefer_pyyaml),
+                    ["root: manifest must be a YAML mapping"],
+                )
                 self.assertEqual(find_composite_action_issues(valid_sample, prefer_pyyaml=prefer_pyyaml), [])
 
         with tempfile.TemporaryDirectory() as tmp:

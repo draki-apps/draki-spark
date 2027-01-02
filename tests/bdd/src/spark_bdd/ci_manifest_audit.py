@@ -31,7 +31,7 @@ def _unquote_scalar(raw: str) -> object:
     if _SINGLE_QUOTED_RE.fullmatch(val):
         return val[1:-1].replace("''", "'")
     if _DOUBLE_QUOTED_RE.fullmatch(val):
-        return val[1:-1]
+        return val[1:-1].replace('\\"', '"').replace("\\\\", "\\")
     if val in {"true", "True"}:
         return True
     if val in {"false", "False"}:
@@ -133,6 +133,8 @@ def _parse_minimal_yaml(raw_yaml: str) -> object:
         target[key] = _unquote_scalar(val)
         return line_idx + 1
 
+    if next_significant(0) is None:
+        return None
     parsed, _ = parse_node(0, 0)
     return parsed
 
@@ -163,7 +165,12 @@ def _scan_expressions(node: object, path: str, issues: list[str]) -> None:
 
 def find_composite_action_issues(raw_yaml: str, *, prefer_pyyaml: bool = True) -> list[str]:
     """Return schema/template violations for a composite `action.yml` payload."""
-    doc = parse_yaml_mapping(raw_yaml, prefer_pyyaml=prefer_pyyaml)
+    try:
+        doc = parse_yaml_mapping(raw_yaml, prefer_pyyaml=prefer_pyyaml)
+    except Exception as exc:  # noqa: BLE001 - surface YAML syntax errors as audit findings
+        if _yaml is not None and isinstance(exc, _yaml.YAMLError):
+            return [f"root: invalid YAML syntax ({exc})"]
+        raise
     if not isinstance(doc, dict):
         return ["root: manifest must be a YAML mapping"]
     issues: list[str] = []

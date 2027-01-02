@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 pub(super) const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(8);
 pub(super) const MAX_CAPTURE_BYTES: usize = 16 * 1024;
+const MAX_PIPE_DISCARD_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct BoundedOutput {
@@ -175,16 +176,24 @@ pub(super) fn configure_command(
 fn spawn_bounded_reader<R: Read + Send + 'static>(
     stream: Option<R>,
 ) -> Option<std::thread::JoinHandle<(String, bool)>> {
-    let stream = stream?;
+    let mut stream = stream?;
     std::thread::Builder::new()
         .name("spark-sys-io".to_string())
         .spawn(move || {
             let mut buf = Vec::with_capacity(512);
             let limit = (MAX_CAPTURE_BYTES + 1) as u64;
-            let _ = stream.take(limit).read_to_end(&mut buf);
+            let _ = (&mut stream).take(limit).read_to_end(&mut buf);
             let truncated = buf.len() > MAX_CAPTURE_BYTES;
             if truncated {
                 buf.truncate(MAX_CAPTURE_BYTES);
+                let mut scratch = [0_u8; 8 * 1024];
+                let mut discarded = 0_usize;
+                while discarded < MAX_PIPE_DISCARD_BYTES {
+                    match stream.read(&mut scratch) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => discarded = discarded.saturating_add(n),
+                    }
+                }
             }
             (String::from_utf8_lossy(&buf).into_owned(), truncated)
         })

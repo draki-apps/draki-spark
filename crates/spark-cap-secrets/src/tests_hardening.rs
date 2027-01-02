@@ -1,7 +1,5 @@
 //! Identifier bounds, payload size limits, secret redaction, and CRUD hardening tests.
 
-use std::sync::OnceLock;
-
 use crate::error::sanitize_backend_detail;
 use crate::{
     IdentifierErrorReason, IdentifierField, MAX_IDENTIFIER_BYTES, MAX_SECRET_BYTES, MemoryVault,
@@ -11,9 +9,7 @@ use crate::{
 pub(crate) const CANARY_SECRET: &str = "sk-live-SUPER-SENSITIVE-CANARY-99887766";
 
 pub(crate) fn isolated_store() -> (&'static MemoryVault, SecretStore) {
-    static VAULT: OnceLock<MemoryVault> = OnceLock::new();
-    let vault = VAULT.get_or_init(MemoryVault::new);
-    vault.clear();
+    let vault: &'static MemoryVault = Box::leak(Box::new(MemoryVault::new()));
     (vault, SecretStore::with_vault(vault))
 }
 
