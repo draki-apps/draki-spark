@@ -1,3 +1,4 @@
+#[cfg(any(target_os = "macos", test))]
 use std::path::PathBuf;
 
 use super::{Descendant, MAX_DESCENDANTS, MAX_PROCESS_DEPTH, is_interactive_shell};

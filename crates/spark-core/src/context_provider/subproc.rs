@@ -196,7 +196,9 @@ pub(super) fn run_command_bounded(
 mod tests {
     use std::ffi::OsStr;
     use std::io::{self, Cursor, Read};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    #[cfg(unix)]
+    use std::time::Instant;
 
     use super::{
         is_known_missing_binary, path_fingerprint, read_bounded_stream, record_missing_binary,
