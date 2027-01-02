@@ -155,11 +155,17 @@ mod win32_impl {
 
     fn collect_entries() -> Vec<RawEntry> {
         unsafe extern "system" fn visit(hwnd: isize, lparam: isize) -> i32 {
-            let out = unsafe { &mut *(lparam as *mut Vec<RawEntry>) };
-            if let Some(entry) = unsafe { inspect_hwnd(hwnd) } {
-                out.push(entry);
-            }
-            1
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if lparam == 0 {
+                    return 0;
+                }
+                let out = unsafe { &mut *(lparam as *mut Vec<RawEntry>) };
+                if let Some(entry) = unsafe { inspect_hwnd(hwnd) } {
+                    out.push(entry);
+                }
+                1
+            }))
+            .unwrap_or(0)
         }
         let mut raw = Vec::<RawEntry>::new();
         unsafe {
@@ -240,13 +246,19 @@ mod win32_impl {
             _rect: *mut WinRect,
             data: isize,
         ) -> i32 {
-            let list = unsafe { &mut *(data as *mut Vec<(u32, MonitorInfo)>) };
-            let mut info: MonitorInfo = unsafe { std::mem::zeroed() };
-            info.cb_size = std::mem::size_of::<MonitorInfo>() as u32;
-            if unsafe { GetMonitorInfoW(hmon, &raw mut info) } != 0 {
-                list.push(((hmon as usize as u32).max(list.len() as u32 + 1), info));
-            }
-            1
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if data == 0 {
+                    return 0;
+                }
+                let list = unsafe { &mut *(data as *mut Vec<(u32, MonitorInfo)>) };
+                let mut info: MonitorInfo = unsafe { std::mem::zeroed() };
+                info.cb_size = std::mem::size_of::<MonitorInfo>() as u32;
+                if unsafe { GetMonitorInfoW(hmon, &raw mut info) } != 0 {
+                    list.push(((hmon as usize as u32).max(list.len() as u32 + 1), info));
+                }
+                1
+            }))
+            .unwrap_or(0)
         }
         let mut raw = Vec::<(u32, MonitorInfo)>::new();
         unsafe {

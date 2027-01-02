@@ -365,20 +365,24 @@ pub(crate) fn front_window_frame(pid: i32) -> Result<AxRect, AxCallError> {
         .map_err(|_| wayland_degradation_error("window frame read"))
 }
 
-#[cfg(target_os = "linux")]
-pub(crate) fn set_front_window_frame(pid: i32, rect: AxRect) -> Result<(), AxCallError> {
-    if !is_wayland_session() && super::linux_x11::set_front_window_frame(pid, rect).is_ok() {
-        return Ok(());
-    }
+pub(crate) fn build_gnome_set_frame_script(pid: i32, rect: AxRect) -> String {
     let (x, y, w, h) = (
         rect.x.round() as i32,
         rect.y.round() as i32,
         (rect.width.round() as i32).max(1),
         (rect.height.round() as i32).max(1),
     );
-    let script = format!(
-        "(() => {{ const f = global.display.get_focus_window(); let t = (f && f.get_pid() === {pid}) ? f : null; if (!t) {{ for (const a of global.get_window_actors()) {{ const w = a.meta_window; if (w && w.get_window_type() === 0 && w.get_pid() === {pid}) {{ t = w; break; }} }} }} if (!t) return 'miss'; if (t.minimized) t.unminimize(); if (t.get_maximized && t.get_maximized() !== 0) t.unmaximize(3); t.move_resize_frame(true, {x}, {y}, {w}, {h}); return 'ok'; }})()"
-    );
+    format!(
+        "(() => {{ const f = global.display.get_focus_window(); let t = (f && f.get_pid() === {pid}) ? f : null; if (!t) {{ for (const a of global.get_window_actors()) {{ const w = a.meta_window; if (w && w.get_window_type() === 0 && w.get_pid() === {pid}) {{ t = w; break; }} }} }} if (!t) return 'miss'; if (t.minimized) t.unminimize(); const isMax = typeof t.is_maximized === 'function' ? t.is_maximized() : (typeof t.get_maximized === 'function' && t.get_maximized() !== 0); if (isMax) {{ if (typeof t.is_maximized === 'function') t.unmaximize(); else t.unmaximize(3); }} t.move_resize_frame(true, {x}, {y}, {w}, {h}); return 'ok'; }})()"
+    )
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn set_front_window_frame(pid: i32, rect: AxRect) -> Result<(), AxCallError> {
+    if !is_wayland_session() && super::linux_x11::set_front_window_frame(pid, rect).is_ok() {
+        return Ok(());
+    }
+    let script = build_gnome_set_frame_script(pid, rect);
     match call_shell_eval(&script) {
         Ok(res) if res == "ok" => Ok(()),
         Ok(_) => Err(AxCallError::Failed(

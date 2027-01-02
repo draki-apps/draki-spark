@@ -1,3 +1,11 @@
+#![cfg_attr(
+    all(
+        target_os = "windows",
+        not(debug_assertions),
+        not(feature = "devtools")
+    ),
+    windows_subsystem = "windows"
+)]
 mod allocator;
 mod app_icons;
 mod autostart;

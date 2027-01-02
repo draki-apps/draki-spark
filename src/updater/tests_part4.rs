@@ -6,7 +6,9 @@ use std::path::Path;
 
 use draki_plugin_updater::{BlockMap, ChunkerConfig, UpdateInstaller, compute_sha256_hex};
 
-use super::baseline::{BASELINE_METADATA_FILE, BaselineCache, resolve_updates_root_from};
+use super::baseline::{
+    BASELINE_METADATA_FILE, BaselineCache, resolve_default_updates_root, resolve_updates_root_from,
+};
 use super::engine::{SparkUpdater, SparkUpdaterSettings};
 use super::package::SparkPackageInstaller;
 use super::tests_part1::{MockServer, TempTree, drive, package_name};
@@ -214,6 +216,61 @@ pub(super) fn updates_root_respects_overrides_and_config_dir() {
     assert_eq!(resolved_sys, sys_cache.join("spark").join("updates"));
 
     assert!(resolve_updates_root_from(None, None, None).is_err());
+}
+
+#[test]
+pub(super) fn default_updates_root_isolates_parallel_threads_and_cleans_up_on_drop() {
+    use std::collections::HashSet;
+    use std::sync::{Arc, Barrier};
+
+    let shared_installer = Arc::new(SparkPackageInstaller::system());
+    let barrier = Arc::new(Barrier::new(8));
+    let mut handles = Vec::new();
+    for idx in 0..8usize {
+        let sync = Arc::clone(&barrier);
+        let shared = Arc::clone(&shared_installer);
+        handles.push(std::thread::spawn(move || {
+            sync.wait();
+            let shared_path = shared.updates_root().expect("shared installer root");
+            assert!(shared_path.is_dir(), "winning shared root must remain live");
+            fs::write(shared_path.join(format!("shared-{idx}.txt")), b"ok").expect("shared write");
+
+            let direct = resolve_default_updates_root().expect("default root");
+            let direct_path = direct.path().to_path_buf();
+            assert!(direct_path.is_dir());
+            fs::write(direct_path.join("marker.txt"), format!("direct-{idx}")).expect("marker");
+
+            let installer = SparkPackageInstaller::system();
+            let inst_first = installer.updates_root().expect("installer root 1");
+            let inst_second = installer.updates_root().expect("installer root 2");
+            assert_eq!(inst_first, inst_second);
+            assert_ne!(direct_path, inst_first);
+            assert_ne!(shared_path, inst_first);
+            fs::write(inst_first.join("inst.txt"), format!("inst-{idx}")).expect("inst marker");
+            drop(direct);
+            drop(installer);
+            (direct_path, inst_first, shared_path)
+        }));
+    }
+    let mut seen = HashSet::new();
+    let mut shared_paths = HashSet::new();
+    for handle in handles {
+        let (direct_path, inst_path, shared_path) = handle.join().expect("thread join");
+        assert!(!direct_path.exists(), "leaked {}", direct_path.display());
+        assert!(!inst_path.exists(), "leaked {}", inst_path.display());
+        assert!(seen.insert(direct_path));
+        assert!(seen.insert(inst_path));
+        shared_paths.insert(shared_path);
+    }
+    assert_eq!(shared_paths.len(), 1);
+    let winning_shared = shared_paths.into_iter().next().expect("winning path");
+    assert!(winning_shared.is_dir());
+    drop(shared_installer);
+    assert!(
+        !winning_shared.exists(),
+        "leaked {}",
+        winning_shared.display()
+    );
 }
 
 #[test]

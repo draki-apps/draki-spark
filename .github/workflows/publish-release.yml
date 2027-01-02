@@ -153,7 +153,7 @@ jobs:
             rg_sha256: 5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1
           - os: windows-latest
             platform: windows-x86_64
-            bundles: zip,nsis
+            bundles: nsis,zip
             rg_asset: ripgrep-16.0.0-x86_64-pc-windows-msvc.zip
             rg_sha256: f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931
     runs-on: ${{ matrix.os }}
@@ -277,22 +277,100 @@ jobs:
           echo "MACOS_KEYCHAIN_PATH=${KEYCHAIN_PATH}" >> "$GITHUB_ENV"
           echo "MACOS_SIGNING_IDENTITY=${signing_identity}" >> "$GITHUB_ENV"
       - name: Bundle installers
+        env:
+          DRAKI_SIGNING_PRIVATE_KEY: ${{ secrets.DRAKI_SIGNING_PRIVATE_KEY }}
         run: |
           set -euo pipefail
           OUT_DIR="dist/bundle-${{ matrix.platform }}"
           mkdir -p "$OUT_DIR"
+          bundle_sign_args=()
           if [ "${RUNNER_OS}" = "Windows" ]; then
             command -v makensis >/dev/null 2>&1 || { echo "::error::makensis is required for NSIS installer"; exit 1; }
             BIN_PATH="target/release/spark.exe"
           else
             BIN_PATH="target/release/spark"
+            [ "${RUNNER_OS}" = "macOS" ] && bundle_sign_args+=(--no-sign)
           fi
           test -f "$BIN_PATH"
           DRAKI_UPDATER_FLAT_URLS=1 draki bundle \
             --config draki.release.json --binary "$BIN_PATH" --bundles "${{ matrix.bundles }}" \
-            --devtools --no-sign --updater --out-dir "$OUT_DIR"
+            --devtools "${bundle_sign_args[@]}" --updater --out-dir "$OUT_DIR"
           rm -f draki.release.json
           test -f "$OUT_DIR/update-manifest.json"
+          if [ "${RUNNER_OS}" != "macOS" ]; then
+            OUT_DIR="$OUT_DIR" MATRIX_PLATFORM="${{ matrix.platform }}" node -e '
+              const crypto = require("node:crypto"), fs = require("node:fs"), path = require("node:path");
+              const outDir = process.env.OUT_DIR, platform = process.env.MATRIX_PLATFORM, osName = process.env.RUNNER_OS;
+              const manifestPath = path.join(outDir, "update-manifest.json");
+              const data = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+              const platforms = data.platforms = data.platforms || {};
+              const artifacts = Array.isArray(data.artifacts) ? data.artifacts : [];
+              let primary = Object.values(platforms)[0] ? { ...Object.values(platforms)[0] } : null;
+              if (osName === "Windows" && (!primary || !/\.(exe|msi)$/i.test(String(primary.url || "")))) {
+                const nsis = artifacts.find(a => /\.(exe|msi)$/i.test(String(a.fileName || "")));
+                if (!nsis) throw new Error("No Windows .exe/.msi installer artifact found in update-manifest.json");
+                primary = {
+                  url: nsis.relativePath || nsis.fileName,
+                  sha256: nsis.sha256,
+                  size: nsis.size,
+                  ...(nsis.blockmapFile ? { blockmap_url: nsis.blockmapFile, blockmap_sha256: nsis.blockmapSha256 } : {}),
+                };
+              }
+              if (!primary) throw new Error("update-manifest.json has no primary platform release entry");
+              if (osName === "Windows" && !/\.(exe|msi)$/i.test(String(primary.url || ""))) {
+                throw new Error(`Windows update-manifest primary URL must be .exe or .msi, got ${primary.url}`);
+              }
+              if (osName === "Linux" && !/\.(appimage|deb|rpm)$/i.test(String(primary.url || ""))) {
+                throw new Error(`Linux update-manifest primary URL must be .AppImage/.deb/.rpm, got ${primary.url}`);
+              }
+              const keys = [...new Set([...Object.keys(platforms), platform, data.target].filter(Boolean))];
+              const rawKey = (process.env.DRAKI_SIGNING_PRIVATE_KEY || "").trim();
+              let privKey = null, artSig = null;
+              if (rawKey) {
+                const pkcs8Prefix = Buffer.from("302e020100300506032b657004220420", "hex");
+                if (rawKey.includes("BEGIN")) {
+                  privKey = crypto.createPrivateKey(rawKey);
+                } else {
+                  const der = /^[0-9a-fA-F]{64}$/.test(rawKey)
+                    ? Buffer.from(rawKey, "hex")
+                    : Buffer.from(rawKey.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+                  const keyDer = (der.length === 32 || der.length === 64)
+                    ? Buffer.concat([pkcs8Prefix, der.subarray(0, 32)])
+                    : der;
+                  privKey = crypto.createPrivateKey({ key: keyDer, format: "der", type: "pkcs8" });
+                }
+                const baseName = path.basename(String(primary.url));
+                const artPath = [
+                  path.join(outDir, String(primary.url)),
+                  ...["nsis", "msi", "appimage", "deb", "rpm"].map(dir => path.join(outDir, dir, baseName)),
+                ].find(candidate => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
+                if (!artPath) throw new Error(`Primary installer artifact not found on disk for ${primary.url}`);
+                artSig = crypto.sign(null, fs.readFileSync(artPath), privKey).toString("base64");
+              }
+              const ver = String(data.version || ""), pubDate = String(data.pub_date || "");
+              for (const key of keys) {
+                const entry = {
+                  url: primary.url,
+                  sha256: String(primary.sha256).trim().toLowerCase(),
+                  size: primary.size,
+                  ...(primary.blockmap_url ? {
+                    blockmap_url: primary.blockmap_url,
+                    blockmap_sha256: String(primary.blockmap_sha256 || "").trim().toLowerCase(),
+                  } : {}),
+                };
+                if (privKey && artSig) {
+                  const payload =
+                    `draki-update-manifest-v1\nversion=${ver}\nplatform=${key}\nurl=${entry.url}\n` +
+                    `sha256=${entry.sha256}\nsize=${entry.size}\nblockmap_url=${entry.blockmap_url || ""}\n` +
+                    `blockmap_sha256=${entry.blockmap_sha256 || ""}\npub_date=${pubDate}\n`;
+                  entry.signature = artSig;
+                  entry.manifest_signature = crypto.sign(null, Buffer.from(payload, "utf8"), privKey).toString("base64");
+                }
+                platforms[key] = entry;
+              }
+              fs.writeFileSync(manifestPath, JSON.stringify(data, null, 2) + "\n");
+            '
+          fi
           shopt -s nullglob; codemaps=( "$OUT_DIR"/symbols/*.draki-codemap.json )
           [ "${#codemaps[@]}" -gt 0 ] || { echo "::error::missing sidecar codemap under ${OUT_DIR}/symbols"; exit 1; }
           for cm in "${codemaps[@]}"; do draki codemap verify --require-stripped "$cm"; done

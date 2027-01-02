@@ -1,43 +1,12 @@
-#![allow(unused_imports)]
-use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::path::Path;
 
 use anyhow::Context;
-use draki_plugin_clipboard::{ClipboardPlugin, DummyClipboardListener, SystemClipboard};
-use draki_plugin_opener::OpenerPlugin;
-use draki_runtime::{AppHandle, WindowCommand};
-use spark_core::file_buffer::{self, BufferToggle, FileBuffer};
-use spark_core::system::execute_system_command;
-use spark_core::{
-    ActiveContext, AsyncPluginProvider, ClipboardStore, ContextProviderRegistry, FilePreview,
-    FrontmostAppRef, HotkeySetupManager, ItemAction, ItemControl, ItemKind, PluginActionOutcome,
-    PluginHotkeyBinding, PluginHotkeyStore, QueryResponse, SearchItem, SparkEngine,
-    SpotlightConflictStatus, SummonContext, TaskScope, TriggerBadge, detect_summon_context,
-    preview_path_page_async,
-};
+use draki_runtime::WindowCommand;
+use spark_core::{ItemAction, ItemControl, PluginHotkeyBinding, SearchItem};
 use spark_plugin_host::WasmPluginHost;
-use tokio_util::sync::CancellationToken;
 
-use crate::plugin_hub::PluginHub;
-
-use super::activate::*;
-use super::browse::*;
-use super::buffer::*;
-use super::catalog::*;
-use super::clipboard::*;
-use super::launcher::*;
-use super::pasteboard::*;
-use super::plugin_actions::*;
-use super::preview::*;
-use super::runtime::*;
-use super::search::*;
-use super::summon::*;
-use super::triggers::*;
+use super::runtime::APP_HANDLE;
 use super::types::*;
-use super::{commit_after_debounce, debounce_delay_for_query, supersede_debounce};
 
 pub(in crate::runtime_bridge) fn action_type(action: &ItemAction) -> &'static str {
     match action {
@@ -67,40 +36,29 @@ pub(in crate::runtime_bridge) fn plan_os_permission_request(
     opened: Result<(), String>,
     zh: bool,
 ) -> PermissionRequestPlan {
-    match opened {
-        Ok(()) => PermissionRequestPlan {
-            close_launcher: false,
-            refresh_results: true,
-            toast: permission_opened_toast(permission_id, zh),
-        },
-        Err(err) => PermissionRequestPlan {
-            close_launcher: false,
-            refresh_results: false,
-            toast: if zh {
-                format!("无法打开权限设置：{err}")
-            } else {
-                format!("Could not open System Settings: {err}")
-            },
-        },
+    let refresh_results = opened.is_ok();
+    let toast = match opened {
+        Ok(()) => permission_opened_toast(permission_id, zh),
+        Err(err) if zh => format!("无法打开权限设置：{err}"),
+        Err(err) => format!("Could not open System Settings: {err}"),
+    };
+    PermissionRequestPlan {
+        close_launcher: false,
+        refresh_results,
+        toast,
     }
 }
-
 pub(in crate::runtime_bridge) fn permission_opened_toast(permission_id: &str, zh: bool) -> String {
-    let (en, zh_label) = match permission_id.trim().to_ascii_lowercase().as_str() {
+    let key = permission_id.trim().to_ascii_lowercase();
+    let (en, cn) = match key.as_str() {
         "accessibility" => ("Accessibility", "辅助功能"),
         "automation" => ("Automation", "自动化"),
         "full_disk_access" => ("Full Disk Access", "完全磁盘访问权限"),
         "screen_recording" => ("Screen Recording", "屏幕录制"),
-        other => {
-            return if zh {
-                format!("已打开「{other}」权限设置")
-            } else {
-                format!("Opened System Settings for {other}")
-            };
-        }
+        other => (other, other),
     };
     if zh {
-        format!("已打开「{zh_label}」权限设置")
+        format!("已打开「{cn}」权限设置")
     } else {
         format!("Opened System Settings for {en}")
     }
@@ -123,74 +81,191 @@ pub(in crate::runtime_bridge) struct OpenWithArgv {
     pub(in crate::runtime_bridge) program: String,
     pub(in crate::runtime_bridge) args: Vec<String>,
 }
-pub(in crate::runtime_bridge) fn open_with_app_argv(app: &str, path: &str) -> OpenWithArgv {
-    let app = app.trim();
-    let path = path.trim();
-    #[cfg(target_os = "macos")]
-    {
-        let bundle = std::path::Path::new(app)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
-        if !app.contains('/') || bundle {
-            return OpenWithArgv {
-                program: "/usr/bin/open".to_string(),
-                args: vec![
-                    "-a".to_string(),
-                    app.to_string(),
-                    "--".to_string(),
-                    path.to_string(),
-                ],
-            };
-        }
-    }
-    OpenWithArgv {
-        program: app.to_string(),
-        args: vec![path.to_string()],
+pub(in crate::runtime_bridge) struct AppLaunchEnv<'a, P, Q> {
+    pub(in crate::runtime_bridge) os: &'a str,
+    pub(in crate::runtime_bridge) local_app_data: Option<&'a str>,
+    pub(in crate::runtime_bridge) program_files: Option<&'a str>,
+    pub(in crate::runtime_bridge) file_exists: P,
+    pub(in crate::runtime_bridge) in_path: Q,
+}
+fn win_join(base: &str, rel: &str) -> String {
+    let sep = if base.contains('/') && !base.contains('\\') {
+        "/"
+    } else {
+        "\\"
+    };
+    format!(
+        "{}{sep}{}",
+        base.trim_end_matches(['/', '\\']),
+        rel.trim_start_matches(['/', '\\'])
+            .replace(['/', '\\'], sep)
+    )
+}
+fn resolve_linux_editor(app: &str, in_path: &impl Fn(&str) -> bool) -> String {
+    match app.to_ascii_lowercase().as_str() {
+        "visual studio code" => "code".to_string(),
+        "cursor" => "cursor".to_string(),
+        "windsurf" => "windsurf".to_string(),
+        "zed" if in_path("zed") => "zed".to_string(),
+        "zed" if in_path("zeditor") => "zeditor".to_string(),
+        "zed" => "zed".to_string(),
+        "intellij idea" => "idea".to_string(),
+        _ => app.to_string(),
     }
 }
+fn resolve_windows_editor<P, Q>(app: &str, env: &AppLaunchEnv<'_, P, Q>) -> String
+where
+    P: Fn(&str) -> bool,
+    Q: Fn(&str) -> bool,
+{
+    let (local_rels, pf_rel, fallback) = match app.to_ascii_lowercase().as_str() {
+        "visual studio code" => (
+            r"Programs\Microsoft VS Code\Code.exe",
+            r"Microsoft VS Code\Code.exe",
+            "code.cmd",
+        ),
+        "cursor" => (
+            r"Programs\cursor\Cursor.exe|Programs\Cursor\Cursor.exe|cursor\Cursor.exe",
+            r"Cursor\Cursor.exe",
+            "cursor.cmd",
+        ),
+        "windsurf" => (
+            r"Programs\Windsurf\Windsurf.exe",
+            r"Windsurf\Windsurf.exe",
+            "Windsurf.exe",
+        ),
+        "zed" => (r"Programs\Zed\Zed.exe", r"Zed\Zed.exe", "Zed.exe"),
+        "intellij idea" => (
+            r"Programs\IntelliJ IDEA Ultimate\bin\idea64.exe|Programs\IntelliJ IDEA Community Edition\bin\idea64.exe|Programs\IntelliJ IDEA\bin\idea64.exe|JetBrains\Toolbox\scripts\idea.cmd",
+            r"JetBrains\IntelliJ IDEA\bin\idea64.exe",
+            "idea.cmd",
+        ),
+        _ => return app.to_string(),
+    };
+    for (root, rels) in [
+        (env.local_app_data, local_rels),
+        (env.program_files, pf_rel),
+    ] {
+        if let Some(base) = root.map(str::trim).filter(|dir| !dir.is_empty())
+            && let Some(hit) = rels
+                .split('|')
+                .map(|r| win_join(base, r))
+                .find(|p| (env.file_exists)(p))
+        {
+            return hit;
+        }
+    }
+    let exe_bin = pf_rel.rsplit('\\').next().unwrap_or(fallback);
+    [exe_bin, fallback]
+        .into_iter()
+        .find(|bin| (env.in_path)(bin))
+        .unwrap_or(fallback)
+        .to_string()
+}
+pub(in crate::runtime_bridge) fn open_with_app_argv_with<P, Q>(
+    app: &str,
+    path: &str,
+    env: &AppLaunchEnv<'_, P, Q>,
+) -> OpenWithArgv
+where
+    P: Fn(&str) -> bool,
+    Q: Fn(&str) -> bool,
+{
+    let (app, path) = (app.trim(), path.trim());
+    let vec_of = |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect();
+    match env.os {
+        "macos" => {
+            let is_app = Path::new(app)
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("app"));
+            if app.contains('/') && !is_app {
+                return OpenWithArgv {
+                    program: app.to_owned(),
+                    args: vec_of(&[path]),
+                };
+            }
+            OpenWithArgv {
+                program: "/usr/bin/open".to_owned(),
+                args: vec_of(&["-a", app, "--", path]),
+            }
+        }
+        "linux" => OpenWithArgv {
+            program: resolve_linux_editor(app, &env.in_path),
+            args: vec_of(&["--", path]),
+        },
+        "windows" => OpenWithArgv {
+            program: resolve_windows_editor(app, env),
+            args: vec_of(&[path]),
+        },
+        _ => OpenWithArgv {
+            program: app.to_owned(),
+            args: vec_of(&[path]),
+        },
+    }
+}
+fn program_in_system_path(bin: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|dir| dir.join(bin).is_file()))
+}
+pub(in crate::runtime_bridge) fn open_with_app_argv(app: &str, path: &str) -> OpenWithArgv {
+    let local = std::env::var("LOCALAPPDATA").ok();
+    let pf = std::env::var("ProgramFiles")
+        .or_else(|_| std::env::var("ProgramW6432"))
+        .ok();
+    open_with_app_argv_with(
+        app,
+        path,
+        &AppLaunchEnv {
+            os: std::env::consts::OS,
+            local_app_data: local.as_deref(),
+            program_files: pf.as_deref(),
+            file_exists: |candidate: &str| Path::new(candidate).is_file(),
+            in_path: program_in_system_path,
+        },
+    )
+}
 pub(in crate::runtime_bridge) fn open_with_app(app: &str, path: &str) -> anyhow::Result<()> {
-    let argv = open_with_app_argv(app, path);
-    if argv.program.is_empty() || argv.args.iter().any(|arg| arg.is_empty()) {
+    if app.trim().is_empty() || path.trim().is_empty() {
         anyhow::bail!("missing app or path");
     }
-    let status = std::process::Command::new(&argv.program)
+    let argv = open_with_app_argv(app, path);
+    let mut command = std::process::Command::new(&argv.program);
+    command
         .args(&argv.args)
-        .status()
-        .with_context(|| format!("launch {}", argv.program))?;
-    if status.success() {
-        Ok(())
-    } else {
-        anyhow::bail!("open exited with {status}");
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
     }
+    command
+        .spawn()
+        .with_context(|| format!("launch {}", argv.program))?;
+    Ok(())
 }
 pub(in crate::runtime_bridge) fn restarts_dock_or_finder(
     plugin_id: &str,
     action_id: &str,
     payload: &str,
 ) -> bool {
-    plugin_id == "os-system"
-        && (payload.starts_with("dock")
-            || payload.starts_with("finder")
-            || action_id.starts_with("direct:dock")
-            || action_id.starts_with("direct:finder"))
+    let match_target = |s: &str| s.starts_with("dock") || s.starts_with("finder");
+    let direct = action_id.strip_prefix("direct:").is_some_and(match_target);
+    plugin_id == "os-system" && (match_target(payload) || direct)
 }
 pub(in crate::runtime_bridge) fn refocus_launcher() {
     if let Some(handle) = APP_HANDLE.get() {
         let _ = handle.window(WindowCommand::Focus);
     }
 }
-pub(in crate::runtime_bridge) fn secondary_tooltip(
-    label: &str,
-    slot: usize,
-    shortcut: &str,
-) -> String {
-    let alt = format!("⌥{}", slot + 1);
-    let shortcut = shortcut.trim();
-    if shortcut.is_empty() {
+pub(in crate::runtime_bridge) fn secondary_tooltip(label: &str, slot: usize, hint: &str) -> String {
+    let (alt, hint) = (format!("⌥{}", slot + 1), hint.trim());
+    if hint.is_empty() {
         format!("{label} · {alt}")
     } else {
-        format!("{label} · {alt} · {shortcut}")
+        format!("{label} · {alt} · {hint}")
     }
 }
 pub(in crate::runtime_bridge) fn map_secondary_actions(
@@ -200,19 +275,19 @@ pub(in crate::runtime_bridge) fn map_secondary_actions(
         .iter()
         .take(5)
         .enumerate()
-        .map(|(slot, action)| {
-            let icon_key = action.icon_key.clone().unwrap_or_default();
+        .map(|(slot, a)| {
+            let icon_key = a.icon_key.clone().unwrap_or_default();
             let icon_path = if icon_key.is_empty() {
                 String::new()
             } else {
                 crate::app_icons::resolve_action_icon_path(&icon_key)
             };
             SecondaryActionSnapshot {
-                id: action.id.clone(),
-                label: action.label.clone(),
-                shortcut_hint: action.shortcut_hint.clone(),
+                id: a.id.clone(),
+                label: a.label.clone(),
+                shortcut_hint: a.shortcut_hint.clone(),
                 icon_path,
-                tooltip: secondary_tooltip(&action.label, slot, &action.shortcut_hint),
+                tooltip: secondary_tooltip(&a.label, slot, &a.shortcut_hint),
                 icon_key,
             }
         })
@@ -222,27 +297,29 @@ pub(in crate::runtime_bridge) fn map_control(
     control: Option<ItemControl>,
 ) -> (String, bool, String, Vec<ControlChoiceSnapshot>) {
     match control {
-        Some(ItemControl::Toggle { checked, .. }) => {
-            ("toggle".to_string(), checked, String::new(), Vec::new())
-        }
+        Some(ItemControl::Toggle { checked, .. }) => ("toggle".into(), checked, "".into(), vec![]),
         Some(ItemControl::Choices { selected, options }) => {
             let mapped = options
                 .into_iter()
-                .map(|choice| ControlChoiceSnapshot {
-                    value: choice.value,
-                    label: choice.label,
+                .map(|c| ControlChoiceSnapshot {
+                    value: c.value,
+                    label: c.label,
                 })
                 .collect();
-            ("choices".to_string(), false, selected, mapped)
+            ("choices".into(), false, selected, mapped)
         }
-        None => (String::new(), false, String::new(), Vec::new()),
+        None => ("".into(), false, "".into(), vec![]),
     }
 }
-pub(in crate::runtime_bridge) fn action_is_reveal(action: &ItemAction) -> bool {
-    matches!(action, ItemAction::RevealInFinder { .. })
-}
-pub(in crate::runtime_bridge) fn action_is_copy_path(action: &ItemAction) -> bool {
-    matches!(action, ItemAction::CopyPath { .. })
+pub(in crate::runtime_bridge) fn should_resolve_item_icon(kind: &str, path: &str) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    let is_app_bundle = path
+        .as_bytes()
+        .get(path.len().wrapping_sub(4)..)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(b".app"));
+    kind == "app" || kind == "setting" || is_app_bundle
 }
 pub(in crate::runtime_bridge) fn map_item(item: SearchItem) -> SnapshotItem {
     let kind = item.kind.as_str().to_string();
@@ -252,25 +329,16 @@ pub(in crate::runtime_bridge) fn map_item(item: SearchItem) -> SnapshotItem {
         item.icon_key
     };
     let path = item.path.unwrap_or_default();
-    let is_app_bundle = path
-        .as_bytes()
-        .get(path.len().wrapping_sub(4)..)
-        .is_some_and(|ext| ext.eq_ignore_ascii_case(b".app"));
-    let icon_path = if kind == "app" || is_app_bundle {
+    let icon_path = if should_resolve_item_icon(&kind, &path) {
         crate::app_icons::cached_app_icon(&path)
     } else {
         String::new()
     };
-    let can_reveal = action_is_reveal(&item.primary_action)
-        || item
-            .secondary_actions
-            .iter()
-            .any(|action| action_is_reveal(&action.action));
-    let can_copy_path = action_is_copy_path(&item.primary_action)
-        || item
-            .secondary_actions
-            .iter()
-            .any(|action| action_is_copy_path(&action.action));
+    let has_action = |pred: fn(&ItemAction) -> bool| {
+        pred(&item.primary_action) || item.secondary_actions.iter().any(|a| pred(&a.action))
+    };
+    let can_reveal = has_action(|a| matches!(a, ItemAction::RevealInFinder { .. }));
+    let can_copy_path = has_action(|a| matches!(a, ItemAction::CopyPath { .. }));
     let (control_kind, control_checked, control_value, control_options) = map_control(item.control);
     SnapshotItem {
         id: item.id,
@@ -296,11 +364,8 @@ pub(in crate::runtime_bridge) fn map_item(item: SearchItem) -> SnapshotItem {
 pub(in crate::runtime_bridge) fn map_browser_source(
     card: spark_cap_browser::BrowserSourceCard,
 ) -> BrowserSourceCard {
-    BrowserSourceCard {
-        id: card.id,
-        name: card.name,
-        enabled: card.enabled,
-    }
+    let spark_cap_browser::BrowserSourceCard { id, name, enabled } = card;
+    BrowserSourceCard { id, name, enabled }
 }
 pub(in crate::runtime_bridge) fn map_snippet(entry: spark_core::SnippetEntry) -> SnippetCard {
     SnippetCard {
@@ -324,11 +389,11 @@ pub(in crate::runtime_bridge) fn map_hotkey_card(
 pub(in crate::runtime_bridge) fn github_plugin_id(host: &WasmPluginHost) -> String {
     host.loaded_manifests()
         .into_iter()
-        .find(|manifest| {
-            manifest.trigger.eq_ignore_ascii_case("gh")
-                || manifest.id.to_ascii_lowercase().contains("github")
-                || manifest.name.to_ascii_lowercase().contains("github")
+        .find(|m| {
+            m.trigger.eq_ignore_ascii_case("gh")
+                || [m.id.as_str(), m.name.as_str()]
+                    .iter()
+                    .any(|s| s.to_ascii_lowercase().contains("github"))
         })
-        .map(|manifest| manifest.id)
-        .unwrap_or_else(|| "github".to_string())
+        .map_or_else(|| "github".into(), |m| m.id)
 }

@@ -1,31 +1,13 @@
-#![allow(unused_imports)]
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use spark_core::{
-    ActiveContext, ClipboardStore, ContextProviderRegistry, ControlChoice, FilePreview,
-    FrontmostAppRef, ItemAction, ItemControl, ItemKind, NamedAction, PluginActionOutcome,
-    SearchItem, SummonContext, TriggerBadge,
-};
+use spark_core::{ControlChoice, ItemAction, ItemControl, ItemKind, NamedAction};
 
 use super::activate::*;
-use super::browse::*;
-use super::buffer::*;
-use super::catalog::*;
-use super::clipboard::*;
-use super::launcher::*;
+use super::browse::launcher_test_guard;
+use super::launcher::install;
 use super::mapping::*;
-use super::pasteboard::*;
-use super::plugin_actions::*;
-use super::preview::*;
-use super::runtime::*;
-use super::search::*;
-use super::summon::*;
+use super::preview::{quick_look_file, take_quick_look_log};
 use super::tests_support::*;
-use super::triggers::*;
-use super::types::*;
 #[test]
 fn quick_look_file_ignores_non_files_and_records_real_paths() {
     let _guard = launcher_test_guard();
@@ -76,53 +58,190 @@ fn secondary_slot_reentry_guard_is_400ms_per_slot() {
 }
 #[test]
 fn open_with_app_argv_uses_open_or_the_binary_and_never_a_shell() {
-    let name = open_with_app_argv("Terminal", "/tmp/notes.txt");
-    let bundle = open_with_app_argv(
-        "/System/Applications/Utilities/Terminal.app",
-        "/tmp/notes.txt",
-    );
-    let binary = open_with_app_argv("/usr/local/bin/code", "/tmp/notes.txt");
-    for program in [&name.program, &bundle.program, &binary.program] {
-        assert_ne!(program, "sh");
-        assert_ne!(program, "/bin/sh");
-        assert_ne!(program, "/bin/bash");
-        assert_ne!(program, "cmd");
-        assert_ne!(program, "powershell");
+    let args = |xs: &[&str]| xs.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+    let env_for = |os: &'static str| AppLaunchEnv {
+        os,
+        local_app_data: None,
+        program_files: None,
+        file_exists: |_: &str| false,
+        in_path: |_: &str| false,
+    };
+    let bundle_path = "/System/Applications/Utilities/Terminal.app";
+    let host_name = open_with_app_argv("Terminal", "/tmp/notes.txt");
+    let host_bundle = open_with_app_argv(bundle_path, "/tmp/notes.txt");
+    let host_bin = open_with_app_argv("/usr/local/bin/code", "/tmp/notes.txt");
+    for argv in [&host_name, &host_bundle, &host_bin] {
+        assert!(
+            !matches!(
+                argv.program.as_str(),
+                "sh" | "/bin/sh" | "/bin/bash" | "cmd" | "cmd.exe" | "powershell" | "pwsh"
+            ),
+            "unexpected shell program: {}",
+            argv.program
+        );
     }
-    if cfg!(target_os = "macos") {
-        assert_eq!(name.program, "/usr/bin/open");
+    assert_eq!(
+        host_bin,
+        open_with_app_argv_with(
+            "/usr/local/bin/code",
+            "/tmp/notes.txt",
+            &env_for(std::env::consts::OS)
+        )
+    );
+
+    let chk = |os: &'static str, app: &str, p: &str, prog: &str, a: &[&str]| {
+        let want = OpenWithArgv {
+            program: prog.into(),
+            args: args(a),
+        };
+        assert_eq!(open_with_app_argv_with(app, p, &env_for(os)), want);
+    };
+    let n = "/tmp/notes.txt";
+    chk(
+        "macos",
+        "Terminal",
+        n,
+        "/usr/bin/open",
+        &["-a", "Terminal", "--", n],
+    );
+    chk(
+        "macos",
+        "/App/C.APP",
+        "-d",
+        "/usr/bin/open",
+        &["-a", "/App/C.APP", "--", "-d"],
+    );
+    chk(
+        "macos",
+        "/usr/local/bin/code",
+        n,
+        "/usr/local/bin/code",
+        &[n],
+    );
+    for app in ["Terminal", bundle_path, "/usr/local/bin/code"] {
+        chk("linux", app, n, app, &["--", n]);
+        chk("windows", app, r"C:\tmp\n.txt", app, &[r"C:\tmp\n.txt"]);
+    }
+}
+#[test]
+fn open_with_app_resolves_cross_platform_editor_display_names_and_separators() {
+    let win_installed = AppLaunchEnv {
+        os: "windows",
+        local_app_data: Some("C:/AppData/Local/"),
+        program_files: Some(r"C:\Program Files\"),
+        file_exists: |p: &str| {
+            matches!(
+                p,
+                "C:/AppData/Local/Programs/Microsoft VS Code/Code.exe"
+                    | "C:/AppData/Local/Programs/cursor/Cursor.exe"
+                    | r"C:\Program Files\Windsurf\Windsurf.exe"
+                    | "C:/AppData/Local/Programs/Zed/Zed.exe"
+                    | r"C:\Program Files\JetBrains\IntelliJ IDEA\bin\idea64.exe"
+            )
+        },
+        in_path: |_: &str| false,
+    };
+    for (display, expected) in [
+        (
+            "  visual studio code  ",
+            "C:/AppData/Local/Programs/Microsoft VS Code/Code.exe",
+        ),
+        ("Cursor", "C:/AppData/Local/Programs/cursor/Cursor.exe"),
+        ("Windsurf", r"C:\Program Files\Windsurf\Windsurf.exe"),
+        ("Zed", "C:/AppData/Local/Programs/Zed/Zed.exe"),
+        (
+            "IntelliJ IDEA",
+            r"C:\Program Files\JetBrains\IntelliJ IDEA\bin\idea64.exe",
+        ),
+    ] {
+        let got = open_with_app_argv_with(display, r"C:\work\spark", &win_installed);
+        assert_eq!(got.program, expected);
+        assert_eq!(got.args, vec![r"C:\work\spark".to_string()]);
+    }
+
+    let mk_env = |os: &'static str, in_path: fn(&str) -> bool| AppLaunchEnv {
+        os,
+        local_app_data: None,
+        program_files: None,
+        file_exists: |_: &str| false,
+        in_path,
+    };
+    let win_in_path = mk_env("windows", |b| matches!(b, "Code.exe" | "idea64.exe"));
+    assert_eq!(
+        open_with_app_argv_with("Visual Studio Code", "p", &win_in_path).program,
+        "Code.exe"
+    );
+    assert_eq!(
+        open_with_app_argv_with("IntelliJ IDEA", "p", &win_in_path).program,
+        "idea64.exe"
+    );
+
+    let win_fb = mk_env("windows", |_| false);
+    for (display, expected_cmd) in [
+        ("Visual Studio Code", "code.cmd"),
+        ("Cursor", "cursor.cmd"),
+        ("Windsurf", "Windsurf.exe"),
+        ("Zed", "Zed.exe"),
+        ("IntelliJ IDEA", "idea.cmd"),
+    ] {
         assert_eq!(
-            name.args,
-            ["/usr/bin/open", "-a", "Terminal", "--", "/tmp/notes.txt"][1..]
-                .iter()
-                .map(|part| (*part).to_string())
-                .collect::<Vec<_>>()
+            open_with_app_argv_with(display, r"C:\work\repo", &win_fb).program,
+            expected_cmd
         );
+    }
+
+    let linux_zeditor = mk_env("linux", |b| b == "zeditor");
+    for (display, expected_bin) in [
+        ("Visual Studio Code", "code"),
+        ("Cursor", "cursor"),
+        ("Windsurf", "windsurf"),
+        ("Zed", "zeditor"),
+        ("IntelliJ IDEA", "idea"),
+    ] {
+        let got = open_with_app_argv_with(display, "-leading-dash-dir", &linux_zeditor);
         assert_eq!(
-            name.args,
-            vec![
-                "-a".to_string(),
-                "Terminal".to_string(),
-                "--".to_string(),
-                "/tmp/notes.txt".to_string()
-            ]
+            (got.program.as_str(), &got.args[..]),
+            (expected_bin, &["--".into(), "-leading-dash-dir".into()][..])
         );
-        assert_eq!(bundle.program, "/usr/bin/open");
-        assert_eq!(
-            bundle.args[1],
-            "/System/Applications/Utilities/Terminal.app"
-        );
-        assert_eq!(binary.program, "/usr/local/bin/code");
-        assert_eq!(binary.args, vec!["/tmp/notes.txt".to_string()]);
-    } else {
-        assert_eq!(name.program, "Terminal");
-        assert_eq!(name.args, vec!["/tmp/notes.txt".to_string()]);
-        assert_eq!(
-            bundle.program,
-            "/System/Applications/Utilities/Terminal.app"
-        );
-        assert_eq!(bundle.args, vec!["/tmp/notes.txt".to_string()]);
-        assert_eq!(binary.program, "/usr/local/bin/code");
+    }
+    let linux_zed = mk_env("linux", |b| b == "zed" || b == "zeditor");
+    assert_eq!(
+        open_with_app_argv_with("Zed", "/work/spark", &linux_zed).program,
+        "zed"
+    );
+    for (bad_app, bad_path) in [
+        ("", "/work/spark"),
+        ("   ", "/work/spark"),
+        ("Visual Studio Code", "   "),
+    ] {
+        let err = open_with_app(bad_app, bad_path).expect_err("blank app or path must fail");
+        assert!(err.to_string().contains("missing app or path"), "{err}");
+    }
+}
+#[test]
+fn should_resolve_item_icon_includes_settings_panels_apps_and_bundles() {
+    for (kind, path) in [
+        ("app", "/usr/share/applications/firefox.desktop"),
+        (
+            "setting",
+            "/usr/share/applications/gnome-wifi-panel.desktop",
+        ),
+        (
+            "setting",
+            r"C:\ProgramData\Microsoft\Windows\Start Menu\Control Panel.lnk",
+        ),
+        ("file", "/Applications/Chess.APP"),
+    ] {
+        assert!(should_resolve_item_icon(kind, path), "({kind}, {path})");
+    }
+    for (kind, path) in [
+        ("app", ""),
+        ("setting", ""),
+        ("file", "/tmp/notes.txt"),
+        ("file", "x"),
+        ("file", "🎉a"),
+    ] {
+        assert!(!should_resolve_item_icon(kind, path), "({kind}, {path})");
     }
 }
 #[test]

@@ -1,8 +1,9 @@
 use spark_plugin_sdk::macos_ax::AxCallError;
 
 use super::linux_gnome::{
-    GnomeEvalState, extract_gdbus_eval_payload, parse_gnome_monitors_json, parse_gnome_rect_json,
-    parse_gnome_windows_json, wayland_degradation_error,
+    GnomeEvalState, build_gnome_set_frame_script, extract_gdbus_eval_payload,
+    parse_gnome_monitors_json, parse_gnome_rect_json, parse_gnome_windows_json,
+    wayland_degradation_error,
 };
 use super::linux_x11::{
     format_wmctrl_move_resize_arg, parse_wmctrl_lpg, parse_xdotool_shell_geometry,
@@ -276,4 +277,72 @@ fn gnome_shell_dbus_parsers_and_locked_down_wayland_degradation_are_honest() {
         })
     );
     assert!(parse_gnome_rect_json(r#"{"x":0,"y":0,"width":0,"height":50}"#).is_none());
+}
+
+#[test]
+fn gnome_set_frame_script_supports_gnome_49_and_legacy_unmaximize_apis() {
+    let assert_balanced_iife = |js: &str| {
+        assert!(js.starts_with("(() => {") && js.ends_with("})()"), "{js}");
+        assert_eq!(
+            js.bytes().filter(|b| *b == b'(').count(),
+            js.bytes().filter(|b| *b == b')').count(),
+            "unbalanced parens: {js}"
+        );
+        assert_eq!(
+            js.bytes().filter(|b| *b == b'{').count(),
+            js.bytes().filter(|b| *b == b'}').count(),
+            "unbalanced braces: {js}"
+        );
+    };
+
+    let script = build_gnome_set_frame_script(
+        4242,
+        AxRect {
+            x: 10.4,
+            y: 20.6,
+            width: 959.7,
+            height: 1039.8,
+        },
+    );
+    assert_balanced_iife(&script);
+    assert!(script.contains("get_pid() === 4242"), "{script}");
+    assert!(
+        script.contains("typeof t.is_maximized === 'function' ? t.is_maximized()"),
+        "{script}"
+    );
+    assert!(
+        script.contains("typeof t.get_maximized === 'function' && t.get_maximized() !== 0"),
+        "{script}"
+    );
+
+    let pos_miss = script.find("if (!t) return 'miss';").expect("miss");
+    let pos_unmin = script
+        .find("if (t.minimized) t.unminimize();")
+        .expect("unmin");
+    let pos_unmax = script
+        .find("if (typeof t.is_maximized === 'function') t.unmaximize(); else t.unmaximize(3);")
+        .expect("dual-ABI unmaximize");
+    let pos_move = script
+        .find("t.move_resize_frame(true, 10, 21, 960, 1040);")
+        .expect("rounded move_resize_frame");
+    let pos_ok = script.find("return 'ok';").expect("ok");
+    assert!(
+        pos_miss < pos_unmin && pos_unmin < pos_unmax && pos_unmax < pos_move && pos_move < pos_ok,
+        "Mutter requires unminimize/unmaximize before move_resize_frame: {script}"
+    );
+
+    let clamped = build_gnome_set_frame_script(
+        99,
+        AxRect {
+            x: -3.2,
+            y: 0.0,
+            width: 0.0,
+            height: -12.0,
+        },
+    );
+    assert_balanced_iife(&clamped);
+    assert!(
+        clamped.contains("t.move_resize_frame(true, -3, 0, 1, 1);"),
+        "{clamped}"
+    );
 }

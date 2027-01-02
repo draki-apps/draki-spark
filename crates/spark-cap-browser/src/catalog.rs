@@ -25,7 +25,13 @@ pub(crate) const BROWSERS: &[BrowserSpec] = &[
         name: "Chrome",
         bundle_id: "com.google.Chrome",
         app_name: "Google Chrome",
-        aliases: &["Google Chrome", "Chrome", "Chromium"],
+        aliases: &[
+            "Google Chrome",
+            "Chrome",
+            "Chromium",
+            "google-chrome",
+            "chromium-browser",
+        ],
         engine: BrowserEngine::Chromium,
     },
     BrowserSpec {
@@ -41,7 +47,7 @@ pub(crate) const BROWSERS: &[BrowserSpec] = &[
         name: "Brave",
         bundle_id: "com.brave.Browser",
         app_name: "Brave Browser",
-        aliases: &["Brave Browser", "Brave"],
+        aliases: &["Brave Browser", "Brave", "brave-browser"],
         engine: BrowserEngine::Chromium,
     },
     BrowserSpec {
@@ -49,7 +55,7 @@ pub(crate) const BROWSERS: &[BrowserSpec] = &[
         name: "Edge",
         bundle_id: "com.microsoft.edgemac",
         app_name: "Microsoft Edge",
-        aliases: &["Microsoft Edge", "Edge"],
+        aliases: &["Microsoft Edge", "Edge", "msedge", "microsoft-edge"],
         engine: BrowserEngine::Chromium,
     },
     BrowserSpec {
@@ -57,7 +63,7 @@ pub(crate) const BROWSERS: &[BrowserSpec] = &[
         name: "Vivaldi",
         bundle_id: "com.vivaldi.Vivaldi",
         app_name: "Vivaldi",
-        aliases: &["Vivaldi"],
+        aliases: &["Vivaldi", "vivaldi"],
         engine: BrowserEngine::Chromium,
     },
     BrowserSpec {
@@ -112,22 +118,63 @@ pub(crate) fn resolve_browser(
     app_name: Option<&str>,
 ) -> Option<&'static BrowserSpec> {
     if let Some(bundle_id) = cleaned(bundle_id)
-        && let Some(spec) = BROWSERS
-            .iter()
-            .find(|spec| spec.bundle_id.eq_ignore_ascii_case(bundle_id))
+        && let Some(spec) = match_browser_token(bundle_id)
     {
         return Some(spec);
     }
     let app_name = cleaned(app_name)?;
-    let app_name = app_name.strip_suffix(".app").unwrap_or(app_name);
+    match_browser_token(app_name)
+}
+
+fn match_browser_token(raw: &str) -> Option<&'static BrowserSpec> {
+    let trimmed = raw.trim().trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(spec) = match_exact_spec(trimmed) {
+        return Some(spec);
+    }
+    let base = trimmed.rsplit(['/', '\\']).next()?.trim();
+    if base.is_empty() {
+        return None;
+    }
+    if let Some(spec) = match_exact_spec(base) {
+        return Some(spec);
+    }
+    let stem = [".app", ".exe", ".desktop"]
+        .into_iter()
+        .find_map(|ext| strip_ascii_suffix(base, ext))
+        .unwrap_or(base);
+    if let Some(spec) = match_exact_spec(stem) {
+        return Some(spec);
+    }
+    let without_stable = strip_ascii_suffix(stem, "-stable").unwrap_or(stem);
+    if let Some(spec) = match_exact_spec(without_stable) {
+        return Some(spec);
+    }
+    let without_browser = strip_ascii_suffix(without_stable, "-browser")?;
+    match_exact_spec(without_browser)
+}
+
+fn match_exact_spec(token: &str) -> Option<&'static BrowserSpec> {
     BROWSERS.iter().find(|spec| {
-        spec.app_name.eq_ignore_ascii_case(app_name)
-            || spec.name.eq_ignore_ascii_case(app_name)
+        spec.bundle_id.eq_ignore_ascii_case(token)
+            || spec.app_name.eq_ignore_ascii_case(token)
+            || spec.name.eq_ignore_ascii_case(token)
             || spec
                 .aliases
                 .iter()
-                .any(|alias| alias.eq_ignore_ascii_case(app_name))
+                .any(|alias| alias.eq_ignore_ascii_case(token))
     })
+}
+
+fn strip_ascii_suffix<'a>(value: &'a str, suffix: &str) -> Option<&'a str> {
+    let split = value.len().checked_sub(suffix.len())?;
+    let tail = value.get(split..)?;
+    let head = value.get(..split)?;
+    tail.eq_ignore_ascii_case(suffix)
+        .then_some(head)
+        .filter(|stem| !stem.is_empty())
 }
 
 fn cleaned(value: Option<&str>) -> Option<&str> {
@@ -190,6 +237,88 @@ mod tests {
                 .id,
             "edge"
         );
+    }
+
+    #[test]
+    fn resolves_windows_exe_paths_and_linux_desktop_and_wm_class_identifiers() {
+        let cases = [
+            (
+                Some(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+                None,
+                "edge",
+            ),
+            (
+                Some(r"C:\Program Files (x86)\Microsoft\Edge\Application\MSEDGE.EXE"),
+                Some("New Tab - Personal"),
+                "edge",
+            ),
+            (
+                Some(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+                Some("msedge"),
+                "edge",
+            ),
+            (None, Some("msedge"), "edge"),
+            (Some("msedge"), None, "edge"),
+            (
+                Some(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+                None,
+                "chrome",
+            ),
+            (
+                Some(r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"),
+                None,
+                "brave",
+            ),
+            (
+                Some(r"C:\Program Files\Vivaldi\Application\vivaldi.exe"),
+                None,
+                "vivaldi",
+            ),
+            (
+                Some(r"C:\Program Files\Mozilla Firefox\firefox.exe"),
+                None,
+                "firefox",
+            ),
+            (
+                Some("unrecognized-wm-class"),
+                Some("firefox-esr"),
+                "firefox",
+            ),
+            (Some("google-chrome"), None, "chrome"),
+            (None, Some("Google-chrome"), "chrome"),
+            (Some("/usr/bin/google-chrome-stable"), None, "chrome"),
+            (Some("chromium-browser"), None, "chrome"),
+            (Some("chromium-browser.desktop"), None, "chrome"),
+            (Some("brave-browser"), None, "brave"),
+            (None, Some("brave-browser-stable.desktop"), "brave"),
+            (Some("microsoft-edge"), None, "edge"),
+            (Some("microsoft-edge-stable"), None, "edge"),
+            (Some("vivaldi-stable"), None, "vivaldi"),
+            (None, Some("vivaldi"), "vivaldi"),
+            (Some("org.mozilla.firefox.desktop"), None, "firefox"),
+        ];
+        for (bundle, app, expected_id) in cases {
+            let resolved = resolve_browser(bundle, app)
+                .unwrap_or_else(|| panic!("expected match for ({bundle:?}, {app:?})"));
+            assert_eq!(resolved.id, expected_id, "({bundle:?}, {app:?})");
+        }
+
+        for rejected in [
+            r"C:\Windows\explorer.exe",
+            "org.gnome.Nautilus.desktop",
+            "file-browser",
+            "文件浏览器",
+            r"\\\",
+            "///",
+            ".exe",
+            "-stable",
+            "-browser",
+        ] {
+            assert!(
+                resolve_browser(Some(rejected), Some(rejected)).is_none(),
+                "must reject non-browser {rejected}"
+            );
+        }
     }
 
     #[test]

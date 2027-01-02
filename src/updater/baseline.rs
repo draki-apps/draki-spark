@@ -196,20 +196,54 @@ pub(in crate::updater) fn resolve_updates_root_from(
     Ok(cache_dir.join("spark").join("updates"))
 }
 
-pub(in crate::updater) fn resolve_default_updates_root() -> Result<PathBuf, UpdaterError> {
+pub(in crate::updater) struct DefaultUpdatesRoot {
+    path: PathBuf,
+    #[cfg(test)]
+    cleanup_on_drop: bool,
+}
+
+impl DefaultUpdatesRoot {
+    pub(in crate::updater) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+#[cfg(test)]
+impl Drop for DefaultUpdatesRoot {
+    fn drop(&mut self) {
+        if !self.cleanup_on_drop {
+            return;
+        }
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+pub(in crate::updater) fn resolve_default_updates_root() -> Result<DefaultUpdatesRoot, UpdaterError>
+{
     #[cfg(test)]
     {
-        let root = std::env::temp_dir().join(format!(
-            "spark-updater-default-cache-{}",
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static DEFAULT_CACHE_SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = DEFAULT_CACHE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|dur| dur.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "spark-updater-default-cache-{}-{nanos}-{seq}",
             std::process::id()
         ));
-        fs::create_dir_all(&root).map_err(install_io)?;
-        Ok(root)
+        fs::create_dir_all(&path).map_err(install_io)?;
+        Ok(DefaultUpdatesRoot {
+            path,
+            cleanup_on_drop: true,
+        })
     }
     #[cfg(not(test))]
     {
         let _ = install_io;
         let spark_config_dir = std::env::var("SPARK_CONFIG_DIR").ok();
-        resolve_updates_root_from(None, spark_config_dir.as_deref(), dirs::cache_dir())
+        let path = resolve_updates_root_from(None, spark_config_dir.as_deref(), dirs::cache_dir())?;
+        Ok(DefaultUpdatesRoot { path })
     }
 }

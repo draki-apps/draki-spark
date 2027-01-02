@@ -1,10 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use draki_plugin_updater::{AvailableUpdate, UpdateInstaller, UpdaterError};
 
-use super::baseline::{BaselineCache, resolve_default_updates_root};
+use super::baseline::{BaselineCache, DefaultUpdatesRoot, resolve_default_updates_root};
 use super::engine::lock_mutex;
 pub use super::fs_util::sanitize_artifact_filename;
 pub(in crate::updater) use super::fs_util::{
@@ -37,15 +37,18 @@ pub struct LaunchRequest {
 
 /// Classifies `path` into a supported [`PackageFormat`] for `os`.
 pub fn detect_package_format(path: &Path, os: &str) -> Result<PackageFormat, UpdaterError> {
-    let name = path
-        .file_name()
-        .and_then(|file| file.to_str())
+    let raw_path = path.to_str().unwrap_or("");
+    let name = raw_path
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|part| !part.is_empty())
+        .or_else(|| path.file_name().and_then(|file| file.to_str()))
         .unwrap_or("");
     let lower_name = name.to_ascii_lowercase();
     if lower_name.is_empty() || lower_name.starts_with('.') {
         return Err(unsupported_package(path, os));
     }
-    let ext = path
+    let ext = Path::new(name)
         .extension()
         .and_then(|extension| extension.to_str())
         .unwrap_or("")
@@ -137,6 +140,7 @@ pub(in crate::updater) fn unsupported_package(path: &Path, os: &str) -> UpdaterE
 /// and launches installer packages without a shell.
 pub struct SparkPackageInstaller {
     root: Option<PathBuf>,
+    default_root: OnceLock<DefaultUpdatesRoot>,
     macos_target_app: Option<PathBuf>,
     dry_run: bool,
     launches: Mutex<Vec<LaunchRequest>>,
@@ -148,6 +152,7 @@ impl SparkPackageInstaller {
     pub fn system() -> Self {
         Self {
             root: None,
+            default_root: OnceLock::new(),
             macos_target_app: None,
             dry_run: false,
             launches: Mutex::new(Vec::new()),
@@ -159,6 +164,7 @@ impl SparkPackageInstaller {
     pub fn dry_run(install_dir: impl Into<PathBuf>) -> Self {
         Self {
             root: Some(install_dir.into()),
+            default_root: OnceLock::new(),
             macos_target_app: None,
             dry_run: true,
             launches: Mutex::new(Vec::new()),
@@ -179,10 +185,20 @@ impl SparkPackageInstaller {
     }
 
     pub(in crate::updater) fn updates_root(&self) -> Result<PathBuf, UpdaterError> {
-        match &self.root {
-            Some(root) => Ok(root.clone()),
-            None => resolve_default_updates_root(),
+        if let Some(root) = &self.root {
+            return Ok(root.clone());
         }
+        if let Some(cached) = self.default_root.get() {
+            return Ok(cached.path().to_path_buf());
+        }
+        let resolved = resolve_default_updates_root()?;
+        let fallback = resolved.path().to_path_buf();
+        let _ = self.default_root.set(resolved);
+        Ok(self
+            .default_root
+            .get()
+            .map(|root| root.path().to_path_buf())
+            .unwrap_or(fallback))
     }
 
     pub(in crate::updater) fn baseline_cache(&self) -> Result<BaselineCache, UpdaterError> {

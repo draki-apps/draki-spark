@@ -278,5 +278,9 @@ jobs:
       - name: Codegen
         run: just codegen
 
+      - name: Cargo clippy
+        if: runner.os != 'Linux'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
       - name: Release build
         run: cargo build --workspace --release

@@ -24,46 +24,98 @@ use super::transport::{DEFAULT_RELEASE_BASE_URL, current_manifest_platform};
 
 #[test]
 fn package_format_detection_supports_macos_app_targz_and_keeps_dmg_pkg_intact() {
-    assert_eq!(
-        detect_package_format(Path::new("/tmp/spark-macos-aarch64.app.tar.gz"), "macos")
-            .expect("app.tar.gz"),
-        PackageFormat::MacosAppArchive
-    );
-    assert_eq!(
-        detect_package_format(Path::new("/tmp/Spark.APP.TGZ"), "macos").expect("app.tgz"),
-        PackageFormat::MacosAppArchive
-    );
-    assert_eq!(
-        detect_package_format(Path::new("/Applications/Spark.app"), "macos").expect("app"),
-        PackageFormat::MacosAppBundle
-    );
-    assert_eq!(
-        detect_package_format(Path::new("/tmp/Spark.dmg"), "macos").expect("dmg"),
-        PackageFormat::MacosDiskImage
-    );
-    assert_eq!(
-        detect_package_format(Path::new("/tmp/Spark.pkg"), "macos").expect("pkg"),
-        PackageFormat::MacosInstallerPkg
-    );
-
-    // Plain .tar.gz (without .app.tar.gz) and empty stems are rejected on macOS.
-    assert!(detect_package_format(Path::new("/tmp/spark-macos.tar.gz"), "macos").is_err());
-    assert!(detect_package_format(Path::new("/tmp/.app.tar.gz"), "macos").is_err());
-    assert!(detect_package_format(Path::new("/tmp/spark.app.tar.gz"), "linux").is_err());
-    assert!(detect_package_format(Path::new("/tmp/spark.app.tar.gz"), "windows").is_err());
-
-    let targz_plan = plan_package_launch(Path::new("/tmp/spark-macos-aarch64.app.tar.gz"), "macos")
-        .expect("targz launch");
-    let app_plan =
-        plan_package_launch(Path::new("/Applications/Spark.app"), "macos").expect("app launch");
-    let dmg_plan = plan_package_launch(Path::new("/tmp/Spark.dmg"), "macos").expect("dmg launch");
-    let pkg_plan = plan_package_launch(Path::new("/tmp/Spark.pkg"), "macos").expect("pkg launch");
-
-    for plan in [&targz_plan, &app_plan, &dmg_plan, &pkg_plan] {
-        assert_eq!(plan.program, "/usr/bin/open");
-        assert!(!plan.make_executable);
-        assert_no_shell(plan);
+    for (raw, os, expected) in [
+        (
+            "/tmp/spark-macos-aarch64.app.tar.gz",
+            "macos",
+            PackageFormat::MacosAppArchive,
+        ),
+        (
+            "/tmp/Spark.APP.TGZ",
+            "macos",
+            PackageFormat::MacosAppArchive,
+        ),
+        (
+            "/Applications/Spark.app",
+            "macos",
+            PackageFormat::MacosAppBundle,
+        ),
+        ("/tmp/Spark.dmg", "macos", PackageFormat::MacosDiskImage),
+        ("/tmp/Spark.pkg", "macos", PackageFormat::MacosInstallerPkg),
+        (
+            r"C:\Temp\Spark_0.3.1_x86_64-setup.exe",
+            "windows",
+            PackageFormat::WindowsExe,
+        ),
+        (r"C:\Temp\SPARK.MSI", "windows", PackageFormat::WindowsMsi),
+        (
+            "/opt/spark-linux-x86_64.AppImage",
+            "linux",
+            PackageFormat::LinuxAppImage,
+        ),
+        (
+            "/opt/spark_0.3.1_amd64.deb",
+            "linux",
+            PackageFormat::LinuxDeb,
+        ),
+        (
+            "/opt/spark-0.3.1-1.x86_64.rpm",
+            "linux",
+            PackageFormat::LinuxRpm,
+        ),
+    ] {
+        assert_eq!(
+            detect_package_format(Path::new(raw), os).expect(raw),
+            expected
+        );
     }
+
+    for (bad_path, os) in [
+        ("", "macos"),
+        ("/tmp/spark-macos.tar.gz", "macos"),
+        ("/tmp/.app.tar.gz", "macos"),
+        ("/tmp/.app.tgz", "macos"),
+        ("/tmp/spark.app.tar.gz", "linux"),
+        ("/tmp/spark.app.tar.gz", "windows"),
+        ("/tmp/Spark.dmg", "freebsd"),
+        (r"C:\Temp\Spark_0.3.1_x86_64.zip", "windows"),
+        (r"C:\Temp\.exe", "windows"),
+    ] {
+        let err = detect_package_format(Path::new(bad_path), os).expect_err(bad_path);
+        assert!(
+            err.to_string().contains("unsupported installer package"),
+            "({bad_path}, {os}) -> {err}"
+        );
+    }
+
+    for target in [
+        "/tmp/spark-macos-aarch64.app.tar.gz",
+        "/Applications/Spark.app",
+        "/tmp/Spark.dmg",
+        "/tmp/Spark.pkg",
+    ] {
+        let plan = plan_package_launch(Path::new(target), "macos").expect(target);
+        assert_eq!(plan.program, "/usr/bin/open");
+        assert_eq!(plan.args, vec![target.to_owned()]);
+        assert!(!plan.make_executable);
+        assert_no_shell(&plan);
+    }
+
+    let dir = TempTree::new();
+    let installer = SparkPackageInstaller::dry_run(dir.path());
+    let raw_app_err = installer
+        .install_package(
+            &sample_update("https://updates.example/releases/Spark.app", "0.2.0"),
+            b"not-a-flat-package",
+        )
+        .expect_err("raw .app URL must be rejected by install_package");
+    assert!(
+        raw_app_err
+            .to_string()
+            .contains("unsupported installer package"),
+        "{raw_app_err}"
+    );
+    assert!(installer.launches().is_empty());
 }
 
 #[test]
