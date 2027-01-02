@@ -1,9 +1,11 @@
 use serde_json::Value;
 use spark_plugin_guest::HostApi;
 
-use super::rank::{Entry, cap, chrome_to_unix_us, safari_to_unix_us};
+use super::rank::{Entry, cap, chrome_to_unix_us, is_http_url, safari_to_unix_us};
 
 const LIMIT: &str = "[300]";
+const MAX_PROFILES_PER_ROOT: usize = 16;
+const MAX_RAW_SCANNED: usize = 3_000;
 const CHROMIUM_HIDDEN: &str = "SELECT url, IFNULL(title, ''), IFNULL(visit_count, 0), IFNULL(last_visit_time, 0) FROM urls WHERE IFNULL(url, '') != '' AND IFNULL(hidden, 0) = 0 ORDER BY last_visit_time DESC LIMIT ?1";
 const CHROMIUM_PLAIN: &str = "SELECT url, IFNULL(title, ''), IFNULL(visit_count, 0), IFNULL(last_visit_time, 0) FROM urls WHERE IFNULL(url, '') != '' ORDER BY last_visit_time DESC LIMIT ?1";
 const SAFARI_TITLE: &str = "SELECT hi.url, COALESCE(NULLIF(hv.title, ''), hi.url), COALESCE(hi.visit_count, 1), MAX(hv.visit_time) FROM history_visits hv JOIN history_items hi ON hi.id = hv.history_item WHERE IFNULL(hi.url, '') != '' GROUP BY hi.id ORDER BY MAX(hv.visit_time) DESC LIMIT ?1";
@@ -146,12 +148,13 @@ pub(crate) fn collect(host: &(impl HostApi + ?Sized)) -> Result<Vec<Entry>, Stri
         if host.is_canceled() {
             return Ok(Vec::new());
         }
-        if !allows(&enabled, id) {
+        if !allows(&enabled, id) || entries.len() >= MAX_RAW_SCANNED {
             continue;
         }
         entries.extend(chromium_tree(host, &dir, name));
     }
-    if matches!(os, HostOs::Macos) && allows(&enabled, "safari") {
+    if matches!(os, HostOs::Macos) && allows(&enabled, "safari") && entries.len() < MAX_RAW_SCANNED
+    {
         entries.extend(query_rows(
             host,
             &join_path(home, "Library/Safari/History.db"),
@@ -166,6 +169,9 @@ pub(crate) fn collect(host: &(impl HostApi + ?Sized)) -> Result<Vec<Entry>, Stri
         for dir in firefox_roots(os, home) {
             if host.is_canceled() {
                 return Ok(Vec::new());
+            }
+            if entries.len() >= MAX_RAW_SCANNED {
+                break;
             }
             entries.extend(firefox_tree(host, &dir));
         }
@@ -197,9 +203,14 @@ fn chromium_tree(host: &(impl HostApi + ?Sized), dir: &str, browser: &str) -> Ve
         return Vec::new();
     };
     let mut history = Vec::new();
+    let mut profiles = 0_usize;
     for entry in entries {
         if !entry.is_dir || (entry.name != "Default" && !entry.name.starts_with("Profile ")) {
             continue;
+        }
+        profiles += 1;
+        if profiles > MAX_PROFILES_PER_ROOT {
+            break;
         }
         let db = join_path(&entry.path, "History");
         history.extend(query_rows(
@@ -220,7 +231,7 @@ fn firefox_tree(host: &(impl HostApi + ?Sized), dir: &str) -> Vec<Entry> {
         return Vec::new();
     };
     let mut history = Vec::new();
-    for entry in entries {
+    for entry in entries.into_iter().take(MAX_PROFILES_PER_ROOT) {
         if !entry.is_dir {
             continue;
         }
@@ -273,8 +284,8 @@ fn parse_rows(raw: &str, browser: &str, profile: &str, safari: bool) -> Vec<Entr
     };
     rows.into_iter()
         .filter_map(|row| {
-            let url = cell(row.first()?);
-            if url.is_empty() || url.starts_with("place:") {
+            let url = cell(row.first()?).trim().to_owned();
+            if !is_http_url(&url) {
                 return None;
             }
             let title = row.get(1).map(cell).unwrap_or_default();

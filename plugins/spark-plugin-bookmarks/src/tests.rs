@@ -7,7 +7,7 @@ use spark_plugin_guest::{
 use super::load::parse_chromium;
 use super::query_with;
 
-struct Host {
+pub(super) struct Host {
     sources: Result<String, String>,
     home: Option<String>,
     os: String,
@@ -79,7 +79,7 @@ fn dir(name: &str, path: &str) -> FsDirEntry {
     }
 }
 
-fn query(terms: &str) -> QueryInput {
+pub(super) fn query(terms: &str) -> QueryInput {
     QueryInput {
         raw_query: terms.into(),
         trigger: Some("bm".into()),
@@ -88,10 +88,10 @@ fn query(terms: &str) -> QueryInput {
     }
 }
 
-fn sample() -> Host {
-    let chrome = "/Users/me/Library/Application Support/Google/Chrome";
+pub(super) fn sample() -> Host {
+    let chrome = "/macos/me/Library/Application Support/Google/Chrome";
     let profile = format!("{chrome}/Default");
-    let firefox = "/Users/me/Library/Application Support/Firefox/Profiles";
+    let firefox = "/macos/me/Library/Application Support/Firefox/Profiles";
     let fx = format!("{firefox}/abc.default");
     let mut dirs = HashMap::new();
     dirs.insert(
@@ -103,16 +103,16 @@ fn sample() -> Host {
     );
     dirs.insert(firefox.into(), vec![dir("abc.default", &fx)]);
     let mut files = HashMap::new();
-    files.insert(format!("{profile}/Bookmarks"), br#"{"roots":{"bookmark_bar":{"name":"Bar","type":"folder","children":[{"name":"Rocket","type":"url","url":"https://rock.example"},{"name":"","type":"url","url":"https://empty.example"},{"type":"url","url":""}]}}}"#.to_vec());
+    files.insert(format!("{profile}/Bookmarks"), br#"{"roots":{"bookmark_bar":{"name":"Bar","type":"folder","children":[{"name":"Rocket","type":"url","url":"https://rock.example"},{"name":"","type":"url","url":"https://empty.example"},{"type":"url","url":""},{"name":"Evil","type":"url","url":"javascript:alert(1)"}]}}}"#.to_vec());
     files.insert(format!("{profile}/Broken"), b"not-json".to_vec());
     let mut sql = HashMap::new();
     sql.insert(
         format!("{fx}/places.sqlite"),
-        Ok(r#"[["News","https://news.example","Daily"],["","https://skip.example",""]]"#.into()),
+        Ok(r#"[["News","https://news.example","Daily"],["","https://skip.example",""],["File","file:///etc/passwd","Local"]]"#.into()),
     );
     Host {
         sources: Ok(r#"{"chrome":true,"firefox":true,"arc":false}"#.into()),
-        home: Some("/Users/me".into()),
+        home: Some("/macos/me".into()),
         os: "macos".into(),
         canceled: false,
         dirs,
@@ -176,25 +176,37 @@ fn errors_on_bad_sources_context_and_cancel() {
             .contains("sources")
     );
     host.sources = Ok("[]".into());
-    assert!(query_with(&host, query("")).is_err());
+    assert!(
+        query_with(&host, query(""))
+            .unwrap_err()
+            .contains("JSON object")
+    );
     host.sources = Ok(r#"{"chrome":true}"#.into());
     host.context_err = true;
-    assert!(query_with(&host, query("")).is_err());
+    assert!(
+        query_with(&host, query(""))
+            .unwrap_err()
+            .contains("no context")
+    );
     host.context_err = false;
     host.home = None;
     assert!(query_with(&host, query("")).unwrap().is_empty());
-    host.home = Some("/Users/me".into());
+    host.home = Some("/macos/me".into());
     host.canceled = true;
     assert!(query_with(&host, query("")).unwrap().is_empty());
-    assert!(super::BookmarksPlugin::execute("open".into(), "x".into()).is_err());
+    assert!(
+        super::BookmarksPlugin::execute("open".into(), "x".into())
+            .unwrap_err()
+            .contains("unsupported bookmarks action")
+    );
 }
 
 #[test]
 fn linux_profile_roots_are_used() {
     let mut host = sample();
     host.os = "linux".into();
-    host.home = Some("/home/me".into());
-    let chrome = "/home/me/.config/google-chrome";
+    host.home = Some("/srv/me".into());
+    let chrome = "/srv/me/.config/google-chrome";
     let profile = format!("{chrome}/Profile 1");
     host.dirs
         .insert(chrome.into(), vec![dir("Profile 1", &profile)]);

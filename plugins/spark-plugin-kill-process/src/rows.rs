@@ -1,6 +1,4 @@
-//! `ps` / `tasklist` rows, ranked by CPU then RSS then pid.
-
-use std::path::Path;
+//! `ps` / `tasklist` rows, ranked by CPU then RSS then pid, with cross-OS basename & PID guards.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessRow {
@@ -10,22 +8,23 @@ pub struct ProcessRow {
     pub command: String,
 }
 
-#[cfg(test)]
 pub fn parse_ps_output(text: &str) -> Vec<ProcessRow> {
-    parse_listing(text, false)
+    sort_rows(text.lines().filter_map(parse_ps_line).collect())
 }
 
-#[cfg(test)]
 pub fn parse_tasklist_output(text: &str) -> Vec<ProcessRow> {
-    parse_listing(text, true)
+    sort_rows(text.lines().filter_map(parse_tasklist_line).collect())
 }
 
 pub fn parse_listing(text: &str, windows: bool) -> Vec<ProcessRow> {
-    let mut rows: Vec<ProcessRow> = if windows {
-        text.lines().filter_map(parse_tasklist_line).collect()
+    if windows {
+        parse_tasklist_output(text)
     } else {
-        text.lines().filter_map(parse_ps_line).collect()
-    };
+        parse_ps_output(text)
+    }
+}
+
+fn sort_rows(mut rows: Vec<ProcessRow>) -> Vec<ProcessRow> {
     rows.sort_by(|left, right| {
         cpu_value(&right.cpu)
             .total_cmp(&cpu_value(&left.cpu))
@@ -42,10 +41,11 @@ fn parse_ps_line(line: &str) -> Option<ProcessRow> {
     }
     let mut parts = line.split_whitespace();
     let pid = parts.next()?.parse::<u32>().ok()?;
-    let cpu = parts.next()?.to_owned();
+    let cpu = sanitize_inline(parts.next()?);
     let _pmem = parts.next()?;
     let rss_kb = parts.next()?.parse::<u64>().ok()?;
-    let command = parts.collect::<Vec<_>>().join(" ");
+    let raw_cmd = parts.collect::<Vec<_>>().join(" ");
+    let command = sanitize_inline(&raw_cmd);
     if command.is_empty() {
         return None;
     }
@@ -63,10 +63,10 @@ fn parse_tasklist_line(line: &str) -> Option<ProcessRow> {
         return None;
     }
     let fields = parse_csv_record(line)?;
-    if fields.len() < 5 || fields[0].eq_ignore_ascii_case("image name") {
+    if fields.len() < 5 || fields[0].trim().eq_ignore_ascii_case("image name") {
         return None;
     }
-    let command = fields[0].trim().to_owned();
+    let command = sanitize_inline(&fields[0]);
     if command.is_empty() {
         return None;
     }
@@ -136,31 +136,119 @@ fn tasklist_memory(text: &str) -> u64 {
     }
 }
 
-fn cpu_value(cpu: &str) -> f64 {
-    cpu.parse::<f64>().unwrap_or(0.0)
+pub(crate) fn cpu_value(cpu: &str) -> f64 {
+    cpu.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(0.0)
+}
+
+pub fn sanitize_inline(text: &str) -> String {
+    let cleaned: String = text
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn process_basename(command: &str) -> String {
-    let Some(name) = Path::new(command).file_name() else {
-        return command.to_owned();
-    };
-    let name = name.to_string_lossy();
-    if name.is_empty() {
-        command.to_owned()
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Some((_, after_bundle)) = trimmed.rsplit_once(".app/Contents/MacOS/") {
+        let without_flags = after_bundle
+            .split_once(" -")
+            .map_or(after_bundle, |(exe, _)| exe)
+            .trim();
+        let leaf = last_path_segment(without_flags);
+        if !leaf.is_empty() {
+            return leaf.to_owned();
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix('"')
+        && let Some((quoted_exe, _)) = rest.split_once('"')
+    {
+        let leaf = last_path_segment(quoted_exe);
+        if !leaf.is_empty() {
+            return leaf.to_owned();
+        }
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(exe_pos) = lower.find(".exe") {
+        let end = exe_pos + 4;
+        let next_ok = trimmed
+            .get(end..)
+            .and_then(|tail| tail.chars().next())
+            .is_none_or(char::is_whitespace);
+        if next_ok && let Some(exe_prefix) = trimmed.get(..end) {
+            let leaf = last_path_segment(exe_prefix);
+            if !leaf.is_empty() {
+                return leaf.to_owned();
+            }
+        }
+    }
+    let first_token = trimmed.split_whitespace().next().unwrap_or(trimmed);
+    if first_token.contains(['/', '\\']) {
+        let leaf = last_path_segment(first_token);
+        if !leaf.is_empty() {
+            return leaf.to_owned();
+        }
+    }
+    let rest = trimmed.strip_prefix(first_token).unwrap_or("").trim_start();
+    if rest.contains(['/', '\\', '-', '=']) {
+        return first_token.to_owned();
+    }
+    trimmed.to_owned()
+}
+
+fn last_path_segment(path: &str) -> &str {
+    let stripped = path.trim().trim_end_matches(['/', '\\']);
+    stripped
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(stripped)
+        .trim()
+}
+
+pub fn format_memory_kb(rss_kb: u64) -> String {
+    if rss_kb >= 1024 * 1024 {
+        let gb = rss_kb as f64 / (1024.0 * 1024.0);
+        format!("{gb:.1} GB")
+    } else if rss_kb >= 1024 {
+        format!("{} MB", rss_kb / 1024)
     } else {
-        name.into_owned()
+        format!("{rss_kb} KB")
+    }
+}
+
+pub fn process_badge(row: &ProcessRow, windows: bool) -> String {
+    let mem = format_memory_kb(row.rss_kb);
+    if windows && cpu_value(&row.cpu) == 0.0 {
+        mem
+    } else {
+        format!("{mem} · {}% CPU", row.cpu)
     }
 }
 
 pub fn process_subtitle(row: &ProcessRow) -> String {
     let pid = row.pid;
-    let mb = row.rss_kb / 1024;
+    let mem = format_memory_kb(row.rss_kb);
     let cpu = &row.cpu;
-    format!("PID {pid} · {mb} MB · {cpu}% CPU")
+    format!("PID {pid} · {mem} · {cpu}% CPU")
 }
 
 pub fn ps_args() -> Vec<String> {
-    vec!["-axo".to_owned(), "pid=,pcpu=,pmem=,rss=,comm=".to_owned()]
+    vec![
+        "-axo".to_owned(),
+        "pid=,pcpu=,pmem=,rss=,command=".to_owned(),
+    ]
 }
 
 pub fn signal_args(os: &str, pid: u32, force: bool) -> (&'static str, Vec<String>) {
@@ -188,6 +276,10 @@ pub fn parse_pid(payload: &str) -> Result<u32, String> {
 
 pub fn pid_is_protected(pid: u32) -> bool {
     pid <= 1 || self_pid().is_some_and(|current| current == pid)
+}
+
+pub fn pid_is_protected_for_os(os: &str, pid: u32) -> bool {
+    pid_is_protected(pid) || (os.trim().eq_ignore_ascii_case("windows") && pid == 4)
 }
 
 fn self_pid() -> Option<u32> {

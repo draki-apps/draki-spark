@@ -1,12 +1,16 @@
 use spark_plugin_guest::{HostApi, QueryInput};
 
 use crate::actions::{get_json_args, kubectl_stdout, namespace_args};
+use crate::cache::{
+    read_cached_namespaces, read_cached_pods, read_cached_services, write_cached_namespaces,
+    write_cached_pods, write_cached_services,
+};
 use crate::items::{
     ResultItem, collect_forward_targets, context_view, finish_forward, forward_empty_hint,
     items_from_forward_targets, items_from_namespaces, items_from_pods, json_guide, limit_items,
     missing_config_item, with_overview,
 };
-use crate::model::{Fetch, K8sView, KubeSnapshot};
+use crate::model::{Fetch, K8sView, KubeSnapshot, PodRecord, ServiceRecord};
 use crate::parse::{
     matches_global_query, parse_k8s_query, parse_namespace_lines, parse_pod_list,
     parse_service_list,
@@ -27,7 +31,7 @@ pub(crate) fn run_query(host: &impl HostApi, input: QueryInput) -> Result<Vec<Re
     };
     if !snapshot.found {
         return Ok(limit_items(
-            vec![missing_config_item(&snapshot.path)],
+            vec![missing_config_item(&snapshot.display_path)],
             input.limit,
         ));
     }
@@ -72,28 +76,39 @@ fn search_text(input: &QueryInput) -> String {
 
 fn namespace_view(host: &impl HostApi, snapshot: &KubeSnapshot, filter: &str) -> Vec<ResultItem> {
     let current = snapshot.active_namespace();
+    let ctx = snapshot.current_context.as_str();
+    if let Some(cached) = read_cached_namespaces(host, ctx) {
+        return render_namespaces(&cached, &current, filter);
+    }
     match kubectl_stdout(host, namespace_args()) {
         Fetch::Cancelled => Vec::new(),
         Fetch::Guide(item) => vec![item],
         Fetch::Ready(stdout) => {
             let names = parse_namespace_lines(&stdout);
-            if names.is_empty() {
-                vec![crate::items::guide_item(
-                    "k8s:guide:no-namespaces",
-                    "No namespaces found",
-                    "The cluster returned an empty namespace list",
-                    spark_plugin_guest::item_action(
-                        "copy-get-ns",
-                        "Copy command",
-                        "",
-                        spark_plugin_guest::ActionKind::CopyText,
-                        "kubectl get namespaces",
-                    ),
-                )]
-            } else {
-                items_from_namespaces(&names, &current, filter)
+            if !names.is_empty() {
+                write_cached_namespaces(host, ctx, &names);
             }
+            render_namespaces(&names, &current, filter)
         }
+    }
+}
+
+fn render_namespaces(names: &[String], current: &str, filter: &str) -> Vec<ResultItem> {
+    if names.is_empty() {
+        vec![crate::items::guide_item(
+            "k8s:guide:no-namespaces",
+            "No namespaces found",
+            "The cluster returned an empty namespace list",
+            spark_plugin_guest::item_action(
+                "copy-get-ns",
+                "Copy command",
+                "",
+                spark_plugin_guest::ActionKind::CopyText,
+                "kubectl get namespaces",
+            ),
+        )]
+    } else {
+        items_from_namespaces(names, current, filter)
     }
 }
 
@@ -103,11 +118,18 @@ fn pod_view(
     query: &crate::model::K8sQuery,
 ) -> Vec<ResultItem> {
     let namespace = snapshot.active_namespace();
+    let ctx = snapshot.current_context.as_str();
+    if let Some(pods) = read_cached_pods(host, ctx, &namespace) {
+        return items_from_pods(snapshot, &pods, &query.filter, query.overview);
+    }
     match kubectl_stdout(host, get_json_args("pods", Some(namespace.as_str()))) {
         Fetch::Cancelled => Vec::new(),
         Fetch::Guide(item) => with_overview(snapshot, query.overview, item),
         Fetch::Ready(stdout) => match parse_pod_list(&stdout) {
-            Ok(pods) => items_from_pods(snapshot, &pods, &query.filter, query.overview),
+            Ok(pods) => {
+                write_cached_pods(host, ctx, &namespace, &pods);
+                items_from_pods(snapshot, &pods, &query.filter, query.overview)
+            }
             Err(_) => with_overview(snapshot, query.overview, json_guide("pods")),
         },
     }
@@ -119,14 +141,44 @@ fn port_forward_view(
     query: &crate::model::K8sQuery,
 ) -> Vec<ResultItem> {
     let namespace = snapshot.active_namespace();
-    let services = kubectl_stdout(host, get_json_args("svc", Some(namespace.as_str())));
-    let pods = kubectl_stdout(host, get_json_args("pods", Some(namespace.as_str())));
-    if matches!(services, Fetch::Cancelled) || matches!(pods, Fetch::Cancelled) {
-        return Vec::new();
-    }
+    let ctx = snapshot.current_context.as_str();
     let mut guides = Vec::new();
-    let service_rows = take_parsed(services, &mut guides, "svc", parse_service_list);
-    let pod_rows = take_parsed(pods, &mut guides, "pods", parse_pod_list);
+    let mut canceled = false;
+
+    let service_rows: Vec<ServiceRecord> =
+        if let Some(cached) = read_cached_services(host, ctx, &namespace) {
+            cached
+        } else {
+            let fetch = kubectl_stdout(host, get_json_args("svc", Some(namespace.as_str())));
+            if matches!(fetch, Fetch::Cancelled) {
+                canceled = true;
+                Vec::new()
+            } else {
+                let rows = take_parsed(fetch, &mut guides, "svc", parse_service_list);
+                if guides.is_empty() {
+                    write_cached_services(host, ctx, &namespace, &rows);
+                }
+                rows
+            }
+        };
+
+    let pod_rows: Vec<PodRecord> = if canceled {
+        return Vec::new();
+    } else if let Some(cached) = read_cached_pods(host, ctx, &namespace) {
+        cached
+    } else {
+        let fetch = kubectl_stdout(host, get_json_args("pods", Some(namespace.as_str())));
+        if matches!(fetch, Fetch::Cancelled) {
+            return Vec::new();
+        }
+        let prev_guides = guides.len();
+        let rows = take_parsed(fetch, &mut guides, "pods", parse_pod_list);
+        if guides.len() == prev_guides {
+            write_cached_pods(host, ctx, &namespace, &rows);
+        }
+        rows
+    };
+
     if service_rows.is_empty() && pod_rows.is_empty() && !guides.is_empty() {
         return guides.into_iter().take(1).collect();
     }

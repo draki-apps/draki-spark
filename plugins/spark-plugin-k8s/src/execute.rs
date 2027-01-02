@@ -4,6 +4,7 @@ use crate::actions::{
     build_exec_args, build_forward_args, build_logs_args, launch_terminal, port_forward_outcome,
     streaming_outcome, switch_context, switch_namespace,
 };
+use crate::cache::invalidate_cache;
 use crate::model::{ForwardPayload, NamePayload, PodPayload};
 use crate::parse::require_token;
 
@@ -16,6 +17,17 @@ pub(crate) fn run_execute(
         return Err("canceled".to_owned());
     }
     match action_id {
+        "refresh" => {
+            invalidate_cache(host);
+            Ok(ActionOutcome {
+                close_launcher: false,
+                toast: Some("Refreshed Kubernetes view".to_owned()),
+                copy_text: None,
+                open_url: None,
+                replace_query: None,
+                refresh_results: true,
+            })
+        }
         "use-context" => {
             let name = decode_name(payload)?;
             let name = require_token(&name)?.to_owned();

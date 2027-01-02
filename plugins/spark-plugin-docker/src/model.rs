@@ -282,7 +282,22 @@ pub(crate) fn mapped_port_summary(raw: &str) -> String {
     seen.join(", ")
 }
 
+pub(crate) fn sanitize_display(value: &str) -> String {
+    let mut cleaned = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
+            cleaned.push(' ');
+        } else {
+            cleaned.push(ch);
+        }
+    }
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
     let count = text.chars().count();
     if count <= max_chars {
         return text.to_owned();

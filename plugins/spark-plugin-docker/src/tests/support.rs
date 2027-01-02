@@ -7,11 +7,14 @@ pub(crate) struct ScriptedHost {
     pub canceled: bool,
     pub calls: std::cell::RefCell<Vec<ExecRequest>>,
     pub version_ok: &'static [&'static str],
+    pub cli_installed: &'static [&'static str],
     pub listing: Result<(i32, &'static str, &'static str), String>,
     pub mutation_ok: bool,
     pub mutation_stderr: &'static str,
     pub spawn: std::cell::RefCell<Vec<ExecRequest>>,
     pub available: &'static [&'static str],
+    pub now_ms: std::cell::Cell<u64>,
+    pub kv: std::cell::RefCell<std::collections::HashMap<String, String>>,
 }
 
 impl ScriptedHost {
@@ -21,11 +24,14 @@ impl ScriptedHost {
             canceled: false,
             calls: std::cell::RefCell::new(Vec::new()),
             version_ok: &["docker"],
+            cli_installed: &[],
             listing: Ok((0, "", "")),
             mutation_ok: true,
             mutation_stderr: "",
             spawn: std::cell::RefCell::new(Vec::new()),
             available: &[],
+            now_ms: std::cell::Cell::new(1_000),
+            kv: std::cell::RefCell::new(std::collections::HashMap::new()),
         }
     }
 }
@@ -33,6 +39,21 @@ impl ScriptedHost {
 impl HostApi for ScriptedHost {
     fn is_canceled(&self) -> bool {
         self.canceled
+    }
+
+    fn now_unix_ms(&self) -> u64 {
+        self.now_ms.get()
+    }
+
+    fn kv_get(&self, key: &str) -> Option<String> {
+        self.kv.borrow().get(key).cloned()
+    }
+
+    fn kv_set(&self, key: &str, value: &str) -> Result<(), String> {
+        self.kv
+            .borrow_mut()
+            .insert(key.to_owned(), value.to_owned());
+        Ok(())
     }
 
     fn get_context(&self) -> Result<ActiveContext, String> {
@@ -67,12 +88,17 @@ impl HostApi for ScriptedHost {
                 stderr: Vec::new(),
             });
         }
-        if req
-            .args
-            .first()
-            .is_some_and(|arg| arg == "version" || arg == "--version")
-        {
+        if req.args.first().is_some_and(|arg| arg == "version") {
+            let ok = self.version_ok.contains(&req.program.as_str());
+            return Ok(ExecResponse {
+                exit_code: if ok { 0 } else { 1 },
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            });
+        }
+        if req.args.first().is_some_and(|arg| arg == "--version") {
             let ok = self.version_ok.contains(&req.program.as_str())
+                || self.cli_installed.contains(&req.program.as_str())
                 || self.available.contains(&req.program.as_str());
             return Ok(ExecResponse {
                 exit_code: if ok { 0 } else { 1 },

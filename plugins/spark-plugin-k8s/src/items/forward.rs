@@ -161,6 +161,7 @@ fn forward_item(target: &ForwardTarget, title: &str, score: i64) -> ResultItem {
                 ActionKind::OpenUrl,
                 url,
             ),
+            super::guides::refresh_action(),
         ],
     )
 }

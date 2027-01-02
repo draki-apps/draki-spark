@@ -64,6 +64,7 @@ pub(crate) fn launch_terminal(
     validate_terminal_argv(argv)?;
     let hint = host.get_context().ok().and_then(|ctx| ctx.frontmost_app);
     let command = terminal_launch_for_host(host, os, hint.as_deref(), argv);
+    super::validate_exec_request(&command.program, &command.args)?;
     host.spawn_detached(&ExecRequest {
         program: command.program,
         args: command.args,

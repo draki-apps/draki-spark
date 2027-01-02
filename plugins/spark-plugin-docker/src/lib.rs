@@ -6,6 +6,7 @@
 
 #![allow(clippy::too_many_arguments)]
 
+mod cache;
 mod guide;
 mod host_exec;
 mod items;

@@ -211,4 +211,14 @@ fn launches_gnome_kgx_ptyxis_and_windows_powershell() {
         |c| matches!(c.program.as_str(), "wt" | "pwsh" | "powershell")
             && c.args == args(&["--version"])
     ));
+
+    let mut cmd_host = ScriptedHost::docker();
+    cmd_host.os = "windows".to_owned();
+    cmd_host.available = &[];
+    execute_with(&cmd_host, "logs", "web").unwrap();
+    assert_eq!(cmd_host.spawn.borrow()[0].program, "cmd");
+    assert_eq!(
+        cmd_host.spawn.borrow()[0].args[..3],
+        args(&["/C", "start", ""])
+    );
 }

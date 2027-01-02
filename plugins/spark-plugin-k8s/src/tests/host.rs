@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use spark_plugin_guest::{ActiveContext, ExecRequest, ExecResponse, HostApi, QueryInput};
 
@@ -7,8 +9,11 @@ pub(crate) struct MockHost {
     pub config: Option<Vec<u8>>,
     pub canceled: bool,
     pub exec_ok: bool,
+    pub stdout_override: Option<String>,
     pub fail_exec: Option<String>,
     pub os: String,
+    pub now_ms: AtomicU64,
+    pub kv: Mutex<HashMap<String, String>>,
     pub reads: Mutex<Vec<String>>,
     pub commands: Mutex<Vec<ExecRequest>>,
     pub spawned: Mutex<Vec<ExecRequest>>,
@@ -20,8 +25,11 @@ impl Default for MockHost {
             config: None,
             canceled: false,
             exec_ok: false,
+            stdout_override: None,
             fail_exec: None,
             os: "linux".to_owned(),
+            now_ms: AtomicU64::new(1_000),
+            kv: Mutex::new(HashMap::new()),
             reads: Mutex::new(Vec::new()),
             commands: Mutex::new(Vec::new()),
             spawned: Mutex::new(Vec::new()),
@@ -43,6 +51,22 @@ impl HostApi for MockHost {
         self.canceled
     }
 
+    fn now_unix_ms(&self) -> u64 {
+        self.now_ms.load(Ordering::Relaxed)
+    }
+
+    fn kv_get(&self, key: &str) -> Option<String> {
+        self.kv.lock().expect("kv").get(key).cloned()
+    }
+
+    fn kv_set(&self, key: &str, value: &str) -> Result<(), String> {
+        self.kv
+            .lock()
+            .expect("kv")
+            .insert(key.to_owned(), value.to_owned());
+        Ok(())
+    }
+
     fn get_context(&self) -> Result<ActiveContext, String> {
         Ok(ActiveContext {
             os: self.os.clone(),
@@ -54,9 +78,9 @@ impl HostApi for MockHost {
             browser_app: None,
             browser_url: None,
             browser_title: None,
-            config_dir: "/Users/dev/.config/spark".to_owned(),
-            cache_dir: "/Users/dev/.cache/spark".to_owned(),
-            home_dir: Some("/Users/dev".to_owned()),
+            config_dir: "/workspace/dev/.config/spark".to_owned(),
+            cache_dir: "/workspace/dev/.cache/spark".to_owned(),
+            home_dir: Some("/workspace/dev".to_owned()),
             desktop_dir: None,
         })
     }
@@ -77,9 +101,15 @@ impl HostApi for MockHost {
             return Err(format!("command not found: {}", req.program));
         }
         if self.exec_ok {
+            let stdout = self
+                .stdout_override
+                .as_deref()
+                .unwrap_or("ok\n")
+                .as_bytes()
+                .to_vec();
             return Ok(ExecResponse {
                 exit_code: 0,
-                stdout: b"ok\n".to_vec(),
+                stdout,
                 stderr: Vec::new(),
             });
         }

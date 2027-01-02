@@ -1,4 +1,4 @@
-//! Find running processes and terminate them without a shell.
+//! Find running processes and terminate them safely without a shell.
 
 mod items;
 mod rows;
@@ -11,8 +11,10 @@ use spark_plugin_guest::{
     SparkGuestPlugin, WasmHost,
 };
 
-use items::{guide_item, items_from_processes, truncate_chars};
-use rows::{parse_listing, parse_pid, pid_is_protected, ps_args, signal_args};
+use items::{guide_item, items_from_processes_for_os, truncate_chars};
+use rows::{parse_listing, parse_pid, pid_is_protected_for_os, ps_args, signal_args};
+
+const ALLOWLISTED_PROGRAMS: &[&str] = &["ps", "kill", "tasklist", "taskkill"];
 
 struct KillProcessPlugin;
 
@@ -26,7 +28,7 @@ impl SparkGuestPlugin for KillProcessPlugin {
             default_trigger: "kill".to_owned(),
             icon_key: "process".to_owned(),
             accent_hex: "#FF453A".to_owned(),
-            placeholder: "Search processes".to_owned(),
+            placeholder: "Search processes by name, PID, or command line".to_owned(),
         }
     }
 
@@ -58,7 +60,12 @@ pub fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultIt
     };
     let response = match run_exec(host, program, args) {
         Ok(response) => response,
-        Err(err) => return Ok(vec![guide_item("Unable to list processes", &err)]),
+        Err(err) => {
+            if host.is_canceled() {
+                return Ok(Vec::new());
+            }
+            return Ok(vec![guide_item("Unable to list processes", &err)]);
+        }
     };
     if host.is_canceled() {
         return Ok(Vec::new());
@@ -72,9 +79,14 @@ pub fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultIt
     let limit = if input.limit == 0 {
         50
     } else {
-        input.limit as usize
+        (input.limit as usize).min(200)
     };
-    Ok(items_from_processes(&rows, search_text(&input), limit))
+    Ok(items_from_processes_for_os(
+        &rows,
+        search_text(&input),
+        limit,
+        os,
+    ))
 }
 
 pub fn execute_with(
@@ -86,15 +98,19 @@ pub fn execute_with(
         return Err("cancelled".to_owned());
     }
     let pid = parse_pid(payload)?;
-    if pid_is_protected(pid) {
-        return Err(format!("refusing to signal pid {pid}"));
-    }
     let force = match action_id {
         "term" => false,
         "kill" => true,
         other => return Err(format!("unsupported kill action `{other}`")),
     };
+    // Check universal protected PIDs before touching host context so PID 0/1/self fail fast.
+    if rows::pid_is_protected(pid) {
+        return Err(format!("refusing to signal pid {pid}"));
+    }
     let os = listed_os(host)?;
+    if pid_is_protected_for_os(os, pid) {
+        return Err(format!("refusing to signal pid {pid}"));
+    }
     let (program, args) = signal_args(os, pid, force);
     let response = run_exec(host, program, args)?;
     if response.exit_code != 0 {
@@ -116,14 +132,35 @@ fn listed_os(host: &impl HostApi) -> Result<&'static str, String> {
     let raw = context.os;
     let normalized = raw.trim().to_ascii_lowercase();
     match normalized.as_str() {
-        "macos" => Ok("macos"),
-        "linux" => Ok("linux"),
-        "windows" => Ok("windows"),
+        "macos" | "darwin" | "mac" => Ok("macos"),
+        "linux" | "freebsd" | "openbsd" | "netbsd" => Ok("linux"),
+        "windows" | "win32" | "win" => Ok("windows"),
         _ => Err(format!("unsupported os `{raw}`")),
     }
 }
 
+pub(crate) fn validate_exec(program: &str, args: &[String]) -> Result<(), String> {
+    if program.is_empty()
+        || program.starts_with('-')
+        || program.contains(['/', '\\'])
+        || !ALLOWLISTED_PROGRAMS.contains(&program)
+    {
+        return Err(format!("refusing non-allowlisted command `{program}`"));
+    }
+    for arg in args {
+        if arg.is_empty()
+            || arg
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+        {
+            return Err("refusing unsafe process command argument".to_owned());
+        }
+    }
+    Ok(())
+}
+
 fn run_exec(host: &impl HostApi, program: &str, args: Vec<String>) -> Result<ExecResponse, String> {
+    validate_exec(program, &args)?;
     host.exec_command(&ExecRequest {
         program: program.to_owned(),
         args,

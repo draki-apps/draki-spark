@@ -1,6 +1,7 @@
-use spark_plugin_guest::ActionKind;
+use spark_plugin_guest::{ActionKind, SparkGuestPlugin};
 
 use super::support::{CONTAINERS, IMAGES, args, container};
+use crate::DockerPlugin;
 use crate::host_exec::{container_list_args, image_list_args};
 use crate::items::{container_items, image_items};
 use crate::model::{
@@ -13,7 +14,6 @@ use crate::terminal::{
     applescript_string, linux_terminal_command, macos_terminal_command, shell_join,
     shell_single_quote, windows_terminal_command,
 };
-use crate::{ACCENT_HEX, DESCRIPTION, ICON_KEY, PLACEHOLDER, PLUGIN_ID, PLUGIN_NAME, TRIGGER};
 
 #[test]
 fn parses_container_listing_ports_and_sorts_running_first() {
@@ -61,7 +61,7 @@ fn parses_container_listing_ports_and_sorts_running_first() {
             .filter(|action| action.kind == ActionKind::PluginExecute)
             .map(|action| action.id.as_str())
             .collect::<Vec<_>>(),
-        ["stop", "restart", "logs", "rm-force"]
+        ["stop", "restart", "logs", "rm-force", "refresh"]
     );
     assert_eq!(items[3].primary_action.id, "start");
     assert_eq!(items[3].primary_action.target, "batch");
@@ -137,16 +137,20 @@ fn parses_docker_query_modes_and_global_queries() {
     let triggered = query_from_context(Some("dk"), "img alpine", "dk img alpine");
     assert_eq!(triggered.view, DockerView::Images);
     assert_eq!(triggered.filter, "alpine");
-    assert_eq!(PLUGIN_ID, "docker-manager");
-    assert_eq!(PLUGIN_NAME, "Docker");
-    assert_eq!(TRIGGER, "dk");
-    assert_eq!(ICON_KEY, "terminal");
-    assert_eq!(ACCENT_HEX, "#0EA5E9");
+    let info = DockerPlugin::info();
+    let manifest = include_str!("../../spark-plugin.toml");
+    assert_eq!(info.id, "docker-manager");
+    assert_eq!(info.name, "Docker");
+    assert_eq!(info.default_trigger, "dk");
+    assert_eq!(info.icon_key, "terminal");
+    assert_eq!(info.accent_hex, "#0EA5E9");
     assert_eq!(
-        DESCRIPTION,
+        info.description,
         "Manage containers, images, shell exec, and quick runs"
     );
-    assert!(PLACEHOLDER.contains("img <name>"));
+    assert!(info.placeholder.contains("img <name>"));
+    assert!(manifest.contains(&format!("id = \"{}\"", info.id)));
+    assert!(manifest.contains(&format!("trigger = \"{}\"", info.default_trigger)));
 }
 
 #[test]

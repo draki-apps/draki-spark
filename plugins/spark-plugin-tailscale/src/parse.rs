@@ -29,7 +29,7 @@ pub fn parse_tailscale_status(text: &str) -> TailscaleSnapshot {
         .get("BackendState")
         .and_then(Value::as_str)
         .unwrap_or("");
-    if state == "NeedsLogin" {
+    if state == "NeedsLogin" || state == "NeedsMachineAuth" {
         return TailscaleSnapshot::Hint {
             title: "Tailscale needs login — run tailscale up".to_owned(),
             subtitle: "Sign in to your tailnet to list peers".to_owned(),
@@ -138,7 +138,7 @@ fn strip_dot(name: &str) -> String {
 fn is_display_safe(value: &str) -> bool {
     !value
         .chars()
-        .any(|ch| ch.is_control() || ch == '\n' || ch == '\r')
+        .any(|ch| ch.is_control() || matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
 }
 
 fn is_ip_token(value: &str) -> bool {

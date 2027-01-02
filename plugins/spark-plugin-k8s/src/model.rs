@@ -59,6 +59,7 @@ pub(crate) struct KubeConfigSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KubeSnapshot {
     pub path: String,
+    pub display_path: String,
     pub found: bool,
     pub current_context: String,
     pub contexts: Vec<KubeContext>,
@@ -75,7 +76,7 @@ impl KubeSnapshot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PodRecord {
     pub name: String,
     pub namespace: String,
@@ -86,7 +87,7 @@ pub(crate) struct PodRecord {
     pub ports: Vec<u16>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ServiceRecord {
     pub name: String,
     pub namespace: String,

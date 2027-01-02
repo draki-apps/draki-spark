@@ -1,7 +1,8 @@
 //! Tab-separated `docker ps` and `docker images` parsers.
 
 use crate::model::{
-    ContainerRow, ImageRow, image_reference, is_container_target, normalize_image_id, short_id,
+    ContainerRow, ImageRow, image_reference, is_container_target, normalize_image_id,
+    sanitize_display, short_id,
 };
 
 pub(crate) fn parse_container_listing(text: &str) -> Vec<ContainerRow> {
@@ -17,18 +18,18 @@ fn parse_container_line(line: &str) -> Option<ContainerRow> {
     if fields.len() < 6 {
         return None;
     }
-    let id = fields[0].trim();
-    let name = fields[1].trim();
+    let id = sanitize_display(&fields[0]);
+    let name = sanitize_display(&fields[1]);
     if id.is_empty() || name.is_empty() || id.eq_ignore_ascii_case("container id") {
         return None;
     }
     Some(ContainerRow {
-        id: id.to_owned(),
-        name: name.to_owned(),
-        image: fields[2].trim().to_owned(),
-        state: fields[3].trim().to_owned(),
-        status: fields[4].trim().to_owned(),
-        ports: fields[5..].join("\t").trim().to_owned(),
+        id,
+        name,
+        image: sanitize_display(&fields[2]),
+        state: sanitize_display(&fields[3]),
+        status: sanitize_display(&fields[4]),
+        ports: sanitize_display(&fields[5..].join("\t")),
     })
 }
 
@@ -37,19 +38,19 @@ fn parse_image_line(line: &str) -> Option<ImageRow> {
     if fields.len() < 5 {
         return None;
     }
-    let id = fields[0].trim();
-    let repository = fields[1].trim();
-    let tag = fields[2].trim();
+    let id = sanitize_display(&fields[0]);
+    let repository = sanitize_display(&fields[1]);
+    let tag = sanitize_display(&fields[2]);
     if id.is_empty() || id.eq_ignore_ascii_case("image id") {
         return None;
     }
-    let reference = image_reference(id, repository, tag)?;
+    let reference = image_reference(&id, &repository, &tag)?;
     Some(ImageRow {
-        id: id.to_owned(),
-        repository: repository.to_owned(),
-        tag: tag.to_owned(),
-        size: fields[3].trim().to_owned(),
-        created: fields[4].trim().to_owned(),
+        id,
+        repository,
+        tag,
+        size: sanitize_display(&fields[3]),
+        created: sanitize_display(&fields[4]),
         reference,
     })
 }

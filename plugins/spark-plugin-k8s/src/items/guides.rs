@@ -3,6 +3,16 @@ use spark_plugin_guest::{ActionKind, ItemAction, ResultItem, item_action};
 use super::rows::plugin_item;
 use crate::model::{GUIDE_SCORE, KUBECTL_INSTALL_URL, ROW_SCORE};
 
+pub(crate) fn refresh_action() -> ItemAction {
+    item_action(
+        "refresh",
+        "Refresh View",
+        "⌘R",
+        ActionKind::PluginExecute,
+        "refresh",
+    )
+}
+
 pub(crate) fn guide_item(id: &str, title: &str, subtitle: &str, primary: ItemAction) -> ResultItem {
     plugin_item(
         id,
@@ -12,7 +22,7 @@ pub(crate) fn guide_item(id: &str, title: &str, subtitle: &str, primary: ItemAct
         Some("Kubernetes".to_owned()),
         GUIDE_SCORE,
         primary,
-        Vec::new(),
+        vec![refresh_action()],
     )
 }
 
@@ -25,15 +35,15 @@ pub(crate) fn no_match_item(id: &str, title: &str, subtitle: &str) -> ResultItem
         Some("Kubernetes".to_owned()),
         ROW_SCORE,
         item_action(id, title, "", ActionKind::CopyText, title),
-        Vec::new(),
+        vec![refresh_action()],
     )
 }
 
 pub(crate) fn missing_kubectl_item() -> ResultItem {
     guide_item(
         "k8s:guide:kubectl-missing",
-        "kubectl is not installed",
-        "Install kubectl and make sure it is on PATH",
+        "kubectl is not installed — install kubectl and add it to PATH",
+        "Install kubectl (e.g. via package manager or OrbStack/Docker Desktop), then press ⌘R",
         item_action(
             "open-kubectl-docs",
             "Install kubectl",
@@ -45,9 +55,15 @@ pub(crate) fn missing_kubectl_item() -> ResultItem {
 }
 
 pub(crate) fn unreachable_item(stderr: &str) -> ResultItem {
+    let lowered = stderr.to_ascii_lowercase();
+    let title = if lowered.contains("connection refused") || lowered.contains("dial tcp") {
+        "Kubernetes cluster is unreachable — start your cluster or check context"
+    } else {
+        "Kubernetes cluster is unreachable"
+    };
     guide_item(
         "k8s:guide:unreachable",
-        "Kubernetes cluster is unreachable",
+        title,
         &stderr_summary(stderr),
         item_action(
             "copy-cluster-info",
@@ -59,11 +75,11 @@ pub(crate) fn unreachable_item(stderr: &str) -> ResultItem {
     )
 }
 
-pub(crate) fn missing_config_item(path: &str) -> ResultItem {
+pub(crate) fn missing_config_item(display_path: &str) -> ResultItem {
     guide_item(
         "k8s:guide:kubeconfig-missing",
         "No kubeconfig found",
-        &format!("Set KUBECONFIG or create {}", shorten_path(path)),
+        &format!("Set KUBECONFIG or create {}", display_path.trim()),
         item_action(
             "copy-get-contexts",
             "Copy command",
@@ -74,11 +90,11 @@ pub(crate) fn missing_config_item(path: &str) -> ResultItem {
     )
 }
 
-pub(crate) fn empty_contexts_item(path: &str) -> ResultItem {
+pub(crate) fn empty_contexts_item(display_path: &str) -> ResultItem {
     guide_item(
         "k8s:guide:no-contexts",
         "No Kubernetes contexts found",
-        &format!("{} has no contexts", shorten_path(path)),
+        &format!("{} has no contexts", display_path.trim()),
         item_action(
             "copy-get-contexts",
             "Copy command",
@@ -110,6 +126,7 @@ pub(crate) fn kubectl_error_item(text: &str) -> ResultItem {
         || lowered.contains("not found")
         || lowered.contains("no such file")
         || lowered.contains("command not found")
+        || lowered.contains("enoent")
     {
         missing_kubectl_item()
     } else if lowered.contains("timed out") {
@@ -133,13 +150,17 @@ pub(crate) fn kubectl_error_item(text: &str) -> ResultItem {
 pub(crate) fn stderr_summary(stderr: &str) -> String {
     let trimmed = stderr.trim();
     if trimmed.is_empty() {
-        "kubectl exited with an error".to_owned()
+        "Start your local cluster (OrbStack, Docker Desktop, minikube, kind) or verify VPN/context."
+            .to_owned()
     } else {
         truncate_chars(trimmed, 180)
     }
 }
 
 pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
     let count = text.chars().count();
     if count <= max_chars {
         return text.to_owned();
@@ -148,25 +169,4 @@ pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     let mut shortened: String = text.chars().take(keep).collect();
     shortened.push('…');
     shortened
-}
-
-pub(crate) fn shorten_path(path: &str) -> String {
-    let trimmed = path.trim();
-    if let Some(rest) = home_relative(trimmed, "/Users/") {
-        return rest;
-    }
-    if let Some(rest) = home_relative(trimmed, "/home/") {
-        return rest;
-    }
-    trimmed.to_owned()
-}
-
-fn home_relative(path: &str, prefix: &str) -> Option<String> {
-    let rest = path.strip_prefix(prefix)?;
-    let (_, rest) = rest.split_once('/')?;
-    if rest.is_empty() {
-        Some("~".to_owned())
-    } else {
-        Some(format!("~/{rest}"))
-    }
 }

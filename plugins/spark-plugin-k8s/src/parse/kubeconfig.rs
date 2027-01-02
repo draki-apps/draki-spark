@@ -81,7 +81,7 @@ fn strip_comment(line: &str) -> &str {
         match ch {
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => in_double = !in_double,
-            '#' if !in_single && !in_double => return &line[..index],
+            '#' if !in_single && !in_double => return line.get(..index).unwrap_or(line),
             _ => {}
         }
     }
@@ -147,10 +147,13 @@ fn apply_inline(draft: &mut ContextDraft, value: &str) {
 
 fn unquote(value: &str) -> String {
     let value = value.trim();
-    let first = value.chars().next();
-    let last = value.chars().next_back();
-    if value.len() >= 2 && first == last && matches!(first, Some('\'') | Some('"')) {
-        return value[1..value.len() - 1].to_owned();
+    if value.len() >= 2 {
+        if let Some(inner) = value.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+            return inner.to_owned();
+        }
+        if let Some(inner) = value.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+            return inner.to_owned();
+        }
     }
     value.to_owned()
 }

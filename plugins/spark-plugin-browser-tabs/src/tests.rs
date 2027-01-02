@@ -34,7 +34,7 @@ impl HostApi for Host {
             browser_title: None,
             config_dir: "/cfg".into(),
             cache_dir: "/cache".into(),
-            home_dir: Some("/Users/me".into()),
+            home_dir: Some("/macos/me".into()),
             desktop_dir: None,
         })
     }
@@ -177,9 +177,15 @@ fn focus_uses_host_and_rejects_bad_payloads() {
             .unwrap_err()
             .contains("unsupported")
     );
+    let valid_payload = items[0].primary_action.target.clone();
     let mut dead = host;
+    *dead.focused.borrow_mut() = None;
     dead.canceled = true;
-    assert!(execute_with(&dead, "focus", "x").is_err());
+    assert_eq!(
+        execute_with(&dead, "focus", &valid_payload).unwrap_err(),
+        "cancelled"
+    );
+    assert!(dead.focused.borrow().is_none());
 }
 
 #[test]
@@ -202,4 +208,70 @@ fn list_errors_surface_and_missing_context_still_ranks() {
     let items = query_with(&host, query(Some("tab"), "")).unwrap();
     assert_eq!(items[0].title, "https://blank.test");
     assert!(items[0].score < 2_000);
+}
+
+#[test]
+fn deduplicates_canonical_tabs_validates_schemes_and_scores_multi_term_cjk() {
+    use super::rank::{decode_focus, rank_tabs, sanitize_display};
+
+    let tabs = vec![
+        tab(
+            "com.apple.Safari",
+            "Pull Request #88 · 中文评审 🚀",
+            "https://github.com/draki/spark/pull/88#discussion",
+            false,
+            1,
+        ),
+        tab(
+            "com.google.Chrome",
+            "Pull Request #88 · 中文评审 🚀",
+            "HTTPS://GITHUB.COM:443/draki/spark/pull/88/",
+            true,
+            2,
+        ),
+        tab(
+            "com.google.Chrome",
+            "Settings",
+            "chrome://settings",
+            false,
+            3,
+        ),
+    ];
+    // Duplicate canonical URLs collapse to the frontmost active Chrome tab.
+    let all = rank_tabs(&tabs, "", Some("com.google.Chrome"), 20);
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].title, "Pull Request #88 · 中文评审 🚀");
+    assert!(all[0].subtitle.starts_with("Chrome ·"));
+    assert_eq!(all[0].badge.as_deref(), Some("Active"));
+
+    // Non-http(s) tab (`chrome://settings`) can still be focused, without unsafe OpenUrl action.
+    let settings = all
+        .iter()
+        .find(|i| i.title == "Settings")
+        .expect("settings");
+    assert!(settings.secondary_actions.is_empty());
+
+    // Multi-term query across browser label ("chrome") and CJK title ("评审").
+    let multi = rank_tabs(&tabs, "chrome 评审", None, 20);
+    assert_eq!(multi.len(), 1);
+    assert_eq!(multi[0].title, "Pull Request #88 · 中文评审 🚀");
+
+    // Unsafe focus payloads (leading dash or control chars in browser id) are rejected.
+    assert!(decode_focus(r#"{"browser":"-evil","window_index":1,"tab_index":1}"#).is_none());
+    assert!(
+        decode_focus("{\"browser\":\"bad\\u0000id\",\"window_index\":1,\"tab_index\":1}").is_none()
+    );
+    assert_eq!(sanitize_display("浏览器标签页🚀\n\t截断安全", 0), "");
+    assert_eq!(
+        sanitize_display("浏览器标签页🚀\n\t截断安全", 8),
+        "浏览器标签页🚀…"
+    );
+    assert_eq!(
+        sanitize_display("浏览器标签页🚀\n\t截断安全", 16),
+        "浏览器标签页🚀 截断安全"
+    );
+    for cap in 0..=16 {
+        let out = sanitize_display("浏览器标签页🚀\n\t截断安全", cap);
+        assert!(out.chars().count() <= cap && !out.contains(['\n', '\t']));
+    }
 }

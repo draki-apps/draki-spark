@@ -145,11 +145,18 @@ fn ranks_history_and_falls_back_when_sql_shape_differs() {
     let filtered = query_with(&host, q(Some("hist"), "news")).unwrap();
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].secondary_actions[0].kind, ActionKind::CopyText);
+    let hit_keys: Vec<String> = host.hits.borrow().keys().cloned().collect();
+    assert!(hit_keys.iter().any(|k| k.contains("IFNULL(hidden, 0) = 0")));
     assert!(
-        host.hits
-            .borrow()
-            .keys()
-            .any(|key| key.contains("no hidden") || key.contains("IFNULL(hidden"))
+        hit_keys
+            .iter()
+            .any(|k| k.contains("FROM urls WHERE IFNULL(url, '') != '' ORDER BY"))
+    );
+    assert!(hit_keys.iter().any(|k| k.contains("hv.title")));
+    assert!(
+        hit_keys
+            .iter()
+            .any(|k| k.contains("SELECT hi.url, hi.url,"))
     );
 }
 
@@ -159,27 +166,45 @@ fn merges_duplicate_urls_and_reports_source_errors() {
     let old = chrome_stamp(1_000_000);
     let new = chrome_stamp(9_000_000);
     host.sql
-        .get_mut("/Users/me/Library/Application Support/Google/Chrome/Default/History")
+        .get_mut("/macos/me/Library/Application Support/Google/Chrome/Default/History")
         .unwrap()
         .body = format!(
-        r#"[["https://same.example","Old",1,"{old}"],["https://same.example","",2,"{new}"]]"#
+        r#"[["https://same.example/","Old",1,"{old}"],["HTTPS://SAME.EXAMPLE:443#frag","",2,"{new}"],["javascript:alert(1)","Evil",9,"{new}"]]"#
     );
     let items = query_with(&host, q(Some("hist"), "same.example")).unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].title, "Old");
     host.sources = Err("down".into());
-    assert!(query_with(&host, q(Some("hist"), "")).is_err());
+    assert!(
+        query_with(&host, q(Some("hist"), ""))
+            .unwrap_err()
+            .contains("down")
+    );
+    host.sources = Ok("[]".into());
+    assert!(
+        query_with(&host, q(Some("hist"), ""))
+            .unwrap_err()
+            .contains("JSON object")
+    );
     host.sources = Ok("nope".into());
-    assert!(query_with(&host, q(Some("hist"), "")).is_err());
+    assert!(
+        query_with(&host, q(Some("hist"), ""))
+            .unwrap_err()
+            .contains("browser sources:")
+    );
     host.sources = Ok(r#"{"chrome":false,"safari":false,"firefox":false}"#.into());
     assert!(query_with(&host, q(Some("hist"), "")).unwrap().is_empty());
-    assert!(super::HistoryPlugin::execute("open".into(), String::new()).is_err());
+    assert!(
+        super::HistoryPlugin::execute("open".into(), String::new())
+            .unwrap_err()
+            .contains("unsupported history action")
+    );
 }
 
 fn sample(fallback: bool) -> Host {
-    let chrome = "/Users/me/Library/Application Support/Google/Chrome";
+    let chrome = "/macos/me/Library/Application Support/Google/Chrome";
     let profile = format!("{chrome}/Default");
-    let firefox = "/Users/me/Library/Application Support/Firefox/Profiles";
+    let firefox = "/macos/me/Library/Application Support/Firefox/Profiles";
     let fx = format!("{firefox}/p");
     let mut dirs = HashMap::new();
     dirs.insert(
@@ -195,7 +220,7 @@ fn sample(fallback: bool) -> Host {
     let mut sql = HashMap::new();
     sql.insert(format!("{profile}/History"), Sql { fail_first: fallback, body: format!(r#"[["https://new.example","Newer",4,"{newer}"],["https://old.example","Older",1,"{older}"]]"#) });
     sql.insert(
-        "/Users/me/Library/Safari/History.db".into(),
+        "/macos/me/Library/Safari/History.db".into(),
         Sql {
             fail_first: fallback,
             body: r#"[["https://safari.example","Safari Page",3,"600000000.0"]]"#.into(),
@@ -213,7 +238,7 @@ fn sample(fallback: bool) -> Host {
     Host {
         sources: Ok(r#"{"chrome":true,"safari":true,"firefox":true}"#.into()),
         os: "macos".into(),
-        home: Some("/Users/me".into()),
+        home: Some("/macos/me".into()),
         canceled: false,
         dirs,
         sql,

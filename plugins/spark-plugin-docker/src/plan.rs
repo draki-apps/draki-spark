@@ -1,7 +1,8 @@
-//! Execute start/stop/rm in place and hand interactive commands to a terminal.
+//! Execute start/stop/rm/refresh in place and hand interactive commands to a terminal.
 
 use spark_plugin_guest::{ActionOutcome, HostApi};
 
+use crate::cache::invalidate_cache;
 use crate::host_exec::{command_error, detect_cli, run_mutation};
 use crate::model::{host_os_from_name, plan_action};
 use crate::terminal::{launch_for_host, spawn_launch};
@@ -13,6 +14,10 @@ pub(crate) fn run_execute(
 ) -> Result<ActionOutcome, String> {
     if host.is_canceled() {
         return Err("cancelled".to_owned());
+    }
+    if action_id == "refresh" {
+        invalidate_cache(host);
+        return Ok(outcome("Refreshed Docker list", false, true));
     }
     let target = payload.trim();
     let plan = plan_action(action_id, target)?;
@@ -32,12 +37,16 @@ pub(crate) fn run_execute(
         let os = host_os(host)?;
         let launch = launch_for_host(host, os, &argv)?;
         spawn_launch(host, &launch)?;
+        if action_id == "run-image" {
+            invalidate_cache(host);
+        }
         return Ok(outcome(&plan.toast, true, false));
     }
     let output = run_mutation(host, cli, plan.args)?;
     if !output.ok {
         return Err(command_error(cli, &output));
     }
+    invalidate_cache(host);
     Ok(outcome(&plan.toast, false, true))
 }
 

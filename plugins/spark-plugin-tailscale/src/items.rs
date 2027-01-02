@@ -1,6 +1,9 @@
-use spark_plugin_guest::{ActionKind, ResultItem, Scorer, item_action};
+use spark_plugin_guest::{ActionKind, ItemAction, ResultItem, Scorer, item_action};
 
 use crate::parse::{Peer, safe_dns};
+
+const SELF_BOOST: i64 = 500;
+const ONLINE_BOOST: i64 = 250;
 
 pub fn peer_subtitle(peer: &Peer) -> String {
     let mark = if peer.online {
@@ -32,10 +35,19 @@ pub fn peer_subtitle(peer: &Peer) -> String {
 }
 
 pub fn items_from_peers(peers: &[Peer], query: &str, limit: usize) -> Vec<ResultItem> {
-    let mut scorer = Scorer::new(query);
+    let trimmed = query.trim();
+    let mut scorer = Scorer::new(trimmed);
     let mut items = Vec::new();
     for peer in peers {
-        let Some(score) = scorer.score(&[
+        let copy_text = if peer.ipv4.is_empty() {
+            peer.ipv6.clone()
+        } else {
+            peer.ipv4.clone()
+        };
+        if copy_text.is_empty() {
+            continue;
+        }
+        let Some(base_score) = scorer.score(&[
             peer.hostname.as_str(),
             peer.dns_name.as_str(),
             peer.ipv4.as_str(),
@@ -44,6 +56,13 @@ pub fn items_from_peers(peers: &[Peer], query: &str, limit: usize) -> Vec<Result
         ]) else {
             continue;
         };
+        let mut score = base_score.saturating_mul(100);
+        if peer.this_device {
+            score = score.saturating_add(SELF_BOOST);
+        }
+        if peer.online {
+            score = score.saturating_add(ONLINE_BOOST);
+        }
         let mut secondary = Vec::new();
         if safe_dns(&peer.dns_name) {
             secondary.push(item_action(
@@ -53,13 +72,16 @@ pub fn items_from_peers(peers: &[Peer], query: &str, limit: usize) -> Vec<Result
                 ActionKind::CopyText,
                 peer.dns_name.clone(),
             ));
-            secondary.push(item_action(
-                "open-https",
-                "Open HTTPS",
-                "⌘O",
-                ActionKind::OpenUrl,
-                format!("https://{}", peer.dns_name),
-            ));
+            let https_url = format!("https://{}", peer.dns_name);
+            if is_valid_https_url(&https_url) {
+                secondary.push(item_action(
+                    "open-https",
+                    "Open HTTPS",
+                    "⌘O",
+                    ActionKind::OpenUrl,
+                    https_url,
+                ));
+            }
         }
         if !peer.ipv6.is_empty() {
             secondary.push(item_action(
@@ -70,14 +92,7 @@ pub fn items_from_peers(peers: &[Peer], query: &str, limit: usize) -> Vec<Result
                 peer.ipv6.clone(),
             ));
         }
-        let copy_text = if peer.ipv4.is_empty() {
-            peer.ipv6.clone()
-        } else {
-            peer.ipv4.clone()
-        };
-        if copy_text.is_empty() {
-            continue;
-        }
+        secondary.push(refresh_action());
         items.push(ResultItem {
             id: format!("tailscale:{}:{copy_text}", peer.hostname),
             title: peer.hostname.clone(),
@@ -96,10 +111,33 @@ pub fn items_from_peers(peers: &[Peer], query: &str, limit: usize) -> Vec<Result
             secondary_actions: secondary,
             control: None,
         });
-        if items.len() >= limit {
-            break;
-        }
     }
+    items.sort_by(|left, right| {
+        right
+            .score
+            .cmp(&left.score)
+            .then_with(|| {
+                left.title
+                    .to_ascii_lowercase()
+                    .cmp(&right.title.to_ascii_lowercase())
+            })
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    if items.is_empty() {
+        let (title, subtitle) = if trimmed.is_empty() {
+            (
+                "No Tailscale peers found",
+                "Connect devices to your tailnet or press ⌘R to refresh.",
+            )
+        } else {
+            (
+                "No matching Tailscale peers",
+                "Try another hostname, MagicDNS name, IP, or OS.",
+            )
+        };
+        return vec![hint_item(title, subtitle)];
+    }
+    items.truncate(limit);
     items
 }
 
@@ -121,7 +159,24 @@ pub fn hint_item(title: &str, subtitle: &str) -> ResultItem {
             ActionKind::CopyText,
             "tailscale up".to_owned(),
         ),
-        secondary_actions: Vec::new(),
+        secondary_actions: vec![refresh_action()],
         control: None,
     }
+}
+
+fn refresh_action() -> ItemAction {
+    item_action(
+        "refresh",
+        "Refresh Peers",
+        "⌘R",
+        ActionKind::PluginExecute,
+        "refresh",
+    )
+}
+
+fn is_valid_https_url(url: &str) -> bool {
+    let Some(host) = url.strip_prefix("https://") else {
+        return false;
+    };
+    safe_dns(host)
 }

@@ -2,16 +2,20 @@
 
 use super::clean::clean_url;
 use super::scan::{is_dropped, is_void};
-use super::text::{collapse_ws, decode_entities};
+use super::text::{attr, decode_entities, sanitize_title};
 
 const MAX_HTML_BYTES: usize = 2 * 1024 * 1024;
+const MAX_TITLE_CHARS: usize = 200;
 
 pub fn html_to_markdown(html: &str, title: Option<&str>, url: Option<&str>) -> String {
     let body = super::render::render_blocks(&parse_fragment(html));
     let mut header = String::new();
-    if let Some(title) = title.map(str::trim).filter(|value| !value.is_empty()) {
+    let clean_heading = title
+        .map(|value| sanitize_title(value, MAX_TITLE_CHARS))
+        .filter(|value| !value.is_empty());
+    if let Some(heading) = clean_heading {
         header.push_str("# ");
-        header.push_str(&collapse_ws(title));
+        header.push_str(&heading);
         header.push_str("\n\n");
     }
     if let Some(source) = url.and_then(source_url) {
@@ -42,23 +46,71 @@ pub(super) fn cap_html(html: &str) -> &str {
     while end > 0 && !html.is_char_boundary(end) {
         end -= 1;
     }
-    &html[..end]
+    html.get(..end).unwrap_or("")
 }
 
 pub(super) fn extract_title(html: &str) -> Option<String> {
+    extract_title_tag(html).or_else(|| extract_meta_title(html))
+}
+
+fn extract_title_tag(html: &str) -> Option<String> {
     let lower = html.to_ascii_lowercase();
-    let start = lower.find("<title")?;
-    let lower_after = &lower[start..];
-    let gt = lower_after.find('>')?;
-    if lower_after[..gt].contains('/') {
-        return None;
+    let mut offset = 0_usize;
+    while let Some(rel) = lower.get(offset..)?.find("<title") {
+        let start = offset + rel;
+        let after_name = start + "<title".len();
+        let next_byte = lower.as_bytes().get(after_name).copied()?;
+        if next_byte != b'>' && !next_byte.is_ascii_whitespace() {
+            offset = after_name;
+            continue;
+        }
+        let lower_after = lower.get(start..)?;
+        let gt = lower_after.find('>')?;
+        if lower_after.get(..gt)?.contains('/') {
+            offset = start + gt + 1;
+            continue;
+        }
+        let content_start = start + gt + 1;
+        let lower_content = lower.get(content_start..)?;
+        let end = lower_content.find("</title>")?;
+        let raw = html.get(content_start..content_start + end)?;
+        let text = sanitize_title(&decode_entities(raw), MAX_TITLE_CHARS);
+        if !text.is_empty() {
+            return Some(text);
+        }
+        offset = content_start + end + "</title>".len();
     }
-    let content = &html[start + gt + 1..];
-    let lower_content = &lower_after[gt + 1..];
-    let end = lower_content.find("</title>")?;
-    let text = collapse_ws(&decode_entities(&content[..end]));
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_owned())
+    None
+}
+
+fn extract_meta_title(html: &str) -> Option<String> {
+    let mut rest = html;
+    while let Some(pos) = rest.find('<') {
+        rest = rest.get(pos..)?;
+        if let Some((RawTag::Start { name, attrs, .. }, next)) = super::scan::parse_tag(rest) {
+            if name == "meta" {
+                let prop = attr(&attrs, "property")
+                    .or_else(|| attr(&attrs, "name"))
+                    .unwrap_or("");
+                if matches!(
+                    prop.to_ascii_lowercase().as_str(),
+                    "og:title" | "twitter:title"
+                ) && let Some(content) = attr(&attrs, "content")
+                {
+                    let cleaned = sanitize_title(&decode_entities(content), MAX_TITLE_CHARS);
+                    if !cleaned.is_empty() {
+                        return Some(cleaned);
+                    }
+                }
+            } else if name == "body" {
+                break;
+            }
+            rest = rest.get(next..).unwrap_or("");
+        } else {
+            rest = rest.get(1..).unwrap_or("");
+        }
+    }
+    None
 }
 
 #[derive(Debug)]
@@ -96,7 +148,7 @@ pub(super) fn parse_fragment(html: &str) -> Vec<Node> {
         if rest.starts_with("<!--") {
             match rest.find("-->") {
                 Some(index) => {
-                    rest = &rest[index + 3..];
+                    rest = rest.get(index + 3..).unwrap_or("");
                     continue;
                 }
                 None => break,
@@ -105,7 +157,7 @@ pub(super) fn parse_fragment(html: &str) -> Vec<Node> {
         if rest.starts_with("<!") || rest.starts_with("<?") {
             match rest.find('>') {
                 Some(index) => {
-                    rest = &rest[index + 1..];
+                    rest = rest.get(index + 1..).unwrap_or("");
                     continue;
                 }
                 None => break,
@@ -114,20 +166,22 @@ pub(super) fn parse_fragment(html: &str) -> Vec<Node> {
         if rest.starts_with('<') {
             if let Some((tag, next)) = super::scan::parse_tag(rest) {
                 apply_tag(tag, &mut roots, &mut stack, &mut skip_name, &mut skip_depth);
-                rest = &rest[next..];
+                rest = rest.get(next..).unwrap_or("");
                 continue;
             }
             if skip_depth == 0 {
                 push_text("<", &mut roots, &mut stack);
             }
-            rest = &rest[1..];
+            rest = rest.get(1..).unwrap_or("");
             continue;
         }
         let end = rest.find('<').unwrap_or(rest.len());
-        if skip_depth == 0 {
-            push_text(&rest[..end], &mut roots, &mut stack);
+        if skip_depth == 0
+            && let Some(chunk) = rest.get(..end)
+        {
+            push_text(chunk, &mut roots, &mut stack);
         }
-        rest = &rest[end..];
+        rest = rest.get(end..).unwrap_or("");
     }
     while let Some(open) = stack.pop() {
         push_node(element_node(open), &mut roots, &mut stack);

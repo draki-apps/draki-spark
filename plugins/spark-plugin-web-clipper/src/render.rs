@@ -1,8 +1,8 @@
 //! Block-level Markdown rendering.
 
 use super::inline::{
-    append_code, append_link, ensure_separated, push_paragraph, render_inlines, render_raw_text,
-    render_text_fragment,
+    append_code, append_link, ensure_separated, max_backtick_run, push_paragraph, render_inlines,
+    render_raw_text, render_text_fragment,
 };
 use super::markdown::Node;
 use super::text::{contains_block, finalize_markdown, heading_level};
@@ -40,7 +40,10 @@ fn render_element(
 ) {
     if let Some(level) = heading_level(name) {
         let inner = render_inlines(children, depth + 1);
-        push_paragraph(out, &format!("{} {inner}", "#".repeat(level)));
+        let inner = inner.trim();
+        if !inner.is_empty() {
+            push_paragraph(out, &format!("{} {inner}", "#".repeat(level)));
+        }
         return;
     }
     match name {
@@ -53,7 +56,8 @@ fn render_element(
                 push_paragraph(out, &render_inlines(children, depth + 1));
             }
         }
-        "ul" | "ol" => render_list(children, out, depth),
+        "ul" => render_list(children, out, depth, false),
+        "ol" => render_list(children, out, depth, true),
         "li" => {
             let text = list_item_text(children, depth);
             if !text.is_empty() {
@@ -63,6 +67,12 @@ fn render_element(
                 out.push_str("\n\n");
             }
         }
+        "table" | "thead" | "tbody" => {
+            for child in children {
+                render_block(child, out, depth + 1);
+            }
+        }
+        "tr" => render_table_row(children, out, depth),
         "pre" => render_pre(children, out),
         "blockquote" => render_quote(children, out, depth),
         "br" | "hr" => {
@@ -93,7 +103,25 @@ fn render_element(
     }
 }
 
-fn render_list(children: &[Node], out: &mut String, depth: usize) {
+fn render_table_row(children: &[Node], out: &mut String, depth: usize) {
+    let mut cells = Vec::new();
+    for child in children {
+        if let Node::Element { name, children, .. } = child
+            && matches!(name.as_str(), "th" | "td")
+        {
+            let cell = render_inlines(children, depth + 1).trim().to_owned();
+            if !cell.is_empty() {
+                cells.push(cell);
+            }
+        }
+    }
+    if cells.is_empty() {
+        return;
+    }
+    push_paragraph(out, &cells.join(" | "));
+}
+
+fn render_list(children: &[Node], out: &mut String, depth: usize, ordered: bool) {
     let mut items = Vec::new();
     for child in children {
         if let Node::Element { name, children, .. } = child
@@ -109,9 +137,13 @@ fn render_list(children: &[Node], out: &mut String, depth: usize) {
         return;
     }
     ensure_separated(out);
-    for item in items {
-        out.push_str("- ");
-        out.push_str(&item);
+    for (idx, item) in items.iter().enumerate() {
+        if ordered {
+            out.push_str(&format!("{}. ", idx + 1));
+        } else {
+            out.push_str("- ");
+        }
+        out.push_str(item);
         out.push('\n');
     }
     if !out.ends_with("\n\n") {
@@ -139,13 +171,16 @@ fn list_item_text(children: &[Node], depth: usize) -> String {
 fn render_pre(children: &[Node], out: &mut String) {
     let raw = render_raw_text(children);
     let raw = raw.trim_matches('\n');
+    let fence = "`".repeat(max_backtick_run(raw).max(2) + 1);
     ensure_separated(out);
-    out.push_str("```\n");
+    out.push_str(&fence);
+    out.push('\n');
     out.push_str(raw);
     if !raw.is_empty() && !raw.ends_with('\n') {
         out.push('\n');
     }
-    out.push_str("```\n\n");
+    out.push_str(&fence);
+    out.push_str("\n\n");
 }
 
 fn render_quote(children: &[Node], out: &mut String, depth: usize) {

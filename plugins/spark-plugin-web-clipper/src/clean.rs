@@ -1,4 +1,4 @@
-//! Tracking-parameter cleanup for http(s) URLs.
+//! Tracking-parameter cleanup and SSRF-safe host validation for http(s) URLs.
 
 use url::{Host, Url};
 
@@ -9,7 +9,10 @@ pub struct CleanUrlResult {
     pub removed_params: Vec<String>,
 }
 
+// Keep strictly sorted ASCII-lowercase for `binary_search`.
 const TRACKING: &[&str] = &[
+    "_ga",
+    "_gl",
     "_hsenc",
     "_hsmi",
     "chksm",
@@ -25,8 +28,12 @@ const TRACKING: &[&str] = &[
     "mc_eid",
     "mkt_tok",
     "msclkid",
+    "oly_anon_id",
+    "oly_enc_id",
+    "rb_clickid",
     "ref_src",
     "ref_url",
+    "s_kwcid",
     "share_from",
     "share_medium",
     "share_plat",
@@ -39,18 +46,35 @@ const TRACKING: &[&str] = &[
     "ttclid",
     "twclid",
     "vd_source",
+    "vero_id",
     "wbraid",
+    "wickedid",
     "wx_header",
     "yclid",
+    "zanpid",
 ];
 
 pub fn clean_url(raw: &str) -> Option<CleanUrlResult> {
-    let original = raw.trim();
-    if original.is_empty() {
+    let original = raw
+        .trim()
+        .trim_matches(|ch| matches!(ch, '<' | '>' | '"' | '\''));
+    if original.is_empty()
+        || original
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
         return None;
     }
-    let mut parsed = Url::parse(original).ok()?;
+    let normalized = if original.len() >= 4 && original.get(..4)?.eq_ignore_ascii_case("www.") {
+        format!("https://{original}")
+    } else {
+        original.to_owned()
+    };
+    let mut parsed = Url::parse(&normalized).ok()?;
     if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() || parsed.host_str().is_none() {
         return None;
     }
     let pairs: Vec<(String, String)> = parsed
@@ -91,16 +115,21 @@ pub fn fetch_host_allowed(raw: &str) -> bool {
     let Ok(parsed) = Url::parse(raw.trim()) else {
         return false;
     };
-    if parsed.scheme() != "https" {
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
         return false;
     }
     match parsed.host() {
         Some(Host::Domain(domain)) => {
             let host = domain.trim_end_matches('.').to_ascii_lowercase();
             !host.is_empty()
+                && host.contains('.')
                 && host != "localhost"
                 && !host.ends_with(".localhost")
+                && !host.ends_with(".local")
+                && !host.ends_with(".internal")
+                && !host.ends_with(".home.arpa")
                 && host.parse::<std::net::Ipv4Addr>().is_err()
+                && host.parse::<std::net::Ipv6Addr>().is_err()
         }
         _ => false,
     }

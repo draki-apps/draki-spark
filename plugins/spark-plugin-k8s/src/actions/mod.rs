@@ -7,6 +7,7 @@ pub(crate) mod terminal;
 
 pub(crate) use kubectl::{
     get_json_args, kubectl_stdout, namespace_args, switch_context, switch_namespace,
+    validate_exec_request,
 };
 pub(crate) use launch::{
     build_exec_args, build_forward_args, build_logs_args, launch_terminal, port_forward_outcome,

@@ -1,9 +1,49 @@
 use spark_plugin_guest::{ExecRequest, ExecResponse, HostApi};
 
 use super::launch::{switched_context_outcome, switched_namespace_outcome};
+use crate::cache::invalidate_cache;
 use crate::items::{kubectl_error_item, truncate_chars, unreachable_item};
 use crate::model::{EXEC_TIMEOUT_MS, Fetch, NAMESPACE_JSONPATH};
-use crate::parse::is_safe_k8s_token;
+use crate::parse::{is_safe_k8s_token, require_token};
+
+const ALLOWLISTED_PROGRAMS: &[&str] = &[
+    "kubectl",
+    "osascript",
+    "open",
+    "ptyxis",
+    "kgx",
+    "gnome-terminal",
+    "xterm",
+    "wt",
+    "powershell",
+    "pwsh",
+    "cmd",
+];
+
+pub(crate) fn validate_exec_request(program: &str, args: &[String]) -> Result<(), String> {
+    if program.is_empty()
+        || program.starts_with('-')
+        || program.contains(['/', '\\'])
+        || has_unsafe_chars(program)
+        || !ALLOWLISTED_PROGRAMS.contains(&program)
+    {
+        return Err(format!(
+            "refusing to run non-allowlisted program `{program}`"
+        ));
+    }
+    for arg in args {
+        if arg.is_empty() || has_unsafe_chars(arg) {
+            return Err("refusing to run command with unsafe argument".to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn has_unsafe_chars(value: &str) -> bool {
+    value.chars().any(|ch| {
+        !matches!(ch, '\t' | '\n') && (ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    })
+}
 
 pub(crate) fn namespace_args() -> Vec<String> {
     vec![
@@ -15,7 +55,11 @@ pub(crate) fn namespace_args() -> Vec<String> {
 }
 
 pub(crate) fn get_json_args(kind: &str, namespace: Option<&str>) -> Vec<String> {
-    let mut args = vec!["get".to_owned(), kind.to_owned()];
+    let safe_kind = match kind {
+        "pods" | "svc" | "namespaces" => kind,
+        _ => "pods",
+    };
+    let mut args = vec!["get".to_owned(), safe_kind.to_owned()];
     if let Some(namespace) = namespace.filter(|name| is_safe_k8s_token(name)) {
         args.push("-n".to_owned());
         args.push(namespace.to_owned());
@@ -25,22 +69,26 @@ pub(crate) fn get_json_args(kind: &str, namespace: Option<&str>) -> Vec<String> 
     args
 }
 
-pub(crate) fn kubectl_request(args: Vec<String>) -> ExecRequest {
-    ExecRequest {
+pub(crate) fn kubectl_request(args: Vec<String>) -> Result<ExecRequest, String> {
+    validate_exec_request("kubectl", &args)?;
+    Ok(ExecRequest {
         program: "kubectl".to_owned(),
         args,
         cwd: None,
         env: Vec::new(),
         stdin: None,
         timeout_ms: Some(EXEC_TIMEOUT_MS),
-    }
+    })
 }
 
 pub(crate) fn kubectl_stdout(host: &impl HostApi, args: Vec<String>) -> Fetch<String> {
     if host.is_canceled() {
         return Fetch::Cancelled;
     }
-    match host.exec_command(&kubectl_request(args)) {
+    let Ok(request) = kubectl_request(args) else {
+        return Fetch::Guide(kubectl_error_item("refused unsafe kubectl arguments"));
+    };
+    match host.exec_command(&request) {
         Err(err) => classify_error(host, &err),
         Ok(output) => classify_output(output),
     }
@@ -67,7 +115,8 @@ pub(crate) fn run_kubectl(host: &impl HostApi, args: Vec<String>) -> Result<(), 
     if host.is_canceled() {
         return Err("canceled".to_owned());
     }
-    match host.exec_command(&kubectl_request(args)) {
+    let request = kubectl_request(args)?;
+    match host.exec_command(&request) {
         Err(err) => {
             let lowered = err.to_ascii_lowercase();
             if lowered.contains("cancelled") || lowered.contains("canceled") {
@@ -96,6 +145,7 @@ pub(crate) fn switch_context(
     host: &impl HostApi,
     name: &str,
 ) -> Result<spark_plugin_guest::ActionOutcome, String> {
+    let name = require_token(name)?;
     run_kubectl(
         host,
         vec![
@@ -104,6 +154,7 @@ pub(crate) fn switch_context(
             name.to_owned(),
         ],
     )?;
+    invalidate_cache(host);
     Ok(switched_context_outcome(name))
 }
 
@@ -111,6 +162,7 @@ pub(crate) fn switch_namespace(
     host: &impl HostApi,
     name: &str,
 ) -> Result<spark_plugin_guest::ActionOutcome, String> {
+    let name = require_token(name)?;
     let flag = format!("--namespace={name}");
     run_kubectl(
         host,
@@ -121,5 +173,6 @@ pub(crate) fn switch_namespace(
             flag,
         ],
     )?;
+    invalidate_cache(host);
     Ok(switched_namespace_outcome(name))
 }

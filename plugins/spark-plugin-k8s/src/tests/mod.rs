@@ -1,3 +1,4 @@
+mod cache;
 mod fixtures;
 mod host;
 mod safety;
@@ -54,7 +55,7 @@ fn mock_host_reads_kubeconfig_bytes() {
     assert_eq!(active.badge.as_deref(), Some("● Active"));
     assert_eq!(
         host.reads.lock().expect("reads").clone(),
-        vec!["/Users/dev/.kube/config".to_owned()]
+        vec!["/workspace/dev/.kube/config".to_owned()]
     );
     host.canceled = true;
     assert!(run_query(&host, host::query("ctx")).unwrap().is_empty());
@@ -262,7 +263,8 @@ fn namespace_lines_and_forward_rows_keep_safe_actions() {
     let contexts = items_from_contexts(&parsed.contexts, "prod", "prod");
     assert_eq!(contexts[0].title, "prod");
     let snapshot = KubeSnapshot {
-        path: "/Users/dev/.kube/config".to_owned(),
+        path: "/workspace/dev/.kube/config".to_owned(),
+        display_path: "~/.kube/config".to_owned(),
         found: true,
         current_context: "prod".to_owned(),
         contexts: parsed.contexts,

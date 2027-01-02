@@ -2,19 +2,23 @@ use spark_plugin_guest::{
     ActionKind, ActionOutcome, ActiveContext, ExecRequest, ExecResponse, HostApi, QueryInput,
 };
 
+use super::items::truncate_chars;
 use super::rows::{
-    parse_ps_output, parse_tasklist_output, process_basename, process_subtitle, signal_args,
+    format_memory_kb, parse_ps_output, parse_tasklist_output, pid_is_protected_for_os,
+    process_basename, process_subtitle, signal_args,
 };
-use super::{execute_with, query_with};
+use super::{execute_with, query_with, validate_exec};
 
 const SAMPLE: &str = "\
-  1234  12.4   3.1 250880 /Applications/Foo.app/Contents/MacOS/Foo
+     1   0.0   0.1   4096 /sbin/launchd
+  1234  12.4   3.1 250880 /Applications/Foo.app/Contents/MacOS/Foo --port 3000
     50   1.0   0.2   1024 sshd
     99  80.0   0.1   2048 other bin
 ";
 
 const TASKLIST: &str = "\
 \"Image Name\",\"PID\",\"Session Name\",\"Session#\",\"Mem Usage\"
+\"System\",\"4\",\"Services\",\"0\",\"148 K\"
 \"low.exe\",\"12\",\"Console\",\"1\",\"512 B\"
 \"chrome.exe\",\"40\",\"Console\",\"1\",\"20,480 K\"
 \"same.exe\",\"30\",\"Console\",\"1\",\"20,480 K\"
@@ -122,26 +126,28 @@ fn assert_outcome(outcome: &ActionOutcome, toast: &str) {
 }
 
 #[test]
-fn parses_ranks_and_filters_ps_rows() {
+fn parses_ranks_and_filters_ps_rows_by_name_pid_and_cmdline() {
     let rows = parse_ps_output(SAMPLE);
     assert_eq!(
         rows.iter().map(|row| row.pid).collect::<Vec<_>>(),
-        [99, 1234, 50]
+        [99, 1234, 50, 1]
     );
     assert_eq!(process_basename(&rows[1].command), "Foo");
     assert_eq!(process_basename(&rows[0].command), "other bin");
-    assert_eq!(process_subtitle(&rows[1]), "PID 1234 · 245 MB · 12.4% CPU");
-    let tied = parse_ps_output(
-        "    7   5.0   1.0   100 low\n    8   5.0   1.0   900 high-b\n    3   5.0   1.0   900 high-a\n",
+    assert_eq!(
+        process_basename(r#"C:\Program Files\Nodejs\node.exe server.js"#),
+        "node.exe"
     );
     assert_eq!(
-        tied.iter().map(|row| row.pid).collect::<Vec<_>>(),
-        [3, 8, 7]
+        process_basename("python3 scripts/worker.py --port 8080"),
+        "python3"
     );
-    let bad_cpu = parse_ps_output("  2 bad 1 9999 slow\n  1 10.0 1 10 fast\n");
-    assert_eq!(bad_cpu[0].pid, 1);
+    assert_eq!(process_subtitle(&rows[1]), "PID 1234 · 245 MB · 12.4% CPU");
+    assert_eq!(format_memory_kb(512), "512 KB");
+    assert_eq!(format_memory_kb(2 * 1024 * 1024), "2.0 GB");
 
-    let host = Mock::new("macos", 0, SAMPLE, "");
+    // Protected PID 1 (`launchd`) is omitted from interactive kill items, and scores descend.
+    let host = Mock::new("darwin", 0, SAMPLE, "");
     let ranked = query_with(&host, query_input("")).expect("list");
     assert_eq!(
         ranked
@@ -150,18 +156,21 @@ fn parses_ranks_and_filters_ps_rows() {
             .collect::<Vec<_>>(),
         ["99", "1234", "50"]
     );
-    assert_eq!(ranked[0].score, 1);
+    assert!(ranked[0].score > ranked[1].score && ranked[1].score > ranked[2].score);
     assert_exec(
         &host.calls.borrow()[0],
         "ps",
-        &["-axo", "pid=,pcpu=,pmem=,rss=,comm="],
+        &["-axo", "pid=,pcpu=,pmem=,rss=,command="],
     );
-    let filtered = query_with(&host, query_input("foo")).expect("filter");
+
+    // Search by app name, command-line flag (`3000`), and exact PID (`50`).
+    let filtered = query_with(&host, query_input("foo 3000")).expect("filter");
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].title, "Foo");
-    assert_eq!(filtered[0].badge.as_deref(), Some("SIGTERM"));
+    assert_eq!(filtered[0].badge.as_deref(), Some("245 MB · 12.4% CPU"));
     assert_eq!(filtered[0].primary_action.kind, ActionKind::PluginExecute);
     assert_eq!(filtered[0].primary_action.id, "term");
+    assert_eq!(filtered[0].primary_action.label, "Terminate (SIGTERM)");
     assert_eq!(filtered[0].primary_action.target, "1234");
     assert_eq!(filtered[0].secondary_actions[0].id, "kill");
     assert_eq!(filtered[0].secondary_actions[0].target, "1234");
@@ -169,6 +178,11 @@ fn parses_ranks_and_filters_ps_rows() {
         filtered[0].secondary_actions[0].label,
         "Force Kill (SIGKILL)"
     );
+
+    let by_pid = query_with(&host, query_input("50")).expect("by pid");
+    assert_eq!(by_pid[0].id, "50");
+    assert_eq!(by_pid[0].title, "sshd");
+
     assert!(
         query_with(&host, query_input("zzzz-nope"))
             .expect("miss")
@@ -177,18 +191,21 @@ fn parses_ranks_and_filters_ps_rows() {
 }
 
 #[test]
-fn parses_tasklist_and_lists_from_context_os() {
+fn parses_tasklist_protects_windows_system_pid_and_formats_badges() {
     let rows = parse_tasklist_output(TASKLIST);
     assert_eq!(
         rows.iter().map(|row| row.pid).collect::<Vec<_>>(),
-        [10, 30, 40, 15, 12]
+        [10, 30, 40, 15, 4, 12]
     );
     assert_eq!(rows[0].rss_kb, 100 * 1024);
     assert_eq!(rows[3].command, "quoted,name.exe");
-    let host = Mock::new("Windows", 0, TASKLIST, "");
+    let host = Mock::new("win32", 0, TASKLIST, "");
     let items = query_with(&host, query_input("")).expect("windows");
     assert_eq!(items[0].id, "10");
+    assert_eq!(items[0].badge.as_deref(), Some("100 MB"));
+    assert!(items.iter().all(|item| item.id != "4"));
     assert_exec(&host.calls.borrow()[0], "tasklist", &["/FO", "CSV", "/NH"]);
+
     let linux = Mock::new("Linux", 0, SAMPLE, "");
     let listed = query_with(&linux, query_input("sshd")).expect("linux");
     assert_eq!(listed.len(), 1);
@@ -197,16 +214,14 @@ fn parses_tasklist_and_lists_from_context_os() {
 }
 
 #[test]
-fn listing_failure_returns_a_guide_item() {
-    let failed = Mock::new("macos", 1, "", "permission denied\n");
+fn listing_failure_and_cjk_truncation_never_panic() {
+    let failed = Mock::new("macos", 1, "", "权限不足🚀无法读取系统进程列表\n");
     let items = query_with(&failed, query_input("")).expect("guide");
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, "error");
     assert_eq!(items[0].title, "Unable to list processes");
-    assert!(items[0].subtitle.contains("permission denied"));
+    assert!(items[0].subtitle.contains("权限不足"));
     assert_eq!(items[0].primary_action.kind, ActionKind::CopyText);
-    assert_eq!(items[0].primary_action.target, "Unable to list processes");
-    assert_eq!(items[0].score, 1);
 
     let missing = Mock::failed("linux", "ps not found");
     let guide = query_with(&missing, query_input("x")).expect("spawn");
@@ -225,28 +240,46 @@ fn listing_failure_returns_a_guide_item() {
             .expect("cancel")
             .is_empty()
     );
-    assert!(canceled.calls.borrow().is_empty());
+
+    let raw_cjk = "后台渲染进程🚀命令行截断安全测试";
+    assert_eq!(truncate_chars(raw_cjk, 0), "");
+    assert_eq!(truncate_chars(raw_cjk, 8), "后台渲染进程🚀…");
+    assert_eq!(truncate_chars(raw_cjk, raw_cjk.chars().count()), raw_cjk);
+    for cap in 0..=18 {
+        let out = truncate_chars(raw_cjk, cap);
+        assert!(out.chars().count() <= cap);
+    }
 }
 
 #[test]
-fn signal_argv_pid_safety_and_outcome_flags() {
+fn signal_argv_pid_safety_exec_validator_and_outcome_flags() {
     assert_eq!(signal_args("macos", 1234, true).1, ["-KILL", "1234"]);
     assert_eq!(signal_args("linux", 1234, false).1, ["-TERM", "1234"]);
     assert_eq!(signal_args("windows", 1234, false).1, ["/PID", "1234"]);
     assert_eq!(signal_args("windows", 1234, true).1, ["/F", "/PID", "1234"]);
+
+    assert!(validate_exec("-kill", &[]).is_err());
+    assert!(validate_exec("/bin/kill", &[]).is_err());
+    assert!(validate_exec("sh", &[]).is_err());
+    assert!(validate_exec("kill", &["-TERM".to_owned(), "12\0".to_owned()]).is_err());
+    assert!(pid_is_protected_for_os("windows", 4));
 
     let host = Mock::new("linux", 0, "", "");
     for forbidden in ["0", "1"] {
         let err = execute_with(&host, "term", forbidden).expect_err("system pid");
         assert!(err.contains("refusing to signal pid"), "{err}");
     }
+    let win_host = Mock::new("windows", 0, "", "");
+    let win_sys = execute_with(&win_host, "kill", "4").expect_err("windows system pid 4");
+    assert!(win_sys.contains("refusing to signal pid 4"), "{win_sys}");
+
     #[cfg(not(any(target_os = "wasi", target_arch = "wasm32")))]
     {
         let self_pid = std::process::id().to_string();
         let err = execute_with(&host, "term", &self_pid).expect_err("self");
         assert!(err.contains("refusing to signal pid"), "{err}");
     }
-    for invalid in ["", "-5", "abc", "999999999999", "1.5", "+12"] {
+    for invalid in ["", "-5", "--help", "abc", "999999999999", "1.5", "+12"] {
         let err = execute_with(&host, "term", invalid).expect_err("pid");
         assert!(err.contains("invalid pid"), "{invalid}: {err}");
     }

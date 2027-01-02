@@ -30,6 +30,7 @@ pub(crate) fn launch_for_host(
     if host.is_canceled() {
         return Err("cancelled".to_owned());
     }
+    validate_argv(cli_argv)?;
     match os {
         HostOs::Macos => macos_terminal_command(MacTerminal::TerminalApp, cli_argv),
         HostOs::Linux => Ok(linux_terminal_command(&linux_terminal(host), cli_argv)),
@@ -38,6 +39,11 @@ pub(crate) fn launch_for_host(
 }
 
 pub(crate) fn spawn_launch(host: &impl HostApi, launch: &Launch) -> Result<(), String> {
+    let allow_empty_title = launch.program == "cmd"
+        && launch.args.len() >= 3
+        && launch.args[0] == "/C"
+        && launch.args[1] == "start";
+    crate::host_exec::validate_program_and_args(&launch.program, &launch.args, allow_empty_title)?;
     host.spawn_detached(&exec_request(launch))
 }
 

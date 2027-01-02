@@ -99,5 +99,6 @@ fn pod_secondary(pod: &PodRecord) -> Vec<ItemAction> {
         ActionKind::CopyText,
         pod.name.clone(),
     ));
+    actions.push(super::guides::refresh_action());
     actions
 }

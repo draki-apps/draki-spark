@@ -56,7 +56,7 @@ fn read_name(input: &str, index: &mut usize) -> Option<String> {
     while *index < bytes.len() && is_name_byte(bytes[*index]) {
         *index += 1;
     }
-    Some(input[start..*index].to_ascii_lowercase())
+    Some(input.get(start..*index)?.to_ascii_lowercase())
 }
 
 pub(super) fn is_name_byte(byte: u8) -> bool {
@@ -89,7 +89,7 @@ fn read_quoted(input: &str, mut index: usize, quote: u8) -> Option<(String, usiz
     if index >= bytes.len() {
         return None;
     }
-    Some((input[start..index].to_owned(), index + 1))
+    Some((input.get(start..index)?.to_owned(), index + 1))
 }
 
 fn read_unquoted(input: &str, mut index: usize) -> Option<(String, usize)> {
@@ -106,7 +106,7 @@ fn read_unquoted(input: &str, mut index: usize) -> Option<(String, usize)> {
     if start == index {
         return None;
     }
-    Some((input[start..index].to_owned(), index))
+    Some((input.get(start..index)?.to_owned(), index))
 }
 
 fn skip_ws(input: &str, mut index: usize) -> usize {
@@ -148,7 +148,18 @@ pub(super) fn is_void(name: &str) -> bool {
 pub(super) fn is_dropped(name: &str) -> bool {
     matches!(
         name,
-        "script" | "style" | "noscript" | "svg" | "nav" | "footer" | "aside" | "head"
+        "script"
+            | "style"
+            | "noscript"
+            | "svg"
+            | "nav"
+            | "footer"
+            | "aside"
+            | "head"
+            | "template"
+            | "iframe"
+            | "canvas"
+            | "object"
     )
 }
 

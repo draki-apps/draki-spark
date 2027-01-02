@@ -7,6 +7,8 @@ mod rank;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_rank;
 
 use spark_plugin_guest::{
     ActionOutcome, HostApi, PluginInfo, QueryInput, ResultItem, SparkGuestPlugin, WasmHost,

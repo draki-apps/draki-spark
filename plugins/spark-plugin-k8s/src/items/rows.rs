@@ -1,6 +1,6 @@
 use spark_plugin_guest::{ActionKind, ItemAction, ResultItem, Scorer, item_action};
 
-use super::guides::{empty_contexts_item, missing_config_item, no_match_item};
+use super::guides::{empty_contexts_item, missing_config_item, no_match_item, refresh_action};
 use crate::model::{
     ACTIVE_BADGE, ACTIVE_SCORE, KubeContext, KubeSnapshot, NAV_SCORE, PodRecord, ROW_SCORE,
 };
@@ -8,10 +8,10 @@ use crate::parse::is_safe_k8s_token;
 
 pub(crate) fn context_view(snapshot: &KubeSnapshot, filter: &str) -> Vec<ResultItem> {
     if !snapshot.found {
-        return vec![missing_config_item(&snapshot.path)];
+        return vec![missing_config_item(&snapshot.display_path)];
     }
     if snapshot.contexts.is_empty() {
-        return vec![empty_contexts_item(&snapshot.path)];
+        return vec![empty_contexts_item(&snapshot.display_path)];
     }
     items_from_contexts(&snapshot.contexts, &snapshot.current_context, filter)
 }
@@ -142,13 +142,16 @@ pub(crate) fn items_from_contexts(
             active.then(|| ACTIVE_BADGE.to_owned()),
             score,
             primary,
-            vec![item_action(
-                "copy-context",
-                "Copy Context Name",
-                "⌘C",
-                ActionKind::CopyText,
-                ctx.name.clone(),
-            )],
+            vec![
+                item_action(
+                    "copy-context",
+                    "Copy Context Name",
+                    "⌘C",
+                    ActionKind::CopyText,
+                    ctx.name.clone(),
+                ),
+                refresh_action(),
+            ],
         ));
     }
     if items.is_empty() {
@@ -226,13 +229,16 @@ pub(crate) fn items_from_namespaces(
             active.then(|| ACTIVE_BADGE.to_owned()),
             score,
             primary,
-            vec![item_action(
-                "copy-namespace",
-                "Copy Namespace",
-                "⌘C",
-                ActionKind::CopyText,
-                name.clone(),
-            )],
+            vec![
+                item_action(
+                    "copy-namespace",
+                    "Copy Namespace",
+                    "⌘C",
+                    ActionKind::CopyText,
+                    name.clone(),
+                ),
+                refresh_action(),
+            ],
         ));
     }
     if items.is_empty() {

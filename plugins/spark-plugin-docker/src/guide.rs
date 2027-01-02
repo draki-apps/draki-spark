@@ -29,10 +29,13 @@ pub(crate) fn empty_view_item(view: DockerView, filter: &str) -> ResultItem {
 pub(crate) fn daemon_guide(cli_name: &str, stderr: &str) -> ResultItem {
     let detail = stderr.trim();
     let lowered = detail.to_ascii_lowercase();
-    let title = if lowered.contains("cannot connect")
+    let title = if lowered.contains("permission denied") {
+        format!("{cli_name} socket permission denied — check Docker/Podman user permissions")
+    } else if lowered.contains("cannot connect")
         || lowered.contains("daemon")
         || lowered.contains("not running")
         || lowered.contains("connection refused")
+        || lowered.contains("podman machine")
     {
         format!("{cli_name} is not running — start Docker, OrbStack, or Podman")
     } else if detail.is_empty() {
@@ -41,7 +44,7 @@ pub(crate) fn daemon_guide(cli_name: &str, stderr: &str) -> ResultItem {
         format!("{cli_name} failed — check the engine and try again")
     };
     let subtitle = if detail.is_empty() {
-        "The engine did not return any details.".to_owned()
+        "Start Docker Desktop, OrbStack, Colima, or Podman, then press ⌘R to refresh.".to_owned()
     } else {
         truncate_chars(detail, 180)
     };
@@ -61,7 +64,13 @@ pub(crate) fn guide_item(title: &str, subtitle: &str) -> ResultItem {
         autocomplete: None,
         score: 1,
         primary_action: item_action("copy-guide", "Copy", "", ActionKind::CopyText, title),
-        secondary_actions: Vec::new(),
+        secondary_actions: vec![item_action(
+            "refresh",
+            "Refresh List",
+            "⌘R",
+            ActionKind::PluginExecute,
+            "refresh",
+        )],
         control: None,
     }
 }

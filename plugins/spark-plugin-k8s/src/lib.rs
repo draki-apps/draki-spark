@@ -3,6 +3,7 @@
 //! Data-only guest plugin. The native host draws the rows and runs allowlisted commands.
 
 mod actions;
+mod cache;
 mod execute;
 mod items;
 mod model;

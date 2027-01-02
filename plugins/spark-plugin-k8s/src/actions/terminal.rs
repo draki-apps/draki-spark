@@ -84,9 +84,13 @@ pub(crate) fn normalize_os(os: &str) -> HostOs {
 }
 
 fn program_available(host: &impl HostApi, program: &str) -> bool {
+    let args = vec!["--version".to_owned()];
+    if super::validate_exec_request(program, &args).is_err() {
+        return false;
+    }
     host.exec_command(&ExecRequest {
         program: program.to_owned(),
-        args: vec!["--version".to_owned()],
+        args,
         cwd: None,
         env: Vec::new(),
         stdin: None,
@@ -96,9 +100,13 @@ fn program_available(host: &impl HostApi, program: &str) -> bool {
 }
 
 fn windows_program_available(host: &impl HostApi, program: &str) -> bool {
+    let args = vec!["/C".to_owned(), "where".to_owned(), program.to_owned()];
+    if super::validate_exec_request("cmd", &args).is_err() {
+        return false;
+    }
     host.exec_command(&ExecRequest {
         program: "cmd".to_owned(),
-        args: vec!["/C".to_owned(), "where".to_owned(), program.to_owned()],
+        args,
         cwd: None,
         env: Vec::new(),
         stdin: None,

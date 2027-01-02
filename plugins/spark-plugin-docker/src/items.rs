@@ -19,28 +19,30 @@ pub(crate) fn container_items(
 ) -> Vec<ResultItem> {
     let mut scorer = Scorer::new(filter);
     let mut matched = Vec::new();
-    for row in rows {
+    for (idx, row) in rows.iter().enumerate() {
         let short = short_id(&row.id);
         let ports = mapped_port_summary(&row.ports);
-        if scorer
-            .score(&[
-                row.name.as_str(),
-                row.image.as_str(),
-                row.id.as_str(),
-                short.as_str(),
-                row.status.as_str(),
-                row.state.as_str(),
-                ports.as_str(),
-            ])
-            .is_some()
-        {
-            matched.push(row);
+        if let Some(relevance) = scorer.score(&[
+            row.name.as_str(),
+            row.image.as_str(),
+            row.id.as_str(),
+            short.as_str(),
+            row.status.as_str(),
+            row.state.as_str(),
+            ports.as_str(),
+        ]) {
+            matched.push((row, relevance, idx));
         }
     }
-    matched.sort_by_key(|row| state_rank(&row.state));
+    matched.sort_by(|left, right| {
+        state_rank(&left.0.state)
+            .cmp(&state_rank(&right.0.state))
+            .then_with(|| right.1.cmp(&left.1))
+            .then_with(|| left.2.cmp(&right.2))
+    });
     let mut seen = [0usize; 3];
     let mut items = Vec::with_capacity(matched.len());
-    for row in matched {
+    for (row, relevance, _) in matched {
         let rank = usize::from(state_rank(&row.state));
         let offset = seen[rank];
         seen[rank] += 1;
@@ -49,7 +51,8 @@ pub(crate) fn container_items(
             1 => PAUSED_SCORE,
             _ => EXITED_SCORE,
         };
-        items.push(container_item(row, cli_name, base - offset as i64));
+        let bonus = relevance.clamp(0, 9_000) * 100;
+        items.push(container_item(row, cli_name, base + bonus - offset as i64));
     }
     if items.is_empty() {
         items.push(empty_view_item(DockerView::Containers, filter));
@@ -59,26 +62,35 @@ pub(crate) fn container_items(
 
 pub(crate) fn image_items(rows: &[ImageRow], filter: &str, cli_name: &str) -> Vec<ResultItem> {
     let mut scorer = Scorer::new(filter);
-    let mut items = Vec::new();
-    for row in rows {
+    let mut matched = Vec::new();
+    for (idx, row) in rows.iter().enumerate() {
         let short = short_id(&row.id);
-        if scorer
-            .score(&[
-                row.reference.as_str(),
-                row.repository.as_str(),
-                row.tag.as_str(),
-                row.id.as_str(),
-                short.as_str(),
-            ])
-            .is_none()
-        {
-            continue;
+        if let Some(relevance) = scorer.score(&[
+            row.reference.as_str(),
+            row.repository.as_str(),
+            row.tag.as_str(),
+            row.id.as_str(),
+            short.as_str(),
+        ]) {
+            matched.push((row, relevance, idx));
         }
-        let score = IMAGE_SCORE - items.len() as i64;
+    }
+    matched.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.2.cmp(&right.2)));
+    let mut items = Vec::with_capacity(matched.len());
+    for (offset, (row, relevance, _)) in matched.into_iter().enumerate() {
+        let bonus = relevance.clamp(0, 9_000) * 100;
+        let score = IMAGE_SCORE + bonus - offset as i64;
         items.push(image_item(row, cli_name, score));
     }
     if items.is_empty() {
         items.push(empty_view_item(DockerView::Images, filter));
+    }
+    items
+}
+
+pub(crate) fn limit_items(mut items: Vec<ResultItem>, limit: u32) -> Vec<ResultItem> {
+    if limit > 0 {
+        items.truncate(limit as usize);
     }
     items
 }
@@ -97,7 +109,7 @@ fn container_item(row: &ContainerRow, cli_name: &str, score: i64) -> ResultItem 
         },
         &target,
     );
-    let secondary = if running {
+    let mut secondary = if running {
         vec![
             named_execute("stop", "Stop Container", "⌘.", &target),
             named_execute("restart", "Restart Container", "⇧⌘R", &target),
@@ -112,6 +124,7 @@ fn container_item(row: &ContainerRow, cli_name: &str, score: i64) -> ResultItem 
             copy_action("copy-id", "Copy Container ID", "⌘C", &row.id),
         ]
     };
+    secondary.push(named_execute("refresh", "Refresh List", "⌘R", "containers"));
     ResultItem {
         id: format!("{PLUGIN_ID}:container:{}", short_id(&row.id)),
         title: row.name.clone(),
@@ -146,6 +159,7 @@ fn image_item(row: &ImageRow, cli_name: &str, score: i64) -> ResultItem {
             copy_action("copy-image", "Copy Image Name", "⌘C", &reference),
             copy_action("copy-run", "Copy docker run Command", "⇧⌘C", &run_command),
             named_execute("rmi", "Remove Image", "⌘⌫", &reference),
+            named_execute("refresh", "Refresh List", "⌘R", "images"),
         ],
         control: None,
     }

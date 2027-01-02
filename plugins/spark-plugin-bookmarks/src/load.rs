@@ -2,6 +2,12 @@ use serde_json::Value;
 use spark_plugin_guest::HostApi;
 
 use super::Bookmark;
+use super::rank::{deduplicate, is_http_url};
+
+const MAX_FOLDER_DEPTH: usize = 32;
+const MAX_PROFILES_PER_ROOT: usize = 16;
+const MAX_SCANNED_BOOKMARKS: usize = 4_000;
+const CHROME_EPOCH_OFFSET_US: i64 = 11_644_473_600_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HostOs {
@@ -139,20 +145,32 @@ pub(crate) fn collect(host: &(impl HostApi + ?Sized)) -> Result<Vec<Bookmark>, S
         if host.is_canceled() {
             return Ok(Vec::new());
         }
-        if !allows(&enabled, id) {
+        if !allows(&enabled, id) || bookmarks.len() >= MAX_SCANNED_BOOKMARKS {
             continue;
         }
-        bookmarks.extend(chromium_tree(host, &dir, name));
+        bookmarks.extend(chromium_tree(
+            host,
+            &dir,
+            name,
+            MAX_SCANNED_BOOKMARKS.saturating_sub(bookmarks.len()),
+        ));
     }
     if allows(&enabled, "firefox") {
         for dir in firefox_roots(os, home) {
             if host.is_canceled() {
                 return Ok(Vec::new());
             }
-            bookmarks.extend(firefox_tree(host, &dir));
+            if bookmarks.len() >= MAX_SCANNED_BOOKMARKS {
+                break;
+            }
+            bookmarks.extend(firefox_tree(
+                host,
+                &dir,
+                MAX_SCANNED_BOOKMARKS.saturating_sub(bookmarks.len()),
+            ));
         }
     }
-    Ok(bookmarks)
+    Ok(deduplicate(bookmarks))
 }
 
 fn allows(enabled: &Value, id: &str) -> bool {
@@ -174,14 +192,27 @@ pub(crate) fn join_path(base: &str, rel: &str) -> String {
     }
 }
 
-fn chromium_tree(host: &(impl HostApi + ?Sized), dir: &str, browser: &str) -> Vec<Bookmark> {
+fn chromium_tree(
+    host: &(impl HostApi + ?Sized),
+    dir: &str,
+    browser: &str,
+    budget: usize,
+) -> Vec<Bookmark> {
+    if budget == 0 {
+        return Vec::new();
+    }
     let Ok(entries) = host.fs_list_dir(dir) else {
         return Vec::new();
     };
     let mut bookmarks = Vec::new();
+    let mut profiles_seen = 0_usize;
     for entry in entries {
         if !entry.is_dir || (entry.name != "Default" && !entry.name.starts_with("Profile ")) {
             continue;
+        }
+        profiles_seen += 1;
+        if profiles_seen > MAX_PROFILES_PER_ROOT || bookmarks.len() >= budget {
+            break;
         }
         let path = join_path(&entry.path, "Bookmarks");
         let Ok(bytes) = host.fs_read_bytes(&path) else {
@@ -190,7 +221,12 @@ fn chromium_tree(host: &(impl HostApi + ?Sized), dir: &str, browser: &str) -> Ve
         let Ok(text) = String::from_utf8(bytes) else {
             continue;
         };
-        bookmarks.extend(parse_chromium(&text, browser, &entry.name));
+        let remaining = budget.saturating_sub(bookmarks.len());
+        let mut parsed = parse_chromium(&text, browser, &entry.name);
+        if parsed.len() > remaining {
+            parsed.truncate(remaining);
+        }
+        bookmarks.extend(parsed);
     }
     bookmarks
 }
@@ -202,13 +238,23 @@ pub(crate) fn parse_chromium(text: &str, browser: &str, profile: &str) -> Vec<Bo
     let mut bookmarks = Vec::new();
     if let Some(roots) = value.get("roots").and_then(Value::as_object) {
         for root in roots.values() {
-            walk(root, "", browser, profile, &mut bookmarks);
+            walk(root, "", browser, profile, 0, &mut bookmarks);
         }
     }
     bookmarks
 }
 
-fn walk(node: &Value, folder: &str, browser: &str, profile: &str, out: &mut Vec<Bookmark>) {
+fn walk(
+    node: &Value,
+    folder: &str,
+    browser: &str,
+    profile: &str,
+    depth: usize,
+    out: &mut Vec<Bookmark>,
+) {
+    if depth > MAX_FOLDER_DEPTH || out.len() >= MAX_SCANNED_BOOKMARKS {
+        return;
+    }
     let Some(object) = node.as_object() else {
         return;
     };
@@ -218,18 +264,23 @@ fn walk(node: &Value, folder: &str, browser: &str, profile: &str, out: &mut Vec<
         if let Some(url) = object
             .get("url")
             .and_then(Value::as_str)
-            .filter(|url| !url.is_empty())
+            .map(str::trim)
+            .filter(|url| is_http_url(url))
         {
+            let last_used_us =
+                chromium_stamp(object, "date_last_used").max(chromium_stamp(object, "date_added"));
             out.push(Bookmark {
                 browser: browser.to_owned(),
                 profile: profile.to_owned(),
-                title: if name.is_empty() {
+                title: if name.trim().is_empty() {
                     url.to_owned()
                 } else {
                     name.to_owned()
                 },
                 url: url.to_owned(),
                 folder: folder.to_owned(),
+                last_used_us,
+                duplicate_count: 1,
             });
         }
         return;
@@ -243,30 +294,54 @@ fn walk(node: &Value, folder: &str, browser: &str, profile: &str, out: &mut Vec<
     };
     if let Some(children) = object.get("children").and_then(Value::as_array) {
         for child in children {
-            walk(child, &next, browser, profile, out);
+            if out.len() >= MAX_SCANNED_BOOKMARKS {
+                break;
+            }
+            walk(child, &next, browser, profile, depth + 1, out);
         }
     }
 }
 
-fn firefox_tree(host: &(impl HostApi + ?Sized), dir: &str) -> Vec<Bookmark> {
+fn chromium_stamp(object: &serde_json::Map<String, Value>, field: &str) -> i64 {
+    let raw = object
+        .get(field)
+        .and_then(Value::as_str)
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    if raw <= 0 {
+        0
+    } else {
+        raw.saturating_sub(CHROME_EPOCH_OFFSET_US).max(0)
+    }
+}
+
+fn firefox_tree(host: &(impl HostApi + ?Sized), dir: &str, budget: usize) -> Vec<Bookmark> {
+    if budget == 0 {
+        return Vec::new();
+    }
     let Ok(entries) = host.fs_list_dir(dir) else {
         return Vec::new();
     };
     let mut bookmarks = Vec::new();
-    for entry in entries {
-        if !entry.is_dir {
+    for entry in entries.into_iter().take(MAX_PROFILES_PER_ROOT) {
+        if !entry.is_dir || bookmarks.len() >= budget {
             continue;
         }
         let db = join_path(&entry.path, "places.sqlite");
         let Ok(raw) = host.fs_sqlite_query(&db, FIREFOX_SQL, "[]") else {
             continue;
         };
-        bookmarks.extend(rows_to_bookmarks(&raw, &entry.name));
+        let remaining = budget.saturating_sub(bookmarks.len());
+        let mut parsed = rows_to_bookmarks(&raw, &entry.name);
+        if parsed.len() > remaining {
+            parsed.truncate(remaining);
+        }
+        bookmarks.extend(parsed);
     }
     bookmarks
 }
 
-const FIREFOX_SQL: &str = "SELECT IFNULL(b.title, ''), IFNULL(p.url, ''), IFNULL(parent.title, '') FROM moz_bookmarks b JOIN moz_places p ON p.id = b.fk LEFT JOIN moz_bookmarks parent ON parent.id = b.parent WHERE b.type = 1 AND IFNULL(p.url, '') NOT LIKE 'place:%' AND IFNULL(b.title, '') != ''";
+const FIREFOX_SQL: &str = "SELECT IFNULL(b.title, ''), IFNULL(p.url, ''), IFNULL(parent.title, '') FROM moz_bookmarks b JOIN moz_places p ON p.id = b.fk LEFT JOIN moz_bookmarks parent ON parent.id = b.parent WHERE b.type = 1 AND IFNULL(p.url, '') NOT LIKE 'place:%' AND IFNULL(b.title, '') != '' LIMIT 4000";
 
 fn rows_to_bookmarks(raw: &str, profile: &str) -> Vec<Bookmark> {
     let Ok(rows) = serde_json::from_str::<Vec<Vec<String>>>(raw) else {
@@ -274,9 +349,9 @@ fn rows_to_bookmarks(raw: &str, profile: &str) -> Vec<Bookmark> {
     };
     rows.into_iter()
         .filter_map(|row| {
-            let title = row.first()?.clone();
-            let url = row.get(1)?.clone();
-            if title.is_empty() || url.is_empty() || url.starts_with("place:") {
+            let title = row.first()?.trim().to_owned();
+            let url = row.get(1)?.trim().to_owned();
+            if title.is_empty() || !is_http_url(&url) {
                 return None;
             }
             Some(Bookmark {
@@ -285,6 +360,8 @@ fn rows_to_bookmarks(raw: &str, profile: &str) -> Vec<Bookmark> {
                 title,
                 url,
                 folder: row.get(2).cloned().unwrap_or_default(),
+                last_used_us: 0,
+                duplicate_count: 1,
             })
         })
         .collect()
