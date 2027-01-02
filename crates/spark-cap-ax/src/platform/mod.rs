@@ -1,5 +1,4 @@
-#[cfg(target_os = "linux")]
-use std::time::Duration;
+use std::sync::OnceLock;
 
 use spark_plugin_sdk::macos_ax::{AxCallError, PlatformAccess};
 
@@ -8,58 +7,60 @@ use crate::types::{AxRect, DisplayInfo};
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod linux_gnome;
 #[cfg(any(target_os = "linux", test))]
+mod linux_gnome_parse;
+#[cfg(any(target_os = "linux", test))]
 pub(crate) mod linux_x11;
+#[cfg(any(target_os = "linux", test))]
+mod linux_x11_parse;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod stub;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod subprocess;
 #[cfg(any(target_os = "windows", test))]
 pub(crate) mod windows;
 #[cfg(target_os = "windows")]
 mod windows_ffi;
+#[cfg(any(target_os = "windows", test))]
+mod windows_geom;
 
+#[cfg(test)]
+mod hardening_tests;
 #[cfg(test)]
 mod tests;
 
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{bundle_id, copy_cg_records};
-
 #[cfg(target_os = "linux")]
-const LINUX_CMD_TIMEOUT: Duration = Duration::from_millis(600);
+pub(crate) use subprocess::run_linux_cmd;
 
-#[cfg(target_os = "linux")]
-pub(crate) fn run_linux_cmd(program: &str, args: &[&str]) -> Option<String> {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "linux", test)),
+    allow(dead_code)
+)]
+pub(crate) fn own_exe_name() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_default()
+    })
+    .as_str()
+}
 
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
-    });
-    let started = std::time::Instant::now();
-    let ok = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) if started.elapsed() >= LINUX_CMD_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(8)),
-            Err(_) => break false,
-        }
-    };
-    let out = reader.join().ok()?;
-    ok.then(|| String::from_utf8_lossy(&out).into_owned())
+#[cfg(any(target_os = "windows", test))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn own_exe_stem() -> &'static str {
+    static STEM: OnceLock<String> = OnceLock::new();
+    STEM.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_default()
+    })
+    .as_str()
 }
 
 pub(crate) fn window_platform_access() -> PlatformAccess {

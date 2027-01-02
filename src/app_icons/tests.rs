@@ -9,10 +9,7 @@ use super::linux::{LinuxIconTarget, render_with_search_dirs};
 use super::macos::resolve_app_bundle;
 use super::png::{bgra_to_rgba_in_place, encode_rgba_png};
 use super::windows::normalize_windows_target_path;
-use super::{
-    cache_key, cached_app_icon, icon_cache, is_png_file, prefetch_action_icons,
-    resolve_action_icon_path,
-};
+use super::{cache_key, cached_app_icon, icon_cache, is_png_file, resolve_action_icon_path};
 
 const TINY_PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -67,18 +64,25 @@ fn resolves_app_bundle_and_rejects_non_apps() {
 
 #[test]
 fn action_icons_memoize_lock_free_and_preserve_fallbacks() {
-    for key in ["copy", "copy-absolute", "filename", "folder", ""] {
+    for key in ["copy", "copy-absolute", "filename", "folder", "", "FINDER"] {
         assert!(resolve_action_icon_path(key).is_empty());
     }
     let finder = resolve_action_icon_path("finder");
-    let _ = (
-        resolve_action_icon_path("vscode"),
-        resolve_action_icon_path("terminal"),
-    );
-    let _held = icon_cache().lock().expect("icon cache mutex");
-    assert_eq!(resolve_action_icon_path("finder"), finder);
-    drop(_held);
-    prefetch_action_icons();
+    let vscode = resolve_action_icon_path("vscode");
+    let terminal = resolve_action_icon_path("terminal");
+    #[cfg(target_os = "macos")]
+    if Path::new("/System/Library/CoreServices/Finder.app").is_dir() {
+        assert!(is_png_file(Path::new(&finder)));
+    }
+    for path in [&finder, &vscode, &terminal] {
+        assert!(path.is_empty() || Path::new(path).is_file(), "{path}");
+    }
+    {
+        let _held = icon_cache().write().expect("icon cache rwlock");
+        assert_eq!(resolve_action_icon_path("finder"), finder);
+        assert_eq!(resolve_action_icon_path("vscode"), vscode);
+        assert_eq!(resolve_action_icon_path("terminal"), terminal);
+    }
 }
 
 #[cfg(unix)]

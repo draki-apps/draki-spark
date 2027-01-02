@@ -45,11 +45,27 @@ pub fn list_open_tabs(enabled: EnabledBrowsers) -> Vec<BrowserTab> {
     }
     #[cfg(target_os = "macos")]
     let mut tabs = {
-        let mut collected = Vec::new();
-        for spec in browsers_to_query(enabled) {
-            collected.extend(platform::list_tabs(*spec));
+        let specs = browsers_to_query(enabled);
+        match specs.as_slice() {
+            [] => Vec::new(),
+            [only] => platform::list_tabs(**only),
+            many => std::thread::scope(|scope| {
+                let handles: Vec<_> = many
+                    .iter()
+                    .map(|spec| {
+                        let s = **spec;
+                        scope.spawn(move || platform::list_tabs(s))
+                    })
+                    .collect();
+                let mut collected = Vec::new();
+                for handle in handles {
+                    if let Ok(found) = handle.join() {
+                        collected.extend(found);
+                    }
+                }
+                collected
+            }),
         }
-        collected
     };
     #[cfg(not(target_os = "macos"))]
     let mut tabs = platform::list_open_tabs(enabled);

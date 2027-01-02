@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use serde::Deserialize;
 
 use crate::catalog::{ActiveBrowserTab, BrowserTab};
-use crate::parse::usable_page_url;
+use crate::parse::{sanitize_page_url, sanitize_tab_title};
 
 pub(crate) const MOZLZ4_MAGIC: &[u8; 8] = b"mozLz40\0";
 pub(crate) const MAX_MOZLZ4_COMPRESSED_BYTES: u64 = 16 * 1024 * 1024;
@@ -220,10 +220,9 @@ pub(crate) fn parse_firefox_sessionstore_json(json: &str) -> Vec<BrowserTab> {
             } else {
                 continue;
             };
-            let url = entry.url.trim();
-            if !usable_page_url(url) {
+            let Some(url) = sanitize_page_url(&entry.url) else {
                 continue;
-            }
+            };
             emitted_in_window = emitted_in_window.saturating_add(1);
             let is_active = (win_zero + 1 == selected_win) && (tab_zero + 1 == selected_tab);
             tabs.push(BrowserTab {
@@ -232,7 +231,7 @@ pub(crate) fn parse_firefox_sessionstore_json(json: &str) -> Vec<BrowserTab> {
                 bundle_id: FIREFOX_BUNDLE_ID.to_owned(),
                 window_index,
                 tab_index: emitted_in_window,
-                title: entry.title.trim_matches(['\r', '\n']).to_owned(),
+                title: sanitize_tab_title(&entry.title),
                 url: url.to_owned(),
                 is_active,
             });
@@ -248,8 +247,8 @@ pub(crate) fn read_mozlz4_tabs(path: &Path) -> Option<Vec<BrowserTab>> {
     }
     let compressed = std::fs::read(path).ok()?;
     let decompressed = decompress_mozlz4(&compressed).ok()?;
-    let json = std::str::from_utf8(&decompressed).ok()?;
-    Some(parse_firefox_sessionstore_json(json))
+    let json = String::from_utf8_lossy(&decompressed);
+    Some(parse_firefox_sessionstore_json(&json))
 }
 
 /// Scans a Firefox `Profiles` root directory for the freshest live `recovery.jsonlz4`

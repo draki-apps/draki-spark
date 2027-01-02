@@ -123,47 +123,58 @@ pub(crate) fn resolve_focus(
 
 /// Case-insensitive rank. An empty query keeps the original order. Non-matches are dropped.
 pub fn rank_windows(windows: &[WindowInfo], query: &str) -> Vec<WindowInfo> {
-    let query = query.trim();
-    if query.is_empty() {
+    let needle = query.trim();
+    if needle.is_empty() {
         return windows.to_vec();
     }
-    let needle = query.to_ascii_lowercase();
-    let mut scored: Vec<(i64, usize, WindowInfo)> = windows
+    let mut scored: Vec<(i64, usize)> = windows
         .iter()
         .enumerate()
-        .filter_map(|(index, window)| {
-            let score = score_window(window, &needle)?;
-            Some((score, index, window.clone()))
-        })
+        .filter_map(|(index, window)| score_window(window, needle).map(|score| (score, index)))
         .collect();
-    scored.sort_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
-    scored.into_iter().map(|(_, _, window)| window).collect()
+    scored.sort_unstable_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
+    scored
+        .into_iter()
+        .map(|(_, index)| windows[index].clone())
+        .collect()
 }
 
 fn score_window(window: &WindowInfo, needle: &str) -> Option<i64> {
-    let title = window.title.to_ascii_lowercase();
-    let app = window.app_name.to_ascii_lowercase();
-    let bundle = window.bundle_id.to_ascii_lowercase();
     let mut best = None;
     let bump = |best: &mut Option<i64>, value: i64| {
         *best = Some(best.unwrap_or(0).max(value));
     };
-    if title == needle {
+    if window.title.eq_ignore_ascii_case(needle) {
         bump(&mut best, 1_000_000);
-    } else if title.starts_with(needle) {
+    } else if starts_with_ignore_ascii_case(&window.title, needle) {
         bump(&mut best, 800_000);
-    } else if title.contains(needle) {
+    } else if contains_ignore_ascii_case(&window.title, needle) {
         bump(&mut best, 600_000);
     }
-    if app == needle {
+    if window.app_name.eq_ignore_ascii_case(needle) {
         bump(&mut best, 500_000);
-    } else if app.contains(needle) {
+    } else if contains_ignore_ascii_case(&window.app_name, needle) {
         bump(&mut best, 400_000);
     }
-    if !bundle.is_empty() && bundle.contains(needle) {
+    if !window.bundle_id.is_empty() && contains_ignore_ascii_case(&window.bundle_id, needle) {
         bump(&mut best, 200_000);
     }
     best
+}
+
+fn starts_with_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    haystack
+        .as_bytes()
+        .get(..needle.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    needle.is_empty()
+        || haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
@@ -222,11 +233,9 @@ fn cg_window_is_candidate(window: &CgRecord, self_pid: u32, self_names: &[&str])
 
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn ax_window_listed(window: &AxWindow) -> bool {
-    if is_decoration_title(&window.title) {
-        return false;
-    }
-    let subrole = window.subrole.to_ascii_lowercase();
-    !subrole.contains("separator") && !subrole.contains("decorative")
+    !is_decoration_title(&window.title)
+        && !contains_ignore_ascii_case(&window.subrole, "separator")
+        && !contains_ignore_ascii_case(&window.subrole, "decorative")
 }
 
 pub(crate) fn is_own_process(pid: i32, app_name: &str, self_pid: u32, self_names: &[&str]) -> bool {

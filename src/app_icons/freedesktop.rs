@@ -229,8 +229,12 @@ fn find_in_pixmaps(pixmap_roots: &[PathBuf], stem: &str, original: &str) -> Opti
 
 fn strip_icon_ext(name: &str) -> &str {
     for ext in [".png", ".svg", ".xpm"] {
-        if name.len() > ext.len() && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext) {
-            return &name[..name.len() - ext.len()];
+        if let Some(split) = name.len().checked_sub(ext.len()).filter(|&idx| idx > 0)
+            && name
+                .get(split..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(ext))
+        {
+            return &name[..split];
         }
     }
     name

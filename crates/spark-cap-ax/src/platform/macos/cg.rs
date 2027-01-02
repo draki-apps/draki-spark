@@ -15,18 +15,23 @@ pub(crate) fn copy_cg_records() -> Vec<CgRecord> {
         return Vec::new();
     }
     let count = cf::array_len(list.as_ptr().cast_const()).min(10_000);
-    let mut windows = Vec::with_capacity(count);
+    let mut windows = Vec::new();
     for index in 0..count {
         let dict = cf::array_at(list.as_ptr().cast_const(), index);
         if !cf::is_type(dict, unsafe { link::CFDictionaryGetTypeID() }) {
             continue;
         }
+        let layer = dict_i32(dict, unsafe { link::kCGWindowLayer }).unwrap_or(i32::MAX);
+        let pid = dict_i32(dict, unsafe { link::kCGWindowOwnerPID }).unwrap_or(-1);
+        if layer != 0 || pid <= 0 {
+            continue;
+        }
         windows.push(CgRecord {
             window_id: dict_u32(dict, unsafe { link::kCGWindowNumber }),
-            pid: dict_i32(dict, unsafe { link::kCGWindowOwnerPID }).unwrap_or(-1),
+            pid,
             owner: dict_string(dict, unsafe { link::kCGWindowOwnerName }),
             title: dict_string(dict, unsafe { link::kCGWindowName }),
-            layer: dict_i32(dict, unsafe { link::kCGWindowLayer }).unwrap_or(i32::MAX),
+            layer,
             onscreen: cf::bool_from_cf(cf::dict_get(dict, unsafe { link::kCGWindowIsOnscreen }))
                 .unwrap_or(false),
             alpha: cf::f64_from_cf(cf::dict_get(dict, unsafe { link::kCGWindowAlpha }))

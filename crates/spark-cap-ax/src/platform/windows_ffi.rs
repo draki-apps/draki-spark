@@ -110,16 +110,6 @@ pub(super) fn query_exe_path(pid: u32) -> Option<String> {
     (ok != 0 && len > 0).then(|| String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]))
 }
 
-pub(super) fn exe_stem(path: &str) -> Option<String> {
-    let base = path.rsplit(['\\', '/']).find(|s| !s.is_empty())?;
-    let stem = if base.len() > 4 && base[base.len() - 4..].eq_ignore_ascii_case(".exe") {
-        &base[..base.len() - 4]
-    } else {
-        base
-    };
-    (!stem.trim().is_empty()).then(|| stem.trim().to_owned())
-}
-
 pub(super) fn activate_hwnd_foreground(hwnd: isize) {
     unsafe {
         let cmd = if IsIconic(hwnd) != 0 {

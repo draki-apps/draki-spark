@@ -4,6 +4,7 @@
 //! runtime) outside the global cache mutex and is memoized so subsequent queries
 //! hit in-memory or on-disk PNG caches directly.
 
+mod cache;
 mod freedesktop;
 mod linux;
 mod macos;
@@ -13,15 +14,18 @@ mod win32;
 mod windows;
 
 #[cfg(test)]
+mod cache_tests;
+#[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime};
+
+use cache::IconCache;
 
 pub(super) const SUBPROCESS_TIMEOUT: Duration = Duration::from_secs(2);
 const SUBPROCESS_POLL_START: Duration = Duration::from_millis(2);
@@ -79,33 +83,64 @@ fn platform_action_icon(icon_key: &str) -> String {
 }
 
 pub fn cached_app_icon(path: &str) -> String {
-    let Some(target) = PlatformTarget::resolve(path) else {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let now = Instant::now();
+    {
+        let cache = icon_cache().read().expect("app icon cache rwlock poisoned");
+        if let Some(hit) = cache.get(trimmed, now) {
+            return hit.to_owned();
+        }
+    }
+    let Some(target) = PlatformTarget::resolve(trimmed) else {
+        let mut cache = icon_cache()
+            .write()
+            .expect("app icon cache rwlock poisoned");
+        cache.insert_miss(trimmed.to_owned(), Instant::now());
         return String::new();
     };
-    let key = target.cache_lookup_key();
-    if let Some(hit) = icon_cache()
-        .lock()
-        .expect("app icon cache mutex poisoned")
-        .get(&key)
-        .cloned()
-    {
-        return hit;
+    let canonical_key = target.cache_lookup_key();
+    if canonical_key != trimmed {
+        let canonical_hit = {
+            let cache = icon_cache().read().expect("app icon cache rwlock poisoned");
+            cache.get(&canonical_key, now).map(str::to_owned)
+        };
+        if let Some(owned) = canonical_hit {
+            let mut cache = icon_cache()
+                .write()
+                .expect("app icon cache rwlock poisoned");
+            if owned.is_empty() {
+                cache.insert_miss(trimmed.to_owned(), Instant::now());
+                return String::new();
+            }
+            return cache.insert_hit(trimmed.to_owned(), owned);
+        }
     }
-    // Render outside the global mutex so concurrent lookups never serialize behind OS extractors.
+    // Render outside the global lock so concurrent lookups never serialize behind OS extractors.
     let rendered = target.render().unwrap_or_default();
-    let mut cache = icon_cache().lock().expect("app icon cache mutex poisoned");
-    if let Some(existing) = cache.get(&key)
-        && !existing.is_empty()
-    {
-        return existing.clone();
+    let settled_at = Instant::now();
+    let mut cache = icon_cache()
+        .write()
+        .expect("app icon cache rwlock poisoned");
+    if rendered.is_empty() {
+        if canonical_key != trimmed {
+            cache.insert_miss(canonical_key, settled_at);
+        }
+        cache.insert_miss(trimmed.to_owned(), settled_at);
+        cache.positive_value(trimmed).unwrap_or_default()
+    } else if canonical_key != trimmed {
+        let canonical = cache.insert_hit(canonical_key, rendered);
+        cache.insert_hit(trimmed.to_owned(), canonical)
+    } else {
+        cache.insert_hit(trimmed.to_owned(), rendered)
     }
-    cache.insert(key, rendered.clone());
-    rendered
 }
 
-pub(super) fn icon_cache() -> &'static Mutex<HashMap<String, String>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+fn icon_cache() -> &'static RwLock<IconCache> {
+    static CACHE: OnceLock<RwLock<IconCache>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(IconCache::new()))
 }
 
 enum PlatformTarget {

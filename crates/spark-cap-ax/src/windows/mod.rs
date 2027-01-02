@@ -99,9 +99,9 @@ fn load_platform_windows() -> Result<Vec<WindowInfo>, AxCallError> {
 fn load_macos_rows() -> Vec<WindowInfo> {
     let cg = crate::platform::copy_cg_records();
     let self_pid = std::process::id();
-    let names = own_names();
-    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let candidates = filter::candidate_apps(&cg, self_pid, &refs);
+    let own = crate::platform::own_exe_name();
+    let refs: &[&str] = if own.is_empty() { &[] } else { &[own] };
+    let candidates = filter::candidate_apps(&cg, self_pid, refs);
     let started = std::time::Instant::now();
     let mut apps = Vec::new();
     let mut bundles = HashMap::new();
@@ -120,21 +120,7 @@ fn load_macos_rows() -> Vec<WindowInfo> {
         bundles.insert(pid, crate::platform::bundle_id(pid));
         apps.push(app);
     }
-    filter::assemble(&cg, &apps, &bundles, self_pid, &refs)
-}
-
-#[cfg(target_os = "macos")]
-fn own_names() -> Vec<String> {
-    let mut names = Vec::new();
-    if let Ok(path) = std::env::current_exe()
-        && let Some(file) = path.file_name()
-    {
-        let name = file.to_string_lossy().into_owned();
-        if !name.is_empty() {
-            names.push(name);
-        }
-    }
-    names
+    filter::assemble(&cg, &apps, &bundles, self_pid, refs)
 }
 
 #[cfg(test)]

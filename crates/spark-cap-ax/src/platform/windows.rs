@@ -1,149 +1,21 @@
 #[cfg(target_os = "windows")]
 use spark_plugin_sdk::macos_ax::AxCallError;
 
+pub(crate) use super::windows_geom::{
+    WS_CHILD, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WinRect, compensate_dwm_frame,
+    display_info_from_monitor, exe_stem, is_win32_shell_class, should_list_win32_window,
+    visible_ax_from_win_rects,
+};
 #[cfg(target_os = "windows")]
 use crate::WindowInfo;
-use crate::types::{AxRect, DisplayInfo, ScreenRect};
-
-pub(crate) const WS_CHILD: u32 = 0x4000_0000;
-pub(crate) const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
-pub(crate) const WS_EX_APPWINDOW: u32 = 0x0004_0000;
-pub(crate) const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct WinRect {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-}
-
-impl WinRect {
-    pub(crate) const fn width(self) -> i32 {
-        self.right - self.left
-    }
-
-    pub(crate) const fn height(self) -> i32 {
-        self.bottom - self.top
-    }
-
-    pub(crate) const fn is_non_empty(self) -> bool {
-        self.right > self.left && self.bottom > self.top
-    }
-}
-
-pub(crate) fn should_list_win32_window(
-    visible: bool,
-    cloaked: u32,
-    style: u32,
-    ex_style: u32,
-    has_owner: bool,
-) -> bool {
-    if !visible || cloaked != 0 || (style & WS_CHILD) != 0 {
-        return false;
-    }
-    if (ex_style & WS_EX_APPWINDOW) != 0 {
-        return true;
-    }
-    (ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) == 0 && !has_owner
-}
-
-pub(crate) fn is_win32_shell_class(class_name: &str) -> bool {
-    matches!(
-        class_name.trim(),
-        "Progman"
-            | "WorkerW"
-            | "Shell_TrayWnd"
-            | "Shell_SecondaryTrayWnd"
-            | "MultitaskingViewFrame"
-            | "ForegroundStaging"
-    )
-}
-
-/// Compensates `target` (visible screen frame) for Windows 10/11 DWM invisible resize borders
-/// (`DWMWA_EXTENDED_FRAME_BOUNDS` vs `GetWindowRect`) so tiled windows sit flush without gaps.
-pub(crate) fn compensate_dwm_frame(
-    target: AxRect,
-    outer: WinRect,
-    extended: Option<WinRect>,
-) -> WinRect {
-    let tx = target.x.round() as i32;
-    let ty = target.y.round() as i32;
-    let tw = (target.width.round() as i32).max(1);
-    let th = (target.height.round() as i32).max(1);
-    let Some(ext) = extended.filter(|r| r.is_non_empty() && outer.is_non_empty()) else {
-        return WinRect {
-            left: tx,
-            top: ty,
-            right: tx + tw,
-            bottom: ty + th,
-        };
-    };
-    let pad_left = (ext.left - outer.left).clamp(-64, 64);
-    let pad_top = (ext.top - outer.top).clamp(-64, 64);
-    let pad_right = (outer.right - ext.right).clamp(-64, 64);
-    let pad_bottom = (outer.bottom - ext.bottom).clamp(-64, 64);
-    let out_w = (tw + pad_left + pad_right).max(1);
-    let out_h = (th + pad_top + pad_bottom).max(1);
-    let left = tx - pad_left;
-    let top = ty - pad_top;
-    WinRect {
-        left,
-        top,
-        right: left + out_w,
-        bottom: top + out_h,
-    }
-}
-
-pub(crate) fn visible_ax_from_win_rects(
-    outer: WinRect,
-    extended: Option<WinRect>,
-) -> Option<AxRect> {
-    let chosen = extended
-        .filter(|r| r.is_non_empty())
-        .or_else(|| outer.is_non_empty().then_some(outer))?;
-    Some(AxRect {
-        x: f64::from(chosen.left),
-        y: f64::from(chosen.top),
-        width: f64::from(chosen.width()),
-        height: f64::from(chosen.height()),
-    })
-}
-
-pub(crate) fn display_info_from_monitor(
-    id: u32,
-    monitor: WinRect,
-    work: WinRect,
-    primary: bool,
-    primary_height: f64,
-) -> Option<DisplayInfo> {
-    if !monitor.is_non_empty() || !work.is_non_empty() || primary_height <= 0.0 {
-        return None;
-    }
-    let to_screen = |r: WinRect| ScreenRect {
-        x: f64::from(r.left),
-        y: primary_height - f64::from(r.bottom),
-        width: f64::from(r.width()),
-        height: f64::from(r.height()),
-    };
-    Some(DisplayInfo {
-        id,
-        primary,
-        scale: 1.0,
-        frame: to_screen(monitor),
-        visible_frame: to_screen(work),
-        visible_ax: AxRect {
-            x: f64::from(work.left),
-            y: f64::from(work.top),
-            width: f64::from(work.width()),
-            height: f64::from(work.height()),
-        },
-    })
-}
+#[cfg(target_os = "windows")]
+use crate::types::{AxRect, DisplayInfo};
 
 #[cfg(target_os = "windows")]
 mod win32_impl {
+    use std::collections::HashMap;
+
+    use super::super::own_exe_stem;
     use super::super::windows_ffi::*;
     use super::*;
     use crate::windows::filter::{is_decoration_title, is_own_process, is_system_chrome};
@@ -153,32 +25,39 @@ mod win32_impl {
         info: WindowInfo,
     }
 
+    struct EnumState {
+        entries: Vec<RawEntry>,
+        exe_cache: HashMap<u32, String>,
+    }
+
     fn collect_entries() -> Vec<RawEntry> {
         unsafe extern "system" fn visit(hwnd: isize, lparam: isize) -> i32 {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 if lparam == 0 {
                     return 0;
                 }
-                let out = unsafe { &mut *(lparam as *mut Vec<RawEntry>) };
-                if let Some(entry) = unsafe { inspect_hwnd(hwnd) } {
-                    out.push(entry);
+                let state = unsafe { &mut *(lparam as *mut EnumState) };
+                if let Some(entry) = unsafe { inspect_hwnd(hwnd, &mut state.exe_cache) } {
+                    state.entries.push(entry);
                 }
                 1
             }))
             .unwrap_or(0)
         }
-        let mut raw = Vec::<RawEntry>::new();
+        let mut state = EnumState {
+            entries: Vec::new(),
+            exe_cache: HashMap::new(),
+        };
         unsafe {
-            let _ = EnumWindows(visit, (&raw mut raw) as isize);
+            let _ = EnumWindows(visit, (&raw mut state) as isize);
         }
         let self_pid = std::process::id();
-        let own = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
-            .unwrap_or_default();
-        let own_refs: &[&str] = if own.is_empty() { &[] } else { &[own.as_str()] };
-        let mut per_pid = std::collections::HashMap::<i32, usize>::new();
-        raw.into_iter()
+        let own = own_exe_stem();
+        let own_refs: &[&str] = if own.is_empty() { &[] } else { &[own] };
+        let mut per_pid = HashMap::<i32, usize>::new();
+        state
+            .entries
+            .into_iter()
             .filter(|e| {
                 !is_own_process(e.info.pid, &e.info.app_name, self_pid, own_refs)
                     && !is_system_chrome(&e.info.app_name)
@@ -192,7 +71,7 @@ mod win32_impl {
             .collect()
     }
 
-    unsafe fn inspect_hwnd(hwnd: isize) -> Option<RawEntry> {
+    unsafe fn inspect_hwnd(hwnd: isize, exe_cache: &mut HashMap<u32, String>) -> Option<RawEntry> {
         let visible = unsafe { IsWindowVisible(hwnd) != 0 };
         let mut cloaked = 0u32;
         let _ = unsafe {
@@ -219,7 +98,10 @@ mod win32_impl {
         let mut raw_pid = 0u32;
         let _ = unsafe { GetWindowThreadProcessId(hwnd, &raw mut raw_pid) };
         let pid = i32::try_from(raw_pid).ok().filter(|p| *p > 0)?;
-        let bundle_id = query_exe_path(raw_pid).unwrap_or_default();
+        let bundle_id = exe_cache
+            .entry(raw_pid)
+            .or_insert_with(|| query_exe_path(raw_pid).unwrap_or_default())
+            .clone();
         let app_name = exe_stem(&bundle_id).unwrap_or_else(|| title.clone());
         Some(RawEntry {
             hwnd,

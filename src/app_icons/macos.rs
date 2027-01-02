@@ -43,15 +43,18 @@ pub(super) fn resolve_target(path: &str) -> Option<PathBuf> {
 }
 
 pub(super) fn resolve_app_bundle(path: &str) -> Option<PathBuf> {
+    const INNER_MARKER: &[u8] = b".app/contents/macos/";
     let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if trimmed.len() < 4 {
         return None;
     }
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.ends_with(".app") {
+    let bytes = trimmed.as_bytes();
+    if bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".app") {
         return Some(PathBuf::from(trimmed));
     }
-    let idx = lower.find(".app/contents/macos/")?;
+    let idx = bytes
+        .windows(INNER_MARKER.len())
+        .position(|window| window.eq_ignore_ascii_case(INNER_MARKER))?;
     Some(PathBuf::from(&trimmed[..idx + ".app".len()]))
 }
 

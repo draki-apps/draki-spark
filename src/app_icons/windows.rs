@@ -124,9 +124,12 @@ fn extract_command_target(raw: &str) -> Option<&str> {
     {
         return Some(before.trim());
     }
-    let lower = trimmed.to_ascii_lowercase();
-    for marker in [".exe ", ".lnk ", ".ico "] {
-        if let Some(pos) = lower.find(marker) {
+    let bytes = trimmed.as_bytes();
+    for marker in [b".exe ", b".lnk ", b".ico "] {
+        if let Some(pos) = bytes
+            .windows(marker.len())
+            .position(|window| window.eq_ignore_ascii_case(marker))
+        {
             return Some(&trimmed[..pos + 4]);
         }
     }

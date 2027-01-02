@@ -22,6 +22,7 @@ pub use crate::types::{AxRect, DisplayInfo, ScreenRect};
 pub use preset::WindowPreset;
 
 const PLACE_CAP: Duration = Duration::from_secs(2);
+pub(crate) const MAX_SAVED_LAYOUT_FRAMES: usize = 256;
 
 pub fn visible_frame_to_ax_rect(primary_screen_height: f64, visible: ScreenRect) -> AxRect {
     geom::visible_frame_to_ax_rect(primary_screen_height, visible)
@@ -194,7 +195,15 @@ pub(crate) fn commit_layout_memory(pid: i32, preset: WindowPreset, before: AxRec
         frames.remove(&pid);
         return;
     }
-    frames.entry(pid).or_insert(before);
+    if frames.contains_key(&pid) {
+        return;
+    }
+    if frames.len() >= MAX_SAVED_LAYOUT_FRAMES
+        && let Some(&evict_pid) = frames.keys().next()
+    {
+        frames.remove(&evict_pid);
+    }
+    frames.insert(pid, before);
 }
 
 #[cfg(test)]

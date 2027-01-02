@@ -5,6 +5,8 @@ use crate::catalog::{ActiveBrowserTab, BrowserTab};
 
 pub(crate) const FIELD_SEP: char = '\u{1f}';
 pub(crate) const RECORD_SEP: char = '\u{1e}';
+pub(crate) const MAX_TAB_URL_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_TAB_TITLE_CHARS: usize = 512;
 
 pub(crate) fn parse_tab_list(
     output: &str,
@@ -42,18 +44,17 @@ pub(crate) fn parse_tab_list(
         if window_index == 0 || tab_index == 0 {
             continue;
         }
-        let url = url_raw.trim().to_owned();
-        if url.is_empty() {
+        let Some(url) = sanitize_listed_url(url_raw) else {
             continue;
-        }
+        };
         tabs.push(BrowserTab {
             browser_id: browser_id.to_owned(),
             browser_name: browser_name.to_owned(),
             bundle_id: bundle_id.to_owned(),
             window_index,
             tab_index,
-            title: trim_wrapping_newlines(title_raw).to_owned(),
-            url,
+            title: sanitize_tab_title(title_raw),
+            url: url.to_owned(),
             is_active: is_active_marker(active_raw),
         });
     }
@@ -89,34 +90,60 @@ fn active_from_parts(
     title: &str,
     url: &str,
 ) -> Option<ActiveBrowserTab> {
-    let url = url.trim();
-    if !usable_page_url(url) {
-        return None;
-    }
+    let url = sanitize_page_url(url)?;
     Some(ActiveBrowserTab {
         browser_id: browser_id.to_owned(),
         browser_name: browser_name.to_owned(),
         bundle_id: bundle_id.to_owned(),
-        title: trim_wrapping_newlines(title).to_owned(),
+        title: sanitize_tab_title(title),
         url: url.to_owned(),
     })
 }
 
-pub(crate) fn usable_page_url(url: &str) -> bool {
-    let url = url.trim();
-    if url.is_empty() {
-        return false;
+pub(crate) fn sanitize_listed_url(raw: &str) -> Option<&str> {
+    let url = raw.trim();
+    if url.is_empty()
+        || url.len() > MAX_TAB_URL_BYTES
+        || url.bytes().any(|b| b < 0x20 || b == 0x7f)
+        || url.eq_ignore_ascii_case("missing value")
+        || starts_with_ascii_ci(url, "javascript:")
+        || starts_with_ascii_ci(url, "vbscript:")
+    {
+        return None;
     }
-    let lower = url.to_ascii_lowercase();
-    lower != "missing value" && !lower.starts_with("about:blank")
+    Some(url)
+}
+
+pub(crate) fn sanitize_page_url(raw: &str) -> Option<&str> {
+    let url = sanitize_listed_url(raw)?;
+    (!starts_with_ascii_ci(url, "about:blank")).then_some(url)
+}
+
+pub(crate) fn sanitize_tab_title(raw: &str) -> String {
+    let trimmed = raw.trim_matches(['\r', '\n', '\0']);
+    let mut out = String::with_capacity(trimmed.len().min(MAX_TAB_TITLE_CHARS * 4));
+    let mut chars = 0usize;
+    for ch in trimmed.chars() {
+        if chars >= MAX_TAB_TITLE_CHARS {
+            break;
+        }
+        if ch == '\t' || ch == '\n' || !ch.is_control() {
+            out.push(ch);
+            chars += 1;
+        }
+    }
+    out
+}
+
+fn starts_with_ascii_ci(value: &str, prefix: &str) -> bool {
+    value
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
 fn is_active_marker(raw: &str) -> bool {
     matches!(raw.trim(), "1" | "true" | "yes" | "*" | "current")
-}
-
-fn trim_wrapping_newlines(text: &str) -> &str {
-    text.trim_matches(['\r', '\n'])
 }
 
 #[cfg(test)]
@@ -218,8 +245,36 @@ mod tests {
     #[test]
     fn rejects_zero_indexes_and_short_records() {
         let broken = format!(
-            "0{FIELD_SEP}1{FIELD_SEP}1{FIELD_SEP}https://example.com{FIELD_SEP}Zero{RECORD_SEP}not-enough"
+            "0{FIELD_SEP}1{FIELD_SEP}1{FIELD_SEP}https://example.com{FIELD_SEP}ZeroWin{RECORD_SEP}\
+             1{FIELD_SEP}0{FIELD_SEP}1{FIELD_SEP}https://example.com{FIELD_SEP}ZeroTab{RECORD_SEP}\
+             not-enough"
         );
         assert!(parse_tab_list(&broken, "chrome", "Chrome", "com.google.Chrome").is_empty());
+
+        let max_ok_url = format!("https://example.com/{}", "a".repeat(MAX_TAB_URL_BYTES - 20));
+        assert_eq!(max_ok_url.len(), MAX_TAB_URL_BYTES);
+        assert_eq!(sanitize_page_url(&max_ok_url), Some(max_ok_url.as_str()));
+        let over_limit_url = format!("{max_ok_url}x");
+
+        for bad_url in [
+            "javascript:alert(1)",
+            "JAVASCRIPT:void(0)",
+            "vbscript:msgbox(1)",
+            "VBSCRIPT:msgbox(1)",
+            "https://example.com/\nheader-inject",
+            "https://example.com/\0nul",
+            "https://example.com/\x7fdel",
+            over_limit_url.as_str(),
+        ] {
+            assert!(
+                sanitize_page_url(bad_url).is_none(),
+                "must reject {bad_url:?}"
+            );
+        }
+        let long_cjk = "测试🚀".repeat(300);
+        let sanitized = sanitize_tab_title(&format!("\r\n\x1b[31m\x07\x7f{long_cjk}\n"));
+        assert_eq!(sanitized.chars().count(), MAX_TAB_TITLE_CHARS);
+        assert!(sanitized.starts_with("[31m测试🚀"));
+        assert!(!sanitized.contains(['\x1b', '\x07', '\x7f']));
     }
 }

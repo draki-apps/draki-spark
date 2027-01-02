@@ -9,11 +9,25 @@ use crate::cdp;
 use crate::firefox_lz4::{active_tab_from_list, collect_tabs_from_profiles_dir};
 
 pub(super) fn list_open_tabs(enabled: EnabledBrowsers) -> Vec<BrowserTab> {
-    let mut tabs = cdp::list_cdp_tabs(enabled);
-    if enabled.allows("firefox") {
-        tabs.extend(list_firefox_tabs());
+    let want_chromium = cdp::any_chromium_enabled(enabled);
+    let want_firefox = enabled.allows("firefox");
+    if want_chromium && want_firefox {
+        return std::thread::scope(|scope| {
+            let ff = scope.spawn(list_firefox_tabs);
+            let mut tabs = cdp::list_cdp_tabs(enabled);
+            if let Ok(ff_tabs) = ff.join() {
+                tabs.extend(ff_tabs);
+            }
+            tabs
+        });
     }
-    tabs
+    if want_chromium {
+        return cdp::list_cdp_tabs(enabled);
+    }
+    if want_firefox {
+        return list_firefox_tabs();
+    }
+    Vec::new()
 }
 
 pub(super) fn list_tabs(spec: BrowserSpec) -> Vec<BrowserTab> {
@@ -106,6 +120,8 @@ fn has_profile_lock(profiles_dir: &Path) -> bool {
         if let Ok(target) = std::fs::read_link(dir.join("lock"))
             && let Some(target_str) = target.to_str()
             && let Some((_, pid)) = target_str.rsplit_once(":+")
+            && !pid.is_empty()
+            && pid.bytes().all(|b| b.is_ascii_digit())
             && Path::new("/proc").join(pid).exists()
         {
             return true;
