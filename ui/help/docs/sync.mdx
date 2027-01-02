@@ -48,10 +48,10 @@ When **Settings → Sync → Sync Quick Notes** (`sync_notes`, on by default) is
 
 ## Quick Notes Sync & Conflict Protection
 
-Quick Notes sync **bidirectionally** inside the same WebDAV snapshot whenever **Sync Quick Notes** is enabled:
+Quick Notes sync **bidirectionally** inside the same WebDAV snapshot whenever **Sync Quick Notes** is enabled (including edits from the floating `/notes` window, which auto-save locally after 300ms):
 
 - **15-second debounced auto-sync**: with **Auto-sync in background** on, local note edits coalesce into one push after 15 seconds of quiet time. Clean clients pull periodically on the configured interval (default `300s`, clamped to `60`–`3600s` via `sync_interval_secs` in `webdav.json`); failures back off exponentially from 30 seconds up to the sync interval.
-- **ETag / `If-Match` guard**: Spark stores the last remote `ETag` and per-note base digests in local-only `webdav_state.json` (never uploaded). Pushes send `If-Match`, and concurrent remote edits trigger a pull + three-way merge + single retry rather than an overwrite.
+- **ETag / `If-Match` guard**: Spark stores the last remote `ETag` and per-note base digests in local-only `webdav_state.json` (never uploaded). Pushes send `If-Match`, and concurrent remote edits (`HTTP 412 Precondition Failed`) trigger a pull + three-way merge + single retry rather than an overwrite.
 - **Non-destructive conflicts**: if both local and remote changed the same note since the last shared sync, the local edit stays in place and the remote version is saved as `<stem>.conflict-<YYYYMMDD-HHMMSS>.md` (UTC; `-2`, `-3` suffixes on collisions). Conflict copies live in `notes/`, sync normally, and surface a conflict banner in **Settings → Sync**.
 - **Deletes & validation**: tombstones propagate note deletions for 30 days (a local edit after deletion wins); symlinked notes directories are rejected; filenames are validated and sanitized; only non-hidden `*.md` files are synced.
 

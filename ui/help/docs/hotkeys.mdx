@@ -31,7 +31,27 @@ Saved in `<config_dir>/hotkey.json` (defaults to `Alt+Space`). Choose a preset i
 Open **Settings → General** (`⌘,` on macOS, `Ctrl+,` on Windows/Linux) to configure startup and updates alongside Theme, Language (`English` / `简体中文`), Vim / Leap Mode, and Application Index reloads:
 
 - **Launch at Login (`draki-plugin-autostart`)**: Registers `dev.draki.spark` with your OS login items (macOS LaunchAgent, Windows Registry `Run` key, or Linux XDG `~/.config/autostart`) using `--hidden` so Spark starts silently in the background when you sign in (`--minimized` is also accepted). Live OS autostart status reconciles whenever Settings opens, persists `launch_at_login` in `preferences.json`, and redacts local filesystem paths from any error banners.
-- **Differential Software Updates (`updater-plus`)**: Checks signed/SHA-256-verified GitHub release manifests (`update-manifest-{platform}.json`), patches against a bounded 1-archive verified baseline cache (`<cache_dir>/spark/updates/baseline/` or `$SPARK_CONFIG_DIR/updates/baseline/`) via FastCDC `.blockmap` differential downloads, and atomically verifies `codesign` designated requirements before swapping `Spark.app` from signed `.app.tar.gz` bundles on macOS (or launching verified `.exe` / `.msi` and `.AppImage` / `.deb` / `.rpm` packages on Windows and Linux).
+- **Query History**: Toggle persistent Zsh-style launcher query history on/off or click **Clear History** directly in **Settings → General**.
+- **Differential Software Updates (`updater-plus 0.8.1`)**: Checks signed/SHA-256-verified GitHub release manifests (`update-manifest-{platform}.json`), patches against a bounded 1-archive verified baseline cache (`<cache_dir>/spark/updates/baseline/` or `$SPARK_CONFIG_DIR/updates/baseline/`) via FastCDC `.blockmap` differential downloads built with `--changing-last`, verifies `codesign` designated requirements, and uses symlink-hardened atomic rollback when swapping `Spark.app` from signed `.app.tar.zst` bundles on macOS (or launching verified `.exe` / `.msi` and `.AppImage` / `.deb` / `.rpm` packages on Windows and Linux).
+
+## Zsh-Style Query History & Inline Ghost Autosuggestions
+
+Spark records your submitted launcher queries locally with zero-alloc hot-path matching and displays inline ghost autosuggestions as you type:
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl+R` | Open the reverse fuzzy history search overlay (macOS, Windows, and Linux; works in both Default and Vim modes) |
+| `↩` *(in history overlay)* | Execute the highlighted history query immediately |
+| `Tab` *(in history overlay)* | Fill the highlighted history query into the input for editing |
+| `Backspace` / `Shift+Delete` *(in history overlay)* | Remove the highlighted entry from history |
+| `Esc` *(in history overlay)* | Cancel the overlay and restore your previous unsent draft |
+| `Alt+ArrowUp` / `Alt+ArrowDown` | Cycle prefix-filtered or MRU history entries while preserving your unsent draft |
+| `Ctrl+E` *(or click `⌃E` / `Ctrl+E` chip)* | Accept the full inline ghost autosuggestion |
+| `Alt+ArrowRight` / `Alt+F` | Accept the next word or CJK chunk of the ghost autosuggestion |
+
+- **Privacy & Exclusions**: Secrets and sensitive plugin triggers are excluded from query history automatically.
+- **Controls**: Toggle history recording or click **Clear History** in **Settings → General**.
+- **Reveal Shortcut Note**: Because `Ctrl+R` opens reverse history search on every OS, Reveal now uses `Cmd+R` on macOS, `CmdOrCtrl+Shift+R` cross-platform, or `Shift+↩`.
 
 ## Plugin Hotkeys
 
@@ -51,17 +71,21 @@ Configured in `<config_dir>/plugin_hotkeys.json` to jump straight into a plugin 
 | `↩` / `CmdOrCtrl+↩` | Execute primary action |
 | `→` / `CmdOrCtrl+→` | Preview selected item or drill into folder |
 | `←` / `CmdOrCtrl+←` | Step back to parent folder / close preview / leave trigger |
+| `Ctrl+R` | Open reverse fuzzy query history search overlay (Default & Vim modes) |
+| `Alt+ArrowUp` / `Alt+ArrowDown` | Cycle prefix-filtered / MRU query history preserving unsent draft |
+| `Ctrl+E` | Accept full inline ghost autosuggestion (clickable `⌃E` / `Ctrl+E` chip) |
+| `Alt+ArrowRight` / `Alt+F` | Accept next word or CJK chunk of ghost autosuggestion |
 | `CmdOrCtrl+P` | Toggle split preview open/close on macOS, Windows, and Linux |
 | `CmdOrCtrl+K` | Toggle the Action Drawer |
 | `Tab` / `Shift+Tab` | Cycle the stacked context switcher (active tool ring / view modes; `Shift+Tab` reverses) |
 | `Alt+1` … `Alt+5` | Run secondary footer actions 1–5 |
 | `⌘Y` | macOS Quick Look on selected or previewed file |
 | `CmdOrCtrl+Shift+B` / `Alt+B` | Toggle file/folder in **File Buffer** (`buf`) |
-| `CmdOrCtrl+R` / `Shift+↩` | Reveal selected item in Finder / File Explorer / GNOME Files |
+| `Cmd+R` (macOS) / `CmdOrCtrl+Shift+R` / `Shift+↩` | Reveal selected item in Finder / File Explorer / GNOME Files |
 | `CmdOrCtrl+Shift+C` | Copy selected path or item text |
 | `CmdOrCtrl+,` | Open Spark Settings (`Esc` or `CmdOrCtrl+W` closes) |
 
-`CmdOrCtrl+...` renders as `⌘` on macOS and `Ctrl+` on Windows/Linux. `CmdOrCtrl+P` and `CmdOrCtrl+K` are registered after Vim Insert's Emacs `Ctrl+P` / `Ctrl+K` bindings, so they always toggle Preview and the Action Drawer on every OS. `Tab` also moves between fields in the snippet Fill overlay, where `Shift+Tab` moves backward.
+`CmdOrCtrl+...` renders as `⌘` on macOS and `Ctrl+` on Windows/Linux. `Ctrl+R` opens reverse fuzzy query history search across macOS, Windows, and Linux in both Default and Vim modes, so Reveal is bound to `Cmd+R` (macOS), `CmdOrCtrl+Shift+R`, and `Shift+↩`. `CmdOrCtrl+P` and `CmdOrCtrl+K` are registered after Vim Insert's Emacs `Ctrl+P` / `Ctrl+K` bindings, so they always toggle Preview and the Action Drawer on every OS. `Tab` also moves between fields in the snippet Fill overlay, where `Shift+Tab` moves backward.
 
 ### Escape Tiers
 

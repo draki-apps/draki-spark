@@ -3,14 +3,24 @@ id: quick-notes
 title: Quick Notes
 trigger: note
 category: wasm
-summary: Capture timestamped Markdown scratchpad notes, search #tags, and sync $CONFIG/notes over WebDAV with conflict protection
+summary: Dedicated translucent /notes Quick Notes window, Markdown scratchpad, #tag filtering, Daily Note, 300ms auto-save, and conflict-safe WebDAV auto-sync
 ---
 
 import { Callout } from '../mdx-components.tsx';
 
-# Quick Notes (`note`)
+# Quick Notes (`note` / `/notes`)
 
-Quick Notes (`note`, aliases: `notes`, `memo`) gives you an instant, capability-sandboxed Markdown scratchpad and note manager stored as plain `.md` files inside `$CONFIG/notes` across **macOS**, **Windows**, and **Linux**, with bidirectional WebDAV sync and non-destructive conflict protection (**速记便签 / Markdown 草稿本**).
+Quick Notes (`note`, aliases: `notes`, `memo`) gives you both fast launcher capture and a dedicated **floating translucent GPUI glass `/notes` window** backed by plain `.md` files inside `$CONFIG/notes` across **macOS**, **Windows**, and **Linux**, with 300ms auto-save and bidirectional WebDAV auto-sync (**速记便签 / 悬浮 Markdown 便签窗口**).
+
+## Floating Quick Notes Window (`/notes`)
+
+Open the dedicated translucent GPUI glass `/notes` window from the launcher or system tray for distraction-free writing alongside your active apps:
+
+- **Collapsible Sidebar (`CmdOrCtrl+\`)**: Browse notes, pinned items, and `#tag` filters without cluttering the editor.
+- **`#tag` Filtering**: Filter notes instantaneously by any `#tag` (including nested tags like `#work/q1` and Unicode tags like `#待办`).
+- **Daily Note (`CmdOrCtrl+D`)**: Jump straight to today's daily note (creating it if needed).
+- **View Modes (`Edit` / `Split` / `Preview`)**: Switch between raw Markdown editing, side-by-side split view, and rendered preview with **clickable Markdown task checkboxes (`- [ ]` / `- [x]`)**.
+- **300ms Auto-Save**: Edits flush to `$CONFIG/notes/*.md` automatically 300ms after typing stops, feeding the 15-second debounced WebDAV auto-sync when enabled.
 
 ## Triggers & Daily Workflows / 触发词与日常用法
 

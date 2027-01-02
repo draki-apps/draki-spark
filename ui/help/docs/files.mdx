@@ -16,7 +16,7 @@ Launch native applications and system commands, search files across your home di
 
 Plain-text search indexes installed applications, localized/pinyin keywords, 64×64 cached native icons, and built-in system commands (`lock`, `sleep`, `sleep displays`, `empty trash`, `restart`, `shut down`, `settings`, `toggle theme`):
 
-- **macOS**: Scans `.app` bundles and System Settings panes (`mdfind` + Pinyin file search alongside).
+- **macOS**: Pure-Rust zero-fork `.app` bundle scanning and System Settings panes (`mdfind` + Pinyin file search alongside).
 - **Windows**: Indexes Start Menu `.lnk` / `.appref-ms` shortcuts, `AppxManifest.xml` (`SystemApps` & `WindowsApps`), and `Program Files` / `%LOCALAPPDATA%\Programs` `.exe` binaries (filtering uninstallers/updaters), with native 64×64 Win32 Shell icon extraction.
 - **Linux (GNOME)**: Indexes XDG `.desktop` entries across `~/.local/share/applications`, `/usr/share/applications`, **Flatpak** (`~/.local/share/flatpak/exports/share/applications` & `/var/lib/flatpak/exports/share/applications`), and **Snap** (`/var/lib/snapd/desktop/applications`) with `Exec=` deduplication, `gsettings` icon-theme resolution, and `rsvg-convert` SVG rasterization.
 
@@ -41,7 +41,7 @@ Summoning Spark from **Finder** (macOS), **File Explorer** (`Shell.Application` 
 | `Tab` / `Shift+Tab` | Cycle the stacked context switcher (`Files` → `rg` → `crate` / `npm` or view modes) |
 | `Esc` | Tiered dismiss when Vim mode is off: overlay/Action Drawer → preview → query/trigger → hide |
 | `⌘Y` | macOS Quick Look (`QLPreviewPanel`) on selected or previewed file |
-| `CmdOrCtrl+R` / `Shift+↩` | Reveal in Finder, `explorer.exe /select,`, or `org.freedesktop.FileManager1.ShowItems` |
+| `Cmd+R` (macOS) / `CmdOrCtrl+Shift+R` / `Shift+↩` | Reveal in Finder, `explorer.exe /select,`, or `org.freedesktop.FileManager1.ShowItems` |
 | `CmdOrCtrl+Shift+C` | Copy `~`-shortened path |
 | `CmdOrCtrl+Shift+B` / `Alt+B` | Add or remove the selected file/folder in **File Buffer** |
 

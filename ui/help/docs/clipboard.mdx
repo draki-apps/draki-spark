@@ -36,8 +36,8 @@ cb screenshot
 | Clip Type | Primary (`↩`) | Secondary Actions |
 | :--- | :--- | :--- |
 | **Text** | Restores focus and pastes directly into the frontmost app | Copy (`⌘C` / `Ctrl+C`) |
-| **Image (with OCR)** | Pastes recognized OCR text into the frontmost app | Copy OCR Text (`⌘C`), Reveal (`⌘R` / `Ctrl+R`), Pin (`⇧⌘P`) |
-| **Image (no OCR)** | Opens stored PNG | Reveal (`⌘R` / `Ctrl+R`), Pin (`⇧⌘P`) |
+| **Image (with OCR)** | Pastes recognized OCR text into the frontmost app | Copy OCR Text (`⌘C`), Reveal (`⌘R` / `Ctrl+Shift+R`), Pin (`⇧⌘P`) |
+| **Image (no OCR)** | Opens stored PNG | Reveal (`⌘R` / `Ctrl+Shift+R`), Pin (`⇧⌘P`) |
 
 <Callout kind="info" title="Cross-Platform Paste & Image OCR">
   - **Paste to Frontmost**: Restores pre-summon focus and synthesizes `⌘V` on macOS, Win32 `SendInput` (`Ctrl+V`) on Windows, or `wtype` / `ydotool` (Wayland) and `xdotool` (X11) on Linux.

@@ -42,7 +42,7 @@ top pid 1234
 | Suspend / Resume | `⌘.` | Sends `SIGSTOP` or `SIGCONT` (macOS / Linux) |
 | Copy PID | `⌘C` / `Ctrl+C` | Copies the numeric PID |
 | Copy Command | `⇧⌘C` | Copies the full command line |
-| Reveal Executable | `⌘R` / `Ctrl+R` | Reveals the executable or `.app` bundle when available |
+| Reveal Executable | `⌘R` / `Ctrl+Shift+R` / `Shift+↩` | Reveals the executable or `.app` bundle when available |
 
 <Callout kind="info" title="Protected PIDs & Host Stats">
   System PIDs `<= 1` are protected: pressing `↩` copies the PID instead of sending a termination signal. Host load and memory summaries read `sysctl` / `vm_stat` on macOS, `/proc/meminfo` & `/proc/loadavg` (`uptime` fallback) on Linux, and PowerShell CIM (`Win32_OperatingSystem` / `Win32_Processor`) on Windows.

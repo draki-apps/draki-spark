@@ -43,6 +43,6 @@ sqrt(2) * 100
 | Paste Result | Action drawer | Copies, restores previous window focus, and pastes (`⌘V` on macOS, Win32 `SendInput` `Ctrl+V` on Windows, `wtype` / `ydotool` / `xdotool` on Linux) |
 | Yank (Vim Normal) | `y` | Copies the formatted result |
 
-<Callout kind="info" title="Isolated Evaluations">
-  Every calculation runs against a fresh Numbat prelude context, so `let` bindings never leak between queries.
+<Callout kind="info" title="Isolated, Zero-Alloc Evaluations">
+  Every calculation runs against a fresh Numbat prelude context with a zero-alloc hot path, so `let` bindings never leak between queries and Tier-1 local search stays under 200 µs.
 </Callout>
