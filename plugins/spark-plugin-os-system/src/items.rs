@@ -69,6 +69,18 @@ fn item(os: HostOs, control: Control, snap: &Snapshot) -> ResultItem {
             },
             if snap.wifi_on { "off" } else { "on" },
         ),
+        Control::Bluetooth => toggle(
+            control,
+            snap.bluetooth_on && snap.bluetooth_available,
+            if !snap.bluetooth_available {
+                "No Bluetooth adapter"
+            } else if snap.bluetooth_on {
+                "On"
+            } else {
+                "Off"
+            },
+            if snap.bluetooth_on { "off" } else { "on" },
+        ),
         Control::Mute => toggle(
             control,
             snap.muted,
@@ -95,6 +107,29 @@ fn item(os: HostOs, control: Control, snap: &Snapshot) -> ResultItem {
                 ],
             )
         }
+        Control::MicMute => toggle(
+            control,
+            snap.mic_muted,
+            if snap.mic_muted { "Muted" } else { "Unmuted" },
+            if snap.mic_muted { "off" } else { "on" },
+        ),
+        Control::DoNotDisturb => toggle(
+            control,
+            snap.do_not_disturb,
+            if snap.do_not_disturb { "On" } else { "Off" },
+            if snap.do_not_disturb { "off" } else { "on" },
+        ),
+        Control::MediaPlayPause => action_only(
+            control,
+            match snap.media_playing {
+                Some(true) => "Playing",
+                Some(false) => "Paused",
+                None => "Toggle active media playback",
+            },
+            "toggle",
+        ),
+        Control::MediaNextTrack => action_only(control, "Skip to next track", "next"),
+        Control::MediaPreviousTrack => action_only(control, "Return to previous track", "previous"),
         Control::DockAutoHide => toggle(
             control,
             snap.dock_autohide,
@@ -148,6 +183,10 @@ fn item(os: HostOs, control: Control, snap: &Snapshot) -> ResultItem {
             if snap.keep_awake { "off" } else { "on" },
         ),
     }
+}
+
+fn action_only(control: Control, subtitle: &str, payload: &str) -> ResultItem {
+    draft(control, subtitle, exec(control, payload), None)
 }
 
 fn toggle(control: Control, checked: bool, subtitle: &str, payload: &str) -> ResultItem {

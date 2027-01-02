@@ -210,15 +210,15 @@ where
 }
 
 fn resolve_spark_autostart_config() -> Result<AutostartConfig, String> {
-    let exe = std::env::current_exe()
-        .map_err(|_| "unable to resolve current executable path".to_string())?;
-    let abs_exe = if exe.is_absolute() {
-        exe
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(exe))
-            .map_err(|_| "unable to resolve absolute executable path".to_string())?
-    };
+    let appimage = cfg!(target_os = "linux")
+        .then(|| std::env::var_os("APPIMAGE"))
+        .flatten();
+    let abs_exe = appimage::resolve_autostart_exe_with(
+        cfg!(target_os = "linux"),
+        appimage.as_deref(),
+        std::env::current_exe().map_err(|_| "unable to resolve current executable path"),
+        std::env::current_dir().map_err(|_| "unable to resolve absolute executable path"),
+    )?;
     let config = AutostartConfig::new(SPARK_AUTOSTART_APP_ID, &abs_exe)
         .map_err(|err| sanitize_autostart_error(&err, Some(&abs_exe)))?;
     Ok(config.with_hidden(true))
@@ -366,5 +366,9 @@ fn looks_like_absolute_path(candidate: &str) -> bool {
         && matches!(bytes[2], b'\\' | b'/')
 }
 
+mod appimage;
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_appimage;

@@ -19,8 +19,14 @@ pub(crate) enum Control {
     DarkMode,
     Appearance,
     Wifi,
+    Bluetooth,
     Mute,
     Volume,
+    MicMute,
+    DoNotDisturb,
+    MediaPlayPause,
+    MediaNextTrack,
+    MediaPreviousTrack,
     DockAutoHide,
     DockPosition,
     HiddenFiles,
@@ -30,12 +36,18 @@ pub(crate) enum Control {
 }
 
 impl Control {
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 17] = [
         Self::DarkMode,
         Self::Appearance,
         Self::Wifi,
+        Self::Bluetooth,
         Self::Mute,
         Self::Volume,
+        Self::MicMute,
+        Self::DoNotDisturb,
+        Self::MediaPlayPause,
+        Self::MediaNextTrack,
+        Self::MediaPreviousTrack,
         Self::DockAutoHide,
         Self::DockPosition,
         Self::HiddenFiles,
@@ -46,29 +58,24 @@ impl Control {
 
     pub(crate) fn supported_on(self, os: HostOs) -> bool {
         match os {
-            HostOs::Macos => true,
+            HostOs::Macos => !matches!(self, Self::Bluetooth),
             HostOs::Linux => matches!(
                 self,
                 Self::DarkMode
                     | Self::Appearance
                     | Self::Wifi
+                    | Self::Bluetooth
                     | Self::Mute
                     | Self::Volume
+                    | Self::MicMute
+                    | Self::DoNotDisturb
+                    | Self::MediaPlayPause
+                    | Self::MediaNextTrack
+                    | Self::MediaPreviousTrack
                     | Self::HiddenFiles
                     | Self::KeepAwake
             ),
-            HostOs::Windows => matches!(
-                self,
-                Self::DarkMode
-                    | Self::Appearance
-                    | Self::Wifi
-                    | Self::Mute
-                    | Self::Volume
-                    | Self::HiddenFiles
-                    | Self::FileExtensions
-                    | Self::DesktopIcons
-                    | Self::KeepAwake
-            ),
+            HostOs::Windows => !matches!(self, Self::DockAutoHide | Self::DockPosition),
         }
     }
 
@@ -77,8 +84,14 @@ impl Control {
             Self::DarkMode => "direct:dark-mode",
             Self::Appearance => "direct:appearance",
             Self::Wifi => "direct:wifi",
+            Self::Bluetooth => "direct:bluetooth",
             Self::Mute => "direct:mute",
             Self::Volume => "direct:volume",
+            Self::MicMute => "direct:mic-mute",
+            Self::DoNotDisturb => "direct:do-not-disturb",
+            Self::MediaPlayPause => "direct:media-play-pause",
+            Self::MediaNextTrack => "direct:media-next",
+            Self::MediaPreviousTrack => "direct:media-previous",
             Self::DockAutoHide => "direct:dock-autohide",
             Self::DockPosition => "direct:dock-position",
             Self::HiddenFiles => "direct:finder-hidden-files",
@@ -93,8 +106,14 @@ impl Control {
             Self::DarkMode => "Dark Mode",
             Self::Appearance => "Appearance",
             Self::Wifi => "Wi-Fi",
+            Self::Bluetooth => "Bluetooth",
             Self::Mute => "Mute Sound",
             Self::Volume => "Output Volume",
+            Self::MicMute => "Mute Microphone",
+            Self::DoNotDisturb => "Do Not Disturb",
+            Self::MediaPlayPause => "Play / Pause Media",
+            Self::MediaNextTrack => "Next Track",
+            Self::MediaPreviousTrack => "Previous Track",
             Self::DockAutoHide => "Dock Auto-Hide",
             Self::DockPosition => "Dock Position",
             Self::HiddenFiles => "Show Hidden Files",
@@ -108,7 +127,14 @@ impl Control {
         match self {
             Self::DarkMode | Self::Appearance => "theme",
             Self::Wifi => "wifi",
-            Self::Mute | Self::Volume => "sound",
+            Self::Bluetooth => "network",
+            Self::Mute
+            | Self::Volume
+            | Self::MicMute
+            | Self::MediaPlayPause
+            | Self::MediaNextTrack
+            | Self::MediaPreviousTrack => "sound",
+            Self::DoNotDisturb => "sleep",
             Self::DockAutoHide | Self::DockPosition => "dock",
             Self::HiddenFiles | Self::FileExtensions | Self::DesktopIcons => "finder",
             Self::KeepAwake => "power",
@@ -133,10 +159,49 @@ const KEYWORDS: &[(Control, &str)] = &[
     (Control::Wifi, "wi-fi"),
     (Control::Wifi, "wifi"),
     (Control::Wifi, "无线网络"),
+    (Control::Bluetooth, "bluetooth"),
+    (Control::Bluetooth, "蓝牙"),
     (Control::Mute, "mute"),
     (Control::Mute, "静音"),
     (Control::Volume, "volume"),
     (Control::Volume, "音量"),
+    (Control::MicMute, "mic mute"),
+    (Control::MicMute, "mute mic"),
+    (Control::MicMute, "microphone"),
+    (Control::MicMute, "mic"),
+    (Control::MicMute, "mute"),
+    (Control::MicMute, "麦克风"),
+    (Control::MicMute, "闭麦"),
+    (Control::MicMute, "麦克风静音"),
+    (Control::DoNotDisturb, "do not disturb"),
+    (Control::DoNotDisturb, "dnd"),
+    (Control::DoNotDisturb, "focus mode"),
+    (Control::DoNotDisturb, "focus"),
+    (Control::DoNotDisturb, "quiet hours"),
+    (Control::DoNotDisturb, "勿扰"),
+    (Control::DoNotDisturb, "勿扰模式"),
+    (Control::DoNotDisturb, "专注模式"),
+    (Control::MediaPlayPause, "play pause"),
+    (Control::MediaPlayPause, "play/pause"),
+    (Control::MediaPlayPause, "play"),
+    (Control::MediaPlayPause, "pause"),
+    (Control::MediaPlayPause, "media"),
+    (Control::MediaPlayPause, "playback"),
+    (Control::MediaPlayPause, "播放"),
+    (Control::MediaPlayPause, "暂停"),
+    (Control::MediaPlayPause, "媒体"),
+    (Control::MediaNextTrack, "next track"),
+    (Control::MediaNextTrack, "next song"),
+    (Control::MediaNextTrack, "skip track"),
+    (Control::MediaNextTrack, "media"),
+    (Control::MediaNextTrack, "下一首"),
+    (Control::MediaNextTrack, "下一曲"),
+    (Control::MediaPreviousTrack, "previous track"),
+    (Control::MediaPreviousTrack, "prev track"),
+    (Control::MediaPreviousTrack, "previous song"),
+    (Control::MediaPreviousTrack, "media"),
+    (Control::MediaPreviousTrack, "上一首"),
+    (Control::MediaPreviousTrack, "上一曲"),
     (Control::DockAutoHide, "auto-hide"),
     (Control::DockAutoHide, "autohide"),
     (Control::DockAutoHide, "dock"),

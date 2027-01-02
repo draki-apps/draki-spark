@@ -14,7 +14,7 @@ const THEME_NOTIFY_SCRIPT: &str = "Add-Type -TypeDefinition 'using System;using 
 
 const EXPLORER_NOTIFY_SCRIPT: &str = "Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class SparkShellNotify{[DllImport(\"shell32.dll\")]static extern void SHChangeNotify(int e,uint f,IntPtr a,IntPtr b);[DllImport(\"user32.dll\",CharSet=CharSet.Unicode)]static extern IntPtr SendMessageTimeout(IntPtr h,uint m,UIntPtr w,string l,uint f,uint t,out UIntPtr r);public static void Run(){SHChangeNotify(0x08000000,0,IntPtr.Zero,IntPtr.Zero);UIntPtr r;SendMessageTimeout((IntPtr)0xffff,0x001A,UIntPtr.Zero,\"ShellState\",2,1000,out r);}}';[SparkShellNotify]::Run()";
 
-const WINRT_WIFI_PRELUDE: &str = "[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime]|Out-Null;[Windows.Devices.Radios.RadioAccessStatus,Windows.System.Devices,ContentType=WindowsRuntime]|Out-Null;Add-Type -AssemblyName System.Runtime.WindowsRuntime;$at=([System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0];function Await($o,$t){$m=$at.MakeGenericMethod($t);$k=$m.Invoke($null,@($o));$k.Wait(-1)|Out-Null;$k.Result};";
+pub(crate) const WINRT_WIFI_PRELUDE: &str = "[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime]|Out-Null;[Windows.Devices.Radios.RadioAccessStatus,Windows.System.Devices,ContentType=WindowsRuntime]|Out-Null;Add-Type -AssemblyName System.Runtime.WindowsRuntime;$at=([System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0];function Await($o,$t){$m=$at.MakeGenericMethod($t);$k=$m.Invoke($null,@($o));$k.Wait(-1)|Out-Null;$k.Result};";
 
 const KEEP_AWAKE_SCRIPT: &str = "Add-Type -MemberDefinition '[DllImport(\"kernel32.dll\")]public static extern uint SetThreadExecutionState(uint f);' -Name SparkPwr -Namespace Win32;[Win32.SparkPwr]::SetThreadExecutionState(0x80000003)|Out-Null;while($true){Start-Sleep -Seconds 30;[Win32.SparkPwr]::SetThreadExecutionState(0x80000003)|Out-Null}";
 
@@ -77,10 +77,11 @@ pub(crate) fn snapshot(
     if controls.contains(&Control::KeepAwake) {
         snap.keep_awake = host.kv_get(KEEP).as_deref() == Some("1");
     }
+    super::windows_extra::fill_snapshot(host, controls, &mut snap)?;
     Ok(snap)
 }
 
-fn reg_query_dword(
+pub(crate) fn reg_query_dword(
     host: &(impl HostApi + ?Sized),
     key: &str,
     value_name: &str,
@@ -185,6 +186,12 @@ pub(crate) fn apply(
                 Ok("Keep awake off".into())
             }
         }
+        "direct:bluetooth"
+        | "direct:mic-mute"
+        | "direct:do-not-disturb"
+        | "direct:media-play-pause"
+        | "direct:media-next"
+        | "direct:media-previous" => super::windows_extra::apply(host, action_id, payload),
         other => Err(format!("unsupported system action `{other}`")),
     }
 }
@@ -294,14 +301,18 @@ pub(crate) fn windows_keep_awake_cmd() -> (&'static str, Vec<String>) {
     )
 }
 
-fn powershell_cmd(script: &str) -> (&'static str, Vec<String>) {
+pub(crate) fn powershell_cmd(script: &str) -> (&'static str, Vec<String>) {
     cmd(
         "powershell",
         &["-NoProfile", "-NonInteractive", "-Command", script],
     )
 }
 
-fn reg_dword_cmd(key: &str, value_name: &str, dword: &str) -> (&'static str, Vec<String>) {
+pub(crate) fn reg_dword_cmd(
+    key: &str,
+    value_name: &str,
+    dword: &str,
+) -> (&'static str, Vec<String>) {
     cmd(
         "reg",
         &[

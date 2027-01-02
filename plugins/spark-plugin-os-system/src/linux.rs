@@ -62,6 +62,7 @@ pub(crate) fn snapshot(
     if controls.contains(&Control::KeepAwake) {
         snap.keep_awake = host.kv_get(KEEP).as_deref() == Some("1");
     }
+    super::linux_extra::fill_snapshot(host, controls, &mut snap)?;
     Ok(snap)
 }
 
@@ -152,6 +153,12 @@ pub(crate) fn apply(
                 Ok("Keep awake off".into())
             }
         }
+        "direct:bluetooth"
+        | "direct:mic-mute"
+        | "direct:do-not-disturb"
+        | "direct:media-play-pause"
+        | "direct:media-next"
+        | "direct:media-previous" => super::linux_extra::apply(host, action_id, payload),
         other => Err(format!("unsupported system action `{other}`")),
     }
 }

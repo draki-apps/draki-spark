@@ -6,13 +6,18 @@ mod apply_cmd;
 mod controls;
 mod items;
 mod linux;
+mod linux_extra;
+mod macos_extra;
 mod run;
 mod windows;
+mod windows_extra;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_cross;
+#[cfg(test)]
+mod tests_daily;
 
 use spark_plugin_guest::{
     ActionOutcome, HostApi, PluginInfo, QueryInput, ResultItem, SparkGuestPlugin, WasmHost,
@@ -28,7 +33,9 @@ impl SparkGuestPlugin for OsSystemPlugin {
             id: "os-system".into(),
             name: "System".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            description: "Appearance, Wi-Fi, sound, Dock, Finder, and keep-awake controls".into(),
+            description:
+                "Appearance, Wi-Fi, Bluetooth, audio, mic, media, Focus, Dock, Finder, and keep-awake controls"
+                    .into(),
             default_trigger: "sys".into(),
             icon_key: "settings".into(),
             accent_hex: "#0A84FF".into(),

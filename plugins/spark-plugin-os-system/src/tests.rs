@@ -155,6 +155,8 @@ fn manifest_allowlists_every_control_command_across_three_platforms() {
         "nmcli",
         "wpctl",
         "pactl",
+        "playerctl",
+        "rfkill",
         "systemd-inhibit",
         "pkill",
         "reg",
@@ -177,7 +179,7 @@ fn parses_wifi_and_lists_all_eleven_macos_controls() {
     assert_eq!(mac_cmds[0].0, "defaults");
     assert_eq!(mac_cmds[1].0, "osascript");
     let items = query_with(&host(), q(Some("sys"), "")).unwrap();
-    assert_eq!(items.len(), 11);
+    assert_eq!(items.len(), 16);
     let dark = items.iter().find(|item| item.title == "Dark Mode").unwrap();
     assert_eq!(dark.subtitle, "Auto");
     assert!(matches!(dark.control, Some(ItemControl::Toggle(ref toggle)) if toggle.checked));

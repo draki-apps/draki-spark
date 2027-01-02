@@ -161,6 +161,11 @@ fn apply_macos(
                 Ok("Keep awake off".into())
             }
         }
+        "direct:mic-mute"
+        | "direct:do-not-disturb"
+        | "direct:media-play-pause"
+        | "direct:media-next"
+        | "direct:media-previous" => super::macos_extra::apply(host, action_id, payload),
         other => Err(format!("unsupported system action `{other}`")),
     }
 }

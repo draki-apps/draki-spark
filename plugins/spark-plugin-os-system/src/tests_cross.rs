@@ -63,7 +63,7 @@ fn linux_gnome_builders_and_execution() {
         (0, "true\n".into()),
     );
     let items = query_with(&linux, q(Some("sys"), "")).unwrap();
-    assert_eq!(items.len(), 7);
+    assert_eq!(items.len(), 13);
     assert!(!items.iter().any(|item| item.title.contains("Dock")));
     assert_eq!(
         items
@@ -186,7 +186,7 @@ fn windows_builders_parsers_and_execution() {
         (0, "    HideFileExt    REG_DWORD    0x1\n".into()),
     );
     let items = query_with(&win, q(Some("sys"), "")).unwrap();
-    assert_eq!(items.len(), 9);
+    assert_eq!(items.len(), 15);
     assert_eq!(
         items
             .iter()

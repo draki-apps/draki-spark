@@ -1,7 +1,7 @@
 id = "os-system"
 name = "System"
 version = "0.3.1"
-description = "Appearance, Wi-Fi, sound, Dock, Finder, and keep-awake controls"
+description = "Appearance, Wi-Fi, Bluetooth, audio, mic, media, Focus, Dock, Finder, and keep-awake controls"
 entry = "spark_plugin_os_system.wasm"
 trigger = "sys"
 icon_key = "settings"
@@ -25,6 +25,8 @@ allowed_commands = [
   "nmcli",
   "wpctl",
   "pactl",
+  "playerctl",
+  "rfkill",
   "systemd-inhibit",
   "pkill",
   "reg",
@@ -32,6 +34,7 @@ allowed_commands = [
   "netsh",
 ]
 max_memory_mb = 32
+
 [global_match]
 keywords = [
   "dark",
@@ -40,9 +43,19 @@ keywords = [
   "theme",
   "wifi",
   "wi-fi",
+  "bluetooth",
   "mute",
   "volume",
   "sound",
+  "microphone",
+  "mic",
+  "dnd",
+  "disturb",
+  "focus",
+  "media",
+  "play",
+  "pause",
+  "track",
   "dock",
   "hidden",
   "extension",
@@ -53,8 +66,18 @@ keywords = [
   "暗黑",
   "浅色",
   "外观",
+  "蓝牙",
   "静音",
   "音量",
+  "麦克风",
+  "闭麦",
+  "勿扰",
+  "专注模式",
+  "媒体",
+  "播放",
+  "暂停",
+  "下一首",
+  "上一首",
   "程序坞",
   "隐藏文件",
   "扩展名",

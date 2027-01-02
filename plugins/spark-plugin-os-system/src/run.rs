@@ -8,8 +8,14 @@ pub(crate) struct Snapshot {
     pub auto: bool,
     pub wifi_device: Option<String>,
     pub wifi_on: bool,
+    pub bluetooth_available: bool,
+    pub bluetooth_on: bool,
     pub muted: bool,
     pub output_volume: u8,
+    pub mic_muted: bool,
+    pub input_volume: Option<u8>,
+    pub do_not_disturb: bool,
+    pub media_playing: Option<bool>,
     pub dock_autohide: bool,
     pub dock_position: String,
     pub hidden_files: bool,
@@ -25,8 +31,14 @@ impl Default for Snapshot {
             auto: false,
             wifi_device: None,
             wifi_on: false,
+            bluetooth_available: false,
+            bluetooth_on: false,
             muted: false,
             output_volume: 50,
+            mic_muted: false,
+            input_volume: None,
+            do_not_disturb: false,
+            media_playing: None,
             dock_autohide: false,
             dock_position: "bottom".into(),
             hidden_files: false,
@@ -60,11 +72,16 @@ pub(crate) fn snapshot(
             snap.wifi_on = power.stdout.to_ascii_lowercase().contains(": on");
         }
     }
-    if controls.contains(&Control::Mute) || controls.contains(&Control::Volume) {
+    if controls.contains(&Control::Mute)
+        || controls.contains(&Control::Volume)
+        || controls.contains(&Control::MicMute)
+    {
         let volume = read(host, "osascript", &["-e", "get volume settings"])?;
-        let parsed = volume_settings(&volume.stdout);
-        snap.muted = parsed.0;
-        snap.output_volume = parsed.1;
+        let (muted, out_vol, in_vol) = parse_macos_volume_settings(&volume.stdout);
+        snap.muted = muted;
+        snap.output_volume = out_vol;
+        snap.input_volume = in_vol;
+        snap.mic_muted = in_vol == Some(0);
     }
     if controls.contains(&Control::DockAutoHide) {
         snap.dock_autohide = defaults_bool(host, &["read", "com.apple.dock", "autohide"], false)?;
@@ -95,6 +112,7 @@ pub(crate) fn snapshot(
     if controls.contains(&Control::KeepAwake) {
         snap.keep_awake = host.kv_get(KEEP).as_deref() == Some("1");
     }
+    super::macos_extra::fill_snapshot(host, controls, &mut snap)?;
     Ok(snap)
 }
 
@@ -143,7 +161,7 @@ pub(crate) fn run_all(
     Ok(())
 }
 
-fn defaults_bool(
+pub(crate) fn defaults_bool(
     host: &(impl HostApi + ?Sized),
     args: &[&str],
     missing: bool,
@@ -221,7 +239,7 @@ fn decode(response: ExecResponse) -> Out {
     }
 }
 
-fn bool_text(stdout: &str, ok: bool, missing: bool) -> bool {
+pub(crate) fn bool_text(stdout: &str, ok: bool, missing: bool) -> bool {
     if !ok {
         return missing;
     }
@@ -250,20 +268,25 @@ pub(crate) fn wifi_device(output: &str) -> Option<String> {
     None
 }
 
-fn volume_settings(output: &str) -> (bool, u8) {
+pub(crate) fn parse_macos_volume_settings(output: &str) -> (bool, u8, Option<u8>) {
     let mut volume = 50_u8;
     let mut muted = false;
+    let mut input_volume = None;
     for part in output.split(',') {
         let part = part.trim();
         if let Some(value) = part.strip_prefix("output volume:") {
             if let Ok(parsed) = value.trim().parse::<u8>() {
                 volume = parsed.min(100);
             }
+        } else if let Some(value) = part.strip_prefix("input volume:") {
+            if let Ok(parsed) = value.trim().parse::<u8>() {
+                input_volume = Some(parsed.min(100));
+            }
         } else if let Some(value) = part.strip_prefix("output muted:") {
             muted = value.trim().eq_ignore_ascii_case("true");
         }
     }
-    (muted, volume)
+    (muted, volume, input_volume)
 }
 
 pub(crate) fn on_off(payload: &str) -> Result<bool, String> {
