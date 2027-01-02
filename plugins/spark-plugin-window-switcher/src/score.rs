@@ -40,7 +40,7 @@ pub(crate) fn score_window(query: &str, app_name: &str, title: &str) -> Option<i
     let mut total = 0_i64;
     let mut matched_app = false;
     let mut matched_title = false;
-    let combined = format!("{app_name} {title}");
+    let mut combined: Option<String> = None;
 
     for token in &tokens {
         let title_score = score_token_in_field(token, title);
@@ -60,7 +60,8 @@ pub(crate) fn score_window(query: &str, app_name: &str, title: &str) -> Option<i
                 total += as_;
             }
             (None, None) => {
-                let fallback = fuzzy_score(token, &[&combined])?;
+                let merged = combined.get_or_insert_with(|| format!("{app_name} {title}"));
+                let fallback = fuzzy_score(token, &[merged.as_str()])?;
                 total += fallback;
             }
         }

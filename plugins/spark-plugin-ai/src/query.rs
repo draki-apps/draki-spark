@@ -356,17 +356,21 @@ pub(crate) fn match_quality(model: &Model, filter: &str) -> Option<u8> {
     {
         return Some(0);
     }
-    let filter_lower = filter.to_ascii_lowercase();
-    let id_lower = model.id.to_ascii_lowercase();
-    if id_lower.starts_with(&filter_lower)
+    if starts_with_ascii_icase(model.id, filter)
         || model
             .aliases
             .iter()
-            .any(|alias| alias.to_ascii_lowercase().starts_with(&filter_lower))
+            .any(|alias| starts_with_ascii_icase(alias, filter))
     {
         return Some(1);
     }
     None
+}
+
+fn starts_with_ascii_icase(hay: &str, needle: &str) -> bool {
+    hay.as_bytes()
+        .get(..needle.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
 pub(crate) fn rank(model: &Model, filter: &str, saved: Option<&Model>) -> (u8, u8, u16) {

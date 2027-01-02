@@ -59,11 +59,10 @@ pub fn parse_tailscale_status(text: &str) -> TailscaleSnapshot {
         }
     }
     peers.sort_by(|left, right| {
-        right.this_device.cmp(&left.this_device).then_with(|| {
-            left.hostname
-                .to_ascii_lowercase()
-                .cmp(&right.hostname.to_ascii_lowercase())
-        })
+        right
+            .this_device
+            .cmp(&left.this_device)
+            .then_with(|| cmp_ascii_icase(&left.hostname, &right.hostname))
     });
     TailscaleSnapshot::Ready(peers)
 }
@@ -158,4 +157,10 @@ pub fn safe_dns(name: &str) -> bool {
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-'))
         && !name.contains("..")
+}
+
+fn cmp_ascii_icase(left: &str, right: &str) -> std::cmp::Ordering {
+    left.bytes()
+        .map(|b| b.to_ascii_lowercase())
+        .cmp(right.bytes().map(|b| b.to_ascii_lowercase()))
 }

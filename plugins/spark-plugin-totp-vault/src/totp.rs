@@ -135,13 +135,28 @@ pub fn format_code(raw: &str) -> String {
         length if length >= 2 => length / 2,
         _ => return raw.to_owned(),
     };
-    format!("{} {}", &raw[..split], &raw[split..])
+    let Some((left, right)) = raw.split_at_checked(split) else {
+        return raw.to_owned();
+    };
+    format!("{left} {right}")
 }
 
 pub fn domain_matches(host: &str, domain: &str) -> bool {
-    let host = host.trim_matches('.').to_ascii_lowercase();
-    let domain = domain.trim_matches('.').to_ascii_lowercase();
-    host == domain || host.ends_with(&format!(".{domain}"))
+    let host = host.trim_matches('.');
+    let domain = domain.trim_matches('.');
+    if domain.is_empty() {
+        return false;
+    }
+    if host.eq_ignore_ascii_case(domain) {
+        return true;
+    }
+    let Some(split) = host.len().checked_sub(domain.len()) else {
+        return false;
+    };
+    let Some((prefix, suffix)) = host.split_at_checked(split) else {
+        return false;
+    };
+    prefix.ends_with('.') && suffix.eq_ignore_ascii_case(domain)
 }
 
 pub fn browser_host(url: &str) -> Option<String> {

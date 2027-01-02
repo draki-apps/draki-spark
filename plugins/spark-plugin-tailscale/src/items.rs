@@ -116,11 +116,7 @@ pub fn items_from_peers(peers: &[Peer], query: &str, limit: usize) -> Vec<Result
         right
             .score
             .cmp(&left.score)
-            .then_with(|| {
-                left.title
-                    .to_ascii_lowercase()
-                    .cmp(&right.title.to_ascii_lowercase())
-            })
+            .then_with(|| cmp_ascii_icase(&left.title, &right.title))
             .then_with(|| left.id.cmp(&right.id))
     });
     if items.is_empty() {
@@ -179,4 +175,10 @@ fn is_valid_https_url(url: &str) -> bool {
         return false;
     };
     safe_dns(host)
+}
+
+fn cmp_ascii_icase(left: &str, right: &str) -> std::cmp::Ordering {
+    left.bytes()
+        .map(|b| b.to_ascii_lowercase())
+        .cmp(right.bytes().map(|b| b.to_ascii_lowercase()))
 }

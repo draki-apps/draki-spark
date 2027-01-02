@@ -78,6 +78,7 @@ struct TermQuery {
 pub(crate) struct MultiTermScorer {
     phrase_lower: String,
     terms: Vec<TermQuery>,
+    fields_lower: Vec<String>,
 }
 
 impl MultiTermScorer {
@@ -95,6 +96,7 @@ impl MultiTermScorer {
         Self {
             phrase_lower,
             terms,
+            fields_lower: Vec::with_capacity(4),
         }
     }
 
@@ -102,15 +104,24 @@ impl MultiTermScorer {
         if self.terms.is_empty() {
             return Some(1);
         }
+        // Lowercase each field once per entry into reusable buffers to avoid
+        // O(terms * fields) heap allocations on every keystroke.
+        self.fields_lower.resize_with(fields.len(), String::new);
+        for (buf, &(field, _)) in self.fields_lower.iter_mut().zip(fields.iter()) {
+            buf.clear();
+            let trimmed = field.trim();
+            if !trimmed.is_empty() {
+                push_lowercase(buf, trimmed);
+            }
+        }
         let mut total = 0_i64;
         for term in &mut self.terms {
             let mut best = 0_i64;
-            for &(field, weight) in fields {
-                let field = field.trim();
-                if field.is_empty() {
+            for (&(field, weight), lower) in fields.iter().zip(self.fields_lower.iter()) {
+                if lower.is_empty() {
                     continue;
                 }
-                let raw = score_single_term(term, field);
+                let raw = score_single_term(term, field.trim(), lower);
                 if raw > 0 {
                     best = best.max(raw * weight);
                 }
@@ -121,8 +132,8 @@ impl MultiTermScorer {
             total = total.saturating_add(best);
         }
         if self.terms.len() > 1
-            && let Some(&(title, _)) = fields.first()
-            && title.to_lowercase().contains(&self.phrase_lower)
+            && let Some(title_lower) = self.fields_lower.first()
+            && title_lower.contains(&self.phrase_lower)
         {
             total = total.saturating_add(1_500);
         }
@@ -130,15 +141,25 @@ impl MultiTermScorer {
     }
 }
 
-fn score_single_term(term: &mut TermQuery, field: &str) -> i64 {
-    let lower = field.to_lowercase();
+fn push_lowercase(out: &mut String, text: &str) {
+    if text.is_ascii() {
+        out.push_str(text);
+        out.make_ascii_lowercase();
+    } else {
+        for ch in text.chars() {
+            out.extend(ch.to_lowercase());
+        }
+    }
+}
+
+fn score_single_term(term: &mut TermQuery, field: &str, lower: &str) -> i64 {
     if lower == term.lower {
         return 1_000;
     }
     if lower.starts_with(&term.lower) {
         return 820;
     }
-    if let Some(tier) = boundary_or_substring_tier(field, &lower, &term.lower) {
+    if let Some(tier) = boundary_or_substring_tier(field, lower, &term.lower) {
         return tier;
     }
     term.scorer

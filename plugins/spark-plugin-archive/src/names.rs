@@ -170,27 +170,29 @@ pub(crate) fn single_extractable(paths: &[PathBuf], encrypted: bool) -> Option<&
     }
 }
 
+fn strip_suffix_ascii_icase<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
+    let split = text.len().checked_sub(suffix.len())?;
+    let (head, tail) = text.split_at_checked(split)?;
+    tail.eq_ignore_ascii_case(suffix).then_some(head)
+}
+
 pub(crate) fn is_zip_file(path: &Path) -> bool {
     let name = file_name(path);
-    name.len() > 4 && name.to_ascii_lowercase().ends_with(".zip")
+    strip_suffix_ascii_icase(&name, ".zip").is_some_and(|head| !head.is_empty())
 }
 
 pub(crate) fn file_stem(path: &Path) -> String {
     let name = file_name(path);
-    let lower = name.to_ascii_lowercase();
-    let stripped = if lower.ends_with(".tar.gz") && name.len() > 7 {
-        &name[..name.len() - 7]
-    } else if (lower.ends_with(".tgz") || lower.ends_with(".tar") || lower.ends_with(".zip"))
-        && name.len() > 4
-    {
-        &name[..name.len() - 4]
-    } else if let Some((head, _)) = name.rsplit_once('.')
-        && !head.is_empty()
-    {
-        head
-    } else {
-        name.as_str()
-    };
+    let stripped = strip_suffix_ascii_icase(&name, ".tar.gz")
+        .filter(|head| !head.is_empty())
+        .or_else(|| strip_suffix_ascii_icase(&name, ".tgz").filter(|head| !head.is_empty()))
+        .or_else(|| strip_suffix_ascii_icase(&name, ".tar").filter(|head| !head.is_empty()))
+        .or_else(|| strip_suffix_ascii_icase(&name, ".zip").filter(|head| !head.is_empty()))
+        .or_else(|| {
+            name.rsplit_once('.')
+                .and_then(|(head, _)| (!head.is_empty()).then_some(head))
+        })
+        .unwrap_or(name.as_str());
     sanitize_stem(stripped).unwrap_or_else(|| "archive".to_owned())
 }
 
@@ -206,12 +208,9 @@ pub(crate) fn file_name(path: &Path) -> String {
 }
 
 pub(crate) fn strip_zip_suffix(name: &str) -> String {
-    let lower = name.to_ascii_lowercase();
-    if lower.ends_with(".zip") && name.len() > 4 {
-        name[..name.len() - 4].to_owned()
-    } else {
-        name.to_owned()
-    }
+    strip_suffix_ascii_icase(name, ".zip")
+        .filter(|head| !head.is_empty())
+        .map_or_else(|| name.to_owned(), str::to_owned)
 }
 
 pub(crate) fn compress_title(label: &str, archive: &Path, encrypted: bool) -> String {

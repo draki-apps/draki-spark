@@ -63,10 +63,17 @@ pub fn validate_note_filename(raw: &str) -> Result<String, String> {
     if t.contains("..") || t.chars().any(|ch| bad.contains(&ch)) {
         return Err("forbidden path character in filename".into());
     }
-    if !t.to_ascii_lowercase().ends_with(".md") {
+    let Some((raw_stem, ext)) = t
+        .len()
+        .checked_sub(3)
+        .and_then(|split| t.split_at_checked(split))
+    else {
+        return Err("filename must end with .md".into());
+    };
+    if !ext.eq_ignore_ascii_case(".md") {
         return Err("filename must end with .md".into());
     }
-    let stem = t[..t.len() - 3].trim();
+    let stem = raw_stem.trim();
     if stem.is_empty() || is_windows_reserved(stem) {
         return Err("reserved or empty filename stem".into());
     }
@@ -128,32 +135,46 @@ pub fn format_timestamp(unix_ms: u64) -> (String, String) {
 }
 
 pub fn extract_tags(markdown: &str) -> Vec<String> {
-    let (mut tags, chars, mut idx) = (Vec::new(), markdown.chars().collect::<Vec<_>>(), 0);
-    while idx < chars.len() {
-        let ok_prev = idx == 0 || matches!(chars[idx - 1], ' ' | '\t' | '\n' | '\r' | '(' | '[');
-        if chars[idx] == '#' && ok_prev {
-            let mut end = idx + 1;
-            while end < chars.len()
-                && (chars[end].is_alphanumeric() || matches!(chars[end], '-' | '_' | '/'))
-            {
-                end += 1;
+    let mut tags = Vec::new();
+    let mut prev: Option<char> = None;
+    let mut iter = markdown.char_indices().peekable();
+    while let Some((idx, ch)) = iter.next() {
+        let ok_prev = prev.is_none_or(|p| matches!(p, ' ' | '\t' | '\n' | '\r' | '(' | '['));
+        if ch == '#' && ok_prev {
+            let start = idx + ch.len_utf8();
+            let Some(&(_, first_after)) = iter.peek() else {
+                prev = Some(ch);
+                continue;
+            };
+            let mut end = start;
+            while let Some(&(cidx, c)) = iter.peek() {
+                if c.is_alphanumeric() || matches!(c, '-' | '_' | '/') {
+                    end = cidx + c.len_utf8();
+                    prev = Some(c);
+                    iter.next();
+                } else {
+                    break;
+                }
             }
-            if end > idx + 1 && chars[idx + 1].is_alphabetic() {
-                let raw: String = chars[idx + 1..end].iter().collect();
-                let clean = raw.trim_end_matches(['/', '-', '_']);
+            if end > start && first_after.is_alphabetic() {
+                let clean = markdown
+                    .get(start..end)
+                    .unwrap_or("")
+                    .trim_end_matches(['/', '-', '_']);
                 let is_hex = (clean.len() == 3 || clean.len() == 6)
-                    && clean.chars().all(|c| c.is_ascii_hexdigit())
-                    && clean.chars().any(|c| c.is_ascii_digit());
+                    && clean.bytes().all(|b| b.is_ascii_hexdigit())
+                    && clean.bytes().any(|b| b.is_ascii_digit());
                 if !clean.is_empty() && !is_hex {
                     let lower = clean.to_lowercase();
                     if !tags.contains(&lower) {
                         tags.push(lower);
                     }
                 }
+            } else {
+                prev = Some(ch);
             }
-            idx = end;
         } else {
-            idx += 1;
+            prev = Some(ch);
         }
     }
     tags

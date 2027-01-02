@@ -48,11 +48,18 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
     };
     let status_stdout = String::from_utf8_lossy(&status.stdout);
     let status_stderr = String::from_utf8_lossy(&status.stderr);
-    let status_blob = format!("{status_stdout}\n{status_stderr}");
-    if status_blob.contains("\"unauthenticated\"") || mentions_unauthenticated(&status_blob) {
+    if status_stdout.contains("\"unauthenticated\"")
+        || status_stderr.contains("\"unauthenticated\"")
+        || mentions_unauthenticated(&status_stdout)
+        || mentions_unauthenticated(&status_stderr)
+    {
         return Ok(vec![login_hint()]);
     }
-    if status_blob.contains("\"locked\"") || mentions_missing_session(&status_blob) {
+    if status_stdout.contains("\"locked\"")
+        || status_stderr.contains("\"locked\"")
+        || mentions_missing_session(&status_stdout)
+        || mentions_missing_session(&status_stderr)
+    {
         return Ok(vec![missing_session_hint(os)]);
     }
     if status.exit_code != 0 {
@@ -60,18 +67,15 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
     }
 
     let search_term = input.terms.trim();
-    let listed = match exec(
-        host,
-        &["list", "items", "--search", search_term, "--nointeraction"],
-    ) {
+    let search_arg = format!("--search={search_term}");
+    let listed = match exec(host, &["list", "items", &search_arg, "--nointeraction"]) {
         Ok(res) => res,
         Err(err) => return Ok(vec![classify_cli_failure(&err, os)]),
     };
     let listed_stdout = String::from_utf8_lossy(&listed.stdout);
     let listed_stderr = String::from_utf8_lossy(&listed.stderr);
-    let listed_blob = format!("{listed_stdout}\n{listed_stderr}");
     if listed.exit_code != 0 || !listed_stdout.trim_start().starts_with('[') {
-        if mentions_unauthenticated(&listed_blob) {
+        if mentions_unauthenticated(&listed_stdout) || mentions_unauthenticated(&listed_stderr) {
             return Ok(vec![login_hint()]);
         }
         return Ok(vec![missing_session_hint(os)]);
@@ -135,27 +139,42 @@ fn score_login_text(login: &Login, terms: &str) -> Option<i64> {
     if terms.is_empty() {
         return Some(100);
     }
-    let needle = terms.to_ascii_lowercase();
-    if matches!(needle.as_str(), "totp" | "2fa" | "otp") && login.has_totp {
+    if (terms.eq_ignore_ascii_case("totp")
+        || terms.eq_ignore_ascii_case("2fa")
+        || terms.eq_ignore_ascii_case("otp"))
+        && login.has_totp
+    {
         return Some(240);
     }
-    let name_lower = login.name.to_ascii_lowercase();
-    if name_lower == needle {
+    if login.name.eq_ignore_ascii_case(terms) {
         Some(260)
-    } else if name_lower.starts_with(&needle) {
+    } else if starts_with_ascii_icase(&login.name, terms) {
         Some(230)
-    } else if name_lower.contains(&needle) {
+    } else if contains_ascii_icase(&login.name, terms) {
         Some(200)
-    } else if login.username.to_ascii_lowercase().contains(&needle)
-        || login
-            .uris
-            .iter()
-            .any(|u| u.to_ascii_lowercase().contains(&needle))
+    } else if contains_ascii_icase(&login.username, terms)
+        || login.uris.iter().any(|u| contains_ascii_icase(u, terms))
     {
         Some(170)
     } else {
         None
     }
+}
+
+fn starts_with_ascii_icase(hay: &str, needle: &str) -> bool {
+    hay.as_bytes()
+        .get(..needle.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+fn contains_ascii_icase(hay: &str, needle: &str) -> bool {
+    let nb = needle.as_bytes();
+    if nb.is_empty() {
+        return true;
+    }
+    hay.as_bytes()
+        .windows(nb.len())
+        .any(|window| window.eq_ignore_ascii_case(nb))
 }
 
 fn format_login_subtitle(login: &Login) -> String {

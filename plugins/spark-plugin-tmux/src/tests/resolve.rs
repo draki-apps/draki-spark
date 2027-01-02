@@ -35,26 +35,36 @@ fn plain_shell_returns_none_after_one_ps_call() {
 
 #[test]
 fn focused_tab_pane_directory_wins() {
-    let clients = client(10135, "attached,UTF-8", 900, "/Users/me/older")
-        + &client(20135, "attached,focused,UTF-8", 100, "/Users/me/focused")
-        + &client(55555, "attached,focused", 999, "/Users/me/another-terminal");
+    let clients = client(10135, "attached,UTF-8", 900, "/workspace/me/older")
+        + &client(
+            20135,
+            "attached,focused,UTF-8",
+            100,
+            "/workspace/me/focused",
+        )
+        + &client(
+            55555,
+            "attached,focused",
+            999,
+            "/workspace/me/another-terminal",
+        );
     let host = MockHost::default()
         .with(PS_TREE, TREE)
         .with(&list_clients_cmd(&[]), &clients);
     let ctx = resolve_context_with(&host, &ghostty(767)).unwrap().unwrap();
-    assert_eq!(ctx.active_dir.as_deref(), Some("/Users/me/focused"));
+    assert_eq!(ctx.active_dir.as_deref(), Some("/workspace/me/focused"));
     assert!(ctx.selected_files.is_empty());
 }
 
 #[test]
 fn most_recent_activity_wins_without_focus_events() {
-    let clients = client(10135, "attached", 900, "/Users/me/recent")
-        + &client(20135, "attached", 100, "/Users/me/stale");
+    let clients = client(10135, "attached", 900, "/workspace/me/recent")
+        + &client(20135, "attached", 100, "/workspace/me/stale");
     let host = MockHost::default()
         .with(PS_TREE, TREE)
         .with(&list_clients_cmd(&[]), &clients);
     let ctx = resolve_context_with(&host, &ghostty(767)).unwrap().unwrap();
-    assert_eq!(ctx.active_dir.as_deref(), Some("/Users/me/recent"));
+    assert_eq!(ctx.active_dir.as_deref(), Some("/workspace/me/recent"));
 }
 
 #[test]
@@ -71,10 +81,10 @@ fn custom_socket_clients_are_found_via_their_argv() {
         )
         .with(
             &list_clients_cmd(&["-L", "work"]),
-            &client(20135, "attached", 50, "/Users/me/work"),
+            &client(20135, "attached", 50, "/workspace/me/work"),
         );
     let ctx = resolve_context_with(&host, &ghostty(767)).unwrap().unwrap();
-    assert_eq!(ctx.active_dir.as_deref(), Some("/Users/me/work"));
+    assert_eq!(ctx.active_dir.as_deref(), Some("/workspace/me/work"));
     let commands = host.commands();
     assert_eq!(commands.len(), 4, "{commands:?}");
 }

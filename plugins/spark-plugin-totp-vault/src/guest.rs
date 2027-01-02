@@ -228,7 +228,9 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
 
 fn is_word_command(lower: &str, cmd: &str) -> bool {
     lower == cmd
-        || (lower.starts_with(cmd) && lower[cmd.len()..].starts_with(|ch: char| ch.is_whitespace()))
+        || lower
+            .strip_prefix(cmd)
+            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
 }
 
 fn command_rest<'a>(terms: &'a str, cmd: &str) -> &'a str {
@@ -313,13 +315,25 @@ pub(crate) fn row(
 }
 
 pub(crate) fn hex_decode(text: &str) -> Result<Vec<u8>, String> {
-    if !text.len().is_multiple_of(2) {
+    let bytes = text.as_bytes();
+    if !bytes.len().is_multiple_of(2) {
         return Err("bad key".into());
     }
-    (0..text.len())
-        .step_by(2)
-        .map(|index| u8::from_str_radix(&text[index..index + 2], 16).map_err(|err| err.to_string()))
-        .collect()
+    let hex_nibble = |b: u8| match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    };
+    let (pairs, _) = bytes.as_chunks::<2>();
+    let mut out = Vec::with_capacity(pairs.len());
+    for &[hi_b, lo_b] in pairs {
+        let (Some(hi), Some(lo)) = (hex_nibble(hi_b), hex_nibble(lo_b)) else {
+            return Err("bad key".into());
+        };
+        out.push((hi << 4) | lo);
+    }
+    Ok(out)
 }
 
 impl SparkGuestPlugin for TotpVault {

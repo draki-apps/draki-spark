@@ -49,7 +49,9 @@ pub fn score_workspace(
         .collect();
     let title_lower = title.to_ascii_lowercase();
     let path_norm = path.replace('\\', "/");
+    let path_lower = path_norm.to_ascii_lowercase();
     let tail_context = path_tail(&path_norm, 2);
+    let tail_lower = tail_context.to_ascii_lowercase();
     let badge_lower = editor_badge.to_ascii_lowercase();
 
     let mut total = 0i64;
@@ -60,12 +62,8 @@ pub fn score_workspace(
         }
         let title_hit =
             score_token_on_name(&tok, title, &title_lower, &title_words, &title_acronym);
-        let tail_hit = score_path_tail(&tok, &tail_context);
-        let full_path_hit = if path_norm.to_ascii_lowercase().contains(&tok) {
-            260
-        } else {
-            0
-        };
+        let tail_hit = score_path_tail(&tok, &tail_context, &tail_lower);
+        let full_path_hit = if path_lower.contains(&tok) { 260 } else { 0 };
         let editor_hit = if badge_lower == tok || badge_lower.starts_with(&tok) {
             340
         } else {
@@ -173,6 +171,7 @@ pub fn fuzzy_subsequence_score(haystack: &str, needle: &str) -> Option<i64> {
     let n = hay_lower.len();
     let neg_inf = i64::MIN / 4;
     let mut prev_row = vec![neg_inf; n];
+    let mut curr_row = vec![neg_inf; n];
 
     for j in 0..n {
         if hay_lower[j] == q[0] {
@@ -183,7 +182,7 @@ pub fn fuzzy_subsequence_score(haystack: &str, needle: &str) -> Option<i64> {
     }
 
     for (qi, &q_ch) in q.iter().enumerate().take(m).skip(1) {
-        let mut curr_row = vec![neg_inf; n];
+        curr_row.fill(neg_inf);
         for j in qi..n {
             if hay_lower[j] != q_ch {
                 continue;
@@ -207,7 +206,7 @@ pub fn fuzzy_subsequence_score(haystack: &str, needle: &str) -> Option<i64> {
             }
             curr_row[j] = best_prev;
         }
-        prev_row = curr_row;
+        std::mem::swap(&mut prev_row, &mut curr_row);
     }
 
     let best = prev_row.into_iter().max().unwrap_or(neg_inf);
@@ -270,11 +269,10 @@ fn path_tail(norm_path: &str, segments: usize) -> String {
     parts[start..].join("/")
 }
 
-fn score_path_tail(tok: &str, tail: &str) -> i64 {
+fn score_path_tail(tok: &str, tail: &str, lower: &str) -> i64 {
     if tail.is_empty() {
         return 0;
     }
-    let lower = tail.to_ascii_lowercase();
     if lower.contains(tok) {
         return 560;
     }

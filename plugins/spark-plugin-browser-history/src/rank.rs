@@ -88,18 +88,36 @@ fn url_domain(url: &str) -> &str {
 }
 
 pub(crate) fn sanitize_title(raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .map(|ch| {
-            if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
-                ' '
-            } else {
-                ch
+    let mut out = String::with_capacity(raw.len().min(MAX_TITLE_CHARS * 4));
+    let (mut pending_space, mut written) = (false, 0usize);
+    for ch in raw.chars() {
+        let ch = if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
+            ' '
+        } else {
+            ch
+        };
+        if ch.is_whitespace() {
+            pending_space = written > 0;
+            continue;
+        }
+        if pending_space {
+            if written + 1 >= MAX_TITLE_CHARS {
+                out.push('…');
+                return out;
             }
-        })
-        .collect();
-    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    truncate_chars(&collapsed, MAX_TITLE_CHARS)
+            out.push(' ');
+            written += 1;
+            pending_space = false;
+        }
+        if written >= MAX_TITLE_CHARS {
+            out.pop();
+            out.push('…');
+            return out;
+        }
+        out.push(ch);
+        written += 1;
+    }
+    out
 }
 
 pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
@@ -265,6 +283,7 @@ struct TermQuery {
 struct MultiTermScorer {
     phrase_lower: String,
     terms: Vec<TermQuery>,
+    fields_lower: Vec<String>,
 }
 
 impl MultiTermScorer {
@@ -282,6 +301,7 @@ impl MultiTermScorer {
         Self {
             phrase_lower,
             terms,
+            fields_lower: Vec::with_capacity(5),
         }
     }
 
@@ -289,15 +309,24 @@ impl MultiTermScorer {
         if self.terms.is_empty() {
             return Some(1);
         }
+        // Lowercase each field once per entry into reusable buffers to avoid
+        // O(terms * fields) heap allocations on every keystroke.
+        self.fields_lower.resize_with(fields.len(), String::new);
+        for (buf, &(field, _)) in self.fields_lower.iter_mut().zip(fields.iter()) {
+            buf.clear();
+            let trimmed = field.trim();
+            if !trimmed.is_empty() {
+                push_lowercase(buf, trimmed);
+            }
+        }
         let mut total = 0_i64;
         for term in &mut self.terms {
             let mut best = 0_i64;
-            for &(field, weight) in fields {
-                let field = field.trim();
-                if field.is_empty() {
+            for (&(field, weight), lower) in fields.iter().zip(self.fields_lower.iter()) {
+                if lower.is_empty() {
                     continue;
                 }
-                let raw = score_single_term(term, field);
+                let raw = score_single_term(term, field.trim(), lower);
                 if raw > 0 {
                     best = best.max(raw * weight);
                 }
@@ -308,8 +337,8 @@ impl MultiTermScorer {
             total = total.saturating_add(best);
         }
         if self.terms.len() > 1
-            && let Some(&(title, _)) = fields.first()
-            && title.to_lowercase().contains(&self.phrase_lower)
+            && let Some(title_lower) = self.fields_lower.first()
+            && title_lower.contains(&self.phrase_lower)
         {
             total = total.saturating_add(1_500);
         }
@@ -317,15 +346,23 @@ impl MultiTermScorer {
     }
 }
 
-fn score_single_term(term: &mut TermQuery, field: &str) -> i64 {
-    let lower = field.to_lowercase();
+fn push_lowercase(out: &mut String, text: &str) {
+    if text.is_ascii() {
+        out.push_str(text);
+        out.make_ascii_lowercase();
+    } else {
+        out.extend(text.chars().flat_map(char::to_lowercase));
+    }
+}
+
+fn score_single_term(term: &mut TermQuery, field: &str, lower: &str) -> i64 {
     if lower == term.lower {
         return 1_000;
     }
     if lower.starts_with(&term.lower) {
         return 820;
     }
-    if let Some(tier) = boundary_or_substring_tier(field, &lower, &term.lower) {
+    if let Some(tier) = boundary_or_substring_tier(field, lower, &term.lower) {
         return tier;
     }
     term.scorer

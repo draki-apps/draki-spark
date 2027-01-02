@@ -1,9 +1,9 @@
 use crate::clients::{Socket, best_client, parse_clients, parse_pid_args, socket_from_args};
 
 const CLIENTS: &str = "\
-10135\t/dev/ttys000\tattached,UTF-8\t1798784662\t/Users/me/draki-spark\t10290\t/dev/ttys004\tzsh
-20135\t/dev/ttys001\tattached,focused,UTF-8\t1798784000\t/Users/me/notes\t20290\t/dev/ttys005\tnvim
-30135\t/dev/ttys002\tattached,UTF-8\t1798789999\t/Users/me/other\t30290\t/dev/ttys006\tzsh
+10135\t/dev/ttys000\tattached,UTF-8\t1798784662\t/workspace/me/draki-spark\t10290\t/dev/ttys004\tzsh
+20135\t/dev/ttys001\tattached,focused,UTF-8\t1798784000\t/workspace/me/notes\t20290\t/dev/ttys005\tnvim
+30135\t/dev/ttys002\tattached,UTF-8\t1798789999\t/workspace/me/other\t30290\t/dev/ttys006\tzsh
 garbage
 ";
 
@@ -15,7 +15,7 @@ fn parses_every_client_field() {
     assert_eq!(first.pid, 10135);
     assert_eq!(first.tty, "/dev/ttys000");
     assert_eq!(first.activity, 1_798_784_662);
-    assert_eq!(first.pane_path, "/Users/me/draki-spark");
+    assert_eq!(first.pane_path, "/workspace/me/draki-spark");
     assert_eq!(first.pane_pid, Some(10290));
     assert_eq!(first.pane_tty, "/dev/ttys004");
     assert_eq!(first.pane_command, "zsh");
@@ -25,9 +25,9 @@ fn parses_every_client_field() {
 
 #[test]
 fn keeps_paths_with_spaces_and_tolerates_short_rows() {
-    let clients = parse_clients("7\t/dev/tty1\t\t\t/Users/me/My Project\n8\tx\ty\n");
+    let clients = parse_clients("7\t/dev/tty1\t\t\t/workspace/me/My Project\n8\tx\ty\n");
     assert_eq!(clients.len(), 1);
-    assert_eq!(clients[0].pane_path, "/Users/me/My Project");
+    assert_eq!(clients[0].pane_path, "/workspace/me/My Project");
     assert_eq!(clients[0].activity, 0);
     assert_eq!(clients[0].pane_pid, None);
 }

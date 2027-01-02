@@ -5,8 +5,8 @@ use crate::panes::{PANE_FORMAT, parse_panes, valid_target};
 use crate::{execute_with, query_with};
 
 const PANES: &str = "\
-main\t1\teditor\t0\t/Users/me/draki-spark\tnvim\t1\t1\t1
-main\t1\teditor\t1\t/Users/me/draki-spark/src\tzsh\t0\t1\t1
+main\t1\teditor\t0\t/workspace/me/draki-spark\tnvim\t1\t1\t1
+main\t1\teditor\t1\t/workspace/me/draki-spark/src\tzsh\t0\t1\t1
 main\t2\tlogs\t0\t/var/log\ttail\t1\t0\t1
 scratch\t0\tzsh\t0\t/tmp\tzsh\t1\t1\t0
 broken\tx\n";
@@ -46,9 +46,9 @@ fn lists_panes_with_the_current_pane_first_and_browse_actions() {
     assert_eq!(first.id, "pane:main:1.0");
     assert_eq!(first.title, "main:1.0 · editor");
     assert_eq!(first.badge.as_deref(), Some("active"));
-    assert_eq!(first.path.as_deref(), Some("/Users/me/draki-spark"));
+    assert_eq!(first.path.as_deref(), Some("/workspace/me/draki-spark"));
     assert_eq!(first.primary_action.kind, ActionKind::CompleteQuery);
-    assert_eq!(first.primary_action.target, "/Users/me/draki-spark/");
+    assert_eq!(first.primary_action.target, "/workspace/me/draki-spark/");
     let switch = &first.secondary_actions[0];
     assert_eq!(switch.kind, ActionKind::PluginExecute);
     assert_eq!(switch.target, "main:1.0");
