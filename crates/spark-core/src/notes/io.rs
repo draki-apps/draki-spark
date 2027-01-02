@@ -1,4 +1,4 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -120,7 +120,8 @@ fn restrict_owner_only(path: &Path) -> anyhow::Result<()> {
 fn fsync_directory(dir: &Path) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
-        let file = File::open(dir).with_context(|| format!("open directory {}", dir.display()))?;
+        let file =
+            fs::File::open(dir).with_context(|| format!("open directory {}", dir.display()))?;
         if let Err(err) = file.sync_all() {
             match err.kind() {
                 ErrorKind::InvalidInput | ErrorKind::Unsupported => Ok(()),

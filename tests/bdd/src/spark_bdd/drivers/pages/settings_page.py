@@ -188,8 +188,7 @@ class SettingsWindowPage(BasePage):
     def permission_rows(self) -> list[dict[str, str]]:
         visible = self.visible_nodes()
         has_status = any(
-            node.test_id == "spark-permission-status"
-            or (node.text and node.text.strip() in _STATUS_LABELS)
+            node.test_id == "spark-permission-status" or (node.text and node.text.strip() in _STATUS_LABELS)
             for node in visible
         )
         if not has_status and not any(node.test_id == "spark-permission-title" for node in visible):
@@ -198,9 +197,7 @@ class SettingsWindowPage(BasePage):
         explicit_badges = [
             node
             for node in visible
-            if node.test_id == "spark-permission-status"
-            and node.text
-            and node.text.strip() in _STATUS_LABELS
+            if node.test_id == "spark-permission-status" and node.text and node.text.strip() in _STATUS_LABELS
         ]
         status_nodes = explicit_badges or [
             node
@@ -216,11 +213,7 @@ class SettingsWindowPage(BasePage):
             if node.test_id == "spark-permission-title" and node.text and node.text.strip()
         ]
         sidebar_right = max(
-            (
-                node.x + node.width
-                for node in visible
-                if (node.test_id or "").startswith("spark-tab-")
-            ),
+            (node.x + node.width for node in visible if (node.test_id or "").startswith("spark-tab-")),
             default=0.0,
         )
         rows: list[dict[str, str]] = []
@@ -237,9 +230,7 @@ class SettingsWindowPage(BasePage):
                 and node.text.strip()
             ]
             candidates = [
-                node
-                for node in title_pool
-                if node.x < badge.x and abs(node.center[1] - badge_cy) <= 24.0
+                node for node in title_pool if node.x < badge.x and abs(node.center[1] - badge_cy) <= 24.0
             ]
             candidates.sort(key=lambda item: (abs(item.center[1] - badge_cy), item.x))
             title = candidates[0].text.strip() if candidates and candidates[0].text else ""
@@ -297,14 +288,41 @@ class SettingsWindowPage(BasePage):
             self.client.insert_text(value, window_label="settings", await_frame=True)
 
     def _click_button_text(self, labels: tuple[str, ...]) -> None:
-        visible = self.visible_nodes()
-        match = next(
-            (node for node in visible if node.text and node.text.strip() in labels),
-            None,
-        )
+        match = self._button_by_text(labels)
         if match is None:
             raise AssertionError(f"No visible settings button matching {labels!r}")
+        scroll_area = next(
+            (node for node in self.visible_nodes() if (node.tag or "") == "ScrollArea"),
+            None,
+        )
+        if scroll_area is not None:
+            top = scroll_area.y + 10.0
+            bottom = scroll_area.y + scroll_area.height - 10.0
+            win = self.app.window_geometry(self.window_label)
+            for _ in range(80):
+                if top <= match.center[1] <= bottom:
+                    break
+                clicks = 1 if match.center[1] > bottom else -1
+                self.platform.scroll(
+                    scroll_area.center[0],
+                    scroll_area.center[1],
+                    clicks=clicks,
+                    win=win,
+                    client=self.client,
+                )
+                refreshed = self._button_by_text(labels)
+                if refreshed is None:
+                    raise AssertionError(f"No visible settings button matching {labels!r}")
+                match = refreshed
+            else:
+                raise AssertionError(f"Could not scroll settings button matching {labels!r} into view")
         self.click_node_center(match)
+
+    def _button_by_text(self, labels: tuple[str, ...]) -> LiveNode | None:
+        return next(
+            (node for node in self.visible_nodes() if node.text and node.text.strip() in labels),
+            None,
+        )
 
     def _nearest_plugin_toggle(self, *, y_pos: float, min_x: float, max_dy: float = 28.0) -> LiveNode:
         matches = [

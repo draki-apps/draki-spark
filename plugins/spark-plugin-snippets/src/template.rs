@@ -92,6 +92,7 @@ pub fn render_live(
     )
 }
 
+#[cfg(test)]
 pub fn render(body: &str, values: &HashMap<u32, String>, date: &str, time: &str) -> String {
     let datetime = format!("{date} {time}");
     let uuid = if body.contains("{uuid}") {
