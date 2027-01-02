@@ -3,7 +3,10 @@
 use spark_plugin_sdk::browser_config::EnabledBrowsers;
 
 use crate::catalog::resolve_browser;
+use crate::parse::{FIELD_SEP, sanitize_single_line_title};
 use crate::platform;
+
+pub const MAX_EXTRACTED_HTML_BYTES: usize = 2 * 1024 * 1024;
 
 /// Title plus HTML captured from the already-open front tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,16 +37,25 @@ pub fn read_active_tab_page_html(
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn split_extraction(raw: &str) -> ActiveTabPage {
-    use crate::parse::FIELD_SEP;
     match raw.split_once(FIELD_SEP) {
         Some((title, html)) => ActiveTabPage {
-            title: title.trim().to_owned(),
-            html: html.to_owned(),
+            title: sanitize_single_line_title(title),
+            html: clamp_html_utf8(html, MAX_EXTRACTED_HTML_BYTES),
         },
         None => ActiveTabPage {
             title: String::new(),
-            html: raw.to_owned(),
+            html: clamp_html_utf8(raw, MAX_EXTRACTED_HTML_BYTES),
         },
+    }
+}
+
+pub(crate) fn clamp_html_utf8(raw: &str, max_bytes: usize) -> String {
+    let end = raw.floor_char_boundary(max_bytes.min(raw.len()));
+    let slice = &raw[..end];
+    if slice.contains('\0') {
+        slice.chars().filter(|&c| c != '\0').collect()
+    } else {
+        slice.to_owned()
     }
 }
 
@@ -52,13 +64,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn splits_title_and_html_on_the_field_separator() {
+    fn splits_title_and_html_on_the_field_separator_and_clamps_utf8() {
         let page = split_extraction("Rust\u{1f}<p>hi</p>");
         assert_eq!(page.title, "Rust");
         assert_eq!(page.html, "<p>hi</p>");
         let bare = split_extraction("<main>only</main>");
         assert!(bare.title.is_empty());
         assert_eq!(bare.html, "<main>only</main>");
+
+        let cjk = clamp_html_utf8("<p>中文\0🚀内容</p>", 10);
+        assert!(!cjk.contains('\0'));
+        assert!(cjk.len() <= 10);
     }
 
     #[test]

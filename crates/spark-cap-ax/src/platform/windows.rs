@@ -14,11 +14,19 @@ use crate::types::{AxRect, DisplayInfo};
 #[cfg(target_os = "windows")]
 mod win32_impl {
     use std::collections::HashMap;
+    use std::time::{Duration, Instant};
 
     use super::super::own_exe_stem;
     use super::super::windows_ffi::*;
     use super::*;
+    use crate::sanitize::{
+        MAX_AX_APP_NAME_CHARS, MAX_AX_TITLE_CHARS, MAX_DISPLAYS, MAX_LISTED_WINDOWS,
+        safe_exe_filename, sanitize_ax_text,
+    };
     use crate::windows::filter::{is_decoration_title, is_own_process, is_system_chrome};
+
+    const MAX_ENUM_HWNDS: usize = 4_096;
+    const WIN32_ENUM_BUDGET: Duration = Duration::from_millis(450);
 
     struct RawEntry {
         hwnd: isize,
@@ -28,6 +36,8 @@ mod win32_impl {
     struct EnumState {
         entries: Vec<RawEntry>,
         exe_cache: HashMap<u32, String>,
+        visited: usize,
+        deadline: Instant,
     }
 
     fn collect_entries() -> Vec<RawEntry> {
@@ -37,6 +47,13 @@ mod win32_impl {
                     return 0;
                 }
                 let state = unsafe { &mut *(lparam as *mut EnumState) };
+                state.visited = state.visited.saturating_add(1);
+                if state.entries.len() >= MAX_LISTED_WINDOWS
+                    || state.visited > MAX_ENUM_HWNDS
+                    || Instant::now() >= state.deadline
+                {
+                    return 0;
+                }
                 if let Some(entry) = unsafe { inspect_hwnd(hwnd, &mut state.exe_cache) } {
                     state.entries.push(entry);
                 }
@@ -47,6 +64,8 @@ mod win32_impl {
         let mut state = EnumState {
             entries: Vec::new(),
             exe_cache: HashMap::new(),
+            visited: 0,
+            deadline: Instant::now() + WIN32_ENUM_BUDGET,
         };
         unsafe {
             let _ = EnumWindows(visit, (&raw mut state) as isize);
@@ -62,6 +81,7 @@ mod win32_impl {
                 !is_own_process(e.info.pid, &e.info.app_name, self_pid, own_refs)
                     && !is_system_chrome(&e.info.app_name)
             })
+            .take(MAX_LISTED_WINDOWS)
             .map(|mut e| {
                 let idx = per_pid.entry(e.info.pid).or_insert(0);
                 e.info.ax_index = *idx;
@@ -91,7 +111,13 @@ mod win32_impl {
         if is_win32_shell_class(&read_wstr(|b, n| unsafe { GetClassNameW(hwnd, b, n) })) {
             return None;
         }
-        let title = read_wstr(|b, n| unsafe { GetWindowTextW(hwnd, b, n) });
+        if unsafe { IsHungAppWindow(hwnd) != 0 } {
+            return None;
+        }
+        let title = sanitize_ax_text(
+            &read_wstr(|b, n| unsafe { GetWindowTextW(hwnd, b, n) }),
+            MAX_AX_TITLE_CHARS,
+        );
         if is_decoration_title(&title) {
             return None;
         }
@@ -100,9 +126,16 @@ mod win32_impl {
         let pid = i32::try_from(raw_pid).ok().filter(|p| *p > 0)?;
         let bundle_id = exe_cache
             .entry(raw_pid)
-            .or_insert_with(|| query_exe_path(raw_pid).unwrap_or_default())
+            .or_insert_with(|| {
+                query_exe_path(raw_pid)
+                    .map(|p| safe_exe_filename(&p))
+                    .unwrap_or_default()
+            })
             .clone();
-        let app_name = exe_stem(&bundle_id).unwrap_or_else(|| title.clone());
+        let app_name = exe_stem(&bundle_id)
+            .map(|s| sanitize_ax_text(&s, MAX_AX_APP_NAME_CHARS))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| sanitize_ax_text(&title, MAX_AX_APP_NAME_CHARS));
         Some(RawEntry {
             hwnd,
             info: WindowInfo {
@@ -133,6 +166,9 @@ mod win32_impl {
                     return 0;
                 }
                 let list = unsafe { &mut *(data as *mut Vec<(u32, MonitorInfo)>) };
+                if list.len() >= MAX_DISPLAYS {
+                    return 0;
+                }
                 let mut info: MonitorInfo = unsafe { std::mem::zeroed() };
                 info.cb_size = std::mem::size_of::<MonitorInfo>() as u32;
                 if unsafe { GetMonitorInfoW(hmon, &raw mut info) } != 0 {
@@ -193,7 +229,7 @@ mod win32_impl {
 
     fn resolve_front_hwnd(pid: i32) -> Result<isize, AxCallError> {
         let fg = unsafe { GetForegroundWindow() };
-        if fg != 0 {
+        if fg != 0 && unsafe { IsHungAppWindow(fg) == 0 } {
             let mut fg_pid = 0u32;
             unsafe {
                 let _ = GetWindowThreadProcessId(fg, &raw mut fg_pid);

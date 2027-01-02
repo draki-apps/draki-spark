@@ -1,22 +1,29 @@
 //! Native Firefox open-tab discovery via Mozilla `mozLz40\0` (`recovery.jsonlz4` / `previous.jsonlz4`).
 //!
 //! Decompresses Mozilla's 12-byte header + raw LZ4 block stream in 100% safe, zero-dependency Rust
-//! with strict compressed/decompressed memory caps, then extracts open windows & tabs from the
-//! Firefox `sessionstore` JSON snapshot without needing any browser extension.
+//! with strict compressed/decompressed memory caps, symlink rejection, and poison-safe mtime/TTL
+//! caching so rapid launcher queries avoid redundant disk reads and LZ4 decompressions.
 
 #![cfg_attr(target_os = "macos", allow(dead_code))]
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use serde::Deserialize;
 
 use crate::catalog::{ActiveBrowserTab, BrowserTab};
-use crate::parse::{sanitize_page_url, sanitize_tab_title};
+use crate::fs_guard::{
+    FileStamp, StampedCache, is_real_dir, read_regular_file_capped, real_regular_file_meta,
+};
+use crate::parse::{MAX_OPEN_TABS_PER_BROWSER, sanitize_page_url, sanitize_tab_title};
+use crate::profiles::MAX_PROFILES_PER_ROOT;
 
 pub(crate) const MOZLZ4_MAGIC: &[u8; 8] = b"mozLz40\0";
 pub(crate) const MAX_MOZLZ4_COMPRESSED_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) const MAX_MOZLZ4_DECOMPRESSED_BYTES: usize = 32 * 1024 * 1024;
+const MOZLZ4_CACHE_TTL: Duration = Duration::from_secs(2);
+const MOZLZ4_CACHE_ENTRIES: usize = 8;
 
 const FIREFOX_ID: &str = "firefox";
 const FIREFOX_NAME: &str = "Firefox";
@@ -31,6 +38,11 @@ pub(crate) enum MozLz4Error {
     InvalidOffset,
     OutputOverflow,
     LengthMismatch { expected: usize, actual: usize },
+}
+
+fn mozlz4_cache() -> &'static StampedCache<PathBuf, FileStamp, Arc<[BrowserTab]>> {
+    static CACHE: OnceLock<StampedCache<PathBuf, FileStamp, Arc<[BrowserTab]>>> = OnceLock::new();
+    CACHE.get_or_init(|| StampedCache::new(MOZLZ4_CACHE_ENTRIES, MOZLZ4_CACHE_TTL))
 }
 
 /// Decompresses a Mozilla `mozLz40\0` buffer using the default 32 MiB output cap.
@@ -205,11 +217,17 @@ pub(crate) fn parse_firefox_sessionstore_json(json: &str) -> Vec<BrowserTab> {
     let mut tabs = Vec::new();
 
     for (win_zero, window) in store.windows.into_iter().enumerate() {
+        if tabs.len() >= MAX_OPEN_TABS_PER_BROWSER {
+            break;
+        }
         let window_index = u32::try_from(win_zero + 1).unwrap_or(u32::MAX);
         let selected_tab = window.selected.max(1);
         let mut emitted_in_window = 0u32;
 
         for (tab_zero, tab) in window.tabs.into_iter().enumerate() {
+            if tabs.len() >= MAX_OPEN_TABS_PER_BROWSER {
+                break;
+            }
             if tab.hidden || tab.entries.is_empty() {
                 continue;
             }
@@ -241,41 +259,59 @@ pub(crate) fn parse_firefox_sessionstore_json(json: &str) -> Vec<BrowserTab> {
 }
 
 pub(crate) fn read_mozlz4_tabs(path: &Path) -> Option<Vec<BrowserTab>> {
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() < 12 || meta.len() > MAX_MOZLZ4_COMPRESSED_BYTES {
+    let meta = real_regular_file_meta(path)?;
+    if meta.len() < 12 || meta.len() > MAX_MOZLZ4_COMPRESSED_BYTES {
         return None;
     }
-    let compressed = std::fs::read(path).ok()?;
+    let pre_stamp = FileStamp::from_meta(&meta);
+    let key = path.to_path_buf();
+    if let Some(cached) = mozlz4_cache().get(&key, pre_stamp) {
+        return Some(cached.to_vec());
+    }
+    let (compressed, stamp) = read_regular_file_capped(path, MAX_MOZLZ4_COMPRESSED_BYTES).ok()?;
     let decompressed = decompress_mozlz4(&compressed).ok()?;
     let json = String::from_utf8_lossy(&decompressed);
-    Some(parse_firefox_sessionstore_json(&json))
+    let tabs = parse_firefox_sessionstore_json(&json);
+    mozlz4_cache().insert(key, stamp, Arc::from(tabs.as_slice()));
+    Some(tabs)
 }
 
 /// Scans a Firefox `Profiles` root directory for the freshest live `recovery.jsonlz4`
-/// (with `recovery.baklz4` / `previous.jsonlz4` fallback when `allow_previous` is set).
+/// (rejecting symlinks, with `recovery.baklz4` / `previous.jsonlz4` fallback when `allow_previous`).
 pub(crate) fn collect_tabs_from_profiles_dir(
     profiles_dir: &Path,
     allow_previous: bool,
 ) -> Vec<BrowserTab> {
+    if !is_real_dir(profiles_dir) {
+        return Vec::new();
+    }
     let Ok(entries) = std::fs::read_dir(profiles_dir) else {
         return Vec::new();
     };
     let mut candidates: Vec<(u8, SystemTime, PathBuf)> = Vec::new();
+    let mut scanned_profiles = 0usize;
     for entry in entries.flatten() {
         let profile = entry.path();
-        if !profile.is_dir() {
+        if !is_real_dir(&profile) {
             continue;
         }
-        let recovery_candidates = [
-            (2u8, profile.join("sessionstore-backups/recovery.jsonlz4")),
-            (2u8, profile.join("recovery.jsonlz4")),
-            (1u8, profile.join("sessionstore-backups/recovery.baklz4")),
-        ];
+        scanned_profiles += 1;
+        if scanned_profiles > MAX_PROFILES_PER_ROOT {
+            break;
+        }
+        let backups = profile.join("sessionstore-backups");
+        let backups_ok = is_real_dir(&backups);
         let mut found_in_profile = false;
-        for (tier, path) in recovery_candidates {
-            if let Ok(meta) = std::fs::metadata(&path)
-                && meta.is_file()
-            {
+        let recovery_candidates: [(u8, Option<PathBuf>); 3] = [
+            (2u8, backups_ok.then(|| backups.join("recovery.jsonlz4"))),
+            (2u8, Some(profile.join("recovery.jsonlz4"))),
+            (1u8, backups_ok.then(|| backups.join("recovery.baklz4"))),
+        ];
+        for (tier, maybe_path) in recovery_candidates {
+            let Some(path) = maybe_path else {
+                continue;
+            };
+            if let Some(meta) = real_regular_file_meta(&path) {
                 let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
                 candidates.push((tier, mtime, path));
                 found_in_profile = true;
@@ -283,15 +319,14 @@ pub(crate) fn collect_tabs_from_profiles_dir(
             }
         }
         if !found_in_profile && allow_previous {
-            for prev in [
-                profile.join("sessionstore-backups/previous.jsonlz4"),
-                profile.join("previous.jsonlz4"),
-            ] {
-                if let Ok(meta) = std::fs::metadata(&prev)
-                    && meta.is_file()
-                {
+            let prev_candidates = [
+                backups_ok.then(|| backups.join("previous.jsonlz4")),
+                Some(profile.join("previous.jsonlz4")),
+            ];
+            for path in prev_candidates.into_iter().flatten() {
+                if let Some(meta) = real_regular_file_meta(&path) {
                     let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                    candidates.push((0u8, mtime, prev));
+                    candidates.push((0u8, mtime, path));
                     break;
                 }
             }

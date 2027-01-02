@@ -1,4 +1,8 @@
 use crate::WindowInfo;
+use crate::sanitize::{
+    MAX_AX_APP_NAME_CHARS, MAX_AX_BUNDLE_ID_CHARS, MAX_AX_TITLE_CHARS, MAX_DISPLAYS,
+    MAX_LISTED_WINDOWS, sanitize_ax_text,
+};
 use crate::types::{AxRect, DisplayInfo, ScreenRect};
 use crate::windows::filter::{is_decoration_title, is_own_process, is_system_chrome};
 
@@ -45,8 +49,17 @@ pub(crate) fn parse_wmctrl_lpg(stdout: &str) -> Vec<X11WindowRow> {
                 wt.parse::<f64>().ok().filter(|v| v.is_finite())?,
                 ht.parse::<f64>().ok().filter(|v| v.is_finite())?,
             );
-            let title = tail.trim();
-            (!is_decoration_title(title)).then(|| X11WindowRow {
+            // Keep interior whitespace runs in X11 titles while stripping control chars and capping length.
+            let raw_title = tail.trim();
+            if raw_title.is_empty() || is_decoration_title(raw_title) {
+                return None;
+            }
+            let title: String = raw_title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_AX_TITLE_CHARS)
+                .collect();
+            (!is_decoration_title(&title)).then_some(X11WindowRow {
                 window_id,
                 pid,
                 rect: AxRect {
@@ -55,9 +68,10 @@ pub(crate) fn parse_wmctrl_lpg(stdout: &str) -> Vec<X11WindowRow> {
                     width: w.max(1.0),
                     height: h.max(1.0),
                 },
-                title: title.to_owned(),
+                title,
             })
         })
+        .take(MAX_LISTED_WINDOWS)
         .collect()
 }
 
@@ -73,11 +87,15 @@ where
     let mut per_pid = std::collections::HashMap::<i32, usize>::new();
     let mut out = Vec::new();
     for row in rows {
+        if out.len() >= MAX_LISTED_WINDOWS {
+            break;
+        }
         let (app_name, bundle_id, minimized) = lookup_app(row.pid, row.window_id);
-        let name = if app_name.trim().is_empty() {
-            row.title.clone()
+        let clean_app = sanitize_ax_text(&app_name, MAX_AX_APP_NAME_CHARS);
+        let name = if clean_app.is_empty() {
+            sanitize_ax_text(&row.title, MAX_AX_APP_NAME_CHARS)
         } else {
-            app_name
+            clean_app
         };
         if is_own_process(row.pid, &name, self_pid, self_names) || is_system_chrome(&name) {
             continue;
@@ -89,7 +107,7 @@ where
             app_name: name,
             title: row.title.clone(),
             pid: row.pid,
-            bundle_id,
+            bundle_id: sanitize_ax_text(&bundle_id, MAX_AX_BUNDLE_ID_CHARS),
             window_id: row.window_id,
             ax_index,
             minimized,
@@ -115,6 +133,9 @@ pub(crate) fn parse_xprop_workarea(stdout: &str) -> Option<AxRect> {
 pub(crate) fn parse_xrandr_monitors(stdout: &str, workarea: Option<AxRect>) -> Vec<DisplayInfo> {
     let mut raw = Vec::<(u32, bool, AxRect)>::new();
     for line in stdout.lines().filter(|l| l.contains(" connected")) {
+        if raw.len() >= MAX_DISPLAYS {
+            break;
+        }
         let primary = line.contains(" primary ");
         let Some(rect) = line
             .split_whitespace()
@@ -270,7 +291,12 @@ pub(crate) fn parse_xprop_window_props(props: &str) -> (Option<String>, bool) {
         .lines()
         .find(|l| l.trim_start().starts_with("WM_CLASS"))
         .and_then(last_quoted_xprop_token)
-        .map(|s| s.trim().trim_end_matches(".desktop").to_owned())
+        .map(|s| {
+            sanitize_ax_text(
+                s.trim().trim_end_matches(".desktop"),
+                MAX_AX_BUNDLE_ID_CHARS,
+            )
+        })
         .filter(|s| !s.is_empty());
     (wm_class, minimized)
 }

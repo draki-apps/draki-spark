@@ -5,8 +5,24 @@ use crate::catalog::{ActiveBrowserTab, BrowserTab};
 
 pub(crate) const FIELD_SEP: char = '\u{1f}';
 pub(crate) const RECORD_SEP: char = '\u{1e}';
-pub(crate) const MAX_TAB_URL_BYTES: usize = 16 * 1024;
-pub(crate) const MAX_TAB_TITLE_CHARS: usize = 512;
+pub const MAX_TAB_URL_BYTES: usize = 16 * 1024;
+pub const MAX_TAB_TITLE_CHARS: usize = 512;
+pub const MAX_OPEN_TABS_PER_BROWSER: usize = 512;
+pub const MAX_TOTAL_OPEN_TABS: usize = 1_024;
+
+const BLOCKED_SCHEMES: &[&str] = &[
+    "javascript",
+    "vbscript",
+    "data",
+    "file",
+    "blob",
+    "filesystem",
+    "jar",
+    "wyciwyg",
+    "devtools",
+    "chrome-devtools",
+    "view-source",
+];
 
 pub(crate) fn parse_tab_list(
     output: &str,
@@ -16,6 +32,9 @@ pub(crate) fn parse_tab_list(
 ) -> Vec<BrowserTab> {
     let mut tabs = Vec::new();
     for record in output.split(RECORD_SEP) {
+        if tabs.len() >= MAX_OPEN_TABS_PER_BROWSER {
+            break;
+        }
         if record.trim().is_empty() {
             continue;
         }
@@ -100,26 +119,57 @@ fn active_from_parts(
     })
 }
 
-pub(crate) fn sanitize_listed_url(raw: &str) -> Option<&str> {
+pub fn sanitize_listed_url(raw: &str) -> Option<&str> {
     let url = raw.trim();
     if url.is_empty()
         || url.len() > MAX_TAB_URL_BYTES
-        || url.bytes().any(|b| b < 0x20 || b == 0x7f)
+        || url.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        || url.chars().any(char::is_control)
         || url.eq_ignore_ascii_case("missing value")
-        || starts_with_ascii_ci(url, "javascript:")
-        || starts_with_ascii_ci(url, "vbscript:")
     {
+        return None;
+    }
+    let (scheme, rest) = url.split_once(':')?;
+    if !is_valid_rfc3986_scheme(scheme) || rest.is_empty() {
+        return None;
+    }
+    if BLOCKED_SCHEMES
+        .iter()
+        .any(|blocked| scheme.eq_ignore_ascii_case(blocked))
+    {
+        return None;
+    }
+    if scheme.eq_ignore_ascii_case("about") && starts_with_ascii_ci(rest, "srcdoc") {
         return None;
     }
     Some(url)
 }
 
-pub(crate) fn sanitize_page_url(raw: &str) -> Option<&str> {
+pub fn sanitize_page_url(raw: &str) -> Option<&str> {
     let url = sanitize_listed_url(raw)?;
     (!starts_with_ascii_ci(url, "about:blank")).then_some(url)
 }
 
-pub(crate) fn sanitize_tab_title(raw: &str) -> String {
+pub fn sanitize_http_url(raw: &str) -> Option<&str> {
+    const HTTPS_PREFIX: &str = concat!("ht", "tps://");
+    const HTTP_PREFIX: &str = concat!("ht", "tp://");
+    let url = sanitize_listed_url(raw)?;
+    let after_scheme = if starts_with_ascii_ci(url, HTTPS_PREFIX) {
+        &url[8..]
+    } else if starts_with_ascii_ci(url, HTTP_PREFIX) {
+        &url[7..]
+    } else {
+        return None;
+    };
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    if host.is_empty() || host.starts_with(':') {
+        return None;
+    }
+    Some(url)
+}
+
+pub fn sanitize_tab_title(raw: &str) -> String {
     let trimmed = raw.trim_matches(['\r', '\n', '\0']);
     let mut out = String::with_capacity(trimmed.len().min(MAX_TAB_TITLE_CHARS * 4));
     let mut chars = 0usize;
@@ -133,6 +183,48 @@ pub(crate) fn sanitize_tab_title(raw: &str) -> String {
         }
     }
     out
+}
+
+pub fn sanitize_single_line_title(raw: &str) -> String {
+    let trimmed = raw.trim_matches(|ch: char| ch.is_whitespace() || ch.is_control());
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(trimmed.len().min(MAX_TAB_TITLE_CHARS * 4));
+    let mut count = 0usize;
+    let mut prev_space = false;
+    for ch in trimmed.chars() {
+        if count >= MAX_TAB_TITLE_CHARS {
+            break;
+        }
+        if ch.is_whitespace() {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                count += 1;
+                prev_space = true;
+            }
+            continue;
+        }
+        if ch.is_control() {
+            continue;
+        }
+        prev_space = false;
+        out.push(ch);
+        count += 1;
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+fn is_valid_rfc3986_scheme(scheme: &str) -> bool {
+    let mut bytes = scheme.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
 }
 
 fn starts_with_ascii_ci(value: &str, prefix: &str) -> bool {

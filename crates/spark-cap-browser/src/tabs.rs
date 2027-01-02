@@ -70,6 +70,9 @@ pub fn list_open_tabs(enabled: EnabledBrowsers) -> Vec<BrowserTab> {
     #[cfg(not(target_os = "macos"))]
     let mut tabs = platform::list_open_tabs(enabled);
     sort_open_tabs(&mut tabs, None);
+    if tabs.len() > crate::parse::MAX_TOTAL_OPEN_TABS {
+        tabs.truncate(crate::parse::MAX_TOTAL_OPEN_TABS);
+    }
     tabs
 }
 

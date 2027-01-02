@@ -33,7 +33,7 @@ mod tests;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{bundle_id, copy_cg_records};
 #[cfg(target_os = "linux")]
-pub(crate) use subprocess::run_linux_cmd;
+pub(crate) use subprocess::{run_linux_cmd, run_linux_cmd_within};
 
 #[cfg_attr(
     not(any(target_os = "macos", target_os = "linux", test)),

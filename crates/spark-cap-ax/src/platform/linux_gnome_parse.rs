@@ -2,8 +2,14 @@ use serde::Deserialize;
 use spark_plugin_sdk::macos_ax::AxCallError;
 
 use crate::WindowInfo;
+use crate::sanitize::{
+    MAX_AX_APP_NAME_CHARS, MAX_AX_BUNDLE_ID_CHARS, MAX_AX_TITLE_CHARS, MAX_DISPLAYS,
+    MAX_LISTED_WINDOWS, sanitize_ax_text,
+};
 use crate::types::{AxRect, DisplayInfo, ScreenRect};
 use crate::windows::filter::{is_decoration_title, is_own_process, is_system_chrome};
+
+const MAX_GVARIANT_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GnomeEvalState {
@@ -71,7 +77,7 @@ pub(crate) fn parse_gnome_rect_json(raw_json: &str) -> Option<AxRect> {
 
 pub(crate) fn extract_gdbus_eval_payload(stdout: &str) -> Result<String, GnomeEvalState> {
     let trimmed = stdout.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.len() > MAX_GVARIANT_BYTES {
         return Err(GnomeEvalState::Unavailable);
     }
     if trimmed.starts_with("(false,") {
@@ -84,6 +90,9 @@ pub(crate) fn extract_gdbus_eval_payload(stdout: &str) -> Result<String, GnomeEv
 }
 
 pub(crate) fn unquote_gvariant(raw: &str) -> Option<String> {
+    if raw.len() > MAX_GVARIANT_BYTES {
+        return None;
+    }
     let trimmed = raw
         .trim()
         .trim_start_matches('(')
@@ -92,18 +101,19 @@ pub(crate) fn unquote_gvariant(raw: &str) -> Option<String> {
         .trim();
     let quote = trimmed.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
     let inner = trimmed.strip_prefix(quote)?.strip_suffix(quote)?;
-    let mut out = String::with_capacity(inner.len());
+    let mut out = String::with_capacity(inner.len().min(MAX_GVARIANT_BYTES));
     let mut chars = inner.chars();
     while let Some(ch) = chars.next() {
         if ch == '\\' {
             match chars.next() {
+                Some('0') => {}
                 Some('n') => out.push('\n'),
                 Some('r') => out.push('\r'),
                 Some('t') => out.push('\t'),
-                Some(esc) => out.push(esc),
-                None => {}
+                Some(esc) if esc != '\0' => out.push(esc),
+                _ => {}
             }
-        } else {
+        } else if ch != '\0' {
             out.push(ch);
         }
     }
@@ -121,30 +131,34 @@ pub(crate) fn parse_gnome_windows_json(
     let mut per_pid = std::collections::HashMap::<i32, usize>::new();
     let mut out = Vec::new();
     for item in items {
-        if item.pid <= 0 || is_decoration_title(&item.title) {
+        if out.len() >= MAX_LISTED_WINDOWS {
+            break;
+        }
+        let clean_title = sanitize_ax_text(&item.title, MAX_AX_TITLE_CHARS);
+        if item.pid <= 0 || is_decoration_title(&clean_title) {
             continue;
         }
-        let app_name = [&item.app_name, &item.wm_class, &item.title]
+        let app_name = [&item.app_name, &item.wm_class, &clean_title]
             .into_iter()
-            .map(|s| s.trim())
+            .map(|s| sanitize_ax_text(s, MAX_AX_APP_NAME_CHARS))
             .find(|s| !s.is_empty())
-            .unwrap_or_default()
-            .to_owned();
+            .unwrap_or_default();
         if is_own_process(item.pid, &app_name, self_pid, self_names) || is_system_chrome(&app_name)
         {
             continue;
         }
-        let bundle = if !item.app_id.trim().is_empty() {
-            item.app_id.trim().trim_end_matches(".desktop").to_owned()
+        let raw_bundle = if !item.app_id.trim().is_empty() {
+            item.app_id.trim().trim_end_matches(".desktop")
         } else {
-            item.wm_class.trim().to_owned()
+            item.wm_class.trim()
         };
+        let bundle = sanitize_ax_text(raw_bundle, MAX_AX_BUNDLE_ID_CHARS);
         let idx = per_pid.entry(item.pid).or_insert(0);
         let ax_index = *idx;
         *idx += 1;
         out.push(WindowInfo {
             app_name,
-            title: item.title.trim().to_owned(),
+            title: clean_title,
             pid: item.pid,
             bundle_id: bundle,
             window_id: item.id,
@@ -169,6 +183,7 @@ pub(crate) fn parse_gnome_monitors_json(raw_json: &str) -> Vec<DisplayInfo> {
             && m.work_w > 0.0
             && m.work_h > 0.0
     });
+    items.truncate(MAX_DISPLAYS);
     if !items.iter().any(|m| m.primary)
         && let Some(first) = items.first_mut()
     {

@@ -1,4 +1,4 @@
-//! Chromium DevTools Protocol (CDP) HTTP JSON tab discovery (`http://127.0.0.1:9222/json/list`).
+//! Chromium DevTools Protocol (CDP) HTTP JSON tab discovery (`127.0.0.1:9222/json/list`).
 //!
 //! Probes candidate ports concurrently within a single bounded 300ms deadline over loopback
 //! `TcpStream` so closed browsers or hung local services never stall launcher queries.
@@ -7,9 +7,10 @@
 
 mod http;
 #[cfg(test)]
+mod test_transport;
+#[cfg(test)]
 mod tests;
 
-use std::io::Read;
 use std::path::Path;
 use std::time::Instant;
 
@@ -19,12 +20,15 @@ use spark_plugin_sdk::browser_config::{ChromiumInstall, EnabledBrowsers, chromiu
 use crate::catalog::{
     ActiveBrowserTab, BROWSERS, BrowserEngine, BrowserSpec, BrowserTab, spec_by_id,
 };
-use crate::parse::{sanitize_page_url, sanitize_tab_title};
+use crate::fs_guard::{is_real_dir, read_regular_file_capped};
+use crate::parse::{MAX_OPEN_TABS_PER_BROWSER, sanitize_page_url, sanitize_tab_title};
+use crate::profiles::{HostPlatform, chromium_installs_in, host_home_dir};
 
 pub(crate) use http::{CDP_TIMEOUT, http_get_loopback};
 
 pub(crate) const DEFAULT_CDP_PORT: u16 = 9222;
 const MAX_PORT_FILE_BYTES: u64 = 256;
+const MAX_CDP_PORT_PROBES: usize = 12;
 
 #[derive(Debug, Deserialize)]
 struct CdpTarget {
@@ -50,6 +54,9 @@ pub(crate) fn parse_cdp_targets_json(json: &str, spec: &BrowserSpec) -> Vec<Brow
     };
     let mut tabs = Vec::new();
     for t in targets {
+        if tabs.len() >= MAX_OPEN_TABS_PER_BROWSER {
+            break;
+        }
         let kind = t.target_type.trim();
         let Some(url) = sanitize_page_url(&t.url) else {
             continue;
@@ -120,17 +127,29 @@ pub(crate) fn any_chromium_enabled(enabled: EnabledBrowsers) -> bool {
         .any(|spec| spec.engine == BrowserEngine::Chromium && enabled.allows(spec.id))
 }
 
-fn read_devtools_port_file(user_data_dir: &Path) -> Option<u16> {
-    let path = user_data_dir.join("DevToolsActivePort");
-    if !std::fs::metadata(&path).ok()?.is_file() {
+pub(crate) fn read_devtools_port_file(user_data_dir: &Path) -> Option<u16> {
+    if !is_real_dir(user_data_dir) {
         return None;
     }
-    let file = std::fs::File::open(path).ok()?;
-    let mut bytes = Vec::with_capacity(64);
-    file.take(MAX_PORT_FILE_BYTES)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    let path = user_data_dir.join("DevToolsActivePort");
+    let (bytes, _) = read_regular_file_capped(&path, MAX_PORT_FILE_BYTES).ok()?;
     parse_devtools_active_port(&String::from_utf8_lossy(&bytes))
+}
+
+fn discover_all_chromium_installs() -> Vec<ChromiumInstall> {
+    let mut installs = chromium_installs();
+    installs.retain(|i| is_real_dir(&i.user_data_dir));
+    if let Some(home) = host_home_dir() {
+        for extra in chromium_installs_in(&home, HostPlatform::current()) {
+            if !installs
+                .iter()
+                .any(|existing| existing.user_data_dir == extra.user_data_dir)
+            {
+                installs.push(extra);
+            }
+        }
+    }
+    installs
 }
 
 fn query_default_port(
@@ -160,6 +179,9 @@ fn collect_unique_install_ports(
     let mut seen = vec![default_port];
     let mut targets = Vec::new();
     for install in installs {
+        if targets.len() >= MAX_CDP_PORT_PROBES {
+            break;
+        }
         if !include(install) {
             continue;
         }
@@ -217,10 +239,10 @@ pub(crate) fn list_cdp_tabs_with(
     tabs
 }
 
-/// Queries `http://127.0.0.1:9222/json/list` plus custom `DevToolsActivePort` installs
+/// Queries `127.0.0.1:9222/json/list` plus custom `DevToolsActivePort` installs
 /// concurrently within a single bounded 300ms timeout.
 pub(crate) fn list_cdp_tabs(enabled: EnabledBrowsers) -> Vec<BrowserTab> {
-    list_cdp_tabs_with(enabled, DEFAULT_CDP_PORT, &chromium_installs())
+    list_cdp_tabs_with(enabled, DEFAULT_CDP_PORT, &discover_all_chromium_installs())
 }
 
 pub(crate) fn list_cdp_tabs_for_spec_with(
@@ -260,7 +282,7 @@ pub(crate) fn list_cdp_tabs_for_spec_with(
 }
 
 pub(crate) fn list_cdp_tabs_for_spec(spec: BrowserSpec) -> Vec<BrowserTab> {
-    list_cdp_tabs_for_spec_with(spec, DEFAULT_CDP_PORT, &chromium_installs())
+    list_cdp_tabs_for_spec_with(spec, DEFAULT_CDP_PORT, &discover_all_chromium_installs())
 }
 
 pub(crate) fn probe_active_tab_with(
@@ -281,5 +303,5 @@ pub(crate) fn probe_active_tab_with(
 }
 
 pub(crate) fn probe_active_tab(spec: BrowserSpec) -> Option<ActiveBrowserTab> {
-    probe_active_tab_with(spec, DEFAULT_CDP_PORT, &chromium_installs())
+    probe_active_tab_with(spec, DEFAULT_CDP_PORT, &discover_all_chromium_installs())
 }

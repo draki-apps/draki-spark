@@ -3,8 +3,12 @@
 use std::collections::HashMap;
 
 use spark_core::bdd_fixture::{FixtureMenuItem, FixtureWindow};
-use spark_plugin_sdk::macos_ax::{MenuCollect, UiNode};
+use spark_plugin_sdk::macos_ax::{MENU_MAX_DEPTH, MENU_MAX_NODES, MenuCollect, UiNode};
 
+use crate::sanitize::{
+    MAX_AX_APP_NAME_CHARS, MAX_AX_BUNDLE_ID_CHARS, MAX_AX_TITLE_CHARS, MAX_LISTED_WINDOWS,
+    MAX_MENU_CHILDREN_PER_NODE, bound_menu_collect, sanitize_ax_text,
+};
 use crate::types::{AxRect, DisplayInfo, ScreenRect};
 use crate::windows::WindowInfo;
 
@@ -12,6 +16,7 @@ pub(crate) fn windows_to_info(windows: Vec<FixtureWindow>) -> Vec<WindowInfo> {
     let mut per_pid: HashMap<i32, usize> = HashMap::new();
     windows
         .into_iter()
+        .take(MAX_LISTED_WINDOWS)
         .map(|window| {
             let ax_index = {
                 let slot = per_pid.entry(window.pid).or_insert(0);
@@ -20,10 +25,10 @@ pub(crate) fn windows_to_info(windows: Vec<FixtureWindow>) -> Vec<WindowInfo> {
                 current
             };
             WindowInfo {
-                app_name: window.app_name,
-                title: window.title,
+                app_name: sanitize_ax_text(&window.app_name, MAX_AX_APP_NAME_CHARS),
+                title: sanitize_ax_text(&window.title, MAX_AX_TITLE_CHARS),
                 pid: window.pid,
-                bundle_id: window.bundle_id,
+                bundle_id: sanitize_ax_text(&window.bundle_id, MAX_AX_BUNDLE_ID_CHARS),
                 window_id: window.window_id,
                 ax_index,
                 minimized: window.minimized,
@@ -71,27 +76,44 @@ pub(crate) fn rect_to_array(rect: AxRect) -> [f64; 4] {
     [rect.x, rect.y, rect.width, rect.height]
 }
 
-/// Synthesizes a macOS-compatible `AXMenuBar` tree from flat [`FixtureMenuItem`] paths.
+/// Synthesizes a bounded macOS-compatible `AXMenuBar` tree from flat [`FixtureMenuItem`] paths.
 pub(crate) fn build_menu_collect(items: &[FixtureMenuItem]) -> MenuCollect {
     let mut root = UiNode::new("AXMenuBar", "");
+    let mut total_nodes = 1usize;
+    let mut hit_node_limit = false;
+
     for item in items {
-        let segments: Vec<&str> = item
+        let mut segments: Vec<String> = item
             .path
             .iter()
-            .map(String::as_str)
-            .map(str::trim)
+            .map(|s| sanitize_ax_text(s, MAX_AX_TITLE_CHARS))
             .filter(|segment| !segment.is_empty())
             .collect();
         if segments.is_empty() {
             continue;
         }
-        insert_menu_path(&mut root, &segments, item);
+        if segments.len() > MENU_MAX_DEPTH {
+            segments.truncate(MENU_MAX_DEPTH);
+            hit_node_limit = true;
+        }
+        if total_nodes >= MENU_MAX_NODES {
+            hit_node_limit = true;
+            break;
+        }
+        insert_menu_path(
+            &mut root,
+            &segments,
+            item,
+            &mut total_nodes,
+            &mut hit_node_limit,
+        );
     }
-    MenuCollect {
+
+    bound_menu_collect(MenuCollect {
         root,
         timed_out: false,
-        hit_node_limit: false,
-    }
+        hit_node_limit,
+    })
 }
 
 /// Resolves an index path against a fixture menu tree and returns `(leaf_title, breadcrumb_path)`.
@@ -121,10 +143,16 @@ pub(crate) fn resolve_menu_target(
     Ok((title, titles))
 }
 
-fn insert_menu_path(root: &mut UiNode, segments: &[&str], item: &FixtureMenuItem) {
+fn insert_menu_path(
+    root: &mut UiNode,
+    segments: &[String],
+    item: &FixtureMenuItem,
+    total_nodes: &mut usize,
+    hit_node_limit: &mut bool,
+) {
     let mut cursor = root;
     let last_idx = segments.len() - 1;
-    for (depth, &segment) in segments.iter().enumerate() {
+    for (depth, segment) in segments.iter().enumerate() {
         let role = if depth == 0 {
             "AXMenuBarItem"
         } else {
@@ -133,11 +161,18 @@ fn insert_menu_path(root: &mut UiNode, segments: &[&str], item: &FixtureMenuItem
         let pos = cursor
             .children
             .iter()
-            .position(|child| child.role == role && child.title == segment);
+            .position(|child| child.role == role && child.title == *segment);
         let child_idx = match pos {
             Some(existing) => existing,
             None => {
+                if *total_nodes >= MENU_MAX_NODES
+                    || cursor.children.len() >= MAX_MENU_CHILDREN_PER_NODE
+                {
+                    *hit_node_limit = true;
+                    return;
+                }
                 cursor.children.push(UiNode::new(role, segment));
+                *total_nodes += 1;
                 cursor.children.len() - 1
             }
         };

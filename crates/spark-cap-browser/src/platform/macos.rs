@@ -1,24 +1,27 @@
-//! Bounded `osascript` runner. The child is killed on drop if it outlives 350ms.
+//! Bounded `osascript` runner. The child is killed on drop if it outlives 350ms,
+//! and pipe readers drain over bounded channels so leaked grandchild FDs never stall summon.
 
 use std::io::{ErrorKind, Read};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::sync_channel;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
 
 use crate::catalog::{ActiveBrowserTab, BrowserSpec, BrowserTab};
-use crate::html::{ActiveTabPage, split_extraction};
+use crate::html::{ActiveTabPage, MAX_EXTRACTED_HTML_BYTES, split_extraction};
 use crate::parse::{parse_active_tab, parse_tab_list};
 use crate::script;
 
 use super::macos_running::is_running;
 
 const APPLESCRIPT_TIMEOUT: Duration = Duration::from_millis(350);
+const PIPE_DRAIN_GRACE: Duration = Duration::from_millis(40);
 const MAX_TAB_BYTES: usize = 1024 * 1024;
-const MAX_HTML_BYTES: usize = 2 * 1024 * 1024;
+const MAX_STDERR_BYTES: usize = 16 * 1024;
 
 pub(super) fn list_tabs(spec: BrowserSpec) -> Vec<BrowserTab> {
     if !is_running(spec.bundle_id, spec.app_name) {
@@ -60,7 +63,7 @@ pub(super) fn page_html(spec: BrowserSpec) -> Option<ActiveTabPage> {
         return None;
     }
     let script = script::page_script(spec)?;
-    let output = run_osascript(&script, MAX_HTML_BYTES).ok()?;
+    let output = run_osascript(&script, MAX_EXTRACTED_HTML_BYTES).ok()?;
     let page = split_extraction(&output);
     if page.html.trim().is_empty() {
         None
@@ -87,6 +90,9 @@ impl Drop for KillOnDrop {
 }
 
 fn run_osascript(script: &str, max_bytes: usize) -> anyhow::Result<String> {
+    if script.is_empty() || script.contains('\0') {
+        anyhow::bail!("invalid osascript source");
+    }
     let mut spawned = Command::new("/usr/bin/osascript")
         .arg("-e")
         .arg(script)
@@ -99,9 +105,19 @@ fn run_osascript(script: &str, max_bytes: usize) -> anyhow::Result<String> {
     let mut stderr = spawned.stderr.take().context("osascript stderr")?;
     let truncated = Arc::new(AtomicBool::new(false));
     let stdout_flag = Arc::clone(&truncated);
-    let stdout_task = thread::spawn(move || read_capped(&mut stdout, max_bytes, &stdout_flag));
-    let stderr_task =
-        thread::spawn(move || read_capped(&mut stderr, 16 * 1024, &AtomicBool::new(false)));
+    let (out_tx, out_rx) = sync_channel(1);
+    let (err_tx, err_rx) = sync_channel(1);
+    thread::spawn(move || {
+        let _ = out_tx.send(read_capped(&mut stdout, max_bytes, &stdout_flag));
+    });
+    thread::spawn(move || {
+        let _ = err_tx.send(read_capped(
+            &mut stderr,
+            MAX_STDERR_BYTES,
+            &AtomicBool::new(false),
+        ));
+    });
+
     let mut guard = KillOnDrop {
         child: Some(spawned),
         armed: true,
@@ -117,28 +133,31 @@ fn run_osascript(script: &str, max_bytes: usize) -> anyhow::Result<String> {
         match process.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) if started.elapsed() >= APPLESCRIPT_TIMEOUT => break None,
-            Ok(None) => thread::sleep(Duration::from_millis(10)),
+            Ok(None) => thread::sleep(Duration::from_millis(5)),
             Err(err) => {
                 drop(guard);
-                let _ = stdout_task.join();
-                let _ = stderr_task.join();
                 return Err(err).context("osascript wait");
             }
         }
     };
-    if finished.is_some() {
+    if finished.is_some() && !truncated.load(Ordering::Relaxed) {
         guard.armed = false;
     }
     drop(guard);
-    let stdout = stdout_task.join().unwrap_or_default();
-    let stderr = stderr_task.join().unwrap_or_default();
-    if truncated.load(Ordering::Relaxed) || stdout.len() >= max_bytes {
+    if truncated.load(Ordering::Relaxed) {
         anyhow::bail!("osascript output exceeded the limit");
     }
     let Some(status) = finished else {
         anyhow::bail!("osascript timed out");
     };
+    let stdout = out_rx
+        .recv_timeout(PIPE_DRAIN_GRACE)
+        .context("osascript stdout drain timed out")?;
+    if truncated.load(Ordering::Relaxed) || stdout.len() > max_bytes {
+        anyhow::bail!("osascript output exceeded the limit");
+    }
     if !status.success() {
+        let stderr = err_rx.recv_timeout(PIPE_DRAIN_GRACE).unwrap_or_default();
         let detail = String::from_utf8_lossy(&stderr);
         anyhow::bail!(
             "osascript exited with an error: {}",
@@ -150,11 +169,17 @@ fn run_osascript(script: &str, max_bytes: usize) -> anyhow::Result<String> {
 
 fn read_capped(pipe: &mut impl Read, max: usize, truncated: &AtomicBool) -> Vec<u8> {
     let mut buf = [0_u8; 8_192];
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(max.min(8_192));
     loop {
         if out.len() >= max {
-            truncated.store(true, Ordering::Relaxed);
-            break;
+            let mut probe = [0_u8; 1];
+            match pipe.read(&mut probe) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    truncated.store(true, Ordering::Relaxed);
+                    break;
+                }
+            }
         }
         let room = (max - out.len()).min(buf.len());
         match pipe.read(&mut buf[..room]) {

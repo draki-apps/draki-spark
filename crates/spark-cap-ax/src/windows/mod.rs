@@ -7,6 +7,7 @@ use spark_plugin_sdk::macos_ax;
 use spark_plugin_sdk::macos_ax::{AxCallError, PlatformAccess, ax_error_message};
 
 use crate::platform::window_platform_access;
+use crate::sanitize::{MAX_AX_TITLE_CHARS, sanitize_ax_text};
 use crate::task::{blocking_within, clarify};
 pub(crate) mod filter;
 
@@ -44,13 +45,15 @@ pub fn focus_window(pid: i32, title_hint: &str, window_id: u32) -> Result<String
             "Window switch",
         )));
     }
+    let clean_hint = sanitize_ax_text(title_hint, MAX_AX_TITLE_CHARS);
     if let Some(fixture) = spark_core::bdd_fixture::active() {
         if fixture.is_accessibility_denied() {
             return Err(AxCallError::Untrusted);
         }
         if fixture.has_ax_windows() {
             return fixture
-                .focus_ax_window(pid, title_hint, window_id)
+                .focus_ax_window(pid, &clean_hint, window_id)
+                .map(|title| sanitize_ax_text(&title, MAX_AX_TITLE_CHARS))
                 .map_err(|detail| clarify(AxCallError::Failed(detail), "Window switch"));
         }
     }
@@ -62,16 +65,16 @@ pub fn focus_window(pid: i32, title_hint: &str, window_id: u32) -> Result<String
     #[cfg(target_os = "macos")]
     {
         let listed = list_windows().unwrap_or_default();
-        let (index, title) =
-            filter::resolve_focus(&listed, pid, title_hint, window_id).unwrap_or((
-                usize::try_from(window_id).unwrap_or(0),
-                title_hint.trim().to_owned(),
-            ));
-        macos_ax::focus_window(pid, index, &title).map_err(|err| clarify(err, "Window switch"))
+        let (index, title) = filter::resolve_focus(&listed, pid, &clean_hint, window_id)
+            .unwrap_or((usize::try_from(window_id).unwrap_or(0), clean_hint));
+        macos_ax::focus_window(pid, index, &title)
+            .map(|out| sanitize_ax_text(&out, MAX_AX_TITLE_CHARS))
+            .map_err(|err| clarify(err, "Window switch"))
     }
     #[cfg(not(target_os = "macos"))]
     {
-        crate::platform::focus_platform_window(pid, title_hint, window_id)
+        crate::platform::focus_platform_window(pid, &clean_hint, window_id)
+            .map(|out| sanitize_ax_text(&out, MAX_AX_TITLE_CHARS))
             .map_err(|err| clarify(err, "Window switch"))
     }
 }
@@ -97,6 +100,8 @@ fn load_platform_windows() -> Result<Vec<WindowInfo>, AxCallError> {
 
 #[cfg(target_os = "macos")]
 fn load_macos_rows() -> Vec<WindowInfo> {
+    use crate::sanitize::MAX_CANDIDATE_APPS;
+
     let cg = crate::platform::copy_cg_records();
     let self_pid = std::process::id();
     let own = crate::platform::own_exe_name();
@@ -105,7 +110,7 @@ fn load_macos_rows() -> Vec<WindowInfo> {
     let started = std::time::Instant::now();
     let mut apps = Vec::new();
     let mut bundles = HashMap::new();
-    for (pid, cg_name) in candidates {
+    for (pid, cg_name) in candidates.into_iter().take(MAX_CANDIDATE_APPS) {
         if macos_ax::walk_expired(
             started,
             macos_ax::WINDOW_SCAN_BUDGET,

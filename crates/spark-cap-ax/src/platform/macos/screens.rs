@@ -4,7 +4,8 @@ use spark_plugin_sdk::macos_ax::AxCallError;
 
 use super::cf::{self, AutoreleasePool};
 use super::link::{self, CgRect};
-use super::on_main;
+use super::try_on_main;
+use crate::sanitize::MAX_DISPLAYS;
 use crate::types::{AxRect, DisplayInfo, ScreenRect};
 
 struct RawScreen {
@@ -14,7 +15,12 @@ struct RawScreen {
 }
 
 pub(crate) fn list_display_infos() -> Result<Vec<DisplayInfo>, AxCallError> {
-    on_main(read_displays)
+    if let Some(Ok(infos)) = try_on_main(read_displays)
+        && !infos.is_empty()
+    {
+        return Ok(infos);
+    }
+    Ok(read_cg_fallback_displays())
 }
 
 fn read_displays() -> Result<Vec<DisplayInfo>, AxCallError> {
@@ -34,7 +40,7 @@ fn read_displays() -> Result<Vec<DisplayInfo>, AxCallError> {
         .collect();
     let main = unsafe { link::CGMainDisplayID() };
     let mut infos = Vec::new();
-    for screen in screens {
+    for screen in screens.into_iter().take(MAX_DISPLAYS) {
         if screen.visible.width <= 1.0 || screen.visible.height <= 1.0 {
             continue;
         }
@@ -64,6 +70,46 @@ fn read_displays() -> Result<Vec<DisplayInfo>, AxCallError> {
     Ok(infos)
 }
 
+/// Thread-safe CoreGraphics fallback used when headless or when the main AppKit queue is busy.
+fn read_cg_fallback_displays() -> Vec<DisplayInfo> {
+    let ids = active_display_ids();
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let Some(primary_h) = cg_primary_height() else {
+        return Vec::new();
+    };
+    let main = unsafe { link::CGMainDisplayID() };
+    let mut infos = Vec::new();
+    for id in ids.into_iter().take(MAX_DISPLAYS) {
+        let b = unsafe { link::CGDisplayBounds(id) };
+        if !b.origin.x.is_finite()
+            || !b.origin.y.is_finite()
+            || !b.size.width.is_finite()
+            || !b.size.height.is_finite()
+            || b.size.width <= 1.0
+            || b.size.height <= 1.0
+        {
+            continue;
+        }
+        let frame = cg_bounds_to_appkit(primary_h, b);
+        infos.push(DisplayInfo {
+            id,
+            primary: id == main || is_primary_frame(frame),
+            scale: 1.0,
+            frame,
+            visible_frame: frame,
+            visible_ax: AxRect {
+                x: b.origin.x,
+                y: b.origin.y,
+                width: b.size.width,
+                height: b.size.height,
+            },
+        });
+    }
+    infos
+}
+
 fn appkit_screens() -> Vec<RawScreen> {
     unsafe {
         let _version = link::NSAppKitVersionNumber;
@@ -75,7 +121,7 @@ fn appkit_screens() -> Vec<RawScreen> {
         if screens.is_null() {
             return Vec::new();
         }
-        let count = cf::msg_usize(screens, cf::selector(c"count")).min(32);
+        let count = cf::msg_usize(screens, cf::selector(c"count")).min(MAX_DISPLAYS);
         let mut out = Vec::with_capacity(count);
         for index in 0..count {
             let screen = cf::msg_index(screens, cf::selector(c"objectAtIndex:"), index);
@@ -146,9 +192,11 @@ fn is_primary_frame(frame: ScreenRect) -> bool {
 }
 
 fn active_display_ids() -> Vec<u32> {
-    let mut ids = [0u32; 32];
+    let mut ids = [0u32; MAX_DISPLAYS];
     let mut count = 0u32;
-    let err = unsafe { link::CGGetActiveDisplayList(32, ids.as_mut_ptr(), &raw mut count) };
+    let err = unsafe {
+        link::CGGetActiveDisplayList(MAX_DISPLAYS as u32, ids.as_mut_ptr(), &raw mut count)
+    };
     if err != 0 {
         return Vec::new();
     }

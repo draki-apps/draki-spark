@@ -1,4 +1,5 @@
 use std::ffi::c_void;
+use std::time::{Duration, Instant};
 
 use spark_plugin_sdk::macos_ax::AxCallError;
 
@@ -9,7 +10,9 @@ use crate::types::AxRect;
 const AX_CGPOINT: u32 = 1;
 const AX_CGSIZE: u32 = 2;
 const AX_API_DISABLED: i32 = -25211;
-const AX_TIMEOUT_SECONDS: f32 = 1.5;
+const AX_TIMEOUT_SECONDS: f32 = 0.25;
+const FRAME_OP_BUDGET: Duration = Duration::from_millis(750);
+const MAX_SCANNED_APP_WINDOWS: usize = 32;
 
 /// Reads the frontmost window frame directly on the caller thread (macOS AX IPC is thread-safe).
 pub(crate) fn front_window_frame(pid: i32) -> Result<AxRect, AxCallError> {
@@ -24,21 +27,33 @@ pub(crate) fn assign_window_frame(pid: i32, rect: AxRect) -> Result<(), AxCallEr
 fn read_front(pid: i32) -> Result<AxRect, AxCallError> {
     let _pool = AutoreleasePool::new();
     ensure_trusted()?;
-    with_window(pid, |window| {
-        window_frame(window).ok_or_else(|| failed("couldn't read the window frame"))
+    let deadline = Instant::now() + FRAME_OP_BUDGET;
+    with_window(pid, deadline, |window| {
+        if Instant::now() >= deadline {
+            return Err(failed("timed out reading window frame"));
+        }
+        window_frame(window)
     })
 }
 
 fn write_front(pid: i32, rect: AxRect) -> Result<(), AxCallError> {
     let _pool = AutoreleasePool::new();
     ensure_trusted()?;
-    with_window(pid, |window| {
+    let deadline = Instant::now() + FRAME_OP_BUDGET;
+    with_window(pid, deadline, |window| {
+        if Instant::now() >= deadline {
+            return Err(failed("timed out moving window"));
+        }
         unminimize(window);
-        match assign_frame(window, rect) {
+        match assign_frame(window, rect, deadline) {
             Set::Untrusted => Err(AxCallError::Untrusted),
             Set::Ok => Ok(()),
             Set::Failed => {
-                if window_frame(window).is_some_and(|after| rects_near(after, rect)) {
+                if Instant::now() < deadline
+                    && window_frame(window)
+                        .ok()
+                        .is_some_and(|after| rects_near(after, rect))
+                {
                     Ok(())
                 } else {
                     Err(failed("couldn't move the window"))
@@ -50,6 +65,7 @@ fn write_front(pid: i32, rect: AxRect) -> Result<(), AxCallError> {
 
 fn with_window<T>(
     pid: i32,
+    deadline: Instant,
     body: impl FnOnce(&CfType) -> Result<T, AxCallError>,
 ) -> Result<T, AxCallError> {
     if pid <= 0 {
@@ -58,9 +74,7 @@ fn with_window<T>(
     let Some(app) = app_element(pid) else {
         return Err(failed("couldn't reach that application"));
     };
-    let Some(window) = target_window(&app) else {
-        return Err(failed("couldn't find a window for that application"));
-    };
+    let window = target_window(&app, deadline)?;
     body(&window)
 }
 
@@ -79,44 +93,57 @@ fn app_element(pid: i32) -> Option<CfType> {
     Some(element)
 }
 
-fn target_window(app: &CfType) -> Option<CfType> {
+fn target_window(app: &CfType, deadline: Instant) -> Result<CfType, AxCallError> {
     for name in ["AXFocusedWindow", "AXMain"] {
-        if let Some(window) = copy_attribute(app, name)
+        if Instant::now() >= deadline {
+            return Err(failed("timed out locating window"));
+        }
+        if let Some(window) = copy_element_attribute(app, name)?
             && !is_minimized(&window)
         {
-            return Some(window);
+            return Ok(window);
         }
     }
-    if let Some(list) = copy_attribute(app, "AXWindows")
-        && let Some(window) = window_from_array(&list)
+    if Instant::now() < deadline
+        && let Some(list) = copy_attribute(app, "AXWindows")?
+        && let Some(window) = window_from_array(&list, deadline)
     {
-        return Some(window);
+        return Ok(window);
     }
     for name in ["AXFocusedWindow", "AXMain"] {
-        if let Some(window) = copy_attribute(app, name) {
-            return Some(window);
+        if Instant::now() >= deadline {
+            break;
+        }
+        if let Some(window) = copy_element_attribute(app, name)? {
+            return Ok(window);
         }
     }
-    None
+    Err(failed("couldn't find a window for that application"))
 }
 
-fn window_from_array(list: &CfType) -> Option<CfType> {
+fn window_from_array(list: &CfType, deadline: Instant) -> Option<CfType> {
     if !cf::is_type(list.as_ptr().cast_const(), unsafe {
         link::CFArrayGetTypeID()
     }) {
         return None;
     }
-    let count = cf::array_len(list.as_ptr().cast_const()).min(64);
+    let ax_type = unsafe { link::AXUIElementGetTypeID() };
+    let count = cf::array_len(list.as_ptr().cast_const()).min(MAX_SCANNED_APP_WINDOWS);
     let mut minimized = None;
     for index in 0..count {
+        if Instant::now() >= deadline {
+            break;
+        }
         let raw = cf::array_at(list.as_ptr().cast_const(), index);
-        if raw.is_null() {
+        if !cf::is_type(raw, ax_type) {
             continue;
         }
         let owned = unsafe { link::CFRetain(raw) };
         let Some(window) = CfType::from_owned(owned.cast_mut()) else {
             continue;
         };
+        let _ =
+            unsafe { link::AXUIElementSetMessagingTimeout(window.as_ptr(), AX_TIMEOUT_SECONDS) };
         if is_minimized(&window) {
             if minimized.is_none() {
                 minimized = Some(window);
@@ -130,6 +157,8 @@ fn window_from_array(list: &CfType) -> Option<CfType> {
 
 fn is_minimized(window: &CfType) -> bool {
     copy_attribute(window, "AXMinimized")
+        .ok()
+        .flatten()
         .is_some_and(|flag| cf::bool_from_cf(flag.as_ptr().cast_const()) == Some(true))
 }
 
@@ -149,29 +178,37 @@ fn unminimize(window: &CfType) {
     }
 }
 
-fn window_frame(window: &CfType) -> Option<AxRect> {
+fn window_frame(window: &CfType) -> Result<AxRect, AxCallError> {
     let _ = unsafe { link::AXUIElementSetMessagingTimeout(window.as_ptr(), AX_TIMEOUT_SECONDS) };
-    let position = copy_attribute(window, "AXPosition")?;
-    let size = copy_attribute(window, "AXSize")?;
-    let point = ax_get::<CgPoint>(&position, AX_CGPOINT)?;
-    let size = ax_get::<CgSize>(&size, AX_CGSIZE)?;
+    let position = copy_attribute(window, "AXPosition")?
+        .ok_or_else(|| failed("couldn't read the window frame"))?;
+    let size = copy_attribute(window, "AXSize")?
+        .ok_or_else(|| failed("couldn't read the window frame"))?;
+    let point = ax_get::<CgPoint>(&position, AX_CGPOINT)
+        .ok_or_else(|| failed("couldn't read the window frame"))?;
+    let size = ax_get::<CgSize>(&size, AX_CGSIZE)
+        .ok_or_else(|| failed("couldn't read the window frame"))?;
     let rect = AxRect {
         x: point.x,
         y: point.y,
         width: size.width,
         height: size.height,
     };
-    (rect.width > 0.0 && rect.height > 0.0 && rect.x.is_finite() && rect.y.is_finite())
-        .then_some(rect)
+    if rect.width > 0.0 && rect.height > 0.0 && rect.x.is_finite() && rect.y.is_finite() {
+        Ok(rect)
+    } else {
+        Err(failed("couldn't read the window frame"))
+    }
 }
 
-fn assign_frame(window: &CfType, rect: AxRect) -> Set {
+fn assign_frame(window: &CfType, rect: AxRect, deadline: Instant) -> Set {
+    let _ = unsafe { link::AXUIElementSetMessagingTimeout(window.as_ptr(), AX_TIMEOUT_SECONDS) };
     let first = set_size(window, rect.width, rect.height);
-    if matches!(first, Set::Untrusted) {
+    if matches!(first, Set::Untrusted) || Instant::now() >= deadline {
         return first;
     }
     let moved = set_position(window, rect.x, rect.y);
-    if matches!(moved, Set::Untrusted) {
+    if matches!(moved, Set::Untrusted) || Instant::now() >= deadline {
         return moved;
     }
     let second = set_size(window, rect.width, rect.height);
@@ -213,8 +250,23 @@ fn set_attribute(window: &CfType, name: &str, value: &CfType) -> Set {
     interpret(err)
 }
 
-fn copy_attribute(element: &CfType, name: &str) -> Option<CfType> {
-    let attribute = cf::cf_string(name)?;
+fn copy_element_attribute(element: &CfType, name: &str) -> Result<Option<CfType>, AxCallError> {
+    let Some(val) = copy_attribute(element, name)? else {
+        return Ok(None);
+    };
+    if !cf::is_type(val.as_ptr().cast_const(), unsafe {
+        link::AXUIElementGetTypeID()
+    }) {
+        return Ok(None);
+    }
+    let _ = unsafe { link::AXUIElementSetMessagingTimeout(val.as_ptr(), AX_TIMEOUT_SECONDS) };
+    Ok(Some(val))
+}
+
+fn copy_attribute(element: &CfType, name: &str) -> Result<Option<CfType>, AxCallError> {
+    let Some(attribute) = cf::cf_string(name) else {
+        return Ok(None);
+    };
     let mut value: *const c_void = std::ptr::null();
     let err = unsafe {
         link::AXUIElementCopyAttributeValue(
@@ -227,9 +279,12 @@ fn copy_attribute(element: &CfType, name: &str) -> Option<CfType> {
         if !value.is_null() {
             unsafe { link::CFRelease(value) };
         }
-        return None;
+        if err == AX_API_DISABLED {
+            return Err(AxCallError::Untrusted);
+        }
+        return Ok(None);
     }
-    CfType::from_owned(value.cast_mut())
+    Ok(CfType::from_owned(value.cast_mut()))
 }
 
 fn interpret(err: i32) -> Set {

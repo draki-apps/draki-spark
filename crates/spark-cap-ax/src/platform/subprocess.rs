@@ -3,14 +3,17 @@
 
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 pub(crate) const LINUX_CMD_TIMEOUT: Duration = Duration::from_millis(600);
 pub(crate) const MAX_LINUX_CMD_STDOUT_BYTES: usize = 256 * 1024;
 pub(crate) const MISSING_TOOL_TTL: Duration = Duration::from_secs(30);
+const PIPE_DRAIN_GRACE: Duration = Duration::from_millis(50);
 const MAX_CACHED_TOOLS: usize = 32;
 const POLL_START: Duration = Duration::from_millis(1);
 const POLL_MAX: Duration = Duration::from_millis(8);
@@ -105,13 +108,37 @@ fn global_tool_cache() -> &'static RwLock<ToolAvailabilityCache> {
 }
 
 pub(crate) fn run_linux_cmd(program: &str, args: &[&str]) -> Option<String> {
+    run_linux_cmd_within(program, args, LINUX_CMD_TIMEOUT)
+}
+
+pub(crate) fn run_linux_cmd_within(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Option<String> {
     run_cmd_bounded(
         program,
         args,
-        LINUX_CMD_TIMEOUT,
+        timeout,
         MAX_LINUX_CMD_STDOUT_BYTES,
         global_tool_cache(),
     )
+}
+
+fn validate_cmd_inputs(program: &str, args: &[&str]) -> bool {
+    let trimmed = program.trim();
+    if trimmed.is_empty() || program.contains('\0') || args.iter().any(|arg| arg.contains('\0')) {
+        return false;
+    }
+    if program.contains(['/', '\\']) {
+        let Ok(meta) = std::fs::symlink_metadata(Path::new(program)) else {
+            return false;
+        };
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn run_cmd_bounded(
@@ -121,6 +148,9 @@ pub(crate) fn run_cmd_bounded(
     max_bytes: usize,
     tool_cache: &RwLock<ToolAvailabilityCache>,
 ) -> Option<String> {
+    if !validate_cmd_inputs(program, args) {
+        return None;
+    }
     let now = Instant::now();
     {
         let cache = tool_cache.read().unwrap_or_else(|e| e.into_inner());
@@ -151,7 +181,11 @@ pub(crate) fn run_cmd_bounded(
     let mut stdout = guard.child.as_mut()?.stdout.take()?;
     let truncated = Arc::new(AtomicBool::new(false));
     let reader_flag = Arc::clone(&truncated);
-    let reader = std::thread::spawn(move || read_capped_pipe(&mut stdout, max_bytes, &reader_flag));
+    let (tx, rx) = sync_channel(1);
+    std::thread::spawn(move || {
+        let bytes = read_capped_pipe(&mut stdout, max_bytes, &reader_flag);
+        let _ = tx.send(bytes);
+    });
 
     let deadline = Instant::now() + timeout;
     let mut poll = POLL_START;
@@ -175,19 +209,23 @@ pub(crate) fn run_cmd_bounded(
             Err(_) => break None,
         }
     };
+    let clean_exit = status.is_some_and(|s| s.success()) && !truncated.load(Ordering::Relaxed);
     if status.is_some() && !truncated.load(Ordering::Relaxed) {
         guard.armed = false;
     }
     drop(guard);
-    let out = reader.join().ok()?;
-    if truncated.load(Ordering::Relaxed) || !status.is_some_and(|s| s.success()) {
+    if !clean_exit {
+        return None;
+    }
+    let out = rx.recv_timeout(PIPE_DRAIN_GRACE).ok()?;
+    if truncated.load(Ordering::Relaxed) {
         return None;
     }
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 fn read_capped_pipe(pipe: &mut impl Read, max_bytes: usize, truncated: &AtomicBool) -> Vec<u8> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(max_bytes.min(8192));
     let mut chunk = [0_u8; 8192];
     loop {
         if out.len() >= max_bytes {

@@ -21,6 +21,13 @@ pub(super) struct CgRect {
     pub size: CgSize,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(super) struct CfRange {
+    pub location: isize,
+    pub length: isize,
+}
+
 const _: () = assert!(size_of::<CgRect>() == 32);
 const _: () = assert!(align_of::<CgRect>() == 8);
 
@@ -42,13 +49,16 @@ unsafe extern "C" {
     ) -> *mut c_void;
     pub(super) fn CFStringGetLength(value: *const c_void) -> isize;
     pub(super) fn CFStringGetMaximumSizeForEncoding(length: isize, encoding: u32) -> isize;
-    pub(super) fn CFStringGetCString(
-        value: *const c_void,
-        buffer: *mut c_char,
-        buffer_size: isize,
+    pub(super) fn CFStringGetBytes(
+        the_string: *const c_void,
+        range: CfRange,
         encoding: u32,
-    ) -> u8;
-    pub(super) fn CFStringGetCStringPtr(value: *const c_void, encoding: u32) -> *const c_char;
+        loss_byte: u8,
+        is_external_representation: u8,
+        buffer: *mut u8,
+        max_buf_len: isize,
+        used_buf_len: *mut isize,
+    ) -> isize;
     pub(super) fn CFArrayGetCount(array: *const c_void) -> isize;
     pub(super) fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
     pub(super) fn CFDictionaryGetValue(dict: *const c_void, key: *const c_void) -> *const c_void;
@@ -74,6 +84,7 @@ unsafe extern "C" {
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     pub(super) fn AXIsProcessTrusted() -> u8;
+    pub(super) fn AXUIElementGetTypeID() -> usize;
     pub(super) fn AXUIElementCreateApplication(pid: i32) -> *mut c_void;
     pub(super) fn AXUIElementCopyAttributeValue(
         element: *mut c_void,
@@ -113,7 +124,7 @@ unsafe extern "C" {
     #[cfg(not(test))]
     pub(super) static _dispatch_main_q: c_void;
     #[cfg(not(test))]
-    pub(super) fn dispatch_sync_f(
+    pub(super) fn dispatch_async_f(
         queue: *mut c_void,
         context: *mut c_void,
         work: unsafe extern "C" fn(*mut c_void),

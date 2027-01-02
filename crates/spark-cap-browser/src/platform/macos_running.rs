@@ -1,11 +1,15 @@
 //! Detects a running browser without launching it.
 
+use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 const PGREP_TIMEOUT: Duration = Duration::from_millis(500);
+const PGREP_CACHE_TTL: Duration = Duration::from_millis(300);
+const MAX_NSSTRING_BYTES: usize = 512;
 
 pub(crate) fn is_running(bundle_id: &str, app_name: &str) -> bool {
     match ns_bundle_is_running(bundle_id) {
@@ -14,8 +18,14 @@ pub(crate) fn is_running(bundle_id: &str, app_name: &str) -> bool {
     }
 }
 
+fn pgrep_cache() -> &'static Mutex<HashMap<String, (Instant, bool)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, bool)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn process_name_is_running(app_name: &str) -> bool {
     if app_name.is_empty()
+        || app_name.len() > 128
         || app_name.contains('\0')
         || !app_name
             .chars()
@@ -23,37 +33,71 @@ fn process_name_is_running(app_name: &str) -> bool {
     {
         return false;
     }
+    {
+        let guard = pgrep_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, running)) = guard.get(app_name)
+            && at.elapsed() < PGREP_CACHE_TTL
+        {
+            return *running;
+        }
+    }
     let mut command = Command::new("/usr/bin/pgrep");
     command
         .args(["-x", app_name])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    status_with_timeout(&mut command, PGREP_TIMEOUT).is_some_and(|status| status.success())
+    let running = status_with_timeout(&mut command, PGREP_TIMEOUT).is_some_and(|s| s.success());
+    let mut guard = pgrep_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if guard.len() >= 32 {
+        guard.retain(|_, (at, _)| at.elapsed() < PGREP_CACHE_TTL);
+    }
+    guard.insert(app_name.to_owned(), (Instant::now(), running));
+    running
+}
+
+struct KillOnDrop {
+    child: Option<Child>,
+    armed: bool,
+}
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if let Some(child) = self.child.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 fn status_with_timeout(command: &mut Command, timeout: Duration) -> Option<ExitStatus> {
-    let mut child = command.spawn().ok()?;
+    let spawned = command.spawn().ok()?;
+    let mut guard = KillOnDrop {
+        child: Some(spawned),
+        armed: true,
+    };
     let started = Instant::now();
     loop {
+        let child = guard.child.as_mut()?;
         match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
-            Ok(None) if started.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
+            Ok(Some(status)) => {
+                guard.armed = false;
+                return Some(status);
             }
+            Ok(None) if started.elapsed() >= timeout => return None,
             Ok(None) => thread::sleep(Duration::from_millis(5)),
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
+            Err(_) => return None,
         }
     }
 }
 
 fn ns_bundle_is_running(bundle_id: &str) -> Option<bool> {
+    if bundle_id.is_empty() || bundle_id.len() > MAX_NSSTRING_BYTES {
+        return Some(false);
+    }
     let appkit_version = unsafe { NSAppKitVersionNumber };
     if appkit_version <= 0.0 {
         return None;
@@ -132,11 +176,16 @@ unsafe fn ns_utf8(value: *mut c_void) -> Option<String> {
         if value.is_null() {
             return None;
         }
-        let ptr = msg0(value, sel(c"UTF8String")) as *const c_char;
+        let ptr = msg0(value, sel(c"UTF8String")).cast::<u8>();
         if ptr.is_null() {
             return None;
         }
-        Some(CStr::from_ptr(ptr).to_string_lossy().into_owned())
+        let mut len = 0usize;
+        while len < MAX_NSSTRING_BYTES && *ptr.add(len) != 0 {
+            len += 1;
+        }
+        let slice = std::slice::from_raw_parts(ptr, len);
+        Some(String::from_utf8_lossy(slice).into_owned())
     }
 }
 

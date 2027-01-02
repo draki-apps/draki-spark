@@ -21,17 +21,49 @@ enum ChunkProgress {
     Invalid,
 }
 
+fn is_safe_request_path(path: &str) -> bool {
+    path.starts_with('/') && path.len() <= 256 && !path.bytes().any(|b| b <= 0x20 || b == 0x7f)
+}
+
 pub(crate) fn http_get_loopback(port: u16, path: &str, deadline: Instant) -> Option<String> {
+    if !is_safe_request_path(path) {
+        return None;
+    }
+    #[cfg(test)]
+    if let Some(res) = super::test_transport::try_mem_loopback_fallback(port, path, deadline) {
+        return res;
+    }
     let rem = deadline
         .checked_duration_since(Instant::now())
         .filter(|d| !d.is_zero())?;
     let addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
     let mut stream = TcpStream::connect_timeout(&addr, rem.min(CDP_CONNECT_TIMEOUT)).ok()?;
     let _ = stream.set_nodelay(true);
+    http_get_over_stream(
+        &mut stream,
+        port,
+        path,
+        deadline,
+        |s, d| s.set_write_timeout(Some(d)),
+        |s, d| s.set_read_timeout(Some(d)),
+    )
+}
+
+pub(crate) fn http_get_over_stream<S: Read + Write>(
+    stream: &mut S,
+    port: u16,
+    path: &str,
+    deadline: Instant,
+    mut set_write_timeout: impl FnMut(&mut S, Duration) -> std::io::Result<()>,
+    mut set_read_timeout: impl FnMut(&mut S, Duration) -> std::io::Result<()>,
+) -> Option<String> {
+    if !is_safe_request_path(path) {
+        return None;
+    }
     let write_rem = deadline
         .checked_duration_since(Instant::now())
         .filter(|d| !d.is_zero())?;
-    stream.set_write_timeout(Some(write_rem)).ok()?;
+    set_write_timeout(stream, write_rem).ok()?;
     let req = format!(
         "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
     );
@@ -43,7 +75,7 @@ pub(crate) fn http_get_loopback(port: u16, path: &str, deadline: Instant) -> Opt
         let read_rem = deadline
             .checked_duration_since(Instant::now())
             .filter(|d| !d.is_zero())?;
-        stream.set_read_timeout(Some(read_rem)).ok()?;
+        set_read_timeout(stream, read_rem).ok()?;
         let room = (MAX_CDP_HTTP_BYTES - raw.len()).min(chunk.len());
         match stream.read(&mut chunk[..room]) {
             Ok(0) => return extract_http_200_body(&raw),

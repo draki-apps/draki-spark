@@ -4,7 +4,10 @@ use spark_core::bdd_fixture::{BddFixtureRuntime, FixtureBrowserTab};
 use spark_plugin_sdk::browser_config::EnabledBrowsers;
 
 use crate::catalog::{ActiveBrowserTab, BROWSERS, BrowserSpec, BrowserTab, resolve_browser};
-use crate::html::ActiveTabPage;
+use crate::html::{ActiveTabPage, MAX_EXTRACTED_HTML_BYTES, clamp_html_utf8};
+use crate::parse::{
+    MAX_TOTAL_OPEN_TABS, sanitize_listed_url, sanitize_page_url, sanitize_tab_title,
+};
 use crate::sort::sort_open_tabs;
 
 pub(crate) fn resolve_fixture_browser(raw: &str) -> Option<&'static BrowserSpec> {
@@ -32,8 +35,9 @@ pub(crate) fn list_open_tabs(
             if !enabled.allows(spec.id) {
                 return None;
             }
-            Some(to_browser_tab(spec, tab))
+            to_browser_tab(spec, tab)
         })
+        .take(MAX_TOTAL_OPEN_TABS)
         .collect();
     sort_open_tabs(&mut tabs, None);
     Some(tabs)
@@ -117,39 +121,39 @@ pub(crate) fn focus_tab(
     })
 }
 
-fn to_browser_tab(spec: &BrowserSpec, tab: FixtureBrowserTab) -> BrowserTab {
-    BrowserTab {
+fn to_browser_tab(spec: &BrowserSpec, tab: FixtureBrowserTab) -> Option<BrowserTab> {
+    let url = sanitize_listed_url(&tab.url)?.to_owned();
+    Some(BrowserTab {
         browser_id: spec.id.to_owned(),
         browser_name: spec.name.to_owned(),
         bundle_id: spec.bundle_id.to_owned(),
         window_index: tab.window_id.max(1),
         tab_index: tab.tab_index.max(1),
-        title: tab.title,
-        url: tab.url,
+        title: sanitize_tab_title(&tab.title),
+        url,
         is_active: tab.active,
-    }
+    })
 }
 
 fn to_active_tab(spec: &BrowserSpec, tab: FixtureBrowserTab) -> Option<ActiveBrowserTab> {
-    if tab.url.trim().is_empty() {
-        return None;
-    }
+    let url = sanitize_page_url(&tab.url)?.to_owned();
     Some(ActiveBrowserTab {
         browser_id: spec.id.to_owned(),
         browser_name: spec.name.to_owned(),
         bundle_id: spec.bundle_id.to_owned(),
-        title: tab.title,
-        url: tab.url,
+        title: sanitize_tab_title(&tab.title),
+        url,
     })
 }
 
 fn tab_html(tab: &FixtureBrowserTab) -> Option<ActiveTabPage> {
-    let html = tab.html.as_deref()?.trim();
-    if html.is_empty() {
+    sanitize_page_url(&tab.url)?;
+    let html = clamp_html_utf8(tab.html.as_deref()?.trim(), MAX_EXTRACTED_HTML_BYTES);
+    if html.trim().is_empty() {
         return None;
     }
     Some(ActiveTabPage {
-        title: tab.title.clone(),
-        html: html.to_owned(),
+        title: sanitize_tab_title(&tab.title),
+        html,
     })
 }

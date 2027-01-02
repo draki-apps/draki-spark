@@ -26,10 +26,14 @@ static WINDOWS_EXT_COOLDOWN: CooldownFlag = CooldownFlag::new();
 
 #[cfg(target_os = "linux")]
 pub(crate) fn linux_platform_access() -> PlatformAccess {
-    let has_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
-        || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
-        || std::env::var("XDG_SESSION_TYPE")
-            .is_ok_and(|s| s.eq_ignore_ascii_case("wayland") || s.eq_ignore_ascii_case("x11"));
+    use crate::sanitize::is_usable_display_env;
+
+    let has_display = is_usable_display_env(std::env::var_os("DISPLAY").as_deref())
+        || is_usable_display_env(std::env::var_os("WAYLAND_DISPLAY").as_deref())
+        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| {
+            let clean = s.trim();
+            clean.eq_ignore_ascii_case("wayland") || clean.eq_ignore_ascii_case("x11")
+        });
     if has_display {
         PlatformAccess::Ready
     } else {
@@ -39,8 +43,8 @@ pub(crate) fn linux_platform_access() -> PlatformAccess {
 
 #[cfg(target_os = "linux")]
 fn is_wayland_session() -> bool {
-    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
-        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
+    crate::sanitize::is_usable_display_env(std::env::var_os("WAYLAND_DISPLAY").as_deref())
+        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.trim().eq_ignore_ascii_case("wayland"))
 }
 
 #[cfg(target_os = "linux")]

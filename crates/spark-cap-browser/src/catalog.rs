@@ -31,6 +31,8 @@ pub(crate) const BROWSERS: &[BrowserSpec] = &[
             "Chromium",
             "google-chrome",
             "chromium-browser",
+            "org.chromium.Chromium",
+            "com.google.Chrome.flatpak",
         ],
         engine: BrowserEngine::Chromium,
     },

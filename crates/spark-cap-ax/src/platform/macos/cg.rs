@@ -2,6 +2,10 @@ use std::ffi::c_void;
 
 use super::cf::{self, CfType};
 use super::link;
+use crate::sanitize::{
+    MAX_AX_APP_NAME_CHARS, MAX_AX_BUNDLE_ID_CHARS, MAX_AX_TITLE_CHARS, MAX_CG_RECORDS,
+    sanitize_ax_text,
+};
 use crate::types::CgRecord;
 
 pub(crate) fn copy_cg_records() -> Vec<CgRecord> {
@@ -17,6 +21,9 @@ pub(crate) fn copy_cg_records() -> Vec<CgRecord> {
     let count = cf::array_len(list.as_ptr().cast_const()).min(10_000);
     let mut windows = Vec::new();
     for index in 0..count {
+        if windows.len() >= MAX_CG_RECORDS {
+            break;
+        }
         let dict = cf::array_at(list.as_ptr().cast_const(), index);
         if !cf::is_type(dict, unsafe { link::CFDictionaryGetTypeID() }) {
             continue;
@@ -29,8 +36,14 @@ pub(crate) fn copy_cg_records() -> Vec<CgRecord> {
         windows.push(CgRecord {
             window_id: dict_u32(dict, unsafe { link::kCGWindowNumber }),
             pid,
-            owner: dict_string(dict, unsafe { link::kCGWindowOwnerName }),
-            title: dict_string(dict, unsafe { link::kCGWindowName }),
+            owner: sanitize_ax_text(
+                &dict_string(dict, unsafe { link::kCGWindowOwnerName }),
+                MAX_AX_APP_NAME_CHARS,
+            ),
+            title: sanitize_ax_text(
+                &dict_string(dict, unsafe { link::kCGWindowName }),
+                MAX_AX_TITLE_CHARS,
+            ),
             layer,
             onscreen: cf::bool_from_cf(cf::dict_get(dict, unsafe { link::kCGWindowIsOnscreen }))
                 .unwrap_or(false),
@@ -56,7 +69,10 @@ pub(crate) fn bundle_id(pid: i32) -> String {
             cf::selector(c"runningApplicationWithProcessIdentifier:"),
             pid,
         );
-        cf::ns_string(cf::msg0(app, cf::selector(c"bundleIdentifier")))
+        sanitize_ax_text(
+            &cf::ns_string(cf::msg0(app, cf::selector(c"bundleIdentifier"))),
+            MAX_AX_BUNDLE_ID_CHARS,
+        )
     }
 }
 

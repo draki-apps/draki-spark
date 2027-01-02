@@ -6,9 +6,12 @@
 
 mod fixture;
 mod platform;
+pub mod sanitize;
 mod task;
 mod types;
 
+#[cfg(test)]
+mod ax_hardening_tests;
 #[cfg(test)]
 mod fixture_tests;
 

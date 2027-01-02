@@ -1,11 +1,15 @@
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CStr, CString, c_void};
 
-use super::link::{self, CgPoint, CgRect, CgSize};
+use super::link::{self, CfRange, CgPoint, CgRect, CgSize};
 
 pub(super) const CF_UTF8: u32 = 0x0800_0100;
 const CF_NUMBER_SINT32: isize = 3;
 const CF_NUMBER_SINT64: isize = 4;
 const CF_NUMBER_FLOAT64: isize = 6;
+/// Maximum UTF-16 code units converted from any CFString (caps allocation at <= 8 KiB).
+const MAX_CF_UTF16_UNITS: isize = 2_048;
+/// Maximum UTF-8 bytes copied from any Objective-C `NSString` pointer.
+const MAX_NSSTRING_BYTES: usize = 4_096;
 
 pub(super) struct CfType(*mut c_void);
 
@@ -64,36 +68,46 @@ pub(super) fn is_type(value: *const c_void, type_id: usize) -> bool {
     !value.is_null() && unsafe { link::CFGetTypeID(value) == type_id }
 }
 
+/// Converts a bounded prefix (`<= 2048` UTF-16 code units) of `CFStringRef` into UTF-8
+/// without ever reading an unbounded `CFStringGetCStringPtr` buffer or dropping giant titles.
 pub(super) fn string_from_cf(value: *const c_void) -> String {
     if !is_type(value, unsafe { link::CFStringGetTypeID() }) {
         return String::new();
     }
     unsafe {
-        let direct = link::CFStringGetCStringPtr(value, CF_UTF8);
-        if !direct.is_null() {
-            return CStr::from_ptr(direct).to_string_lossy().into_owned();
-        }
-        let length = link::CFStringGetLength(value);
-        if length <= 0 || length > 8_192 {
+        let total_len = link::CFStringGetLength(value);
+        if total_len <= 0 {
             return String::new();
         }
-        let max = link::CFStringGetMaximumSizeForEncoding(length, CF_UTF8);
-        if max <= 0 || max > 32_768 {
+        let capped_len = total_len.min(MAX_CF_UTF16_UNITS);
+        let max_bytes = link::CFStringGetMaximumSizeForEncoding(capped_len, CF_UTF8);
+        if max_bytes <= 0 || max_bytes > 16_384 {
             return String::new();
         }
-        let mut buffer = vec![0u8; usize::try_from(max).unwrap_or(0).saturating_add(1)];
-        let ok = link::CFStringGetCString(
+        let cap = usize::try_from(max_bytes).unwrap_or(0);
+        if cap == 0 {
+            return String::new();
+        }
+        let mut buffer = vec![0u8; cap];
+        let mut used: isize = 0;
+        let converted = link::CFStringGetBytes(
             value,
-            buffer.as_mut_ptr().cast::<c_char>(),
-            isize::try_from(buffer.len()).unwrap_or(0),
+            CfRange {
+                location: 0,
+                length: capped_len,
+            },
             CF_UTF8,
+            b'?',
+            0,
+            buffer.as_mut_ptr(),
+            max_bytes,
+            &raw mut used,
         );
-        if ok == 0 {
+        if converted <= 0 || used <= 0 {
             return String::new();
         }
-        CStr::from_ptr(buffer.as_ptr().cast())
-            .to_string_lossy()
-            .into_owned()
+        let byte_len = usize::try_from(used).unwrap_or(0).min(buffer.len());
+        String::from_utf8_lossy(&buffer[..byte_len]).into_owned()
     }
 }
 
@@ -227,11 +241,18 @@ pub(super) fn ns_string(value: *mut c_void) -> String {
     if value.is_null() {
         return String::new();
     }
-    let ptr = unsafe { msg0(value, selector(c"UTF8String")) };
+    let ptr = unsafe { msg0(value, selector(c"UTF8String")) }.cast::<u8>();
     if ptr.is_null() {
         return String::new();
     }
-    unsafe { CStr::from_ptr(ptr.cast()).to_string_lossy().into_owned() }
+    unsafe {
+        let mut len = 0usize;
+        while len < MAX_NSSTRING_BYTES && *ptr.add(len) != 0 {
+            len += 1;
+        }
+        let slice = std::slice::from_raw_parts(ptr, len);
+        String::from_utf8_lossy(slice).into_owned()
+    }
 }
 
 pub(super) fn zero_rect() -> CgRect {

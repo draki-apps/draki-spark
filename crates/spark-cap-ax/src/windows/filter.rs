@@ -3,6 +3,10 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use spark_plugin_sdk::macos_ax::{AxApp, AxWindow};
 
+use crate::sanitize::{
+    MAX_AX_APP_NAME_CHARS, MAX_AX_BUNDLE_ID_CHARS, MAX_AX_TITLE_CHARS, MAX_CANDIDATE_APPS,
+    MAX_LISTED_WINDOWS, sanitize_ax_text,
+};
 use crate::types::CgRecord;
 
 const SYSTEM_CHROME: &[&str] = &[
@@ -44,11 +48,17 @@ pub(crate) fn candidate_apps(
     let mut seen = HashSet::new();
     let mut apps = Vec::new();
     for window in cg {
+        if apps.len() >= MAX_CANDIDATE_APPS {
+            break;
+        }
         if !cg_window_is_candidate(window, self_pid, self_names) {
             continue;
         }
         if seen.insert(window.pid) {
-            apps.push((window.pid, window.owner.trim().to_owned()));
+            apps.push((
+                window.pid,
+                sanitize_ax_text(&window.owner, MAX_AX_APP_NAME_CHARS),
+            ));
         }
     }
     apps
@@ -64,7 +74,13 @@ pub(crate) fn assemble(
 ) -> Vec<WindowInfo> {
     let mut rows = Vec::new();
     for (pid, cg_name) in candidate_apps(cg, self_pid, self_names) {
-        let bundle_id = bundles.get(&pid).cloned().unwrap_or_default();
+        if rows.len() >= MAX_LISTED_WINDOWS {
+            break;
+        }
+        let bundle_id = bundles
+            .get(&pid)
+            .map(|b| sanitize_ax_text(b, MAX_AX_BUNDLE_ID_CHARS))
+            .unwrap_or_default();
         if let Some(app) = ax_apps.iter().find(|app| app.pid == pid)
             && !app.windows.is_empty()
         {
@@ -74,12 +90,19 @@ pub(crate) fn assemble(
             }
             let mut used = HashSet::new();
             for (index, window) in app.windows.iter().enumerate() {
+                if rows.len() >= MAX_LISTED_WINDOWS {
+                    break;
+                }
                 if !ax_window_listed(window) {
+                    continue;
+                }
+                let clean_title = sanitize_ax_text(&window.title, MAX_AX_TITLE_CHARS);
+                if is_decoration_title(&clean_title) {
                     continue;
                 }
                 rows.push(WindowInfo {
                     app_name: app_name.clone(),
-                    title: window.title.trim().to_owned(),
+                    title: clean_title,
                     pid,
                     bundle_id: bundle_id.clone(),
                     window_id: take_window_id(cg, &mut used, pid, window.title.trim()),
@@ -121,16 +144,19 @@ pub(crate) fn resolve_focus(
         .map(|row| (row.ax_index, prefer_title(title_hint, &row.title)))
 }
 
-/// Case-insensitive rank. An empty query keeps the original order. Non-matches are dropped.
+/// Case-insensitive rank across ASCII and Unicode. Empty query preserves original Z-order.
 pub fn rank_windows(windows: &[WindowInfo], query: &str) -> Vec<WindowInfo> {
-    let needle = query.trim();
+    let needle = sanitize_ax_text(query, MAX_AX_TITLE_CHARS);
     if needle.is_empty() {
         return windows.to_vec();
     }
+    let needle_lower = (!needle.is_ascii()).then(|| needle.to_lowercase());
     let mut scored: Vec<(i64, usize)> = windows
         .iter()
         .enumerate()
-        .filter_map(|(index, window)| score_window(window, needle).map(|score| (score, index)))
+        .filter_map(|(index, window)| {
+            score_window(window, &needle, needle_lower.as_deref()).map(|score| (score, index))
+        })
         .collect();
     scored.sort_unstable_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
     scored
@@ -139,34 +165,60 @@ pub fn rank_windows(windows: &[WindowInfo], query: &str) -> Vec<WindowInfo> {
         .collect()
 }
 
-fn score_window(window: &WindowInfo, needle: &str) -> Option<i64> {
+fn score_window(window: &WindowInfo, needle: &str, needle_lower: Option<&str>) -> Option<i64> {
     let mut best = None;
     let bump = |best: &mut Option<i64>, value: i64| {
         *best = Some(best.unwrap_or(0).max(value));
     };
-    if window.title.eq_ignore_ascii_case(needle) {
+    if eq_ci(&window.title, needle, needle_lower) {
         bump(&mut best, 1_000_000);
-    } else if starts_with_ignore_ascii_case(&window.title, needle) {
+    } else if starts_with_ci(&window.title, needle, needle_lower) {
         bump(&mut best, 800_000);
-    } else if contains_ignore_ascii_case(&window.title, needle) {
+    } else if contains_ci(&window.title, needle, needle_lower) {
         bump(&mut best, 600_000);
     }
-    if window.app_name.eq_ignore_ascii_case(needle) {
+    if eq_ci(&window.app_name, needle, needle_lower) {
         bump(&mut best, 500_000);
-    } else if contains_ignore_ascii_case(&window.app_name, needle) {
+    } else if contains_ci(&window.app_name, needle, needle_lower) {
         bump(&mut best, 400_000);
     }
-    if !window.bundle_id.is_empty() && contains_ignore_ascii_case(&window.bundle_id, needle) {
+    if !window.bundle_id.is_empty() && contains_ci(&window.bundle_id, needle, needle_lower) {
         bump(&mut best, 200_000);
     }
     best
 }
 
-fn starts_with_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
-    haystack
-        .as_bytes()
-        .get(..needle.len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(needle.as_bytes()))
+fn eq_ci(haystack: &str, needle: &str, needle_lower: Option<&str>) -> bool {
+    if haystack.is_ascii() && needle_lower.is_none() {
+        haystack.eq_ignore_ascii_case(needle)
+    } else {
+        let nl = needle_lower.map_or_else(|| needle.to_lowercase(), str::to_owned);
+        haystack.to_lowercase() == nl
+    }
+}
+
+fn starts_with_ci(haystack: &str, needle: &str, needle_lower: Option<&str>) -> bool {
+    if haystack.is_ascii() && needle_lower.is_none() {
+        haystack
+            .as_bytes()
+            .get(..needle.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(needle.as_bytes()))
+    } else {
+        let nl = needle_lower.map_or_else(|| needle.to_lowercase(), str::to_owned);
+        haystack.to_lowercase().starts_with(&nl)
+    }
+}
+
+fn contains_ci(haystack: &str, needle: &str, needle_lower: Option<&str>) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle_lower.is_none() {
+        contains_ignore_ascii_case(haystack, needle)
+    } else {
+        let nl = needle_lower.map_or_else(|| needle.to_lowercase(), str::to_owned);
+        haystack.to_lowercase().contains(&nl)
+    }
 }
 
 fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
@@ -190,12 +242,16 @@ fn push_cg_fallback(
         .iter()
         .filter(|window| window.pid == pid && window.layer == 0)
     {
-        if is_decoration_title(&window.title) {
+        if rows.len() >= MAX_LISTED_WINDOWS {
+            break;
+        }
+        let clean_title = sanitize_ax_text(&window.title, MAX_AX_TITLE_CHARS);
+        if is_decoration_title(&clean_title) {
             continue;
         }
         rows.push(WindowInfo {
             app_name: preferred_name("", cg_name),
-            title: window.title.trim().to_owned(),
+            title: clean_title,
             pid,
             bundle_id: bundle_id.to_owned(),
             window_id: window.window_id,
@@ -268,20 +324,20 @@ fn visible_alpha(alpha: f64) -> bool {
 
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn preferred_name(primary: &str, fallback: &str) -> String {
-    let primary = primary.trim();
+    let primary = sanitize_ax_text(primary, MAX_AX_APP_NAME_CHARS);
     if primary.is_empty() {
-        fallback.trim().to_owned()
+        sanitize_ax_text(fallback, MAX_AX_APP_NAME_CHARS)
     } else {
-        primary.to_owned()
+        primary
     }
 }
 
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn prefer_title(hint: &str, stored: &str) -> String {
-    let hint = hint.trim();
+    let hint = sanitize_ax_text(hint, MAX_AX_TITLE_CHARS);
     if hint.is_empty() {
-        stored.trim().to_owned()
+        sanitize_ax_text(stored, MAX_AX_TITLE_CHARS)
     } else {
-        hint.to_owned()
+        hint
     }
 }

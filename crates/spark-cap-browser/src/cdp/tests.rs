@@ -1,4 +1,4 @@
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::{Duration, Instant};
@@ -6,40 +6,65 @@ use std::time::{Duration, Instant};
 use spark_plugin_sdk::browser_config::{BrowserSourceStore, ChromiumInstall};
 
 use super::http::extract_http_200_body;
+use super::test_transport::MemListener;
 use super::*;
 
 type Join = std::thread::JoinHandle<()>;
 
-fn serve_cdp(routes: &[(&'static str, &'static str)], n: usize) -> (u16, Join) {
-    let l = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-    let (port, table) = (l.local_addr().expect("addr").port(), routes.to_vec());
-    let h = std::thread::spawn(move || {
-        for _ in 0..n {
-            let (mut s, _) = l.accept().expect("accept");
-            let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
-            let (mut req, mut buf) = (Vec::new(), [0u8; 512]);
-            while let Ok(k) = s.read(&mut buf) {
-                req.extend_from_slice(&buf[..k]);
-                if k == 0 || req.windows(4).any(|w| w == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            let text = String::from_utf8_lossy(&req);
-            let path = text.split_whitespace().nth(1).unwrap_or("/");
-            let body = table
-                .iter()
-                .find(|(k, _)| *k == path)
-                .map_or("[]", |(_, v)| *v);
-            let msg = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = s.write_all(msg.as_bytes());
-            let _ = s.flush();
-            let _ = s.shutdown(std::net::Shutdown::Write);
+fn handle_cdp_conn(mut s: impl Read + Write, table: &[(&'static str, &'static str)]) {
+    let (mut req, mut buf) = (Vec::new(), [0u8; 512]);
+    while let Ok(k) = s.read(&mut buf) {
+        req.extend_from_slice(&buf[..k]);
+        if k == 0 || req.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
         }
-    });
-    (port, h)
+    }
+    let text = String::from_utf8_lossy(&req);
+    let path = text.split_whitespace().nth(1).unwrap_or("/");
+    let body = table
+        .iter()
+        .find(|(k, _)| *k == path)
+        .map_or("[]", |(_, v)| *v);
+    let msg = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = s.write_all(msg.as_bytes());
+    let _ = s.flush();
+}
+
+fn serve_cdp(routes: &[(&'static str, &'static str)], n: usize) -> (u16, Join) {
+    let table = routes.to_vec();
+    match TcpListener::bind("127.0.0.1:0") {
+        Ok(l) => {
+            let port = l.local_addr().expect("addr").port();
+            let h = std::thread::spawn(move || {
+                for _ in 0..n {
+                    let (s, _) = l.accept().expect("accept");
+                    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+                    handle_cdp_conn(&s, &table);
+                    let _ = s.shutdown(std::net::Shutdown::Write);
+                }
+            });
+            (port, h)
+        }
+        Err(err) if err.kind() == ErrorKind::PermissionDenied => {
+            let l = MemListener::bind();
+            let port = l.port;
+            let h = std::thread::spawn(move || {
+                for _ in 0..n {
+                    let Some(mut s) = l.accept() else {
+                        break;
+                    };
+                    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+                    handle_cdp_conn(&mut s, &table);
+                    s.shutdown_write();
+                }
+            });
+            (port, h)
+        }
+        Err(err) => panic!("bind loopback: {err:?}"),
+    }
 }
 
 struct RawServer {
@@ -66,28 +91,55 @@ impl Drop for RawServer {
 }
 
 fn serve_raw_held(payload: Vec<u8>) -> (u16, RawServer) {
-    let l = TcpListener::bind("127.0.0.1:0").expect("bind raw loopback");
-    let port = l.local_addr().expect("addr").port();
     let (tx, rx) = sync_channel::<()>(1);
-    let h = std::thread::spawn(move || {
-        if let Ok((mut s, _)) = l.accept() {
-            let _ = s.set_read_timeout(Some(Duration::from_millis(200)));
-            let mut req = [0u8; 256];
-            let _ = s.read(&mut req);
-            if !payload.is_empty() {
-                let _ = s.write_all(&payload);
-                let _ = s.flush();
-            }
-            let _ = rx.recv_timeout(Duration::from_secs(5));
+    match TcpListener::bind("127.0.0.1:0") {
+        Ok(l) => {
+            let port = l.local_addr().expect("addr").port();
+            let h = std::thread::spawn(move || {
+                if let Ok((mut s, _)) = l.accept() {
+                    let _ = s.set_read_timeout(Some(Duration::from_millis(200)));
+                    let mut req = [0u8; 256];
+                    let _ = s.read(&mut req);
+                    if !payload.is_empty() {
+                        let _ = s.write_all(&payload);
+                        let _ = s.flush();
+                    }
+                    let _ = rx.recv_timeout(Duration::from_secs(5));
+                }
+            });
+            (
+                port,
+                RawServer {
+                    release: Some(tx),
+                    handle: Some(h),
+                },
+            )
         }
-    });
-    (
-        port,
-        RawServer {
-            release: Some(tx),
-            handle: Some(h),
-        },
-    )
+        Err(err) if err.kind() == ErrorKind::PermissionDenied => {
+            let l = MemListener::bind();
+            let port = l.port;
+            let h = std::thread::spawn(move || {
+                if let Some(mut s) = l.accept() {
+                    let _ = s.set_read_timeout(Some(Duration::from_millis(200)));
+                    let mut req = [0u8; 256];
+                    let _ = s.read(&mut req);
+                    if !payload.is_empty() {
+                        let _ = s.write_all(&payload);
+                        let _ = s.flush();
+                    }
+                    let _ = rx.recv_timeout(Duration::from_secs(5));
+                }
+            });
+            (
+                port,
+                RawServer {
+                    release: Some(tx),
+                    handle: Some(h),
+                },
+            )
+        }
+        Err(err) => panic!("bind raw loopback: {err:?}"),
+    }
 }
 
 fn make_install(

@@ -1,4 +1,9 @@
 #[cfg(target_os = "linux")]
+use std::io::Read;
+#[cfg(target_os = "linux")]
+use std::time::{Duration, Instant};
+
+#[cfg(target_os = "linux")]
 use spark_plugin_sdk::macos_ax::AxCallError;
 
 pub(crate) use super::linux_x11_parse::{
@@ -7,11 +12,18 @@ pub(crate) use super::linux_x11_parse::{
     parse_xrandr_monitors, rows_to_window_infos, xdotool_move_resize_args,
 };
 #[cfg(target_os = "linux")]
-use super::{own_exe_name, run_linux_cmd};
+use super::{own_exe_name, run_linux_cmd, run_linux_cmd_within};
 #[cfg(target_os = "linux")]
 use crate::WindowInfo;
 #[cfg(target_os = "linux")]
+use crate::sanitize::{MAX_AX_APP_NAME_CHARS, safe_exe_filename, sanitize_ax_text};
+#[cfg(target_os = "linux")]
 use crate::types::{AxRect, DisplayInfo};
+
+#[cfg(target_os = "linux")]
+const XPROP_TIMEOUT: Duration = Duration::from_millis(80);
+#[cfg(target_os = "linux")]
+const X11_LIST_BUDGET: Duration = Duration::from_millis(450);
 
 #[cfg(target_os = "linux")]
 pub(crate) fn list_windows() -> Result<Vec<WindowInfo>, AxCallError> {
@@ -21,48 +33,82 @@ pub(crate) fn list_windows() -> Result<Vec<WindowInfo>, AxCallError> {
     let self_pid = std::process::id();
     let own = own_exe_name();
     let own_refs: &[&str] = if own.is_empty() { &[] } else { &[own] };
+    let deadline = Instant::now() + X11_LIST_BUDGET;
     let mut proc_cache = std::collections::HashMap::<i32, (String, String)>::new();
     Ok(rows_to_window_infos(
         &rows,
         self_pid,
         own_refs,
         |pid, xid| {
-            let (comm, exe) = proc_cache
+            let (comm, exe_name) = proc_cache
                 .entry(pid)
                 .or_insert_with(|| read_proc_identity(pid));
-            inspect_xprop_with_identity(comm, exe, xid)
+            inspect_xprop_with_identity(comm, exe_name, xid, deadline)
         },
     ))
 }
 
 #[cfg(target_os = "linux")]
 fn read_proc_identity(pid: i32) -> (String, String) {
-    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+    if pid <= 0 {
+        return (String::new(), String::new());
+    }
+    let proc_dir = format!("/proc/{pid}");
+    let is_real_dir = std::fs::symlink_metadata(&proc_dir)
+        .is_ok_and(|m| !m.file_type().is_symlink() && m.file_type().is_dir());
+    if !is_real_dir {
+        return (String::new(), String::new());
+    }
+    let comm_path = format!("{proc_dir}/comm");
+    let comm = std::fs::symlink_metadata(&comm_path)
         .ok()
-        .map(|s| s.trim().to_owned())
+        .filter(|m| !m.file_type().is_symlink() && m.file_type().is_file())
+        .and_then(|_| std::fs::File::open(&comm_path).ok())
+        .and_then(|f| {
+            let mut buf = Vec::with_capacity(64);
+            f.take(256).read_to_end(&mut buf).ok()?;
+            Some(sanitize_ax_text(
+                &String::from_utf8_lossy(&buf),
+                MAX_AX_APP_NAME_CHARS,
+            ))
+        })
         .unwrap_or_default();
-    let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
+    let exe_name = std::fs::read_link(format!("{proc_dir}/exe"))
         .ok()
-        .map(|p| p.to_string_lossy().into_owned())
+        .map(|p| safe_exe_filename(&p.to_string_lossy()))
         .unwrap_or_default();
-    (comm, exe)
+    (comm, exe_name)
 }
 
 #[cfg(target_os = "linux")]
-fn inspect_xprop_with_identity(comm: &str, exe: &str, xid: u32) -> (String, String, bool) {
+fn inspect_xprop_with_identity(
+    comm: &str,
+    exe_name: &str,
+    xid: u32,
+    deadline: Instant,
+) -> (String, String, bool) {
+    if Instant::now() >= deadline {
+        let fallback = if exe_name.is_empty() {
+            comm.to_owned()
+        } else {
+            exe_name.to_owned()
+        };
+        return (comm.to_owned(), fallback, false);
+    }
     let hex = format!("0x{xid:08x}");
-    let props = run_linux_cmd(
+    let props = run_linux_cmd_within(
         "xprop",
         &["-id", &hex, "-notype", "WM_CLASS", "_NET_WM_STATE"],
+        XPROP_TIMEOUT,
     )
     .unwrap_or_default();
     let (wm_class, minimized) = parse_xprop_window_props(&props);
     let app_name = wm_class.clone().unwrap_or_else(|| comm.to_owned());
     let bundle_id = wm_class.unwrap_or_else(|| {
-        if exe.is_empty() {
+        if exe_name.is_empty() {
             comm.to_owned()
         } else {
-            exe.to_owned()
+            exe_name.to_owned()
         }
     });
     (app_name, bundle_id, minimized)

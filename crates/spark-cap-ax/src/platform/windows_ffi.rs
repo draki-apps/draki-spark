@@ -37,6 +37,7 @@ unsafe extern "system" {
     ) -> i32;
     pub(super) fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
     pub(super) fn IsWindowVisible(hwnd: isize) -> i32;
+    pub(super) fn IsHungAppWindow(hwnd: isize) -> i32;
     pub(super) fn IsIconic(hwnd: isize) -> i32;
     pub(super) fn IsZoomed(hwnd: isize) -> i32;
     pub(super) fn GetWindow(hwnd: isize, cmd: u32) -> isize;
@@ -90,9 +91,9 @@ pub(super) fn read_wstr(call: impl FnOnce(*mut u16, i32) -> i32) -> String {
     if len <= 0 {
         String::new()
     } else {
-        String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())])
-            .trim()
-            .to_owned()
+        let slice = &buf[..(len as usize).min(buf.len())];
+        let cut = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+        String::from_utf16_lossy(&slice[..cut]).trim().to_owned()
     }
 }
 
@@ -112,6 +113,9 @@ pub(super) fn query_exe_path(pid: u32) -> Option<String> {
 
 pub(super) fn activate_hwnd_foreground(hwnd: isize) {
     unsafe {
+        if IsHungAppWindow(hwnd) != 0 {
+            return;
+        }
         let cmd = if IsIconic(hwnd) != 0 {
             SW_RESTORE
         } else {
@@ -120,7 +124,7 @@ pub(super) fn activate_hwnd_foreground(hwnd: isize) {
         let _ = ShowWindow(hwnd, cmd);
         if SetForegroundWindow(hwnd) == 0 {
             let fg = GetForegroundWindow();
-            let fg_tid = (fg != 0)
+            let fg_tid = (fg != 0 && IsHungAppWindow(fg) == 0)
                 .then(|| GetWindowThreadProcessId(fg, std::ptr::null_mut()))
                 .unwrap_or(0);
             let cur_tid = GetCurrentThreadId();

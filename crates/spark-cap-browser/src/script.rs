@@ -64,8 +64,10 @@ fn chromium_list_script(app: &str) -> String {
   set fieldSep to character id 31
   set recordSep to character id 30
   set output to ""
+  set totalEmitted to 0
   set windowIndex to 0
   repeat with w in windows
+    if totalEmitted >= 512 then exit repeat
     set windowIndex to windowIndex + 1
     set activeIndex to 0
     try
@@ -73,6 +75,7 @@ fn chromium_list_script(app: &str) -> String {
     end try
     set tabIndex to 0
     repeat with t in tabs of w
+      if totalEmitted >= 512 then exit repeat
       set tabIndex to tabIndex + 1
       set marker to "0"
       if tabIndex is activeIndex and windowIndex is 1 then set marker to "1"
@@ -85,6 +88,7 @@ fn chromium_list_script(app: &str) -> String {
         set tabTitle to title of t
       end try
       set output to output & (windowIndex as text) & fieldSep & (tabIndex as text) & fieldSep & marker & fieldSep & tabUrl & fieldSep & tabTitle & recordSep
+      set totalEmitted to totalEmitted + 1
     end repeat
   end repeat
   return output
@@ -97,8 +101,10 @@ fn safari_list_script() -> String {
   set fieldSep to character id 31
   set recordSep to character id 30
   set output to ""
+  set totalEmitted to 0
   set windowIndex to 0
   repeat with w in windows
+    if totalEmitted >= 512 then exit repeat
     set windowIndex to windowIndex + 1
     set activeIndex to 0
     try
@@ -106,6 +112,7 @@ fn safari_list_script() -> String {
     end try
     set tabIndex to 0
     repeat with t in tabs of w
+      if totalEmitted >= 512 then exit repeat
       set tabIndex to tabIndex + 1
       set marker to "0"
       if tabIndex is activeIndex and windowIndex is 1 then set marker to "1"
@@ -118,6 +125,7 @@ fn safari_list_script() -> String {
         set tabTitle to name of t
       end try
       set output to output & (windowIndex as text) & fieldSep & (tabIndex as text) & fieldSep & marker & fieldSep & tabUrl & fieldSep & tabTitle & recordSep
+      set totalEmitted to totalEmitted + 1
     end repeat
   end repeat
   return output
