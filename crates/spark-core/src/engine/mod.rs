@@ -1,6 +1,7 @@
-//! Async launcher engine: trigger routing, cancellation, and provider fan-out.
+//! Async launcher engine: trigger routing, cancellation, frecency persistence, and provider fan-out.
 
 mod discovery;
+pub mod frecency;
 mod providers;
 mod route;
 mod search;
@@ -9,19 +10,23 @@ mod tiers;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
+mod tests_frecency;
+#[cfg(test)]
 mod tests_lifecycle;
 #[cfg(test)]
 mod tests_permissions;
 #[cfg(test)]
 mod tests_query;
 
-use std::collections::HashMap;
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
+
+pub use frecency::{FrecencyEntry, FrecencyStore, HALF_LIFE_DAYS, LATCH_MIN_CONSECUTIVE};
 
 use crate::apps::AppIndex;
 use crate::calculator::CalculatorEngine;
@@ -41,21 +46,24 @@ use route::{
     browse_keyword, clipboard_badge, files_badge, plugin_badge, split_first_token,
     terms_after_keyword,
 };
+
+const WEB_SEARCH_CONFIG_FILE: &str = "web_search.json";
+
 pub struct SparkEngine {
     scope: TaskScope,
+    config_dir: PathBuf,
     web_search: WebSearchRegistry,
     calculator: CalculatorEngine,
     apps: Arc<RwLock<AppIndex>>,
     clipboard: Arc<ClipboardStore>,
     plugins: Arc<dyn AsyncPluginProvider>,
+    frecency: FrecencyStore,
     web_search_enabled: AtomicBool,
     calculator_enabled: AtomicBool,
     clipboard_enabled: AtomicBool,
     files_enabled: AtomicBool,
     #[cfg(test)]
     file_search_fanouts: AtomicU64,
-    usage_counts: Mutex<HashMap<String, u32>>,
-    latches: Mutex<HashMap<String, String>>,
     generation: AtomicU64,
     active_cancel: Mutex<Option<CancellationToken>>,
     /// Injected permission cards for deterministic pre-flight tests. `None` uses the live probe.
@@ -64,7 +72,8 @@ pub struct SparkEngine {
 }
 
 impl SparkEngine {
-    /// Builds an engine that scans the local application index.
+    /// Builds an engine that scans the local application index and loads persistent frecency
+    /// plus `<config_dir>/web_search.json`.
     pub fn new(clipboard: Arc<ClipboardStore>, plugins: Arc<dyn AsyncPluginProvider>) -> Self {
         Self::with_apps(AppIndex::scan_system(), clipboard, plugins)
     }
@@ -75,26 +84,47 @@ impl SparkEngine {
         clipboard: Arc<ClipboardStore>,
         plugins: Arc<dyn AsyncPluginProvider>,
     ) -> Self {
+        let config_dir = default_engine_config_dir();
+        let frecency = FrecencyStore::open_default();
+        Self::with_storage(apps, clipboard, plugins, &config_dir, frecency)
+    }
+
+    /// Builds an engine with an explicit config directory (`web_search.json`, `quicklinks.json`,
+    /// `snippets.json`) and an explicit [`FrecencyStore`].
+    pub fn with_storage(
+        apps: AppIndex,
+        clipboard: Arc<ClipboardStore>,
+        plugins: Arc<dyn AsyncPluginProvider>,
+        config_dir: &Path,
+        frecency: FrecencyStore,
+    ) -> Self {
+        let web_search =
+            WebSearchRegistry::load_or_default(&config_dir.join(WEB_SEARCH_CONFIG_FILE));
         Self {
             scope: TaskScope::new(),
-            web_search: WebSearchRegistry::with_defaults(),
+            config_dir: config_dir.to_path_buf(),
+            web_search,
             calculator: CalculatorEngine::new(),
             apps: Arc::new(RwLock::new(apps)),
             clipboard,
             plugins,
+            frecency,
             web_search_enabled: AtomicBool::new(true),
             calculator_enabled: AtomicBool::new(true),
             clipboard_enabled: AtomicBool::new(true),
             files_enabled: AtomicBool::new(true),
             #[cfg(test)]
             file_search_fanouts: AtomicU64::new(0),
-            usage_counts: Mutex::new(HashMap::new()),
-            latches: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
             active_cancel: Mutex::new(None),
             #[cfg(test)]
             test_os_statuses: Mutex::new(None),
         }
+    }
+
+    /// Shared persistent frecency & 2-consecutive-launch latch store.
+    pub fn frecency(&self) -> &FrecencyStore {
+        &self.frecency
     }
 
     /// Enables or disables a core toggleable capability (`web-search`, `calculator`, `clipboard`, `files`).
@@ -156,10 +186,6 @@ impl SparkEngine {
     }
 
     /// Runs one search generation, cancelling the previous generation immediately.
-    ///
-    /// Empty queries never wake SQLite, WASM plugins, or filesystem providers: they return
-    /// zero-I/O lazy drill-down rows ranked using `summon_ctx` (promoting Clipboard History
-    /// and Snippets when summoned inside a text input).
     pub async fn search_with_context(
         &self,
         raw_query: &str,
@@ -169,29 +195,11 @@ impl SparkEngine {
         search::search_with_context(self, raw_query, limit, summon_ctx).await
     }
 
-    /// Records that `item_id` was activated for `raw_query`.
+    /// Records that `item_id` was activated for `raw_query` in persistent SQLite frecency.
     pub fn record_activation(&self, raw_query: &str, item_id: &str) {
-        {
-            let mut apps = write_apps(&self.apps);
-            apps.record_launch(item_id, raw_query);
-        }
-        {
-            let mut usage = self
-                .usage_counts
-                .lock()
-                .expect("spark-engine usage_counts mutex poisoned");
-            let entry = usage.entry(item_id.to_string()).or_insert(0);
-            *entry = entry.saturating_add(1);
-        }
         let (parsed, _) = self.parse_query(raw_query, 0, 1);
-        let normalized = parsed.terms.trim().to_ascii_lowercase();
-        if !normalized.is_empty() {
-            let mut latches = self
-                .latches
-                .lock()
-                .expect("spark-engine latches mutex poisoned");
-            latches.insert(normalized, item_id.to_string());
-        }
+        let key = scoped_latch_key(&parsed);
+        self.frecency.record(&key, item_id);
     }
 
     /// Runs a plugin-owned action with a cancellation token tied to this engine.
@@ -212,17 +220,13 @@ impl SparkEngine {
         }
     }
 
-    /// Replaces the application index with a fresh system scan.
+    /// Replaces the application index with a fresh system scan while keeping persistent frecency.
     pub fn reload_apps(&self) {
         let mut apps = write_apps(&self.apps);
         *apps = AppIndex::scan_system();
     }
 
     /// Cancels the in-flight [`Self::search`] or [`Self::search_with_context`], if any.
-    ///
-    /// The host calls this as soon as a newer keystroke enters its debounce window, so a slow
-    /// `mdfind` or plugin query stops before that window elapses. This does not start a new
-    /// engine generation; the cancelled call returns with its existing generation.
     pub fn cancel_active_search(&self) {
         let mut active = self
             .active_cancel
@@ -295,14 +299,6 @@ impl SparkEngine {
             let trigger = Some(badge.keyword.clone());
             return (trigger, terms, Some(badge));
         }
-        if self.is_core_plugin_enabled("files") && is_path_browse_query(trimmed) {
-            let keyword = browse_keyword(trimmed);
-            return (
-                Some(keyword.to_string()),
-                trimmed.to_string(),
-                Some(files_badge(keyword)),
-            );
-        }
         (None, trimmed.to_string(), None)
     }
 
@@ -347,6 +343,39 @@ impl SparkEngine {
             self.file_search_fanouts.fetch_add(1, Ordering::Relaxed);
         }
     }
+}
+
+pub(super) fn scoped_latch_key(context: &QueryContext) -> String {
+    let terms = context.terms.trim().to_lowercase();
+    match context.trigger.as_deref().map(str::trim) {
+        Some(trigger) if !trigger.is_empty() && !terms.is_empty() => {
+            format!("{}:{terms}", trigger.to_lowercase())
+        }
+        _ => terms,
+    }
+}
+
+pub(super) fn default_spark_config_dir() -> PathBuf {
+    if let Ok(override_dir) = std::env::var("SPARK_CONFIG_DIR")
+        && !override_dir.trim().is_empty()
+    {
+        return PathBuf::from(override_dir);
+    }
+    dirs::config_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("spark")
+}
+
+fn default_engine_config_dir() -> PathBuf {
+    if let Ok(override_dir) = std::env::var("SPARK_CONFIG_DIR")
+        && !override_dir.trim().is_empty()
+    {
+        return PathBuf::from(override_dir);
+    }
+    if cfg!(test) {
+        return std::env::temp_dir().join("spark-test-nonexistent-config");
+    }
+    default_spark_config_dir()
 }
 
 impl Drop for SparkEngine {

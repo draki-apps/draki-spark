@@ -1,10 +1,13 @@
 //! Unified 7-tier priority ladder for global launcher search.
 //!
 //! Each tier sits at least `10_000` points apart so provider sub-scores (`0..=2_000`)
-//! cannot bleed across intent boundaries. Only an explicit user Keyword Latch
-//! (`GLOBAL_LATCH_TIER_JUMP`) can override the default hierarchy.
+//! cannot bleed across intent boundaries. Only an explicit 2-consecutive-launch user
+//! Keyword Latch (`GLOBAL_LATCH_TIER_JUMP`) can override the default hierarchy.
+
+use std::collections::HashSet;
 
 use crate::model::{ItemAction, ItemKind, NamedAction, SearchItem};
+use crate::pinyin::{MatchClass, MatchMode};
 
 pub(super) const TIER_EXACT_TRIGGER: i64 = 90_000;
 pub(super) const TIER_STRUCTURED_INTENT: i64 = 80_000;
@@ -16,8 +19,8 @@ pub(super) const TIER_GLOBAL_FILE: i64 = 10_000;
 pub(super) const TIER_WEB_FALLBACK: i64 = 1_000;
 
 /// Extra latch boost applied in global search on top of `rank_items_smart`'s 5_000
-/// so a repeatedly chosen item can jump two tiers (`+25_000` total).
-pub(super) const GLOBAL_LATCH_TIER_JUMP: i64 = 20_000;
+/// so an item with `>= 2` consecutive launches reliably leads the global ladder.
+pub(super) const GLOBAL_LATCH_TIER_JUMP: i64 = 65_000;
 
 const MAX_SUB_SCORE: i64 = 2_000;
 
@@ -58,12 +61,13 @@ pub(super) fn apply_global_tiers(
     items: &mut [SearchItem],
     query_terms: &str,
     latched_id: Option<&str>,
+    exact_ql_snip_ids: &HashSet<String>,
 ) {
     let trimmed = query_terms.trim();
-    let lower = trimmed.to_ascii_lowercase();
+    let lower = trimmed.to_lowercase();
     let is_url = parse_bare_url(trimmed).is_some();
     for item in items.iter_mut() {
-        let mut tiered = classify_global_score(item, trimmed, &lower, is_url);
+        let mut tiered = classify_global_score(item, trimmed, &lower, is_url, exact_ql_snip_ids);
         if latched_id == Some(item.id.as_str()) {
             tiered = tiered.saturating_add(GLOBAL_LATCH_TIER_JUMP);
         }
@@ -75,7 +79,13 @@ pub(super) fn demote_global_file_score(score: i64) -> i64 {
     score.clamp(0, 8_000) / 10
 }
 
-fn classify_global_score(item: &SearchItem, trimmed: &str, lower: &str, is_url: bool) -> i64 {
+fn classify_global_score(
+    item: &SearchItem,
+    trimmed: &str,
+    lower: &str,
+    is_url: bool,
+    exact_ql_snip_ids: &HashSet<String>,
+) -> i64 {
     let sub = clamp_sub_score(item.score);
     if item.id.starts_with("direct-url:") {
         return TIER_STRUCTURED_INTENT + 6_000;
@@ -94,8 +104,10 @@ fn classify_global_score(item: &SearchItem, trimmed: &str, lower: &str, is_url: 
         ItemKind::Calculator => TIER_STRUCTURED_INTENT + 900,
         ItemKind::Application => classify_app(item, trimmed, lower, sub),
         ItemKind::SystemSetting => TIER_FUZZY_APP_AND_SYSTEM + sub,
-        ItemKind::SystemCommand => classify_system_command(item, lower, sub),
-        ItemKind::Plugin => classify_plugin_item(item, trimmed, lower, is_url, sub),
+        ItemKind::SystemCommand => classify_system_command(item, trimmed, lower, sub),
+        ItemKind::Plugin => {
+            classify_plugin_item(item, trimmed, lower, is_url, sub, exact_ql_snip_ids)
+        }
         ItemKind::File | ItemKind::Directory => {
             TIER_GLOBAL_FILE + demote_global_file_score(item.score)
         }
@@ -127,17 +139,30 @@ fn classify_app(item: &SearchItem, trimmed: &str, lower: &str, sub: i64) -> i64 
     if title.eq_ignore_ascii_case(trimmed) {
         return TIER_EXACT_APP + sub;
     }
-    let title_lower = title.to_ascii_lowercase();
-    if title_lower.starts_with(lower) || matches_acronym(&title_lower, lower) {
+    let title_lower = title.to_lowercase();
+    let pinyin_strong = (!lower.is_ascii() || lower.len() >= 2)
+        && matches!(
+            crate::pinyin::match_name(title, lower, MatchMode::Browse),
+            Some(MatchClass::ExactPrefix | MatchClass::FullPinyin | MatchClass::Initials)
+        );
+    // `apps::rank` grants >= 950 bonus for Pinyin keyword/title hits or camelCase acronyms.
+    let keyword_pinyin_or_acronym = item.score >= 950;
+    if title_lower.starts_with(lower)
+        || crate::apps::AppIndex::matches_camel_acronym(title, trimmed)
+        || pinyin_strong
+        || keyword_pinyin_or_acronym
+    {
         return TIER_PREFIX_APP_OR_TRIGGER + 200 + sub;
     }
     TIER_FUZZY_APP_AND_SYSTEM + sub
 }
 
-fn classify_system_command(item: &SearchItem, lower: &str, sub: i64) -> i64 {
+fn classify_system_command(item: &SearchItem, trimmed: &str, lower: &str, sub: i64) -> i64 {
     let cmd_id = item.id.strip_prefix("system:").unwrap_or("");
     if !cmd_id.is_empty() && cmd_id.eq_ignore_ascii_case(lower) {
         TIER_EXACT_TRIGGER + 700
+    } else if item.title.trim().eq_ignore_ascii_case(trimmed) {
+        TIER_EXACT_APP + sub
     } else {
         TIER_FUZZY_APP_AND_SYSTEM + sub
     }
@@ -149,6 +174,7 @@ fn classify_plugin_item(
     lower: &str,
     is_url: bool,
     sub: i64,
+    exact_ql_snip_ids: &HashSet<String>,
 ) -> i64 {
     if is_url && item.id.starts_with("web-clipper:") {
         let bonus = if item.id.contains("clean") { 500 } else { 200 };
@@ -174,7 +200,50 @@ fn classify_plugin_item(
     {
         return TIER_STRUCTURED_INTENT + 700;
     }
+    if is_exact_quicklink_or_snippet(item, trimmed, exact_ql_snip_ids) {
+        return TIER_PREFIX_APP_OR_TRIGGER + 500 + sub;
+    }
     TIER_PASSIVE_PLUGIN + sub
+}
+
+fn is_exact_quicklink_or_snippet(
+    item: &SearchItem,
+    trimmed: &str,
+    exact_ql_snip_ids: &HashSet<String>,
+) -> bool {
+    if trimmed.is_empty() {
+        return false;
+    }
+    if exact_ql_snip_ids.contains(&item.id) {
+        return true;
+    }
+    let first_token = trimmed.split_whitespace().next().unwrap_or(trimmed);
+    if let Some(slug) = item.id.strip_prefix("ql:") {
+        if slug.eq_ignore_ascii_case(trimmed) || item.score >= 9_000 {
+            return true;
+        }
+        if let Some(badge) = item.badge.as_deref().map(str::trim)
+            && !badge.is_empty()
+            && !badge.eq_ignore_ascii_case("Link")
+            && (badge.eq_ignore_ascii_case(trimmed) || badge.eq_ignore_ascii_case(first_token))
+        {
+            return true;
+        }
+    }
+    if let Some(slug) = item.id.strip_prefix("snippets:") {
+        if slug.eq_ignore_ascii_case(trimmed) || item.title.trim().eq_ignore_ascii_case(trimmed) {
+            return true;
+        }
+        if let Some(badge) = item.badge.as_deref().map(str::trim)
+            && !badge.is_empty()
+            && !badge.eq_ignore_ascii_case("Snippet")
+            && !badge.eq_ignore_ascii_case("Fill…")
+            && badge.eq_ignore_ascii_case(trimmed)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn clamp_sub_score(raw: i64) -> i64 {
@@ -184,20 +253,8 @@ fn clamp_sub_score(raw: i64) -> i64 {
     if raw <= MAX_SUB_SCORE {
         raw
     } else {
-        // Compress high raw provider scores monotonically into 1_000..=2_000.
         1_000 + ((raw - 1_000) / 20).clamp(0, 1_000)
     }
-}
-
-fn matches_acronym(title_lower: &str, query_lower: &str) -> bool {
-    if query_lower.len() < 2 || !query_lower.is_ascii() {
-        return false;
-    }
-    let initials: String = title_lower
-        .split(|ch: char| !ch.is_alphanumeric())
-        .filter_map(|word| word.chars().next())
-        .collect();
-    initials.len() >= 2 && initials.starts_with(query_lower)
 }
 
 pub(super) fn parse_bare_url(query: &str) -> Option<String> {

@@ -248,13 +248,26 @@
     "themeTitle": "切换深色模式",
     "themeSubtitle": "在浅色与深色外观之间切换",
     "reloadTitle": "重新索引应用",
-    "reloadSubtitle": "重新扫描已安装的应用与系统设置"
+    "reloadSubtitle": "重新扫描已安装的应用与系统设置",
+    "sparkSettingsTitle": "Spark 设置",
+    "sparkSettingsSubtitle": "打开 Spark 通用与偏好设置",
+    "sparkHotkeysTitle": "Spark 快捷键",
+    "sparkHotkeysSubtitle": "配置全局唤起、Spotlight 替换与插件快捷键",
+    "sparkPermissionsTitle": "Spark 权限",
+    "sparkPermissionsSubtitle": "检查系统隐私权限与插件沙箱能力",
+    "sparkSyncTitle": "Spark 同步",
+    "sparkSyncSubtitle": "配置 WebDAV 备份与跨设备配置同步",
+    "sparkHelpTitle": "Spark 帮助文档",
+    "sparkHelpSubtitle": "浏览所有内置功能与插件的离线帮助指南"
   },
   "errors": {
     "autostartUpdate": "无法更新开机自启: {detail}"
   },
   "help": {
     "indexTitle": "帮助文档",
+    "filterPlaceholder": "按标题、触发词或简介筛选 45 篇指南…",
+    "filterEmpty": "没有匹配当前筛选条件的帮助文档。",
+    "clearFilter": "清空筛选",
     "featuredMarksTitle": "全局单字母标记",
     "featuredMarksHint": "把文件夹、文件、应用和网址固定到 'a–'z，随时瞬时跳转",
     "readGuide": "查看指南",

@@ -1,8 +1,9 @@
 //! Keystroke debounce for launcher search.
 //!
-//! Plugin manifests already publish `debounce_ms`, but the host used to search on every
-//! keystroke. This module decides the delay and waits in a way that a newer keystroke can
-//! cancel before any search work starts.
+//! Local synchronous / in-memory searches (`Apps`, `Calculator`, `System`, `Marks`,
+//! `Dir Browse`, `Clipboard`, `Buffer`, `debounce_ms == 0` plugins, and global queries)
+//! run immediately (`0ms`). Debouncing (`90-180ms+`) is reserved exclusively for async,
+//! remote HTTP, or subprocess plugin / file-search queries.
 
 use std::future::Future;
 use std::sync::Mutex;
@@ -11,13 +12,8 @@ use std::time::Duration;
 use spark_core::PluginTriggerMeta;
 use tokio_util::sync::CancellationToken;
 
-/// Coalesces ordinary typing without making local results feel late.
+/// Minimum debounce floor applied ONLY to async / remote / subprocess queries.
 pub const BASE_INPUT_DEBOUNCE: Duration = Duration::from_millis(90);
-
-/// Built-in keywords that are not plugin manifests. A bare keyword opens immediately;
-/// text after the keyword uses [`BASE_INPUT_DEBOUNCE`]. Plugin metadata wins when the
-/// same keyword is also declared there (`gh` is 180ms once the GitHub plugin is loaded).
-const INSTANT_BUILTIN_TRIGGERS: &[&str] = &["cb", "gg", "ddg", "gh", "wiki", "yt", "mk", "'"];
 
 /// Active debounce wait for one search generation.
 pub(super) struct DebouncePermit {
@@ -29,21 +25,24 @@ pub(super) struct DebouncePermit {
 ///
 /// * empty / whitespace: `0ms`
 /// * bare trigger (`cb`, `cb `, `gh `, `gpt`): `0ms`, even when the manifest delay is higher
-/// * ordinary text, paths, file queries, and triggers whose `debounce_ms` is `0`: base delay
-/// * a trigger with arguments: `max(base, manifest debounce_ms)`
+/// * local synchronous / in-memory routes (`Apps`, `Calculator` including `=2+2`, `System`,
+///   `Marks` `mk`/`'`, `Dir Browse` `~/`/`/`, `Clipboard` `cb`, `Buffer` `buf`, web templates,
+///   `debounce_ms == 0` plugins, and global queries): `0ms`
+/// * async / remote / subprocess queries (`f <terms>` or plugins with `debounce_ms > 0`
+///   and non-empty arguments): `max(BASE_INPUT_DEBOUNCE, manifest debounce_ms)`
 pub(super) fn debounce_delay_for_query(query: &str, triggers: &[PluginTriggerMeta]) -> Duration {
     let trimmed = query.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || is_local_instant_prefix(trimmed) {
         return Duration::ZERO;
     }
     let (keyword, rest) = split_keyword(trimmed);
     if let Some(meta) = matching_trigger(keyword, triggers) {
         return delay_for_trigger(rest, meta.debounce_ms);
     }
-    if is_instant_builtin(keyword) && rest.is_empty() {
-        return Duration::ZERO;
+    if keyword.eq_ignore_ascii_case("f") && !rest.is_empty() {
+        return BASE_INPUT_DEBOUNCE;
     }
-    BASE_INPUT_DEBOUNCE
+    Duration::ZERO
 }
 
 /// Cancels the previous debounce wait and returns a permit tied to `parent`.
@@ -89,8 +88,14 @@ where
     Some(value)
 }
 
+fn is_local_instant_prefix(trimmed: &str) -> bool {
+    trimmed.starts_with('=')
+        || trimmed.starts_with('\'')
+        || spark_core::files::is_path_browse_query(trimmed)
+}
+
 fn delay_for_trigger(rest: &str, debounce_ms: u64) -> Duration {
-    if rest.is_empty() {
+    if rest.is_empty() || debounce_ms == 0 {
         Duration::ZERO
     } else {
         Duration::from_millis(debounce_ms).max(BASE_INPUT_DEBOUNCE)
@@ -104,12 +109,6 @@ fn matching_trigger<'a>(
     triggers
         .iter()
         .find(|meta| meta.trigger.eq_ignore_ascii_case(keyword))
-}
-
-fn is_instant_builtin(keyword: &str) -> bool {
-    INSTANT_BUILTIN_TRIGGERS
-        .iter()
-        .any(|trigger| trigger.eq_ignore_ascii_case(keyword))
 }
 
 fn split_keyword(input: &str) -> (&str, &str) {
@@ -179,37 +178,57 @@ mod tests {
     }
 
     #[test]
-    fn debounce_delay_follows_empty_bare_trigger_base_and_manifest() {
+    fn local_in_memory_routes_are_zero_ms_while_async_plugins_keep_debounce() {
         let base = BASE_INPUT_DEBOUNCE.as_millis();
         assert_eq!(base, 90);
 
-        assert_eq!(delay_ms(""), 0);
-        assert_eq!(delay_ms("   "), 0);
-        assert_eq!(delay_ms("cb"), 0);
-        assert_eq!(delay_ms("cb "), 0);
-        assert_eq!(delay_ms("  CB   "), 0);
-        assert_eq!(delay_ms("gh"), 0);
-        assert_eq!(delay_ms("gh "), 0);
-        assert_eq!(delay_ms("GH  "), 0);
-        assert_eq!(delay_ms("gpt"), 0);
-        assert_eq!(delay_ms("gpt "), 0);
-        assert_eq!(delay_ms("ai "), 0);
-        assert_eq!(delay_ms("gg"), 0);
-        assert_eq!(delay_ms("gg "), 0);
+        // Empty & bare triggers: 0ms
+        for instant in [
+            "", "   ", "cb", "cb ", "  CB   ", "gh", "gh ", "GH  ", "gpt", "gpt ", "ai ", "gg",
+            "gg ",
+        ] {
+            assert_eq!(delay_ms(instant), 0, "{instant}");
+        }
 
-        assert_eq!(delay_ms("notes"), base);
+        // Local synchronous / in-memory searches: 0ms
+        for local in [
+            "n",
+            "no",
+            "notes",
+            "wc",
+            "wx",
+            "airpods",
+            "=2+2",
+            "= 10 km to miles",
+            "2+2",
+            "sqrt(144)",
+            "sleep",
+            "spark settings",
+            "spark help",
+            "mk",
+            "mk a",
+            "'",
+            "'a",
+            "~/",
+            "~/Desktop",
+            "/tmp/spark",
+            "C:/Windows",
+            "cb secret",
+            "buf",
+            "buf report",
+            "GG rust async",
+            "gpt hello",
+            "ai hello",
+            "claude hello",
+            "dev tools",
+            "em smile",
+        ] {
+            assert_eq!(delay_ms(local), 0, "local query `{local}` must be 0ms");
+        }
+
+        // Subprocess file search & async/remote/subprocess plugins: 90..=220ms+
         assert_eq!(delay_ms("f report"), base);
         assert_eq!(delay_ms("f my notes"), base);
-        assert_eq!(delay_ms("~/Desktop"), base);
-        assert_eq!(delay_ms("/tmp/spark"), base);
-        assert_eq!(delay_ms("gpt hello"), base);
-        assert_eq!(delay_ms("ai hello"), base);
-        assert_eq!(delay_ms("claude hello"), base);
-        assert_eq!(delay_ms("GG rust async"), base);
-        assert_eq!(delay_ms("cb secret"), base);
-        assert_eq!(delay_ms("dev tools"), base);
-        assert_eq!(delay_ms("airpods"), base);
-
         assert_eq!(delay_ms("gh tokio"), 180);
         assert_eq!(delay_ms("GH Tokio"), 180);
         assert_eq!(delay_ms("tr hello"), 220);
@@ -218,7 +237,7 @@ mod tests {
         assert_eq!(
             delay_ms("ts host"),
             base,
-            "80ms manifest stays at the base floor"
+            "80ms subprocess manifest stays at the 90ms base floor"
         );
         assert_eq!(delay_ms("kill firefox"), base);
     }
@@ -239,6 +258,19 @@ mod tests {
             debounce_delay_for_query("gh tokio", &triggers),
             Duration::from_millis(180)
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn zero_ms_local_query_runs_immediately_without_timer_sleep() {
+        let parent = CancellationToken::new();
+        let slot = Mutex::new(None);
+        let permit = supersede_debounce(&slot, &parent, 1);
+        let delay = debounce_delay_for_query("=2+2", &sample_triggers());
+        assert!(delay.is_zero());
+        let started = std::time::Instant::now();
+        let value = commit_after_debounce(delay, permit, || 1, || async { 4_u32 }).await;
+        assert_eq!(value, Some(4));
+        assert!(started.elapsed() < Duration::from_millis(25));
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -1,14 +1,16 @@
 use super::super::*;
 
-struct HelpMeta {
-    id: &'static str,
-    trigger: &'static str,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HelpMeta {
+    pub(crate) id: &'static str,
+    pub(crate) trigger: &'static str,
 }
 
 const fn entry(id: &'static str, trigger: &'static str) -> HelpMeta {
     HelpMeta { id, trigger }
 }
 
+#[rustfmt::skip]
 const HELP_INDEX: &[HelpMeta] = &[
     entry("marks", "mk / '"),
     entry("hotkeys", "Alt+Space"),
@@ -68,6 +70,42 @@ pub(crate) fn lookup_help_meta(topic: &str) -> Option<(String, String, &'static 
 pub(crate) fn help_route_for(topic: &str) -> Option<String> {
     let meta = HELP_INDEX.iter().find(|entry| entry.id == topic)?;
     Some(format!("/settings/help?{}=1", meta.id))
+}
+
+/// Filters all 45 bundled help guides by bilingual title, trigger, or bilingual summary.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn filter_help_entries(query: &str) -> Vec<&'static HelpMeta> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return HELP_INDEX.iter().collect();
+    }
+    HELP_INDEX
+        .iter()
+        .filter(|meta| help_meta_matches(meta, &needle))
+        .collect()
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn help_meta_matches(meta: &HelpMeta, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    let title_key = format!("help.titles.{}", meta.id);
+    let summary_key = format!("help.summaries.{}", meta.id);
+    let title_en = spark_core::i18n::t_for(spark_core::i18n::DEFAULT_LOCALE, &title_key);
+    let title_zh = spark_core::i18n::t_for(spark_core::i18n::ZH_CN_LOCALE, &title_key);
+    let summary_en = spark_core::i18n::t_for(spark_core::i18n::DEFAULT_LOCALE, &summary_key);
+    let summary_zh = spark_core::i18n::t_for(spark_core::i18n::ZH_CN_LOCALE, &summary_key);
+    [
+        meta.id,
+        meta.trigger,
+        title_en.as_str(),
+        title_zh.as_str(),
+        summary_en.as_str(),
+        summary_zh.as_str(),
+    ]
+    .iter()
+    .any(|field| field.to_lowercase().contains(needle_lower))
 }
 
 #[cfg(test)]
@@ -138,5 +176,38 @@ impl State {
         } else {
             self.do_close_settings();
         }
+    }
+}
+
+#[cfg(test)]
+mod help_filter_tests {
+    use super::*;
+
+    #[test]
+    fn filter_help_entries_matches_all_45_guides_by_title_trigger_and_summary() {
+        let all = filter_help_entries("   ");
+        assert_eq!(all.len(), 45);
+
+        let by_trigger = filter_help_entries("mk / '");
+        assert_eq!(by_trigger.len(), 1);
+        assert_eq!(by_trigger[0].id, "marks");
+
+        let by_title = filter_help_entries("BITWARDEN");
+        assert_eq!(by_title.len(), 1);
+        assert_eq!(by_title[0].id, "bitwarden");
+
+        let by_zh_title = filter_help_entries("端口查杀");
+        assert_eq!(by_zh_title.len(), 1);
+        assert_eq!(by_zh_title[0].id, "port-killer");
+
+        let by_summary = filter_help_entries("Numbat");
+        assert_eq!(by_summary.len(), 1);
+        assert_eq!(by_summary[0].id, "calculator");
+
+        let by_zh_summary = filter_help_entries("红章");
+        assert_eq!(by_zh_summary.len(), 1);
+        assert_eq!(by_zh_summary[0].id, "image-tools");
+
+        assert!(filter_help_entries("nonexistent-xyz-guide-999").is_empty());
     }
 }

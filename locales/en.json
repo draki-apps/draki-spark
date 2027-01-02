@@ -248,13 +248,26 @@
     "themeTitle": "Toggle Theme",
     "themeSubtitle": "Toggle light and dark appearance",
     "reloadTitle": "Reload App Index",
-    "reloadSubtitle": "Rescan installed applications"
+    "reloadSubtitle": "Rescan installed applications",
+    "sparkSettingsTitle": "Spark Settings",
+    "sparkSettingsSubtitle": "Open Spark preferences and general settings",
+    "sparkHotkeysTitle": "Spark Hotkeys",
+    "sparkHotkeysSubtitle": "Configure global summon, Spotlight, and plugin hotkeys",
+    "sparkPermissionsTitle": "Spark Permissions",
+    "sparkPermissionsSubtitle": "Inspect OS privacy permissions and plugin capabilities",
+    "sparkSyncTitle": "Spark Sync",
+    "sparkSyncSubtitle": "Configure WebDAV backup and cross-device config sync",
+    "sparkHelpTitle": "Spark Help",
+    "sparkHelpSubtitle": "Browse offline guides for all Spark features and plugins"
   },
   "errors": {
     "autostartUpdate": "Could not update Launch at Login: {detail}"
   },
   "help": {
     "indexTitle": "Help & Guides",
+    "filterPlaceholder": "Filter 45 guides by title, trigger, or summary…",
+    "filterEmpty": "No help guides match your filter.",
+    "clearFilter": "Clear Filter",
     "featuredMarksTitle": "Global Single-Letter Marks",
     "featuredMarksHint": "Pin folders, files, apps & URLs to 'a–'z for instant jumps",
     "readGuide": "Read Guide",

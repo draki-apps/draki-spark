@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashSet;
 
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher};
@@ -10,10 +10,6 @@ use super::windows::collect_windows_apps;
 use super::xdg::collect_xdg_apps;
 use crate::model::SearchItem;
 
-const LATCH_BONUS: i64 = 100_000;
-const LATCH_MIN_LAUNCHES: u32 = 2;
-const RECENCY_LIMIT: usize = 24;
-
 /// One indexed application or settings pane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppEntry {
@@ -24,20 +20,16 @@ pub struct AppEntry {
     pub keywords: Vec<String>,
 }
 
-#[derive(Debug, Default)]
-struct QueryLaunch {
-    count: u32,
-    seq: u64,
-}
-
-/// In-memory application catalog plus launch memory for ranking.
+/// Stateless in-memory application catalog.
+///
+/// Persistent launch frecency and 2-consecutive-launch latches live in
+/// [`crate::engine::FrecencyStore`] so learned ranking never gets clamped away
+/// by global tier normalization and survives both restarts and `reload_apps()`.
 #[derive(Debug, Default)]
 pub struct AppIndex {
     entries: Vec<AppEntry>,
-    launches: HashMap<(String, String), QueryLaunch>,
-    frequency: HashMap<String, u32>,
-    recency: VecDeque<String>,
-    launch_seq: u64,
+    #[cfg(test)]
+    test_launches: Option<TestLaunchState>,
 }
 
 impl AppIndex {
@@ -69,7 +61,8 @@ impl AppIndex {
         }
         Self {
             entries: unique,
-            ..Self::default()
+            #[cfg(test)]
+            test_launches: None,
         }
     }
 
@@ -78,7 +71,20 @@ impl AppIndex {
         &self.entries
     }
 
-    /// Fuzzy-matches names and keywords, then applies latching and a bounded MRLU boost.
+    /// Looks up a single indexed item by its `app:<path>` or `setting:<path>` identifier.
+    pub(crate) fn item_by_id(&self, id: &str, score: i64) -> Option<SearchItem> {
+        self.entries
+            .iter()
+            .find(|entry| entry_id(entry) == id)
+            .map(|entry| app_item(entry, score))
+    }
+
+    /// True when `query` matches camelCase, PascalCase, or word initials of `text`.
+    pub(crate) fn matches_camel_acronym(text: &str, query: &str) -> bool {
+        super::rank::matches_camel_acronym(text, query)
+    }
+
+    /// Fuzzy-, Pinyin-, and camelCase-matches app names and keywords.
     pub fn search(&self, query: &str, limit: usize) -> Vec<SearchItem> {
         let query = query.trim();
         if query.is_empty() || limit == 0 {
@@ -87,84 +93,23 @@ impl AppIndex {
         let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
         let mut matcher = new_matcher();
         let mut buffer = Vec::new();
-        let latch = self.latch_winner(&normalize_query(query));
-        let mut ranked = self.fuzzy_matches(query, &pattern, &mut matcher, &mut buffer);
-        self.inject_latch(&latch, &mut ranked);
-        let mut items = self.rank_matches(ranked, latch.as_deref());
-        items.truncate(limit);
-        items
-    }
-
-    /// Remembers a launch. Accepts either `(query, item_id)` or `(item_id, query)`.
-    pub fn record_launch(&mut self, query: &str, item_id: &str) {
-        let (query, item_id) = normalize_launch_args(query, item_id);
-        if query.is_empty() || item_id.is_empty() {
-            return;
-        }
-        let stat = self.launches.entry((query, item_id.clone())).or_default();
-        stat.count = stat.count.saturating_add(1);
-        self.launch_seq = self.launch_seq.saturating_add(1);
-        stat.seq = self.launch_seq;
-        let frequency = self.frequency.entry(item_id.clone()).or_insert(0);
-        *frequency = frequency.saturating_add(1);
-        self.recency.retain(|existing| existing != &item_id);
-        self.recency.push_front(item_id);
-        while self.recency.len() > RECENCY_LIMIT {
-            self.recency.pop_back();
-        }
-    }
-
-    fn fuzzy_matches<'a>(
-        &'a self,
-        query: &str,
-        pattern: &Pattern,
-        matcher: &mut Matcher,
-        buffer: &mut Vec<char>,
-    ) -> Vec<(&'a AppEntry, i64, String)> {
-        self.entries
-            .iter()
-            .filter_map(|entry| {
-                let base = match_base(entry, query, pattern, matcher, buffer)?;
-                Some((entry, base, entry_id(entry)))
-            })
-            .collect()
-    }
-
-    fn inject_latch<'a>(
-        &'a self,
-        latch: &Option<String>,
-        ranked: &mut Vec<(&'a AppEntry, i64, String)>,
-    ) {
-        let Some(latch_id) = latch else {
-            return;
-        };
-        if ranked.iter().any(|(_, _, id)| id == latch_id) {
-            return;
-        }
-        let Some(entry) = self
+        let mut ranked: Vec<(&AppEntry, i64, String)> = self
             .entries
             .iter()
-            .find(|entry| entry_id(entry) == *latch_id)
-        else {
-            return;
-        };
-        ranked.push((entry, 0, latch_id.clone()));
-    }
-
-    fn rank_matches(
-        &self,
-        ranked: Vec<(&AppEntry, i64, String)>,
-        latch: Option<&str>,
-    ) -> Vec<SearchItem> {
-        let mut items: Vec<SearchItem> = ranked
-            .into_iter()
-            .map(|(entry, base, id)| {
-                let mut score = base + self.usage_boost(&id, base);
-                if latch == Some(id.as_str()) {
-                    score += LATCH_BONUS;
-                }
-                app_item(entry, score)
+            .filter_map(|entry| {
+                let base = match_base(entry, query, &pattern, &mut matcher, &mut buffer)?;
+                Some((entry, base, entry_id(entry)))
             })
+            .collect();
+
+        #[cfg(test)]
+        if let Some(state) = &self.test_launches {
+            return state.finish_search(&self.entries, query, ranked, limit);
+        }
+
+        let mut items: Vec<SearchItem> = ranked
+            .drain(..)
+            .map(|(entry, score, _)| app_item(entry, score))
             .collect();
         items.sort_by(|left, right| {
             right
@@ -172,80 +117,125 @@ impl AppIndex {
                 .cmp(&left.score)
                 .then_with(|| left.id.cmp(&right.id))
         });
+        items.truncate(limit);
         items
     }
 
-    fn latch_winner(&self, query: &str) -> Option<String> {
-        let mut best: Option<(u32, usize, u64, String)> = None;
-        for ((recorded_query, item_id), stat) in &self.launches {
-            if recorded_query != query || stat.count < LATCH_MIN_LAUNCHES {
-                continue;
-            }
-            let recency = self
-                .recency
-                .iter()
-                .position(|existing| existing == item_id)
-                .unwrap_or(usize::MAX);
-            if latch_is_better(stat, recency, best.as_ref()) {
-                best = Some((stat.count, recency, stat.seq, item_id.clone()));
-            }
-        }
-        best.map(|(_, _, _, id)| id)
+    #[cfg(test)]
+    pub fn record_launch(&mut self, query: &str, item_id: &str) {
+        self.test_launches
+            .get_or_insert_with(TestLaunchState::default)
+            .record(query, item_id);
     }
-
-    fn usage_boost(&self, item_id: &str, base: i64) -> i64 {
-        let freq = self.frequency.get(item_id).copied().unwrap_or(0).min(24);
-        let raw = i64::from(freq) + self.recency_points(item_id);
-        let cap = (base / 5).clamp(0, 48);
-        raw.min(cap)
-    }
-
-    fn recency_points(&self, item_id: &str) -> i64 {
-        let Some(index) = self.recency.iter().position(|existing| existing == item_id) else {
-            return 0;
-        };
-        let index = i64::try_from(index).unwrap_or(i64::MAX);
-        if index < 24 { 24 - index } else { 0 }
-    }
-}
-
-fn latch_is_better(
-    stat: &QueryLaunch,
-    recency: usize,
-    best: Option<&(u32, usize, u64, String)>,
-) -> bool {
-    let Some((count, rank, seq, _)) = best else {
-        return true;
-    };
-    stat.count > *count
-        || (stat.count == *count && recency < *rank)
-        || (stat.count == *count && recency == *rank && stat.seq > *seq)
-}
-
-fn normalize_launch_args(query: &str, item_id: &str) -> (String, String) {
-    let (query, item_id) = if looks_like_item_id(query) && !looks_like_item_id(item_id) {
-        (item_id, query)
-    } else {
-        (query, item_id)
-    };
-    (normalize_query(query), item_id.trim().to_string())
-}
-
-fn looks_like_item_id(value: &str) -> bool {
-    let value = value.trim();
-    has_prefix_ignore_ascii(value, "app:") || has_prefix_ignore_ascii(value, "setting:")
-}
-
-fn has_prefix_ignore_ascii(value: &str, prefix: &str) -> bool {
-    value.len() >= prefix.len() && value[..prefix.len()].eq_ignore_ascii_case(prefix)
-}
-
-fn normalize_query(query: &str) -> String {
-    query.trim().to_lowercase()
 }
 
 fn new_matcher() -> Matcher {
     let mut config = Config::DEFAULT;
     config.prefer_prefix = true;
     Matcher::new(config)
+}
+
+#[cfg(test)]
+#[derive(Debug, Default)]
+struct TestLaunchState {
+    launches: std::collections::HashMap<(String, String), (u32, u64)>,
+    frequency: std::collections::HashMap<String, u32>,
+    recency: std::collections::VecDeque<String>,
+    seq: u64,
+}
+
+#[cfg(test)]
+impl TestLaunchState {
+    fn record(&mut self, query: &str, item_id: &str) {
+        let (q, id) = normalize_test_args(query, item_id);
+        if q.is_empty() || id.is_empty() {
+            return;
+        }
+        self.seq = self.seq.saturating_add(1);
+        let stat = self.launches.entry((q, id.clone())).or_default();
+        stat.0 = stat.0.saturating_add(1);
+        stat.1 = self.seq;
+        let freq = self.frequency.entry(id.clone()).or_insert(0);
+        *freq = freq.saturating_add(1);
+        self.recency.retain(|existing| existing != &id);
+        self.recency.push_front(id);
+        while self.recency.len() > 24 {
+            self.recency.pop_back();
+        }
+    }
+
+    fn finish_search<'a>(
+        &self,
+        entries: &'a [AppEntry],
+        query: &str,
+        mut ranked: Vec<(&'a AppEntry, i64, String)>,
+        limit: usize,
+    ) -> Vec<SearchItem> {
+        let norm = query.trim().to_lowercase();
+        let latch = self.winner(&norm);
+        if let Some(latch_id) = &latch
+            && !ranked.iter().any(|(_, _, id)| id == latch_id)
+            && let Some(entry) = entries.iter().find(|entry| entry_id(entry) == *latch_id)
+        {
+            ranked.push((entry, 0, latch_id.clone()));
+        }
+        let mut items: Vec<SearchItem> = ranked
+            .into_iter()
+            .map(|(entry, base, id)| {
+                let freq = self.frequency.get(&id).copied().unwrap_or(0).min(24);
+                let rec = self
+                    .recency
+                    .iter()
+                    .position(|x| x == &id)
+                    .and_then(|i| i64::try_from(i).ok())
+                    .map_or(0, |i| if i < 24 { 24 - i } else { 0 });
+                let mut score = base + (i64::from(freq) + rec).min((base / 5).clamp(0, 48));
+                if latch.as_deref() == Some(id.as_str()) {
+                    score += 100_000;
+                }
+                app_item(entry, score)
+            })
+            .collect();
+        items.sort_by(|l, r| r.score.cmp(&l.score).then_with(|| l.id.cmp(&r.id)));
+        items.truncate(limit);
+        items
+    }
+
+    fn winner(&self, query: &str) -> Option<String> {
+        let mut best: Option<(u32, usize, u64, String)> = None;
+        for ((rq, id), (count, seq)) in &self.launches {
+            if rq != query || *count < 2 {
+                continue;
+            }
+            let rec = self
+                .recency
+                .iter()
+                .position(|x| x == id)
+                .unwrap_or(usize::MAX);
+            let better = best.as_ref().is_none_or(|(bc, br, bs, _)| {
+                *count > *bc
+                    || (*count == *bc && rec < *br)
+                    || (*count == *bc && rec == *br && *seq > *bs)
+            });
+            if better {
+                best = Some((*count, rec, *seq, id.clone()));
+            }
+        }
+        best.map(|(_, _, _, id)| id)
+    }
+}
+
+#[cfg(test)]
+fn normalize_test_args(query: &str, item_id: &str) -> (String, String) {
+    let is_id = |v: &str| {
+        let t = v.trim();
+        (t.len() >= 4 && t[..4].eq_ignore_ascii_case("app:"))
+            || (t.len() >= 8 && t[..8].eq_ignore_ascii_case("setting:"))
+    };
+    let (q, id) = if is_id(query) && !is_id(item_id) {
+        (item_id, query)
+    } else {
+        (query, item_id)
+    };
+    (q.trim().to_lowercase(), id.trim().to_string())
 }

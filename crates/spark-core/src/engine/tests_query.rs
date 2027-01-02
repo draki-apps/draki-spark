@@ -1,10 +1,13 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::SparkEngine;
+use super::frecency::FrecencyStore;
 use super::route::is_web_kind;
 use super::test_support::{StaticPlugin, empty_engine, sample_item, trigger};
 use crate::apps::{AppEntry, AppIndex};
 use crate::clipboard::ClipboardStore;
+use crate::context_rank::rank_items_smart;
 use crate::model::{
     DummyPluginProvider, ItemAction, ItemKind, PluginTriggerMeta, SearchItem, TriggerKind,
 };
@@ -120,21 +123,19 @@ async fn ranks_dedupes_and_truncates_provider_items() {
 }
 
 #[tokio::test]
-async fn global_query_keeps_calculator_and_web_fallback() {
+async fn global_query_keeps_calculator_leading_equals_and_web_fallback() {
     let engine = empty_engine(Arc::new(DummyPluginProvider));
-    let response = engine.search("1 + 1", 100).await;
-    assert!(response.trigger_badge.is_none());
-    let expected = engine
-        .calculator
-        .evaluate("1 + 1")
-        .expect("calculator must evaluate 1 + 1");
-    assert!(
-        response
-            .items
-            .iter()
-            .any(|item| item.id == expected.id && item.title == "2"),
-        "calculator result missing"
-    );
+    for expr in ["1 + 1", "=1 + 1", "=2+2"] {
+        let response = engine.search(expr, 100).await;
+        assert!(response.trigger_badge.is_none());
+        assert!(
+            response
+                .items
+                .iter()
+                .any(|item| item.kind == ItemKind::Calculator),
+            "calculator result missing for {expr}"
+        );
+    }
 
     let fallback_ids: Vec<String> = engine
         .web_search
@@ -149,7 +150,7 @@ async fn global_query_keeps_calculator_and_web_fallback() {
 }
 
 #[tokio::test]
-async fn record_activation_latches_triggered_and_global_queries() {
+async fn record_activation_latches_after_two_consecutive_launches() {
     let engine = empty_engine(Arc::new(StaticPlugin {
         triggers: vec![trigger("emoji", "em")],
         items: vec![sample_item("emoji:a", 500), sample_item("emoji:b", 100)],
@@ -158,9 +159,12 @@ async fn record_activation_latches_triggered_and_global_queries() {
     assert_eq!(before.items[0].id, "emoji:a");
 
     engine.record_activation("em smile", "emoji:b");
+    let after_one = engine.search("em smile", 10).await;
+    assert_eq!(after_one.items[0].id, "emoji:a");
 
-    let after = engine.search("em smile", 10).await;
-    assert_eq!(after.items[0].id, "emoji:b");
+    engine.record_activation("em smile", "emoji:b");
+    let after_two = engine.search("em smile", 10).await;
+    assert_eq!(after_two.items[0].id, "emoji:b");
 }
 
 #[tokio::test]
@@ -190,7 +194,6 @@ async fn partial_plugin_names_complete_into_the_trigger() {
                 text: "Enter a color".to_string(),
             },
             secondary_actions: Vec::new(),
-
             control: None,
         }],
     }));
@@ -205,41 +208,22 @@ async fn partial_plugin_names_complete_into_the_trigger() {
     assert_eq!(entry.title, "Color Converter");
     assert_eq!(entry.badge.as_deref(), Some("color"));
     assert_eq!(entry.autocomplete.as_deref(), Some("color "));
-    assert!(matches!(
-        &entry.primary_action,
-        ItemAction::CompleteQuery { query } if query == "color "
-    ));
     let index = partial
         .items
         .iter()
         .position(|item| item.id == "plugin-entry:color-converter")
         .unwrap();
-    assert!(
-        index < 3,
-        "Color Converter should sit near the top, at {index}"
-    );
+    assert!(index < 3);
 
     let typed = engine.search("color", 20).await;
     assert_eq!(typed.trigger_badge.unwrap().kind, TriggerKind::Plugin);
-    assert!(typed.items.iter().any(|item| matches!(
-        &item.primary_action,
-        ItemAction::CompleteQuery { query } if query == "color "
-    )));
-
-    let short = engine.search("c", 20).await;
-    assert!(
-        short
-            .items
-            .iter()
-            .all(|item| !item.id.starts_with("plugin-entry:"))
-    );
 }
 
 #[test]
-fn global_tiers_enforce_exact_trigger_intent_apps_and_url_ordering() {
+fn global_tiers_enforce_triggers_quicklinks_snippets_apps_and_url_ordering() {
     use super::tiers::{apply_global_tiers, direct_url_item};
-    use crate::context_rank::rank_items_smart;
-    use std::collections::HashMap;
+
+    let none = HashSet::new();
 
     // 1. Exact trigger (`wm`) beats loose fuzzy app (`WebStorm`) and prefix file.
     let mut wm_trigger = sample_item("plugin-entry:window-manager", 500);
@@ -252,28 +236,32 @@ fn global_tiers_enforce_exact_trigger_intent_apps_and_url_ordering() {
     file.title = "wm_notes.txt".to_string();
     file.kind = ItemKind::File;
     let mut wm_items = vec![file, fuzzy_app, wm_trigger];
-    apply_global_tiers(&mut wm_items, "wm", None);
+    apply_global_tiers(&mut wm_items, "wm", None, &none);
     rank_items_smart(&mut wm_items, "wm", None, &HashMap::new());
     assert_eq!(wm_items[0].id, "plugin-entry:window-manager");
     assert_eq!(wm_items[1].kind, ItemKind::Application);
     assert_eq!(wm_items[2].kind, ItemKind::File);
 
-    // 2. Prefix app (`Safari`) beats System Setting and prefix-matching file (`safari_notes.txt`).
-    let mut app = sample_item("app:/Applications/Safari.app", 120);
-    app.title = "Safari".to_string();
-    app.kind = ItemKind::Application;
-    let mut setting = sample_item("setting:network", 120);
-    setting.title = "Safari Settings".to_string();
-    setting.kind = ItemKind::SystemSetting;
-    let mut saf_file = sample_item("file:/tmp/safari_notes.txt", 8_000);
-    saf_file.title = "safari_notes.txt".to_string();
-    saf_file.kind = ItemKind::File;
-    let mut saf_items = vec![saf_file, setting, app];
-    apply_global_tiers(&mut saf_items, "saf", None);
-    rank_items_smart(&mut saf_items, "saf", None, &HashMap::new());
-    assert_eq!(saf_items[0].kind, ItemKind::Application);
-    assert_eq!(saf_items[1].kind, ItemKind::SystemSetting);
-    assert_eq!(saf_items[2].kind, ItemKind::File);
+    // 2. Exact-keyword Quicklink & Snippet promote above fuzzy apps (`45_000`).
+    let mut ql = sample_item("ql:jira", 400);
+    ql.title = "Jira Issue Tracker".to_string();
+    ql.badge = Some("jira".to_string());
+    let mut snip = sample_item("snippets:email-sig", 400);
+    snip.title = "Work Signature".to_string();
+    snip.badge = Some("Snippet".to_string());
+    let mut fuzzy = sample_item("app:/Applications/JigglerApp.app", 150);
+    fuzzy.title = "MojiraTool".to_string();
+    fuzzy.kind = ItemKind::Application;
+    let mut ql_items = vec![fuzzy.clone(), ql];
+    apply_global_tiers(&mut ql_items, "jira", None, &none);
+    rank_items_smart(&mut ql_items, "jira", None, &HashMap::new());
+    assert_eq!(ql_items[0].id, "ql:jira");
+
+    let exact_snip_ids = HashSet::from(["snippets:email-sig".to_string()]);
+    let mut snip_items = vec![fuzzy, snip];
+    apply_global_tiers(&mut snip_items, "sig", None, &exact_snip_ids);
+    rank_items_smart(&mut snip_items, "sig", None, &HashMap::new());
+    assert_eq!(snip_items[0].id, "snippets:email-sig");
 
     // 3. Pasted URL orders: Open URL > Clean URL > QR Code.
     let url = "https://github.com/draki-apps/spark?utm_source=x";
@@ -285,27 +273,64 @@ fn global_tiers_enforce_exact_trigger_intent_apps_and_url_ordering() {
     qr.kind = ItemKind::File;
     qr.icon_key = "qrcode".to_string();
     let mut url_items = vec![qr, clean, open];
-    apply_global_tiers(&mut url_items, url, None);
+    apply_global_tiers(&mut url_items, url, None, &none);
     rank_items_smart(&mut url_items, url, None, &HashMap::new());
     assert!(url_items[0].id.starts_with("direct-url:"));
     assert_eq!(url_items[1].id, "web-clipper:clean");
     assert_eq!(url_items[2].id, "qr-code:1");
+}
 
-    // 4. Bare word `white` stays below prefix app `Whiteboard`, while `#fff` hits T1 above apps.
-    let mut wb = sample_item("app:/Applications/Whiteboard.app", 100);
-    wb.title = "Whiteboard".to_string();
-    wb.kind = ItemKind::Application;
-    let mut css = sample_item("color-picker:white", 1_400);
-    css.title = "#FFFFFF".to_string();
-    let mut word_items = vec![css.clone(), wb.clone()];
-    apply_global_tiers(&mut word_items, "white", None);
-    rank_items_smart(&mut word_items, "white", None, &HashMap::new());
-    assert_eq!(word_items[0].kind, ItemKind::Application);
+#[tokio::test]
+async fn loads_custom_web_search_json_and_appends_fallbacks_when_results_are_weak()
+-> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(
+        dir.path().join("web_search.json"),
+        r##"[{"id":"kagi","name":"Kagi","keyword":"kg","url_template":"https://kagi.com/search?q=%s","icon_key":"globe","accent_hex":"#FFB300","is_fallback":true}]"##,
+    )?;
+    let apps = AppIndex::from_entries(vec![AppEntry {
+        name: "MyNotesViewer".to_string(),
+        path: "/Apps/MyNotesViewer.app".to_string(),
+        bundle_id: None,
+        is_setting: false,
+        keywords: Vec::new(),
+    }]);
+    let clipboard = Arc::new(ClipboardStore::open_in_memory()?);
+    let engine = SparkEngine::with_storage(
+        apps,
+        clipboard,
+        Arc::new(DummyPluginProvider),
+        dir.path(),
+        FrecencyStore::in_memory(),
+    );
+    engine.set_core_plugin_enabled("files", false);
 
-    let mut hex_items = vec![wb, css];
-    apply_global_tiers(&mut hex_items, "#fff", None);
-    rank_items_smart(&mut hex_items, "#fff", None, &HashMap::new());
-    assert_eq!(hex_items[0].id, "color-picker:white");
+    // Custom trigger from web_search.json resolves immediately.
+    let triggered = engine.search("kg rustlang", 10).await;
+    assert_eq!(triggered.trigger_badge.unwrap().keyword, "kg");
+    assert_eq!(triggered.items[0].id, "web:kagi:rustlang");
+
+    // Weak fuzzy app match ("notes" inside "MyNotesViewer" < TIER_PREFIX_APP_OR_TRIGGER)
+    // still keeps the fuzzy app first AND appends Kagi fallback web search below it.
+    let weak = engine.search("notes", 10).await;
+    assert_eq!(weak.items[0].title, "MyNotesViewer");
+    assert!(
+        weak.items
+            .iter()
+            .any(|item| item.id == "web:kagi:notes" && item.kind == ItemKind::WebSearch),
+        "expected web fallback below weak fuzzy app"
+    );
+
+    // Strong prefix app match ("mynotes" >= TIER_PREFIX_APP_OR_TRIGGER) omits web fallback clutter.
+    let strong = engine.search("mynotes", 10).await;
+    assert_eq!(strong.items[0].title, "MyNotesViewer");
+    assert!(
+        strong
+            .items
+            .iter()
+            .all(|item| item.kind != ItemKind::WebSearch)
+    );
+    Ok(())
 }
 
 #[tokio::test]

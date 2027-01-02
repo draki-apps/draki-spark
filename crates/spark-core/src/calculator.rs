@@ -24,10 +24,11 @@ impl CalculatorEngine {
         }
     }
 
-    /// Evaluates `expr` when it is more than a single plain word.
+    /// Evaluates `expr` (optionally prefixed with a single leading `=`) when it is more than a single plain word.
     pub fn evaluate(&self, expr: &str) -> Option<SearchItem> {
-        let expr = expr.trim();
-        if expr.is_empty() || is_plain_word(expr) {
+        let trimmed = expr.trim();
+        let expr = trimmed.strip_prefix('=').map_or(trimmed, str::trim);
+        if expr.is_empty() || expr.starts_with('=') || is_plain_word(expr) {
             return None;
         }
         let formatted = self.render(expr)?;
@@ -107,7 +108,6 @@ fn calculator_item(expr: &str, formatted: &str) -> SearchItem {
                 action: ItemAction::CopyText {
                     text: formatted.to_string(),
                 },
-
                 icon_key: None,
             },
             NamedAction {
@@ -115,11 +115,9 @@ fn calculator_item(expr: &str, formatted: &str) -> SearchItem {
                 label: "Paste Result".to_string(),
                 shortcut_hint: String::new(),
                 action: paste,
-
                 icon_key: None,
             },
         ],
-
         control: None,
     }
 }
@@ -138,7 +136,7 @@ mod tests {
         let token = text.split_whitespace().next().unwrap_or(text);
         let mut end = token.len();
         for (index, ch) in token.char_indices() {
-            if !(ch.is_ascii_digit() || ch == '.' || ch == '-' || ch == '+') {
+            if !ch.is_ascii_digit() && ch != '.' && ch != '-' && ch != '+' {
                 end = index;
                 break;
             }
@@ -191,6 +189,25 @@ mod tests {
         assert!((leading_number(&hex.title) - 16.0).abs() < 1e-9);
         let bits = engine.evaluate("0b1010").unwrap();
         assert!((leading_number(&bits.title) - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn evaluates_optional_leading_equals_prefix_cleanly() {
+        let engine = engine();
+        let eq_sum = engine.evaluate("=2+2").unwrap();
+        assert_eq!(eq_sum.id, "calc:2+2");
+        assert!((leading_number(&eq_sum.title) - 4.0).abs() < 1e-9);
+        assert_eq!(eq_sum.subtitle, format!("2+2 = {}", eq_sum.title));
+
+        let spaced = engine.evaluate("  =  10 km to miles  ").unwrap();
+        assert!((leading_number(&spaced.title) - 6.21371).abs() < 0.01);
+
+        let fn_expr = engine.evaluate("=sqrt(144)").unwrap();
+        assert!((leading_number(&fn_expr.title) - 12.0).abs() < 1e-9);
+
+        for rejected in ["=", "  =  ", "==2+2", "=hello"] {
+            assert!(engine.evaluate(rejected).is_none(), "{rejected}");
+        }
     }
 
     #[test]

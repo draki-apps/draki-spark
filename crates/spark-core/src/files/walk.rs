@@ -1,33 +1,26 @@
 #![allow(unused_imports)]
 #[allow(unused_imports)]
 use std::collections::VecDeque;
-
 use std::future::poll_fn;
-
 use std::io::Read;
-
 use std::path::{Component, Path, PathBuf};
-
 use std::pin::Pin;
-
 use std::sync::{Arc, Mutex, OnceLock};
-
 use std::task::Poll;
-
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-
 use tokio::io::{AsyncRead, ReadBuf};
-
 use tokio_util::sync::CancellationToken;
 
 use crate::model::{ItemAction, ItemKind, NamedAction, SearchItem, TriggerBadge, TriggerKind};
-
 use crate::pinyin::{MatchClass, MatchMode};
 
 #[allow(unused_imports)]
 use super::*;
+
+const WALK_CANDIDATE_POOL_CAP: usize = 512;
+const MDFIND_CANDIDATE_POOL_MIN: usize = 128;
 
 pub(super) fn walk_blocking(
     root: &Path,
@@ -38,11 +31,15 @@ pub(super) fn walk_blocking(
     if query.is_empty() || limit == 0 || cancel.is_cancelled() {
         return Vec::new();
     }
+    let pool_cap = limit
+        .saturating_mul(16)
+        .clamp(WALK_CANDIDATE_POOL_CAP, MAX_WALK_VISITS);
     let mut queue = std::collections::VecDeque::from([(root.to_path_buf(), 0_u8)]);
     let mut found = Vec::new();
+    let mut exact_prefix_hits = 0_usize;
     let mut visited = 0_usize;
     while let Some((dir, depth)) = queue.pop_front() {
-        if cancel.is_cancelled() || found.len() >= limit || visited >= MAX_WALK_VISITS {
+        if cancel.is_cancelled() || exact_prefix_hits >= pool_cap || visited >= MAX_WALK_VISITS {
             break;
         }
         let Ok(read) = std::fs::read_dir(&dir) else {
@@ -52,7 +49,7 @@ pub(super) fn walk_blocking(
             visited += 1;
             #[cfg(test)]
             cancel_walk_if_testing(visited, cancel);
-            if cancel.is_cancelled() || found.len() >= limit || visited > MAX_WALK_VISITS {
+            if cancel.is_cancelled() || exact_prefix_hits >= pool_cap || visited > MAX_WALK_VISITS {
                 break;
             }
             let path = entry.path();
@@ -62,7 +59,12 @@ pub(super) fn walk_blocking(
             };
             let is_symlink = file_type.is_symlink();
             let is_dir = file_type.is_dir();
-            if let Some(class) = crate::pinyin::match_name(&name, query, MatchMode::Search) {
+            if let Some(class) = crate::pinyin::match_name(&name, query, MatchMode::Search)
+                && (found.len() < pool_cap || class < MatchClass::LiteralSubstring)
+            {
+                if class == MatchClass::ExactPrefix {
+                    exact_prefix_hits += 1;
+                }
                 found.push(ScoredName {
                     class,
                     name: name.clone(),
@@ -80,7 +82,7 @@ pub(super) fn walk_blocking(
 
 #[cfg(test)]
 pub(super) fn cancel_walk_if_testing(visited: usize, cancel: &CancellationToken) {
-    if !(visited >= CANCEL_WALK_AFTER_VISITS.load(std::sync::atomic::Ordering::Relaxed)) {
+    if visited < CANCEL_WALK_AFTER_VISITS.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     cancel.cancel();
@@ -101,13 +103,14 @@ pub(super) async fn mdfind_search(
     if cancel.is_cancelled() {
         return Some(Vec::new());
     }
+    let pool_limit = limit.saturating_mul(8).max(MDFIND_CANDIDATE_POOL_MIN);
     let mut child = spawn_mdfind(home, query)?;
     let Some(stdout) = child.stdout.take() else {
         let _ = child.start_kill();
         let _ = child.wait().await;
         return None;
     };
-    let reader = tokio::spawn(async move { read_stdout_lines(stdout, limit).await });
+    let reader = tokio::spawn(async move { read_stdout_lines(stdout, pool_limit).await });
     let abort = reader.abort_handle();
     let joined = tokio::select! {
         biased;
@@ -124,7 +127,7 @@ pub(super) async fn mdfind_search(
         let _ = child.wait().await;
         return None;
     };
-    let reached_limit = lines.len() >= limit;
+    let reached_limit = lines.len() >= pool_limit;
     if reached_limit {
         let _ = child.start_kill();
     }
@@ -132,7 +135,7 @@ pub(super) async fn mdfind_search(
     if !reached_limit && !status.success() {
         return None;
     }
-    Some(classify_paths(lines, query, cancel).await)
+    Some(classify_paths(lines, query, limit, cancel).await)
 }
 
 pub(super) fn spawn_mdfind(home: &Path, query: &str) -> Option<tokio::process::Child> {
@@ -211,6 +214,7 @@ pub(super) fn drain_lines(pending: &mut Vec<u8>, lines: &mut Vec<String>, limit:
 pub(super) async fn classify_paths(
     paths: Vec<String>,
     query: &str,
+    limit: usize,
     cancel: &CancellationToken,
 ) -> Vec<SearchItem> {
     let cancel = cancel.clone();
@@ -240,9 +244,35 @@ pub(super) async fn classify_paths(
                 is_dir,
             });
         }
-        let limit = found.len();
         rank_scored(found, limit)
     })
     .await
     .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod walk_pool_tests {
+    use super::*;
+
+    #[test]
+    fn walk_blocking_does_not_drop_deeper_exact_matches_after_shallow_substrings() {
+        let root = tempfile::tempdir().expect("tempdir");
+        for idx in 0..24 {
+            let shallow = root.path().join(format!("archive_{idx:02}_report_bak.txt"));
+            std::fs::write(shallow, b"shallow").expect("write shallow");
+        }
+        let deep_dir = root.path().join("Documents").join("Quarterly");
+        std::fs::create_dir_all(&deep_dir).expect("create deep dir");
+        let exact = deep_dir.join("report.pdf");
+        std::fs::write(&exact, b"exact").expect("write exact");
+
+        let cancel = CancellationToken::new();
+        let results = walk_blocking(root.path(), "report", 4, &cancel);
+        assert_eq!(results.len(), 4);
+        assert_eq!(results[0].title, "report.pdf");
+        assert_eq!(
+            results[0].path.as_deref(),
+            Some(exact.to_string_lossy().as_ref())
+        );
+    }
 }

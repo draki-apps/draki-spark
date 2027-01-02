@@ -1,20 +1,26 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use tokio::task::JoinSet;
 
-use super::SparkEngine;
 use super::discovery::{ensure_bare_trigger_completes, plugin_discovery_items};
-use super::providers::{app_query, clipboard_query, file_query, plugin_query, system_query};
+use super::providers::{
+    FinishSearch, app_query, clipboard_query, exact_quicklink_and_snippet_ids, file_query,
+    finish_search, inject_latched_catalog_item, plugin_query, resolve_frecency_catalog_items,
+    status_hint, system_query,
+};
 use super::route::{QueryRoute, route_for};
-use super::tiers::{apply_global_tiers, direct_url_item};
-use crate::context_rank::{SummonContext, build_lazy_empty_state_items, rank_items_smart};
+use super::tiers::{
+    TIER_PREFIX_APP_OR_TRIGGER, TIER_WEB_FALLBACK, apply_global_tiers, direct_url_item,
+};
+use super::{SparkEngine, scoped_latch_key};
+use crate::context_rank::{SummonContext, build_lazy_empty_state_items};
 use crate::files::{browse_path_with_pin, equivalent_paths};
-use crate::model::{QueryResponse, SearchItem, TriggerBadge};
+use crate::model::{QueryResponse, SearchItem};
 
 const GLOBAL_FILE_LIMIT: usize = 6;
+const EMPTY_STATE_FRECENCY_LIMIT: usize = 4;
 
 pub(super) async fn search_with_context(
     engine: &SparkEngine,
@@ -27,51 +33,7 @@ pub(super) async fn search_with_context(
     engine.supersede(cancel.clone());
     let trimmed = raw_query.trim();
     if trimmed.is_empty() {
-        if limit == 0 || cancel.is_cancelled() {
-            return QueryResponse {
-                generation,
-                trigger_badge: None,
-                items: Vec::new(),
-                status_hint: if cancel.is_cancelled() {
-                    "Cancelled".to_string()
-                } else {
-                    String::new()
-                },
-            };
-        }
-        let triggers = engine.plugins.cached_static_triggers();
-        let snippets_enabled = triggers
-            .iter()
-            .any(|meta| meta.plugin_id == "snippets" || meta.trigger.eq_ignore_ascii_case("snip"));
-        let mut items = build_lazy_empty_state_items(
-            summon_ctx,
-            &triggers,
-            engine.is_core_plugin_enabled("clipboard"),
-            snippets_enabled,
-            engine.is_core_plugin_enabled("files"),
-        );
-        if !engine.is_core_plugin_enabled("web-search") {
-            items.retain(|item| item.id != "empty:gg");
-        }
-        let ai_enabled = triggers
-            .iter()
-            .any(|meta| meta.plugin_id == "ai" || meta.trigger.eq_ignore_ascii_case("gpt"));
-        if !ai_enabled {
-            items.retain(|item| item.id != "empty:gpt");
-        }
-        items.truncate(limit);
-        let status_hint =
-            if summon_ctx.focused_in_text_input && engine.is_core_plugin_enabled("clipboard") {
-                "Text input focused · Press → or ↵ for Clipboard History".to_string()
-            } else {
-                format!("{} quick actions", items.len())
-            };
-        return QueryResponse {
-            generation,
-            trigger_badge: None,
-            items,
-            status_hint,
-        };
+        return empty_query_response(engine, generation, limit, summon_ctx, cancel.is_cancelled());
     }
 
     let (context, mut badge) = engine.parse_query(raw_query, generation, limit);
@@ -223,27 +185,36 @@ pub(super) async fn search_with_context(
             _ => {}
         }
     }
-    if items.is_empty()
+
+    let latch_key = scoped_latch_key(&context);
+    let latched_id = engine.frecency.latched_item(&latch_key);
+    if !cancelled && matches!(route, QueryRoute::Global) {
+        inject_latched_catalog_item(&engine.apps, latched_id.as_deref(), &mut items);
+        let exact_ql_snip =
+            exact_quicklink_and_snippet_ids(&engine.config_dir, &items, &context.terms);
+        apply_global_tiers(
+            &mut items,
+            &context.terms,
+            latched_id.as_deref(),
+            &exact_ql_snip,
+        );
+        let top_score = items.iter().map(|item| item.score).max().unwrap_or(0);
+        if engine.is_core_plugin_enabled("web-search")
+            && (items.is_empty() || top_score < TIER_PREFIX_APP_OR_TRIGGER)
+        {
+            for mut fallback in engine.web_search.fallback_items(trimmed) {
+                fallback.score = TIER_WEB_FALLBACK + fallback.score.clamp(0, 5_000);
+                items.push(fallback);
+            }
+        }
+    } else if items.is_empty()
         && !cancelled
         && engine.is_core_plugin_enabled("web-search")
-        && matches!(route, QueryRoute::Global | QueryRoute::Plugin)
+        && matches!(route, QueryRoute::Plugin)
     {
         items.extend(engine.web_search.fallback_items(trimmed));
     }
-    let query_key = context.terms.trim().to_ascii_lowercase();
-    let latched_id = if query_key.is_empty() {
-        None
-    } else {
-        engine
-            .latches
-            .lock()
-            .expect("spark-engine latches mutex poisoned")
-            .get(&query_key)
-            .cloned()
-    };
-    if !cancelled && matches!(route, QueryRoute::Global) {
-        apply_global_tiers(&mut items, &context.terms, latched_id.as_deref());
-    }
+
     let pinned_item = summon_ctx.pin_path.as_deref().and_then(|pin| {
         items
             .iter()
@@ -254,23 +225,18 @@ pub(super) async fn search_with_context(
             })
             .cloned()
     });
-    let mut response = {
-        let usage = engine
-            .usage_counts
-            .lock()
-            .expect("spark-engine usage_counts mutex poisoned");
-        finish(FinishSearch {
-            generation,
-            trigger_badge: badge,
-            items,
-            limit,
-            cancelled,
-            route,
-            query_terms: &context.terms,
-            latched_id: latched_id.as_deref(),
-            usage_counts: &usage,
-        })
-    };
+    let usage = engine.frecency.usage_counts();
+    let mut response = finish_search(FinishSearch {
+        generation,
+        trigger_badge: badge,
+        items,
+        limit,
+        cancelled,
+        route,
+        query_terms: &context.terms,
+        latched_id: latched_id.as_deref(),
+        usage_counts: &usage,
+    });
     if let Some(pinned_item) = pinned_item {
         let kept = response.items.iter().any(|item| {
             item.path.as_deref().is_some_and(|path| {
@@ -285,6 +251,64 @@ pub(super) async fn search_with_context(
         }
     }
     response
+}
+
+fn empty_query_response(
+    engine: &SparkEngine,
+    generation: u64,
+    limit: usize,
+    summon_ctx: &SummonContext,
+    cancelled: bool,
+) -> QueryResponse {
+    if limit == 0 || cancelled {
+        return QueryResponse {
+            generation,
+            trigger_badge: None,
+            items: Vec::new(),
+            status_hint: if cancelled { "Cancelled" } else { "" }.to_string(),
+        };
+    }
+    let triggers = engine.plugins.cached_static_triggers();
+    let snippets_enabled = triggers
+        .iter()
+        .any(|meta| meta.plugin_id == "snippets" || meta.trigger.eq_ignore_ascii_case("snip"));
+    let top_ids = engine.frecency.top_item_ids(EMPTY_STATE_FRECENCY_LIMIT * 2);
+    let recent = resolve_frecency_catalog_items(
+        &engine.apps,
+        top_ids,
+        &triggers,
+        EMPTY_STATE_FRECENCY_LIMIT,
+    );
+    let mut items = build_lazy_empty_state_items(
+        summon_ctx,
+        &triggers,
+        engine.is_core_plugin_enabled("clipboard"),
+        snippets_enabled,
+        engine.is_core_plugin_enabled("files"),
+        &recent,
+    );
+    if !engine.is_core_plugin_enabled("web-search") {
+        items.retain(|item| item.id != "empty:gg");
+    }
+    let ai_enabled = triggers
+        .iter()
+        .any(|meta| meta.plugin_id == "ai" || meta.trigger.eq_ignore_ascii_case("gpt"));
+    if !ai_enabled {
+        items.retain(|item| item.id != "empty:gpt");
+    }
+    items.truncate(limit);
+    let status_hint =
+        if summon_ctx.focused_in_text_input && engine.is_core_plugin_enabled("clipboard") {
+            "Text input focused · Press → or ↵ for Clipboard History".to_string()
+        } else {
+            format!("{} quick actions", items.len())
+        };
+    QueryResponse {
+        generation,
+        trigger_badge: None,
+        items,
+        status_hint,
+    }
 }
 
 fn permission_guidance(engine: &SparkEngine, trigger: Option<&str>) -> Option<Vec<SearchItem>> {
@@ -320,74 +344,4 @@ fn missing_permissions(
     }
     let _ = engine;
     crate::permissions::missing_required_os_permissions(required)
-}
-
-struct FinishSearch<'a> {
-    generation: u64,
-    trigger_badge: Option<TriggerBadge>,
-    items: Vec<SearchItem>,
-    limit: usize,
-    cancelled: bool,
-    route: QueryRoute,
-    query_terms: &'a str,
-    latched_id: Option<&'a str>,
-    usage_counts: &'a HashMap<String, u32>,
-}
-
-fn finish(params: FinishSearch<'_>) -> QueryResponse {
-    let items = rank_and_dedupe(
-        params.items,
-        params.limit,
-        params.query_terms,
-        params.latched_id,
-        params.usage_counts,
-    );
-    let count = items.len();
-    QueryResponse {
-        generation: params.generation,
-        trigger_badge: params.trigger_badge,
-        items,
-        status_hint: status_hint(params.route, count, params.cancelled),
-    }
-}
-
-fn status_hint(route: QueryRoute, count: usize, cancelled: bool) -> String {
-    if cancelled {
-        return "Cancelled".to_string();
-    }
-    match route {
-        QueryRoute::Clipboard => format!("{count} clipboard items"),
-        QueryRoute::Browse => format!("{count} items"),
-        QueryRoute::FileSearch => format!("{count} files"),
-        QueryRoute::Plugin | QueryRoute::Global => format!("{count} results"),
-        QueryRoute::Web => "Web search".to_string(),
-    }
-}
-
-fn rank_and_dedupe(
-    items: Vec<SearchItem>,
-    limit: usize,
-    query_terms: &str,
-    latched_id: Option<&str>,
-    usage_counts: &HashMap<String, u32>,
-) -> Vec<SearchItem> {
-    if limit == 0 || items.is_empty() {
-        return Vec::new();
-    }
-    let mut unique: Vec<SearchItem> = Vec::with_capacity(items.len());
-    let mut index_by_id: HashMap<String, usize> = HashMap::with_capacity(items.len());
-    for item in items {
-        if let Some(&idx) = index_by_id.get(&item.id) {
-            if item.score > unique[idx].score {
-                unique[idx] = item;
-            }
-        } else {
-            let idx = unique.len();
-            index_by_id.insert(item.id.clone(), idx);
-            unique.push(item);
-        }
-    }
-    rank_items_smart(&mut unique, query_terms, latched_id, usage_counts);
-    unique.truncate(limit);
-    unique
 }
