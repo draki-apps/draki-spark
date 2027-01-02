@@ -1,141 +1,56 @@
-const SPARK_REPO_URL = 'https://github.com/draki-apps/spark';
-const SPARK_VERSION = '0.3.1';
-const SPARK_TAG = `v${SPARK_VERSION}`;
+export {
+  PLATFORM_DOWNLOADS,
+  type PlatformAsset,
+  type PlatformDownload,
+  SPARK_RELEASE,
+  WASM_PLUGIN_BUNDLE,
+} from './downloads';
 
-export const SPARK_RELEASE = {
-  version: SPARK_VERSION,
-  tag: SPARK_TAG,
-  releaseUrl: `${SPARK_REPO_URL}/releases/tag/${SPARK_TAG}`,
-  downloadBase: `${SPARK_REPO_URL}/releases/download/${SPARK_TAG}`,
-  repoUrl: SPARK_REPO_URL,
-  drakiUrl: 'https://draki-apps.github.io/draki/',
-};
-
-export interface PlatformAsset {
-  label: string;
-  filename: string;
-  size: string;
-  primary?: boolean;
-  notes: string;
+export interface FlagshipPillar {
+  eyebrow: string;
+  title: string;
+  body: string;
+  chips: string[];
 }
 
-export interface PlatformDownload {
-  id: 'macos' | 'linux' | 'windows';
-  name: string;
-  arch: string;
-  summary: string;
-  installHint: string;
-  manifest: string;
-  assets: PlatformAsset[];
-}
-
-export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
+export const FLAGSHIP_PILLARS: FlagshipPillar[] = [
   {
-    id: 'macos',
-    name: 'macOS',
-    arch: 'Apple Silicon (aarch64)',
-    summary:
-      'Native GPUI Metal renderer, Quick Look previews, Touch ID Keychain vault, Vision OCR, Launch at Login, and atomic .app.tar.gz differential updates.',
-    installHint:
-      'Drag Spark.app to Applications, then launch to choose Cmd+Space or Alt+Space.',
-    manifest: 'update-manifest-macos-aarch64.json',
-    assets: [
-      {
-        label: 'Disk Image (.dmg)',
-        filename: 'spark-macos-aarch64.dmg',
-        size: '28.6 MB',
-        primary: true,
-        notes: 'Recommended installer with signed Spark.app bundle',
-      },
-      {
-        label: 'App Archive (.app.tar.gz)',
-        filename: 'spark-macos-aarch64.app.tar.gz',
-        size: '27.2 MB',
-        notes: 'Signed rsyncable bundle with updater-plus .blockmap',
-      },
-      {
-        label: 'Raw Binary (.tar.gz)',
-        filename: 'spark-macos-aarch64.tar.gz',
-        size: '26.8 MB',
-        notes: 'Standalone CLI / desktop binary',
-      },
-    ],
+    eyebrow: '3-OS NATIVE GPUI PARITY',
+    title: 'macOS, Windows 10/11 & Linux GNOME (Wayland / X11)',
+    body: 'Compiled ahead of time from Draki TSX into native GPUI 0.3 (Metal, DirectX, Vulkan). 64×64 OS icon caches, native paste restoration, ~34 MB idle RSS, and zero Electron/JS runtime.',
+    chips: ['Metal · DX · Vulkan', 'Wayland & X11', '~34 MB RSS'],
   },
   {
-    id: 'linux',
-    name: 'Linux',
-    arch: 'x86_64 (GNOME Wayland & X11)',
-    summary:
-      'Native GPUI Vulkan renderer, GNOME Keyring (secret-tool), xdg-desktop-portal eyedropper & OCR, Nautilus & /proc context, Flatpak/Snap discovery, and CDP/mozLz40 live tabs.',
-    installHint:
-      'sudo apt install ./spark-linux-x86_64.deb  (or sudo dnf install ./spark-linux-x86_64.rpm)',
-    manifest: 'update-manifest-linux-x86_64.json',
-    assets: [
-      {
-        label: 'Debian / Ubuntu (.deb)',
-        filename: 'spark-linux-x86_64.deb',
-        size: '45.7 MB',
-        primary: true,
-        notes: 'Ubuntu 24.04+, Debian, Pop!_OS',
-      },
-      {
-        label: 'Fedora / RHEL (.rpm)',
-        filename: 'spark-linux-x86_64.rpm',
-        size: '38.9 MB',
-        notes: 'Fedora, Rocky, openSUSE',
-      },
-      {
-        label: 'Portable AppImage (.AppImage)',
-        filename: 'spark-linux-x86_64.AppImage',
-        size: '45.6 MB',
-        notes: 'Self-contained single-file bundle with .blockmap',
-      },
-      {
-        label: 'Raw Binary (.tar.gz)',
-        filename: 'spark-linux-x86_64.tar.gz',
-        size: '38.9 MB',
-        notes: 'Standalone executable',
-      },
-    ],
+    eyebrow: '0MS SEARCH & SQLITE FRECENCY',
+    title: 'Instant local index, Mandarin Pinyin & 2-launch latches',
+    body: 'In-memory WAL frecency.sqlite with 14-day exponential decay and 2-consecutive-launch keyword latches across apps, 20,992-char Pinyin, Numbat (= 128 * 4), WCAG contrast, bookmarks, and files.',
+    chips: ['frecency.sqlite', 'pinyin.bin', '= 128 * 4'],
   },
   {
-    id: 'windows',
-    name: 'Windows',
-    arch: 'x86_64 (Windows 10 / 11)',
-    summary:
-      'Native GPUI DirectX/Vulkan renderer, Win32 Credential Manager, IShellItemImageFactory thumbnails & 64×64 icons, Start Menu/Appx indexing, Explorer & PEB context, and DWM window tiling.',
-    installHint:
-      'Run spark-windows-x86_64-setup.exe or unzip spark-windows-x86_64.zip anywhere.',
-    manifest: 'update-manifest-windows-x86_64.json',
-    assets: [
-      {
-        label: 'Windows Installer (-setup.exe)',
-        filename: 'spark-windows-x86_64-setup.exe',
-        size: '26.1 MB',
-        primary: true,
-        notes: 'NSIS installer with Start Menu entry & differential updates',
-      },
-      {
-        label: 'Portable Bundle (.zip)',
-        filename: 'spark-windows-x86_64.zip',
-        size: '27.2 MB',
-        notes: 'Extract and run with zero installation',
-      },
-    ],
+    eyebrow: 'QUICK NOTES & WEBDAV SYNC',
+    title: 'Conflict-safe Markdown scratchpad synced via OS Keychain',
+    body: 'Capture memos and filter by #tag (note #work, note ship v0.4) with live split Markdown preview. Cross-device WebDAV sync enforces HTTPS and stores credentials exclusively in OS Keychain / Secret Service.',
+    chips: ['note #work', 'HTTPS WebDAV', 'OS Keychain'],
+  },
+  {
+    eyebrow: 'QUICK AI (BYOK + LOCAL OLLAMA)',
+    title: 'Air-gapped local Ollama or Keychain-backed BYOK models',
+    body: 'Run gpt summarize, gpt fix, or @model prompts against your local Ollama daemon (127.0.0.1:11434) with zero cloud egress, or use Keychain-stored Anthropic, OpenAI, and Gemini keys.',
+    chips: ['gpt summarize', 'gpt fix', '@ollama local'],
+  },
+  {
+    eyebrow: 'CLIPBOARD OCR & 37 WASM PLUGINS',
+    title: 'Password-manager exclusion + default-deny Wasmtime sandbox',
+    body: 'SQLite clipboard history automatically excludes 1Password/Bitwarden/Keychain conceals while indexing screenshot text via Apple Vision, WinRT, and Tesseract. Pair with 37 toggleable wasm32-wasip2 plugins.',
+    chips: ['Secret Excluded', 'Vision · WinRT OCR', '37 WASM Plugins'],
+  },
+  {
+    eyebrow: 'STACKED SWITCHER & EXTERNAL I18N',
+    title: 'Layered Tab ⇄ context deck & locales/*.json catalogs',
+    body: 'An explicit stacked card pill switcher cycles sibling tools in context (Files ⇄ Live Grep ⇄ Crates ⇄ Notes) via Tab, paired with external locales/en.json & locales/zh-CN.json catalogs and 45 offline MDX guides.',
+    chips: ['Tab ⇄ Deck', 'locales/*.json', '45 MDX Guides'],
   },
 ];
-
-export const WASM_PLUGIN_BUNDLE = {
-  filename: `spark-wasm-plugins-${SPARK_TAG}.tar.gz`,
-  count: 37,
-  highlights: [
-    'System & Window (sys, wm, win, menu)',
-    'Browser & Vault (tab, bm, hist, clip, otp, bw, qr, ocr)',
-    'Files & Crypto (rg, proj, zip, img, pdf, hash, jwt, color)',
-    'Dev & Cloud Ops (dk, k8s, ssh, port, top, ts, tmux, crate, npm)',
-    'AI & Text (gpt/claude/gemini, gh, dev, snip, ql, em, tr, case)',
-  ],
-};
 
 export interface ContextProviderCard {
   id: 'finder' | 'browser' | 'terminal' | 'editor';
@@ -151,8 +66,8 @@ export const CONTEXT_PROVIDERS: ContextProviderCard[] = [
     id: 'finder',
     label: 'Finder, Explorer & Files',
     source: 'Selected: ~/projects/spark/Cargo.toml',
-    detected: 'Finder · Shell.Application · FileManager1',
-    headline: 'Act on selected files immediately',
+    detected: 'Finder · Shell.Application · FileManager1 · Tab ⇄ Deck',
+    headline: 'Act on selected files & cycle sibling tools',
     boosted: [
       {
         trigger: 'hash',
@@ -165,9 +80,9 @@ export const CONTEXT_PROVIDERS: ContextProviderCard[] = [
         badge: 'ZIP-Safe',
       },
       {
-        trigger: 'pdf',
-        title: 'Merge PDFs, OCR text, or export page PNGs',
-        badge: 'PDFKit',
+        trigger: 'gpt',
+        title: 'Summarize or audit selected file via BYOK / Ollama',
+        badge: 'Quick AI',
       },
     ],
   },
@@ -190,7 +105,7 @@ export const CONTEXT_PROVIDERS: ContextProviderCard[] = [
       },
       {
         trigger: 'clip',
-        title: 'Strip utm_*/fbclid & clip Markdown',
+        title: 'Strip utm_*/fbclid & clip into Quick Notes',
         badge: 'Clean URL',
       },
     ],
@@ -199,7 +114,7 @@ export const CONTEXT_PROVIDERS: ContextProviderCard[] = [
     id: 'terminal',
     label: 'Terminal',
     source: 'cwd: ~/projects/spark (Ghostty / wt / Ptyxis)',
-    detected: 'proc_pidinfo · Win32 PEB · /proc/<pid>/cwd',
+    detected: 'proc_pidinfo · Win32 PEB · /proc/<pid>/cwd + tmux',
     headline: 'Pin Live Grep & DevOps to your working directory',
     boosted: [
       {
@@ -223,8 +138,8 @@ export const CONTEXT_PROVIDERS: ContextProviderCard[] = [
     id: 'editor',
     label: 'Code Editors',
     source: 'Workspace: draki-spark (VS Code)',
-    detected: 'Cargo.toml & package.json aware',
-    headline: 'Update dependencies & insert VS Code snippets',
+    detected: 'Cargo.toml & package.json + Stacked Tab ⇄ Ring',
+    headline: 'Update dependencies, capture #work notes & snippets',
     boosted: [
       {
         trigger: 'crate',
@@ -232,9 +147,9 @@ export const CONTEXT_PROVIDERS: ContextProviderCard[] = [
         badge: 'crates.io',
       },
       {
-        trigger: 'npm',
-        title: 'Check outdated package.json versions',
-        badge: 'npm',
+        trigger: 'note',
+        title: 'Filter #work scratchpad notes synced via WebDAV',
+        badge: 'Markdown',
       },
       {
         trigger: 'snip',
@@ -255,39 +170,44 @@ export interface WorkflowDeckCard {
 
 export const WORKFLOW_DECK: WorkflowDeckCard[] = [
   {
-    id: 'files',
-    eyebrow: 'FILES & RICH PREVIEW',
-    title: 'Split preview, Quick Look & scan studio',
+    id: 'notes-ai',
+    eyebrow: 'NOTES, AI & CLIPBOARD',
+    title: 'Markdown scratchpad, local Ollama & OCR',
     accent: '#2b8cff',
     rows: [
       {
-        trigger: '~/',
-        title: 'Clickable breadcrumbs & syntax preview',
-        meta: 'Cmd+Y QL',
+        trigger: 'note',
+        title: 'Quick Notes #tag filter & HTTPS WebDAV sync',
+        meta: 'Keychain',
       },
       {
-        trigger: 'zip',
-        title: 'ZIP-bomb & Zip-Slip safe archive tools',
-        meta: 'Encrypt',
+        trigger: 'gpt',
+        title: 'Summarize, fix & @ollama local inference',
+        meta: 'BYOK/Local',
       },
       {
-        trigger: 'img',
-        title: 'Document flatten, red-seal clean & PDF',
-        meta: 'Batch',
+        trigger: 'cb',
+        title: 'Password-excluded clipboard + image OCR',
+        meta: 'SQLite WAL',
       },
       {
-        trigger: 'ocr',
-        title: 'Offline Vision / WinRT / Tesseract & QR',
-        meta: 'Local',
+        trigger: '=',
+        title: 'Numbat math & units (= 128 * 4, 100 km to mi)',
+        meta: '0ms Calc',
       },
     ],
   },
   {
     id: 'dev',
-    eyebrow: 'DEVELOPER & SECURITY',
-    title: 'Offline crypto, JWT, 2FA & packages',
-    accent: '#34d399',
+    eyebrow: 'DEVELOPER & ACCESSIBILITY',
+    title: 'WCAG contrast, crypto, JWT & 2FA vault',
+    accent: '#10b981',
     rows: [
+      {
+        trigger: 'color',
+        title: 'WCAG 2.1 contrast (#1e293b vs #ffffff) & OKLCH',
+        meta: 'AAA 14.6:1',
+      },
       {
         trigger: 'hash',
         title: 'Streaming SHA-256, MD5, BLAKE2b & SM3',
@@ -303,19 +223,19 @@ export const WORKFLOW_DECK: WorkflowDeckCard[] = [
         title: 'Offline JWT claims & X.509 cert inspector',
         meta: 'Local',
       },
-      {
-        trigger: 'color',
-        title: 'Screen eyedropper + HEX/RGB/HSL/OKLCH',
-        meta: 'Swatch',
-      },
     ],
   },
   {
     id: 'ops',
-    eyebrow: 'BROWSER & CLOUD OPS',
-    title: 'Tabs, Docker, Kubernetes & SSH in milliseconds',
+    eyebrow: 'FILES, BROWSER & CLOUD OPS',
+    title: 'Stacked Tab ⇄ deck, live tabs & containers',
     accent: '#f59e0b',
     rows: [
+      {
+        trigger: '~/',
+        title: 'Split preview + Tab ⇄ (Files / rg / crate)',
+        meta: 'Cmd+Y QL',
+      },
       {
         trigger: 'tab',
         title: 'Live tabs via AppleScript, CDP & Firefox mozLz40',
@@ -323,13 +243,8 @@ export const WORKFLOW_DECK: WorkflowDeckCard[] = [
       },
       {
         trigger: 'dk',
-        title: 'Containers, images & one-key shell exec',
-        meta: 'Docker',
-      },
-      {
-        trigger: 'k8s',
-        title: 'Switch kubeconfig contexts & port-forward',
-        meta: 'kubectl',
+        title: 'Containers, K8s contexts & port killer',
+        meta: 'DevOps',
       },
       {
         trigger: 'ssh',
@@ -344,42 +259,65 @@ export const FAQ_ITEMS = [
   {
     question: 'Does Spark run Electron or a JavaScript runtime on desktop?',
     answer:
-      'No. Draki compiles TSX views ahead of time into native Rust GPUI code. Desktop Spark ships as a pure Rust binary with zero Chromium or Node runtime.',
+      'No. Draki compiles TSX views ahead of time into native Rust GPUI 0.3 code, loading external locales/en.json and locales/zh-CN.json catalogs at startup with zero Chromium or Node runtime.',
+  },
+  {
+    question: 'How does 0ms search ranking and SQLite frecency work?',
+    answer:
+      'Spark caches frecency.sqlite (WAL mode) in memory so fuzzy + 20,992-character Mandarin Pinyin queries execute in 0ms with zero blocking I/O, combining 14-day exponential decay with 2-consecutive-launch keyword latches.',
   },
   {
     question:
-      'How does the browser live preview work without a backend server?',
+      'How do Quick Notes, WebDAV sync, and Quick AI protect private data?',
     answer:
-      'The preview compiles the real Draki GPUI 0.3 frontend together with nucleo-matcher, Numbat, Crown hashes, qrcode, and the embedded pinyin table directly to wasm32-unknown-unknown on WebGPU/WebGL2.',
+      'WebDAV passwords and BYOK AI keys live exclusively in macOS Keychain, Windows Credential Manager (advapi32), or GNOME Keyring (secret-tool) over enforced HTTPS. Quick Notes syncs conflict-safe Markdown, Clipboard History excludes password-manager conceals, and Quick AI supports 100% offline local Ollama.',
   },
   {
-    question: 'Are plugins isolated and can unused features be disabled?',
+    question: 'Are all 37 WASM plugins sandboxed and individually toggleable?',
     answer:
-      'All 37 bundled WebAssembly (wasm32-wasip2) plugins and core modules can be toggled independently in Settings. Disabled plugins perform zero work, and WASM plugins run under Wasmtime memory/epoch caps, scoped paths, and DNS SSRF allowlists.',
-  },
-  {
-    question:
-      'How are secrets, Launch at Login, and updates handled across OSes?',
-    answer:
-      'Vault keys use macOS Keychain, Windows Credential Manager (advapi32), or GNOME Keyring (secret-tool). Settings → General provides silent --hidden Launch at Login (draki-plugin-autostart) and cached-baseline updater-plus differential updates.',
+      'Yes. Every wasm32-wasip2 plugin runs inside Wasmtime with memory caps, epoch interruption budgets, scoped paths, and default-deny DNS SSRF allowlists—and performs zero work when toggled off.',
   },
 ];
 
 export const PREVIEW_CHEAT_SHEET = [
   {
-    cmd: '100 km to miles',
-    desc: 'Numbat scientific & unit calculator (WASM)',
+    cmd: 'note #work',
+    desc: 'Filter Quick Notes scratchpad by #tag with WebDAV preview',
   },
-  { cmd: '#2b8cff', desc: 'Live color swatch + HEX / RGB / HSL / OKLCH' },
-  { cmd: 'hash spark', desc: 'Crown SHA-256, MD5, SM3, BLAKE2b & Base64' },
+  {
+    cmd: 'note ship v0.4',
+    desc: 'Capture a new conflict-safe Markdown note live in WASM',
+  },
+  {
+    cmd: 'gpt summarize',
+    desc: 'Quick AI context summary (BYOK Keychain + Local Ollama)',
+  },
+  {
+    cmd: 'gpt fix',
+    desc: 'Quick AI diagnostic patch & clipboard rewrite preview',
+  },
+  {
+    cmd: '= 128 * 4',
+    desc: 'Numbat math & dimensional unit calculator (= 512)',
+  },
+  {
+    cmd: '#1e293b vs #ffffff',
+    desc: 'WCAG 2.1 AA/AAA color contrast audit (14.63:1 Pass)',
+  },
   {
     cmd: '~/projects/spark/',
-    desc: 'Virtual file browser, breadcrumbs & ZIP preview',
+    desc: 'Stacked Context Switcher (Tab ⇄ Files · Live Grep · Crates)',
   },
-  { cmd: 'sys ', desc: 'Live inline OS switches (Dark Mode updates canvas)' },
-  { cmd: 'tab ', desc: 'Live browser tab search & Clean URL / QR sync' },
-  { cmd: 'otp ', desc: 'Browser-matched TOTP vault codes' },
-  { cmd: 'jwt ', desc: 'Offline JWT header & payload decoder' },
-  { cmd: 'wx', desc: 'Chinese pinyin matching via embedded pinyin.bin' },
-  { cmd: 'Esc', desc: 'Enter Vim NORMAL mode (1-9 leap, A-G footer chips)' },
+  {
+    cmd: 'wx / bj',
+    desc: '0ms Mandarin Pinyin app search + 2-launch frecency latch',
+  },
+  {
+    cmd: 'sys ',
+    desc: 'Live inline OS switches (Dark Mode updates GPUI canvas)',
+  },
+  {
+    cmd: 'Esc',
+    desc: 'Enter Vim NORMAL mode (1-9 row leap, A-G footer slots)',
+  },
 ];

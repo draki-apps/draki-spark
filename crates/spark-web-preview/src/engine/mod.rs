@@ -1,23 +1,29 @@
 //! Pure-Rust interactive launcher engine compiled into WebAssembly for browser preview.
 //!
 //! Runs real `nucleo-matcher`, embedded `pinyin.bin`, `numbat`, `crown` hashes,
-//! `qrcode`, color/case/JWT decoders, virtual filesystem browsing, context providers,
+//! `qrcode`, WCAG 2.1 color contrast, Quick Notes (`note`/`notes`/`memo`), Quick AI
+//! (`gpt`/`ai`), stacked context switcher rings, virtual filesystem browsing,
 //! and stateful live OS controls with zero OS/network syscalls.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::virtual_fs::{self, BreadcrumbPart, VirtualEntry};
 
 mod actions;
+mod ai;
 mod casefmt;
 mod catalog;
 mod color;
 mod context_query;
+mod contrast;
 mod controls;
 mod footer;
 mod global_query;
 mod hashing;
 mod jwt;
+mod live_grep;
+mod mode_pills;
+mod notes;
 mod numbat;
 mod ops_query;
 mod plugins;
@@ -25,7 +31,11 @@ mod qr;
 mod state_query;
 mod text_query;
 
+pub use contrast::contrast_ratio_rgb;
+pub use controls::truncate_chars;
 pub use hashing::{base64_decode, base64_encode, digest_all};
+pub use mode_pills::ModePillInfo;
+pub use notes::QuickNote;
 pub use numbat::evaluate_numbat;
 pub use qr::{clean_url, render_qr_ascii};
 
@@ -125,6 +135,9 @@ pub struct PreviewEngine {
     pub controls: SystemControls,
     pub disabled_plugins: HashSet<String>,
     pub entries: Vec<VirtualEntry>,
+    pub notes: Vec<QuickNote>,
+    pub active_ai_model: String,
+    pub launch_counts: HashMap<String, u32>,
     pub clipboard_history: Vec<(String, String, String)>, // (title, value, source)
     pub updated_deps: HashSet<String>,
     pub stopped_containers: HashSet<String>,
@@ -148,6 +161,9 @@ impl PreviewEngine {
             controls: SystemControls::default(),
             disabled_plugins: HashSet::new(),
             entries: virtual_fs::initial_entries(),
+            notes: notes::initial_notes(),
+            active_ai_model: "claude-sonnet-4.5".to_string(),
+            launch_counts: HashMap::new(),
             clipboard_history: vec![
                 (
                     "cargo build --target wasm32-unknown-unknown --profile wasm-release"
@@ -169,7 +185,7 @@ impl PreviewEngine {
                 (
                     "#2B8CFF".to_string(),
                     "#2B8CFF".to_string(),
-                    "Color Sampler · 18m ago".to_string(),
+                    "Color Sampler · 18m ago (1Password/Bitwarden excluded)".to_string(),
                 ),
             ],
             updated_deps: HashSet::new(),
@@ -196,6 +212,10 @@ impl PreviewEngine {
     pub fn search(&self, raw_query: &str) -> (Option<ActiveTriggerInfo>, Vec<PreviewItem>) {
         let (trigger, body) = self.parse_trigger(raw_query);
         let items = match trigger.as_ref().map(|t| t.key.as_str()) {
+            Some("calc") => self.query_calc(&body),
+            Some("note" | "notes" | "memo") => self.query_notes(&body),
+            Some("gpt" | "ai") => self.query_ai(&body),
+            Some("rg") => self.query_live_grep(&body),
             Some("files") => self.query_files(&body),
             Some("hash") => self.query_hash(&body),
             Some("color") => self.query_color(&body, true),

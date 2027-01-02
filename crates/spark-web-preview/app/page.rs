@@ -1,6 +1,6 @@
 use draki_contract::{draki_actions, draki_model};
 
-use crate::engine::{PreviewEngine, PreviewItem};
+use crate::engine::{PreviewEngine, PreviewItem, truncate_chars};
 #[path = "../src/view_state.rs"]
 mod view_state;
 
@@ -30,6 +30,14 @@ pub struct DisplayRow {
 pub struct BreadcrumbDisplay {
     pub label: String,
     pub target_query: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ModePillDisplay {
+    pub id: String,
+    pub label: String,
+    pub target_query: String,
+    pub active: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -63,6 +71,10 @@ pub struct State {
     pub selected_idx: usize,
     pub items: Vec<DisplayRow>,
     pub breadcrumbs: Vec<BreadcrumbDisplay>,
+    pub mode_pills: Vec<ModePillDisplay>,
+    pub has_mode_pills: bool,
+    pub has_three_mode_pills: bool,
+    pub mode_count_label: String,
     pub footer_chips: Vec<FooterChipDisplay>,
     pub plugins: Vec<PluginDisplay>,
     pub preview_title: String,
@@ -88,10 +100,15 @@ impl Default for State {
             context_app: "finder".to_string(),
             trigger_key: String::new(),
             trigger_label: String::new(),
-            placeholder: "Search apps, files, math, colors, hashes, or type `sys `...".to_string(),
+            placeholder: "Search apps, note #work, gpt summarize, = 128 * 4, #1e293b vs #ffffff..."
+                .to_string(),
             selected_idx: 0,
             items: Vec::new(),
             breadcrumbs: Vec::new(),
+            mode_pills: Vec::new(),
+            has_mode_pills: false,
+            has_three_mode_pills: false,
+            mode_count_label: String::new(),
             footer_chips: Vec::new(),
             plugins: Vec::new(),
             preview_title: String::new(),
@@ -99,7 +116,7 @@ impl Default for State {
             preview_body: String::new(),
             preview_swatch: String::new(),
             result_count_label: String::new(),
-            toast: "Live GPUI 0.3 WebAssembly · Type or click any preset".to_string(),
+            toast: "Live GPUI 0.3 WebAssembly · Press Tab ⇄ to cycle context tools".to_string(),
             dark_mode: true,
             selected_is_dark_control: false,
             vim_mode: true,
@@ -155,6 +172,20 @@ impl State {
         self.refresh();
     }
 
+    pub fn select_mode(&mut self, mode_id: String) {
+        if let Some(pill) = self.mode_pills.iter().find(|p| p.id == mode_id).cloned() {
+            self.apply_mode_pill(&pill);
+        }
+    }
+
+    pub fn cycle_mode_next(&mut self) {
+        self.step_mode(1);
+    }
+
+    pub fn cycle_mode_prev(&mut self) {
+        self.step_mode(-1);
+    }
+
     pub fn select_by_id(&mut self, id: String) {
         if let Some(pos) = self.raw_items.iter().position(|item| item.id == id) {
             if self.selected_idx == pos {
@@ -204,7 +235,7 @@ impl State {
                 self.refresh();
             }
             "copy" => {
-                self.toast = format!("Copied: {}", chip.payload);
+                self.toast = format!("Copied: {}", truncate_chars(&chip.payload, 48));
             }
             _ => {
                 self.toast = chip.payload;

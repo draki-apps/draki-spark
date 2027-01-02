@@ -1,0 +1,37 @@
+---
+import { FLAGSHIP_PILLARS } from '../../data/site';
+import { FLAGSHIP_PILLARS_ZH } from '../../data/site-zh';
+
+interface Props {
+  locale?: 'en' | 'zh';
+}
+
+const { locale = 'en' } = Astro.props;
+const pillars = locale === 'zh' ? FLAGSHIP_PILLARS_ZH : FLAGSHIP_PILLARS;
+---
+
+<div class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+  {
+    pillars.map(pillar => (
+      <article class="sp-surface flex flex-col justify-between rounded-2xl p-5 sm:p-6">
+        <div class="space-y-2.5">
+          <p class="sp-eyebrow-blue font-mono text-[0.7rem] font-semibold tracking-[0.08em]">
+            {pillar.eyebrow}
+          </p>
+          <h3 class="sp-heading text-[1.02rem] leading-snug font-semibold tracking-[-0.015em]">
+            {pillar.title}
+          </h3>
+          <p class="sp-muted text-[0.86rem] leading-[1.68]">{pillar.body}</p>
+        </div>
+
+        <div class="sp-divider mt-4 flex flex-wrap items-center gap-1.5 border-t pt-3.5">
+          {pillar.chips.map(chip => (
+            <span class="sp-inset sp-secondary rounded-md px-2 py-0.5 font-mono text-[10.5px] font-medium">
+              {chip}
+            </span>
+          ))}
+        </div>
+      </article>
+    ))
+  }
+</div>

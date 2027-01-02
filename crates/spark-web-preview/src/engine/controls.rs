@@ -5,27 +5,35 @@ pub(super) fn on_off(v: bool) -> &'static str {
 }
 
 pub(super) fn strip_trigger<'a>(text: &'a str, trigger: &str) -> Option<&'a str> {
-    let bytes = text.as_bytes();
-    let tbytes = trigger.as_bytes();
-    let tlen = tbytes.len();
-    if bytes.len() <= tlen || !bytes[..tlen].eq_ignore_ascii_case(tbytes) {
+    let head = text.get(..trigger.len())?;
+    if !head.eq_ignore_ascii_case(trigger) {
         return None;
     }
-    let next = bytes[tlen];
-    if next == b' ' || next == b'\t' {
-        Some(text[tlen + 1..].trim_start())
+    let rest = text.get(trigger.len()..)?;
+    let first = rest.chars().next()?;
+    if first == ' ' || first == '\t' {
+        Some(rest.trim_start())
     } else {
         None
     }
 }
 
 pub(super) fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    let bytes = text.as_bytes();
-    let pbytes = prefix.as_bytes();
-    if bytes.len() >= pbytes.len() && bytes[..pbytes.len()].eq_ignore_ascii_case(pbytes) {
-        Some(&text[pbytes.len()..])
+    let head = text.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        text.get(prefix.len()..)
     } else {
         None
+    }
+}
+
+pub fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}...")
+    } else {
+        text.to_string()
     }
 }
 

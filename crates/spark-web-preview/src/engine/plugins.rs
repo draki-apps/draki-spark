@@ -9,28 +9,49 @@ impl PreviewEngine {
                 "Numbat Calculator",
                 "=",
                 "Core",
-                "Math, units & conversions (e.g. 100 km to mi)",
+                "Math, units & conversions (= 128 * 4, 100 km to mi)",
+            ),
+            (
+                "notes",
+                "Quick Notes & WebDAV",
+                "note",
+                "Core",
+                "Markdown scratchpad, #tag filters & HTTPS Keychain sync",
+            ),
+            (
+                "ai",
+                "Quick AI (BYOK + Ollama)",
+                "gpt",
+                "AI",
+                "Summarize, fix & @ollama local or Keychain BYOK chat",
             ),
             (
                 "files",
                 "File Browser & Preview",
                 "~",
                 "Core",
-                "Browse paths, breadcrumbs & ZIP inspection",
+                "Browse paths, Tab ⇄ tool ring & ZIP inspection",
+            ),
+            (
+                "rg",
+                "Live Grep (ripgrep)",
+                "rg",
+                "Developer",
+                "Context-pinned line search with split file preview",
             ),
             (
                 "clipboard",
                 "Clipboard & OCR History",
                 "cb",
                 "Core",
-                "Text + screenshot OCR history search",
+                "Password-manager excluded clips + screenshot OCR",
             ),
             (
                 "color",
-                "Color Converter",
+                "Color & WCAG Contrast",
                 "color",
                 "Developer",
-                "HEX, RGB, HSL, OKLCH & named CSS swatches",
+                "HEX/RGB/HSL/OKLCH swatches & #fg vs #bg WCAG audit",
             ),
             (
                 "hash",
@@ -118,7 +139,9 @@ impl PreviewEngine {
 
     pub fn parse_trigger(&self, raw_query: &str) -> (Option<ActiveTriggerInfo>, String) {
         let trimmed_start = raw_query.trim_start();
-        if trimmed_start.starts_with('/') || trimmed_start.starts_with('~') {
+        if (trimmed_start.starts_with('/') || trimmed_start.starts_with('~'))
+            && self.is_enabled("files")
+        {
             return (
                 Some(ActiveTriggerInfo {
                     key: "files".to_string(),
@@ -129,13 +152,62 @@ impl PreviewEngine {
             );
         }
 
+        if let Some(rest) = trimmed_start.strip_prefix('=')
+            && self.is_enabled("calc")
+        {
+            return (
+                Some(ActiveTriggerInfo {
+                    key: "calc".to_string(),
+                    label: "Calculator".to_string(),
+                    placeholder: "Evaluate = 128 * 4, 100 km to mi, 2^16...".to_string(),
+                }),
+                rest.trim_start().to_string(),
+            );
+        }
+
         let triggers: &[(&str, &str, &str, &str)] = &[
+            (
+                "notes",
+                "notes",
+                "Quick Notes",
+                "Filter #work, #release or type text to capture...",
+            ),
+            (
+                "note",
+                "notes",
+                "Quick Notes",
+                "Filter #work, #release or type text to capture...",
+            ),
+            (
+                "memo",
+                "notes",
+                "Quick Notes",
+                "Filter #work, #release or type text to capture...",
+            ),
+            (
+                "gpt",
+                "ai",
+                "Quick AI",
+                "Try summarize, fix, or @ollama <prompt>...",
+            ),
+            (
+                "ai",
+                "ai",
+                "Quick AI",
+                "Try summarize, fix, or @ollama <prompt>...",
+            ),
+            (
+                "rg",
+                "rg",
+                "Live Grep",
+                "Search lines across ~/projects/spark...",
+            ),
             ("hash", "hash", "Hash & B64", "Text or Base64 to digest..."),
             (
                 "color",
                 "color",
                 "Color",
-                "Enter #hex, 0xfff, white, rgb(...)",
+                "Enter #hex, #1e293b vs #ffffff, rgb(...)",
             ),
             ("case", "case", "Case", "Type identifier to transform..."),
             ("qr", "qr", "QR Code", "Text or leave blank for active tab"),

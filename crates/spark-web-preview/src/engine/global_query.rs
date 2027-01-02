@@ -3,6 +3,7 @@ use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use super::catalog::CatalogEntry;
 use super::color::{color_items, parse_color};
+use super::contrast::{contrast_items, parse_contrast_pair};
 use super::controls::web_search_item;
 use super::jwt::{decode_jwt_items, looks_like_jwt};
 use super::numbat::evaluate_numbat;
@@ -17,6 +18,7 @@ impl PreviewEngine {
         }
 
         let mut results: Vec<PreviewItem> = Vec::new();
+        let lower = trimmed.to_ascii_lowercase();
 
         // 1. Live Numbat calculator & unit conversion
         if self.is_enabled("calc")
@@ -30,34 +32,62 @@ impl PreviewEngine {
             results.extend(decode_jwt_items(trimmed));
         }
 
-        // 3. Direct color detection (#hex, 0xhex, white/gray/coral, rgb(...), hsl(...))
-        if self.is_enabled("color")
-            && let Some(parsed) = parse_color(trimmed, false)
-        {
-            results.extend(color_items(&parsed, 9_100));
-        }
-
-        // 4. Direct hash / base64 shorthand (sha256 ..., md5 ..., b64 ...)
-        if self.is_enabled("hash") {
-            let lower = trimmed.to_ascii_lowercase();
-            if lower.starts_with("sha256 ")
-                || lower.starts_with("md5 ")
-                || lower.starts_with("sm3 ")
-                || lower.starts_with("b64 ")
-            {
-                results.extend(self.query_hash(trimmed));
+        // 3. Direct WCAG 2.1 contrast pair (`#1e293b vs #ffffff`) or single color
+        if self.is_enabled("color") {
+            if let Some((fg, bg)) = parse_contrast_pair(trimmed, false) {
+                results.extend(contrast_items(fg, bg, 9_600));
+            } else if let Some(parsed) = parse_color(trimmed, false) {
+                results.extend(color_items(&parsed, 9_100));
             }
         }
 
-        // 5. Direct plugin keyword entry (Press Enter to enter plugin!)
-        let lower = trimmed.to_ascii_lowercase();
+        // 4. Direct bare-keyword previews for `note`/`notes`/`memo` and `gpt`/`ai`
+        if self.is_enabled("notes") && matches!(lower.as_str(), "note" | "notes" | "memo") {
+            results.extend(self.query_notes(""));
+        }
+        if self.is_enabled("ai") && matches!(lower.as_str(), "gpt" | "ai") {
+            results.extend(self.query_ai(""));
+        }
+
+        // 5. Direct hash / base64 shorthand (sha256 ..., md5 ..., sm3 ..., b64 ...)
+        if self.is_enabled("hash")
+            && (lower.starts_with("sha256 ")
+                || lower.starts_with("md5 ")
+                || lower.starts_with("sm3 ")
+                || lower.starts_with("b64 "))
+        {
+            results.extend(self.query_hash(trimmed));
+        }
+
+        // 6. Direct plugin keyword entry (Press Enter to enter plugin)
         let plugin_entries = [
+            (
+                "note",
+                "notes",
+                "Quick Notes & WebDAV Scratchpad",
+                "note",
+                "Filter #work / #release or capture Markdown memos",
+            ),
+            (
+                "gpt",
+                "ai",
+                "Quick AI (BYOK + Local Ollama)",
+                "sparkle",
+                "Try `gpt summarize`, `gpt fix`, or `gpt @ollama`",
+            ),
+            (
+                "rg",
+                "rg",
+                "Live Grep (ripgrep)",
+                "file-code",
+                "Context-pinned code search across ~/projects/spark",
+            ),
             (
                 "color",
                 "color",
-                "Color Converter",
+                "Color & WCAG Contrast",
                 "palette",
-                "Enter #hex, 0xfff, white, rgb(...)",
+                "Enter #hex, #1e293b vs #ffffff, rgb(...)",
             ),
             (
                 "hash",
@@ -194,12 +224,12 @@ impl PreviewEngine {
                     choice_a: String::new(),
                     choice_b: String::new(),
                     choice_c: String::new(),
-                    score: if exact { 9_400 } else { 5_400 },
+                    score: if exact { 9_950 } else { 5_400 },
                 });
             }
         }
 
-        // 6. Inline OS controls matching keywords (dark, light, wifi, mute, dock, awake)
+        // 7. Inline OS controls matching keywords
         if self.is_enabled("system") {
             for item in self.query_system_controls(trimmed) {
                 if item.score >= 4_500 {
@@ -208,7 +238,7 @@ impl PreviewEngine {
             }
         }
 
-        // 7. Fuzzy + Pinyin catalog (Apps, Virtual Files, Quick Actions)
+        // 8. Fuzzy + Pinyin catalog + SQLite-style frecency boost
         let mut matcher = Matcher::new(Config::DEFAULT);
         let pattern = Pattern::parse(trimmed, CaseMatching::Ignore, Normalization::Smart);
         let mut buf = Vec::new();
@@ -219,10 +249,11 @@ impl PreviewEngine {
                 title,
                 han_alias,
                 subtitle,
-                badge,
+                mut badge,
                 icon_key,
                 preview_body,
                 path,
+                preset_query,
             } = entry;
             let haystack = format!("{title} {subtitle} {han_alias}");
             let fuzzy = pattern
@@ -236,6 +267,19 @@ impl PreviewEngine {
                 (None, None) => None,
             };
             if let Some(score) = best {
+                let launches = self.launch_counts.get(&id).copied().unwrap_or(0);
+                if launches >= 2 {
+                    badge = format!("Latched {launches}x");
+                } else if launches == 1 {
+                    badge = format!("{badge} · 1x");
+                }
+                let (action, payload) = if !preset_query.is_empty() {
+                    ("complete".to_string(), preset_query)
+                } else if path.is_empty() {
+                    ("launch_app".to_string(), format!("{id}|{title}"))
+                } else {
+                    ("open_path".to_string(), path.clone())
+                };
                 results.push(PreviewItem {
                     id,
                     title: title.clone(),
@@ -243,16 +287,8 @@ impl PreviewEngine {
                     badge,
                     icon_key,
                     swatch_hex: String::new(),
-                    primary_action: if path.is_empty() {
-                        "toast".to_string()
-                    } else {
-                        "open_path".to_string()
-                    },
-                    payload: if path.is_empty() {
-                        format!("Launched {title}")
-                    } else {
-                        path.clone()
-                    },
+                    primary_action: action,
+                    payload,
                     copy_text: if path.is_empty() {
                         title.clone()
                     } else {
@@ -260,7 +296,7 @@ impl PreviewEngine {
                     },
                     preview_title: title,
                     preview_subtitle: if path.is_empty() {
-                        "Application / Workspace".to_string()
+                        "0ms Local Search · SQLite Frecency".to_string()
                     } else {
                         path.clone()
                     },
@@ -273,7 +309,7 @@ impl PreviewEngine {
                     choice_a: String::new(),
                     choice_b: String::new(),
                     choice_c: String::new(),
-                    score: score + 1_200,
+                    score: score + 1_200 + i64::from(launches) * 850,
                 });
             }
         }

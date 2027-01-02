@@ -1,34 +1,50 @@
 ---
 title: Sync, TOTP Vault & Security
-description: Self-hosted WebDAV sync allowlist, cross-platform OS credential stores, Launch at Login, WASM sandboxing, and cached-baseline differential updates.
+description: Quick Notes & allowlisted WebDAV sync over HTTPS with OS Keychain credentials, password-excluded clipboard OCR, WASM sandboxing, and differential updates.
 ---
 
 Spark is engineered for local-first privacy with zero mandatory cloud accounts.
 
-## WebDAV Configuration Sync
+## Quick Notes & HTTPS WebDAV Sync
 
-Configure any WebDAV endpoint in **Settings → Sync** to keep preferences synced
-across macOS, Linux, and Windows:
+Configure any WebDAV endpoint in **Settings → Sync** to keep Quick Notes (`note`
+/ `notes` / `memo`) and preferences synced across macOS, Windows, and Linux:
 
-- **Strict 9-File Allowlist**: Only explicitly allowlisted JSON config files
+- **OS Keychain Credentials & HTTPS Enforcement**: WebDAV passwords and BYOK AI
+  API keys are stored exclusively in native OS credential stores — never written
+  in plaintext to `webdav.json` (`0o600` on Unix). HTTPS is enforced by default
+  (with explicit opt-in restricted to loopback or trusted RFC1918 LAN hosts).
+- **Conflict-Safe Markdown Quick Notes**: Local Markdown scratchpad notes
+  (`#tag` indexed in 0ms) sync with ETag/timestamp checks and preserve divergent
+  edits as conflict-safe Markdown copies rather than silently overwriting data.
+- **Strict Config Allowlist**: Only explicitly allowlisted JSON config files
   (`plugins_state.json`, `hotkey.json`, `plugin_hotkeys.json`,
   `browser_sources.json`, `snippets.json`, `quicklinks.json`, `web_search.json`,
-  `preferences.json` — including `launch_at_login` and `auto_check_updates` —
-  plus ciphertext `totp_vault.enc.json`) are synced.
-- **Excluded by Design**: `webdav.json` credentials (`0o600` on Unix), SQLite
-  clipboard databases, preview/updater baseline caches, `marks.json`, and OS
-  keychain secrets are never uploaded.
+  `preferences.json`, and ciphertext `totp_vault.enc.json`) are synced. SQLite
+  clipboard/frecency databases, baseline caches, and `marks.json` stay local.
 - **Safe Atomic Restore**: Pulling validates `schema_version`, enforces a 16 MiB
   streaming body cap, backs up existing files to `.webdav-backup/`, restores
-  atomically (`0o600` on Unix for encrypted vault data), and hot-reloads live
-  settings immediately.
+  atomically, and hot-reloads live settings immediately.
+
+## Password-Manager Excluded Clipboard & Local OCR (`cb`)
+
+- **WAL SQLite Storage**: Text and image clips persist locally in WAL SQLite for
+  0ms search via `cb` (`Alt+Cmd+V` / `Ctrl+Shift+V`).
+- **Password-Manager Conceal Exclusion**: Spark inspects platform pasteboard
+  markers (`org.nspasteboard.ConcealedType`, `TransientType`,
+  `ExcludeClipboardContentFromMonitorProcessing`, and known password-manager
+  owners such as 1Password, Bitwarden, and Keychain) so copied secrets are never
+  recorded.
+- **Offline Screenshot OCR**: Background image text extraction runs 100% locally
+  via Apple Vision (macOS), WinRT `Windows.Media.Ocr` (Windows), and
+  `xdg-desktop-portal` + `tesseract` (Linux GNOME).
 
 ## Cross-Platform OS Secret Stores & Encrypted TOTP Vault (`otp`)
 
 - Stored at `<config_dir>/totp_vault.enc.json` (`0o600` on Unix) encrypted with
   **Argon2id** key derivation and **AES-256-GCM**.
-- Derived unlock keys and plugin secrets (`spark-cap-secrets`) use native OS
-  credential stores rather than plaintext files or CLI argument flags:
+- Derived unlock keys, WebDAV passwords, and BYOK AI keys (`spark-cap-secrets`)
+  use native OS credential stores:
   - **macOS**: **Keychain** (`Security.framework`) with atomic upsert and Touch
     ID / passcode ACL support.
   - **Windows**: Native Win32 **Credential Manager** (`advapi32` DPAPI generic
@@ -37,31 +53,13 @@ across macOS, Linux, and Windows:
   - **Linux (GNOME)**: **GNOME Keyring / Freedesktop Secret Service** via
     `secret-tool` (`libsecret-tools`), piping secrets exclusively over `stdin`
     under a bounded 10-second timeout.
-- Auto-locks after inactivity or immediately on demand; passwords and secrets
-  never appear in subtitles, previews, logs, or toast notifications.
 
-## Launch at Login (`draki-plugin-autostart`)
+## Launch at Login & Differential Updates (`updater-plus`)
 
-- Toggle **Launch at Login** in **Settings → General** to register
-  `dev.draki.spark` across macOS LaunchAgents, Windows Registry `Run`, and Linux
-  XDG `~/.config/autostart` with `--hidden` (`--minimized` also recognized) so
-  Spark starts silently in the background on sign-in.
-- Live OS registration reconciles automatically whenever Settings opens, while
-  any backend error messages strip local executable and home directory paths
-  before display.
-
-## Differential Updates (`updater-plus`)
-
-- Releases publish per-platform manifests (`update-manifest-{platform}.json`)
-  and FastCDC v2 `.blockmap` files alongside every installer—including
-  deterministic rsyncable `spark-macos-aarch64.app.tar.gz` bundles on macOS.
-- **Verified Baseline Cache**: Spark maintains a bounded 1-archive SHA-256
-  verified baseline cache under `<cache_dir>/spark/updates/baseline/` (or
-  `$SPARK_CONFIG_DIR/updates/baseline/`) so differential downloads patch cleanly
-  against the exact verified archive for your active version and platform.
-- **Zero-Shell Verification & Atomic Bundle Swap**: Downloads enforce HTTPS
-  GitHub release hosts across every redirect hop and verify SHA-256 + Ed25519
-  signatures (`SPARK_UPDATER_VERIFYING_KEY`). On macOS, `.app.tar.gz` updates
-  reject path/symlink traversal, verify `codesign` designated-requirement parity
-  against the running bundle, and atomically swap `Spark.app` in place (with
-  automatic rollback on failure).
+- **Launch at Login (`draki-plugin-autostart`)**: Registers `dev.draki.spark`
+  with `--hidden` across macOS LaunchAgents, Windows Registry `Run`, and Linux
+  XDG `~/.config/autostart`, redacting local filesystem paths from UI errors.
+- **Differential Updates**: Applies SHA-256 + Ed25519 verified FastCDC v2
+  `.blockmap` patches against a bounded 1-archive baseline cache
+  (`<cache_dir>/spark/updates/baseline/`), with `codesign`-verified atomic
+  `Spark.app` swaps on macOS.

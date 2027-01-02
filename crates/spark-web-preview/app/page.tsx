@@ -19,6 +19,15 @@ export default function SparkPreviewPage() {
 
   useShortcut('CmdOrCtrl+,', actions.toggleSettings, { allowInInput: true });
 
+  useShortcut('Tab', actions.cycleModeNext, {
+    allowInInput: true,
+    when: inLauncher.and(model.has_mode_pills),
+  });
+  useShortcut('Shift+Tab', actions.cycleModePrev, {
+    allowInInput: true,
+    when: inLauncher.and(model.has_mode_pills),
+  });
+
   useShortcut('ArrowDown', actions.moveDown, {
     allowInInput: true,
     repeat: true,
@@ -112,7 +121,7 @@ export default function SparkPreviewPage() {
     <Container class="w-full h-full bg-[#e9edf5] dark:bg-[#090b10] p-4">
       <Column class="w-full h-full items-center gap-3">
         <ContextBar />
-        <GpuiGlass class="w-[820px] h-[512px] rounded-[22px] bg-[#f7f8fa]/88 dark:bg-[#0e1118]/92 border border-white/70 dark:border-white/14 shadow-2xl overflow-hidden">
+        <GpuiGlass class="w-[820px] h-[516px] rounded-[22px] bg-[#f7f8fa]/88 dark:bg-[#0e1118]/92 border border-white/70 dark:border-white/14 shadow-2xl overflow-hidden">
           {model.show_settings.branch(<SettingsPanel />, <LauncherView />)}
         </GpuiGlass>
       </Column>

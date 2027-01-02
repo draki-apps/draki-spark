@@ -17,13 +17,14 @@ import { actions, model } from '../app/.draki/page.gen';
 import { geist, geistMono } from '../app/fonts';
 
 import { FOOTER_CHIP } from './classes';
+import { ModePills } from './context-switcher';
 import { PreviewPane } from './preview-pane';
 import { ResultList } from './result-list';
 
 export function LauncherView() {
   return (
     <Column class="w-full h-full">
-      <Row class="w-full px-4 py-3 items-center gap-2.5">
+      <Row class="w-full px-4 py-2.5 items-center gap-2.5">
         {model.trigger_label
           .isEmpty()
           .not()
@@ -115,17 +116,21 @@ export function LauncherView() {
           )}
       </Row>
 
+      <ModePills />
+
       <Container class="w-full h-[1px] bg-black/8 dark:bg-white/10" />
-      <Row class="w-full h-[412px]">
+      <Row class="w-full h-[386px]">
         <ResultList />
-        <Container class="w-[1px] h-[412px] bg-black/8 dark:bg-white/10" />
+        <Container class="w-[1px] h-[386px] bg-black/8 dark:bg-white/10" />
         <PreviewPane />
       </Row>
 
+      <Spacer />
+
       {/* Footer Action Slots (Alt+1..5 / Vim A S D F G) + Status */}
       <Container class="w-full h-[1px] bg-black/8 dark:bg-white/10" />
-      <Row class="w-full px-4 py-2.5 items-center gap-2">
-        <Container class="w-[260px] overflow-hidden">
+      <Row class="w-full px-4 py-2 items-center gap-2">
+        <Container class="w-[290px] overflow-hidden">
           <Text
             style={{ fontFamily: geistMono }}
             class="text-[10.5px] text-[#5a5c60] dark:text-[#8c93a6]"

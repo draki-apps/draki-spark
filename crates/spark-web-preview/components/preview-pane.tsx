@@ -5,14 +5,14 @@ import { geist, geistMono } from '../app/fonts';
 
 export function PreviewPane() {
   return (
-    <Container class="w-[453px] h-[412px] bg-black/[0.02] dark:bg-white/[0.02]">
+    <Container class="w-[453px] h-[386px] bg-black/[0.02] dark:bg-white/[0.02]">
       <Column class="w-full h-full">
         {model.breadcrumbs
           .isEmpty()
           .not()
           .branch(
             <Column class="w-full">
-              <Row class="w-full px-4 py-2 items-center gap-1">
+              <Row class="w-full px-4 py-1.5 items-center gap-1">
                 {model.breadcrumbs.each(crumb => (
                   <Row class="items-center gap-1">
                     <Button
@@ -35,7 +35,7 @@ export function PreviewPane() {
             <Container />,
           )}
 
-        <Row class="w-full px-4 pt-3.5 pb-2.5 items-center gap-3">
+        <Row class="w-full px-4 pt-3 pb-2 items-center gap-3">
           {model.preview_swatch
             .isEmpty()
             .not()
@@ -63,7 +63,7 @@ export function PreviewPane() {
         </Row>
         <Container class="w-full h-[1px] bg-black/6 dark:bg-white/8" />
 
-        <ScrollArea class="w-full h-[300px] p-4">
+        <ScrollArea class="w-full h-[278px] p-4">
           <Text
             style={{ fontFamily: geistMono }}
             class="text-[11.5px] text-[#1f2937] dark:text-[#d5dae6]"

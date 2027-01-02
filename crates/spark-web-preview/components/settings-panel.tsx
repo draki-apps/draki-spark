@@ -149,16 +149,16 @@ export function SettingsPanel() {
                   style={{ fontFamily: geist }}
                   class="text-[13px] font-semibold text-[#111318] dark:text-[#f4f5f8]"
                 >
-                  About This WebAssembly Preview (Draki v0.3.0)
+                  About This WebAssembly Preview (Draki GPUI 0.3)
                 </Text>
                 <Text
                   style={{ fontFamily: geist }}
                   class="text-[11px] text-[#5a5c60] dark:text-[#989fae]"
                 >
-                  Compiled ahead-of-time from Draki v0.3.0 TSX + pure-Rust
-                  engines (nucleo-matcher, numbat, crown, qrcode, embedded
-                  pinyin.bin) to wasm32-unknown-unknown using GPUI 0.3
-                  WebGPU/WebGL2.
+                  Compiled ahead-of-time from Draki TSX + pure-Rust engines
+                  (Stacked Context Switcher, Quick Notes, Quick AI BYOK +
+                  Ollama, WCAG Contrast, Numbat, Crown, qrcode &amp; pinyin.bin)
+                  to wasm32-unknown-unknown on WebGPU/WebGL2.
                 </Text>
               </Column>
             </Container>
@@ -215,7 +215,14 @@ export function SettingsPanel() {
                       style={{ fontFamily: geist }}
                       class="text-[13px] font-semibold text-[#111318] dark:text-[#f4f5f8]"
                     >
-                      Keyboard Flow &amp; Vim Leap
+                      Keyboard Flow, Context Ring &amp; Vim Leap
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
+                    >
+                      Tab / Shift+Tab Cycle active Stacked Context Switcher
+                      tools
                     </Text>
                     <Text
                       style={{ fontFamily: geistMono }}
@@ -228,7 +235,7 @@ export function SettingsPanel() {
                       style={{ fontFamily: geistMono }}
                       class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
                     >
-                      Enter Activate item, enter plugin, or toggle control
+                      Enter Activate item, capture note, or toggle control
                     </Text>
                     <Text
                       style={{ fontFamily: geistMono }}
@@ -240,19 +247,7 @@ export function SettingsPanel() {
                       style={{ fontFamily: geistMono }}
                       class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
                     >
-                      Esc Enter Vim NORMAL mode (disables query input)
-                    </Text>
-                    <Text
-                      style={{ fontFamily: geistMono }}
-                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                    >
-                      1 .. 9 (NORMAL) Leap directly to visible row 1..9
-                    </Text>
-                    <Text
-                      style={{ fontFamily: geistMono }}
-                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                    >
-                      A S D F G (NORMAL) Trigger footer action slots 1..5
+                      Esc Enter Vim NORMAL mode (1..9 leap, A..G footer actions)
                     </Text>
                     <Text
                       style={{ fontFamily: geistMono }}
@@ -276,16 +271,16 @@ export function SettingsPanel() {
                       style={{ fontFamily: geist }}
                       class="text-[13px] font-semibold text-[#111318] dark:text-[#f4f5f8]"
                     >
-                      Unified Offline Help Guides (/settings/help)
+                      External locales/*.json i18n &amp; Offline MDX Guides
                     </Text>
                     <Text
                       style={{ fontFamily: geist }}
                       class="text-[11px] text-[#5a5c60] dark:text-[#989fae]"
                     >
-                      Desktop Spark compiles 45 bilingual MDX guides directly
-                      into native GPUI under Settings -&gt; Help (/settings/help)
-                      covering every core capability and all 37 sandboxed
-                      wasm32-wasip2 plugins.
+                      Desktop Spark loads external locales/en.json &amp;
+                      locales/zh-CN.json catalogs via draki-plugin-i18n and
+                      bundles 45 offline MDX guides covering all core modules
+                      and 37 sandboxed wasm32-wasip2 plugins.
                     </Text>
                   </Column>
                 </Container>
@@ -295,16 +290,16 @@ export function SettingsPanel() {
                       style={{ fontFamily: geist }}
                       class="text-[13px] font-semibold text-[#111318] dark:text-[#f4f5f8]"
                     >
-                      3-OS Desktop Parity (macOS · Windows 10/11 · Linux GNOME)
+                      3-OS Parity, SQLite Frecency &amp; Keychain WebDAV Sync
                     </Text>
                     <Text
                       style={{ fontFamily: geist }}
                       class="text-[11px] text-[#5a5c60] dark:text-[#989fae]"
                     >
-                      Native 64x64 icons, Finder / Explorer / GNOME Files &amp;
-                      terminal CWD context, Keychain / Credential Manager /
-                      GNOME Keyring secrets, Launch at Login (--hidden), and
-                      updater-plus cached-baseline differential updates.
+                      0ms WAL SQLite frecency + 2-launch latches, Quick Notes
+                      conflict-safe Markdown WebDAV sync (HTTPS + OS Keychain),
+                      password-manager excluded clipboard OCR, and differential
+                      updates across macOS, Windows, and Linux GNOME.
                     </Text>
                   </Column>
                 </Container>

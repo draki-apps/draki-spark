@@ -13,14 +13,16 @@ real Rust crate (`crates/spark-web-preview`) built with **Draki 0.3.0** and
 
 ## What Compiles to WebAssembly
 
-| Component             | Real Rust Crate                                | Role in Browser Preview                                                              |
-| --------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------ |
-| UI Renderer           | `gpui = "=0.3.0"` + `draki-gpui-core`          | Single-threaded WebGPU/WebGL2 canvas (no COOP/COEP headers required on GitHub Pages) |
-| Fuzzy & Pinyin Search | `nucleo-matcher` + `spark-core/src/pinyin.bin` | Sub-millisecond fuzzy + 20,992-character Mandarin pinyin matching                    |
-| Calculator & Units    | `numbat`                                       | Inline math, physics units, and binary conversions (`100 km to miles`, `2^16`)       |
-| Cryptography          | `crown`                                        | Single-pass SHA-256, MD5, SHA-1, SHA-512, BLAKE2b-256, SM3 & Base64                  |
-| QR Code Engine        | `qrcode`                                       | Pure-Rust QR matrix synced to the simulated active browser tab                       |
-| Embedded Fonts        | `@fontsource/geist` + `@fontsource/geist-mono` | Bundled directly into GPUI's font database at codegen time                           |
+| Component                   | Real Rust Crate                                | Role in Browser Preview                                                                       |
+| --------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| UI & Stacked Context Deck   | `gpui = "=0.3.0"` + `draki-gpui-core`          | WebGPU/WebGL2 canvas + layered `Tab ⇄` sibling context switcher (no COOP/COEP headers needed) |
+| Fuzzy, Pinyin & Frecency    | `nucleo-matcher` + `spark-core/src/pinyin.bin` | 0ms fuzzy + 20,992-character Mandarin Pinyin matching (`wx`, `bj`, `llq`) + 2-launch latches  |
+| Quick Notes & `#tag` Filter | `spark-web-preview::engine::notes`             | Interactive `note`, `note #work`, and `note ship v0.4` Markdown scratchpad capture & preview  |
+| Quick AI (BYOK + Ollama)    | `spark-web-preview::engine::ai`                | Interactive `gpt summarize`, `gpt fix`, and `@ollama` local vs Keychain BYOK model routing    |
+| Calculator & Units          | `numbat`                                       | Inline math, `= 128 * 4`, physics units, and binary conversions (`100 km to miles`, `2^16`)   |
+| Color & WCAG 2.1 Contrast   | `spark-web-preview::engine::contrast`          | HEX/RGB/HSL/OKLCH swatches + WCAG 2.1 AA/AAA luminance contrast (`#1e293b vs #ffffff`)        |
+| Cryptography & QR           | `crown` + `qrcode`                             | Single-pass SHA-256, MD5, SHA-1, SHA-512, BLAKE2b-256, SM3, Base64 & pure-Rust QR matrices    |
+| Embedded Fonts              | `@fontsource/geist` + `@fontsource/geist-mono` | Bundled directly into GPUI's font database at codegen time                                    |
 
 ## Rebuilding Locally
 

@@ -1,8 +1,14 @@
 import { animate, createScope, spring } from 'animejs';
 import { useEffect, useRef, useState } from 'react';
 import { WORKFLOW_DECK } from '../../data/site';
+import { WORKFLOW_DECK_ZH } from '../../data/site-zh';
 
-export default function FannedWorkflowShowcase() {
+export default function FannedWorkflowShowcase({
+  locale = 'en',
+}: {
+  locale?: 'en' | 'zh';
+}) {
+  const deck = locale === 'zh' ? WORKFLOW_DECK_ZH : WORKFLOW_DECK;
   const [activeIndex, setActiveIndex] = useState(1);
   const [dealt, setDealt] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
@@ -104,8 +110,8 @@ export default function FannedWorkflowShowcase() {
 
   return (
     <div ref={rootRef} className="relative">
-      <div className="grid gap-4 lg:relative lg:block lg:h-[390px]">
-        {WORKFLOW_DECK.map((card, idx) => {
+      <div className="grid gap-4 lg:relative lg:block lg:h-[395px]">
+        {deck.map((card, idx) => {
           const isFront = idx === activeIndex;
           return (
             <button
@@ -120,10 +126,8 @@ export default function FannedWorkflowShowcase() {
               style={{
                 zIndex: isFront ? 30 : 20 - Math.abs(idx - activeIndex),
               }}
-              className={`w-full cursor-pointer rounded-2xl border p-6 text-left shadow-[0_28px_68px_-28px_rgba(0,0,0,0.9)] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-[#2b8cff] lg:absolute lg:top-8 lg:left-1/2 lg:-ml-[220px] lg:w-[440px] ${
-                isFront
-                  ? 'border-white/[0.18] bg-[#141824]'
-                  : 'border-white/[0.09] bg-[#10131c]/95 hover:border-white/[0.14]'
+              className={`sp-surface w-full cursor-pointer rounded-2xl p-6 text-left transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-[#1a73e8] lg:absolute lg:top-8 lg:left-1/2 lg:-ml-[220px] lg:w-[440px] ${
+                isFront ? 'ring-1 ring-[#2b8cff]/45' : 'opacity-95'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -133,12 +137,12 @@ export default function FannedWorkflowShowcase() {
                 >
                   {card.eyebrow}
                 </span>
-                <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[#98a1b6]">
-                  {card.rows.length} triggers
+                <span className="sp-inset sp-dim rounded-md px-2 py-0.5 font-mono text-[10px]">
+                  {card.rows.length} {locale === 'zh' ? '项触发词' : 'triggers'}
                 </span>
               </div>
 
-              <h3 className="mt-2.5 text-lg font-semibold tracking-[-0.02em] text-[#f5f7fc]">
+              <h3 className="sp-heading mt-2.5 text-lg font-semibold tracking-[-0.02em]">
                 {card.title}
               </h3>
 
@@ -146,23 +150,23 @@ export default function FannedWorkflowShowcase() {
                 {card.rows.map(row => (
                   <div
                     key={row.trigger}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#0b0e15] px-3 py-2.5"
+                    className="sp-inset flex items-center justify-between gap-3 rounded-xl px-3 py-2.5"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span
                         className="shrink-0 rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold"
                         style={{
-                          backgroundColor: `${card.accent}22`,
+                          backgroundColor: `${card.accent}20`,
                           color: card.accent,
                         }}
                       >
                         {row.trigger}
                       </span>
-                      <span className="truncate text-xs text-[#dce2f0]">
+                      <span className="sp-secondary truncate text-xs font-medium">
                         {row.title}
                       </span>
                     </div>
-                    <span className="shrink-0 font-mono text-[10.5px] text-[#7f889e]">
+                    <span className="sp-dim shrink-0 font-mono text-[10.5px]">
                       {row.meta}
                     </span>
                   </div>

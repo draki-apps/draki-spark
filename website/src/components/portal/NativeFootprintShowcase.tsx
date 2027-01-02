@@ -3,50 +3,54 @@ import { PLATFORM_DOWNLOADS, SPARK_RELEASE } from '../../data/site';
 
 const PLATFORM_SPECS = {
   macos: {
-    gpu: 'GPUI 0.3 · Metal',
+    gpu: 'GPUI 0.3 · Metal + locales/*.json i18n',
     context: 'Finder AppleScript + Terminal proc_pidinfo + Browser Tabs',
     ocr: 'Apple Vision (zh-Hans, zh-Hant, en-US) + PDFKit + Quick Look',
     security:
-      'Touch ID / Keychain ACL · Launch at Login · Atomic .app.tar.gz swap',
+      'Touch ID Keychain · HTTPS WebDAV Notes & Config · Atomic .app.tar.gz swap',
     blockmapBytes: '14.5 KB blockmap vs 27.2 MB signed .app.tar.gz',
     savingsPct: 82,
   },
   linux: {
-    gpu: 'GPUI 0.3 · Vulkan (GNOME Wayland & X11)',
+    gpu: 'GPUI 0.3 · Vulkan (GNOME Wayland & X11) + locales/*.json i18n',
     context: 'Nautilus FileManager1 + /proc/<pid>/cwd + CDP & Firefox mozLz40',
     ocr: 'Portal Screenshot/PickColor + Tesseract OCR + pdftoppm / rsvg-convert',
     security:
-      'GNOME Keyring (secret-tool) · Flatpak/Snap index · Launch at Login',
+      'GNOME Keyring (secret-tool) · HTTPS WebDAV Sync · Flatpak/Snap index',
     blockmapBytes: '23.3 KB blockmap vs 45.7 MB full DEB',
     savingsPct: 79,
   },
   windows: {
-    gpu: 'GPUI 0.3 · DirectX / Vulkan',
+    gpu: 'GPUI 0.3 · DirectX / Vulkan + locales/*.json i18n',
     context:
       'Explorer Shell.Application + Terminal PEB CWD + CDP & Firefox mozLz40',
     ocr: 'IShellItemImageFactory thumbnails + WinRT Windows.Media.Ocr + Win32 eyedropper',
     security:
-      'Win32 Credential Manager (advapi32) · DWM tiling · Launch at Login',
+      'Win32 Credential Manager (advapi32) · HTTPS WebDAV Sync · DWM tiling',
     blockmapBytes: '13.8 KB blockmap vs 26.1 MB NSIS installer',
     savingsPct: 84,
   },
 };
 
-export default function NativeFootprintShowcase() {
+export default function NativeFootprintShowcase({
+  locale = 'en',
+}: {
+  locale?: 'en' | 'zh';
+}) {
+  const zh = locale === 'zh';
   const [os, setOs] = useState<'macos' | 'linux' | 'windows'>('macos');
   const dl = PLATFORM_DOWNLOADS.find(p => p.id === os) ?? PLATFORM_DOWNLOADS[0];
   const spec = PLATFORM_SPECS[os];
 
   return (
     <div className="sp-surface overflow-hidden rounded-2xl">
-      {/* Embedded Platform Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#141722] px-4 py-3 sm:px-5">
-        <span className="font-mono text-xs text-[#dce2f0]">
+      <div className="sp-card-header flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+        <span className="sp-secondary font-mono text-xs font-medium">
           Release {SPARK_RELEASE.tag} · {dl.arch}
         </span>
 
         <div
-          className="inline-flex rounded-xl border border-white/[0.08] bg-[#0c0e14] p-1"
+          className="sp-inset inline-flex rounded-xl p-1"
           role="tablist"
           aria-label="Target operating system"
         >
@@ -60,9 +64,7 @@ export default function NativeFootprintShowcase() {
               aria-controls="sp-os-tabpanel"
               onClick={() => setOs(p.id)}
               className={`cursor-pointer rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
-                p.id === os
-                  ? 'bg-[#2b8cff] text-white'
-                  : 'text-[#9ea4b8] hover:text-white'
+                p.id === os ? 'bg-[#1a73e8] text-white' : 'sp-muted'
               }`}
             >
               {p.name}
@@ -79,63 +81,66 @@ export default function NativeFootprintShowcase() {
       >
         <div className="space-y-3">
           {[
-            { label: 'Renderer', value: spec.gpu },
-            { label: 'Context Engine', value: spec.context },
-            { label: 'Preview & OCR', value: spec.ocr },
-            { label: 'Security & Sync', value: spec.security },
+            { label: zh ? '渲染与国际化' : 'Renderer & i18n', value: spec.gpu },
+            {
+              label: zh ? '前台上下文引擎' : 'Context Engine',
+              value: spec.context,
+            },
+            { label: zh ? '预览与离线 OCR' : 'Preview & OCR', value: spec.ocr },
+            {
+              label: zh ? '密钥链与 WebDAV 同步' : 'Security & WebDAV Sync',
+              value: spec.security,
+            },
           ].map(item => (
-            <div
-              key={item.label}
-              className="rounded-xl border border-white/[0.06] bg-[#0b0e15] px-3.5 py-2.5"
-            >
-              <div className="font-mono text-[10.5px] uppercase tracking-wider text-[#6f7890]">
+            <div key={item.label} className="sp-inset rounded-xl px-3.5 py-2.5">
+              <div className="sp-dim font-mono text-[10.5px] uppercase tracking-wider">
                 {item.label}
               </div>
-              <div className="mt-1 text-xs leading-relaxed text-[#e2e6f3]">
+              <div className="sp-secondary mt-1 text-xs leading-relaxed">
                 {item.value}
               </div>
             </div>
           ))}
         </div>
 
-        <div className="flex flex-col justify-between gap-4 rounded-xl border border-white/[0.07] bg-[#0b0e15] p-4">
+        <div className="sp-inset flex flex-col justify-between gap-4 rounded-xl p-4">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="font-mono text-[11px] font-semibold text-[#6ee7b7]">
-                DIFFERENTIAL UPDATER
+              <span className="sp-eyebrow-emerald font-mono text-[11px] font-semibold">
+                {zh ? '差分增量更新' : 'DIFFERENTIAL UPDATER'}
               </span>
-              <span className="sp-tabular font-mono text-sm font-semibold text-white">
+              <span className="sp-heading sp-tabular font-mono text-sm font-semibold">
                 -{spec.savingsPct}%
               </span>
             </div>
 
-            <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.07]">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/[0.07]">
               <div
-                className="h-full rounded-full bg-[#2b8cff] transition-all duration-300"
+                className="h-full rounded-full bg-[#1a73e8] transition-all duration-300"
                 style={{ width: `${100 - spec.savingsPct}%` }}
               />
             </div>
 
-            <p className="sp-tabular font-mono text-[11px] text-[#8f98ae]">
+            <p className="sp-dim sp-tabular font-mono text-[11px]">
               {spec.blockmapBytes}
             </p>
           </div>
 
-          <div className="space-y-2 border-t border-white/[0.07] pt-3">
-            <div className="font-mono text-[10.5px] uppercase tracking-wider text-[#6f7890]">
-              Shipped Packages
+          <div className="sp-divider space-y-2 border-t pt-3">
+            <div className="sp-dim font-mono text-[10.5px] uppercase tracking-wider">
+              {zh ? '官方安装包' : 'Shipped Packages'}
             </div>
             <div className="space-y-1.5">
               {dl.assets.map(asset => (
                 <a
                   key={asset.filename}
                   href={`${SPARK_RELEASE.downloadBase}/${asset.filename}`}
-                  className="flex items-center justify-between rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5 text-xs text-[#dce2f0] no-underline transition-colors hover:border-[#2b8cff]/45 hover:bg-[#2b8cff]/12"
+                  className="sp-surface sp-secondary flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs no-underline transition-colors hover:border-[#1a73e8]/50"
                 >
                   <span className="truncate font-mono text-[11px]">
                     {asset.filename}
                   </span>
-                  <span className="sp-tabular ml-2 shrink-0 font-mono text-[10.5px] text-[#8f98ae]">
+                  <span className="sp-dim sp-tabular ml-2 shrink-0 font-mono text-[10.5px]">
                     {asset.size}
                   </span>
                 </a>

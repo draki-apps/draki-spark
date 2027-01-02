@@ -1,10 +1,11 @@
 use super::PreviewItem;
+use super::contrast::contrast_ratio;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Rgb {
-    r: u8,
-    g: u8,
-    b: u8,
+    pub(super) r: u8,
+    pub(super) g: u8,
+    pub(super) b: u8,
 }
 
 pub(super) fn parse_color(input: &str, allow_bare_hex: bool) -> Option<Rgb> {
@@ -44,15 +45,15 @@ pub(super) fn parse_hex_rgb(hex: &str) -> Option<Rgb> {
     }
     match hex.len() {
         3 => {
-            let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
-            let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
-            let b = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+            let r = u8::from_str_radix(hex.get(0..1)?, 16).ok()? * 17;
+            let g = u8::from_str_radix(hex.get(1..2)?, 16).ok()? * 17;
+            let b = u8::from_str_radix(hex.get(2..3)?, 16).ok()? * 17;
             Some(Rgb { r, g, b })
         }
         6 => {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            let r = u8::from_str_radix(hex.get(0..2)?, 16).ok()?;
+            let g = u8::from_str_radix(hex.get(2..4)?, 16).ok()?;
+            let b = u8::from_str_radix(hex.get(4..6)?, 16).ok()?;
             Some(Rgb { r, g, b })
         }
         _ => None,
@@ -98,6 +99,7 @@ pub(super) fn named_color(name: &str) -> Option<Rgb> {
     let (r, g, b) = match name {
         "white" => (255, 255, 255),
         "black" => (0, 0, 0),
+        "slate" => (30, 41, 59),
         "gray" | "grey" => (128, 128, 128),
         "red" => (239, 68, 68),
         "blue" => (43, 140, 255),
@@ -121,8 +123,18 @@ pub(super) fn color_items(c: &Rgb, base_score: i64) -> Vec<PreviewItem> {
     let hsl = format!("hsl({h:.0}, {s:.0}%, {l:.0}%)");
     let (ok_l, ok_c, ok_h) = rgb_to_oklch(*c);
     let oklch = format!("oklch({ok_l:.3} {ok_c:.3} {ok_h:.1})");
-    let preview =
-        format!("Swatch: {hex}\n\nHEX:   {hex}\nRGB:   {rgb}\nHSL:   {hsl}\nOKLCH: {oklch}");
+    let vs_white = contrast_ratio(
+        *c,
+        Rgb {
+            r: 255,
+            g: 255,
+            b: 255,
+        },
+    );
+    let vs_dark = contrast_ratio(*c, Rgb { r: 9, g: 11, b: 16 });
+    let preview = format!(
+        "Swatch: {hex}\n\nHEX:   {hex}\nRGB:   {rgb}\nHSL:   {hsl}\nOKLCH: {oklch}\n\nWCAG Contrast:\n  vs #FFFFFF: {vs_white:.2}:1\n  vs #090B10: {vs_dark:.2}:1\n  Tip: Try `{hex} vs #ffffff`"
+    );
     [
         ("HEX", hex.clone()),
         ("RGB", rgb),
@@ -142,7 +154,7 @@ pub(super) fn color_items(c: &Rgb, base_score: i64) -> Vec<PreviewItem> {
         payload: val.clone(),
         copy_text: val,
         preview_title: format!("Color {hex}"),
-        preview_subtitle: "HEX · RGB · HSL · OKLCH".to_string(),
+        preview_subtitle: "HEX · RGB · HSL · OKLCH · WCAG".to_string(),
         preview_body: preview.clone(),
         preview_path: String::new(),
         control_kind: String::new(),
@@ -184,18 +196,19 @@ pub(super) fn rgb_to_hsl(c: Rgb) -> (f64, f64, f64) {
     (h, s * 100.0, l * 100.0)
 }
 
-pub(super) fn rgb_to_oklch(c: Rgb) -> (f64, f64, f64) {
-    pub(super) fn to_linear(ch: u8) -> f64 {
-        let v = f64::from(ch) / 255.0;
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
+pub(super) fn srgb_channel_linear(ch: u8) -> f64 {
+    let v = f64::from(ch) / 255.0;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
     }
-    let r = to_linear(c.r);
-    let g = to_linear(c.g);
-    let b = to_linear(c.b);
+}
+
+pub(super) fn rgb_to_oklch(c: Rgb) -> (f64, f64, f64) {
+    let r = srgb_channel_linear(c.r);
+    let g = srgb_channel_linear(c.g);
+    let b = srgb_channel_linear(c.b);
     let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
     let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
     let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();

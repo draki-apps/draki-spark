@@ -20,7 +20,7 @@ export function ContextBar() {
   const theme = useTheme();
   return (
     <Container class="w-[820px] px-3 py-2 rounded-2xl bg-white/75 dark:bg-[#12151f]/90 border border-black/8 dark:border-white/10">
-      <Column class="w-full gap-2">
+      <Column class="w-full gap-1.5">
         <Row class="w-full items-center gap-1.5">
           <Text
             style={{ fontFamily: geistMono }}
@@ -138,31 +138,61 @@ export function ContextBar() {
           >
             TRY
           </Text>
+          <Button onClick={actions.runPreset('note #work')} class={PRESET_CHIP}>
+            <Text
+              style={{ fontFamily: geistMono }}
+              class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
+            >
+              note #work
+            </Text>
+          </Button>
           <Button
-            onClick={actions.runPreset('100 km to miles')}
+            onClick={actions.runPreset('note ship v0.4')}
             class={PRESET_CHIP}
           >
             <Text
               style={{ fontFamily: geistMono }}
               class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
             >
-              100 km to mi
+              note ship v0.4
             </Text>
           </Button>
-          <Button onClick={actions.runPreset('#2b8cff')} class={PRESET_CHIP}>
+          <Button
+            onClick={actions.runPreset('gpt summarize')}
+            class={PRESET_CHIP}
+          >
             <Text
               style={{ fontFamily: geistMono }}
               class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
             >
-              #2b8cff
+              gpt summarize
             </Text>
           </Button>
-          <Button onClick={actions.runPreset('hash spark')} class={PRESET_CHIP}>
+          <Button onClick={actions.runPreset('gpt fix')} class={PRESET_CHIP}>
             <Text
               style={{ fontFamily: geistMono }}
               class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
             >
-              hash spark
+              gpt fix
+            </Text>
+          </Button>
+          <Button onClick={actions.runPreset('= 128 * 4')} class={PRESET_CHIP}>
+            <Text
+              style={{ fontFamily: geistMono }}
+              class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
+            >
+              = 128 * 4
+            </Text>
+          </Button>
+          <Button
+            onClick={actions.runPreset('#1e293b vs #ffffff')}
+            class={PRESET_CHIP}
+          >
+            <Text
+              style={{ fontFamily: geistMono }}
+              class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
+            >
+              #1e293b vs #fff
             </Text>
           </Button>
           <Button
@@ -173,7 +203,7 @@ export function ContextBar() {
               style={{ fontFamily: geistMono }}
               class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
             >
-              ~/projects/spark/
+              ~/spark/
             </Text>
           </Button>
           <Button onClick={actions.runPreset('sys ')} class={PRESET_CHIP}>
@@ -182,46 +212,6 @@ export function ContextBar() {
               class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
             >
               sys
-            </Text>
-          </Button>
-          <Button onClick={actions.runPreset('tab ')} class={PRESET_CHIP}>
-            <Text
-              style={{ fontFamily: geistMono }}
-              class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
-            >
-              tab
-            </Text>
-          </Button>
-          <Button onClick={actions.runPreset('otp ')} class={PRESET_CHIP}>
-            <Text
-              style={{ fontFamily: geistMono }}
-              class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
-            >
-              otp
-            </Text>
-          </Button>
-          <Button onClick={actions.runPreset('qr ')} class={PRESET_CHIP}>
-            <Text
-              style={{ fontFamily: geistMono }}
-              class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
-            >
-              qr
-            </Text>
-          </Button>
-          <Button onClick={actions.runPreset('jwt ')} class={PRESET_CHIP}>
-            <Text
-              style={{ fontFamily: geistMono }}
-              class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
-            >
-              jwt
-            </Text>
-          </Button>
-          <Button onClick={actions.runPreset('dk ')} class={PRESET_CHIP}>
-            <Text
-              style={{ fontFamily: geistMono }}
-              class="text-[10px] text-[#1d2025] dark:text-[#d7dbe6]"
-            >
-              dk
             </Text>
           </Button>
           <Button onClick={actions.runPreset('wx')} class={PRESET_CHIP}>

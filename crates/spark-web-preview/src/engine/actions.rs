@@ -94,6 +94,24 @@ impl PreviewEngine {
 
     pub fn execute_custom(&mut self, action: &str, payload: &str) -> String {
         match action {
+            "create_note" => self.create_quick_note(payload),
+            "set_ai_model" => {
+                self.active_ai_model = payload.to_string();
+                format!("Default Quick AI model set to {payload}")
+            }
+            "launch_app" => {
+                let (id, title) = payload.split_once('|').unwrap_or((payload, payload));
+                let count = self
+                    .launch_counts
+                    .entry(id.to_string())
+                    .and_modify(|c| *c = c.saturating_add(1))
+                    .or_insert(1);
+                if *count >= 2 {
+                    format!("Launched {title} (SQLite frecency latched {count}x)")
+                } else {
+                    format!("Launched {title} (frecency recorded)")
+                }
+            }
             "update_dep" => {
                 self.updated_deps.insert(payload.to_string());
                 format!("Updated {payload} in ~/projects/spark/Cargo.toml")

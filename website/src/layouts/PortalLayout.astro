@@ -8,32 +8,52 @@ interface Props {
   title: string;
   description: string;
   currentPath?: string;
+  locale?: 'en' | 'zh';
 }
 
-const { title, description, currentPath = '/' } = Astro.props;
+const { title, description, currentPath = '/', locale = 'en' } = Astro.props;
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang={locale === 'zh' ? 'zh-CN' : 'en'}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#09090b" />
+    <meta name="color-scheme" content="dark light" />
     <meta name="description" content={description} />
     <link rel="icon" type="image/svg+xml" href={withBase('/favicon.svg')} />
     <title>{title}</title>
+    <script is:inline>
+      (() => {
+        try {
+          const saved = localStorage.getItem('starlight-theme');
+          const prefersLight =
+            window.matchMedia &&
+            window.matchMedia('(prefers-color-scheme: light)').matches;
+          const theme =
+            saved === 'light' || saved === 'dark'
+              ? saved
+              : prefersLight
+                ? 'light'
+                : 'dark';
+          document.documentElement.dataset.theme = theme;
+        } catch {
+          document.documentElement.dataset.theme = 'dark';
+        }
+      })();
+    </script>
   </head>
-  <body class="bg-[#09090b] text-[#f4f4f6] antialiased selection:bg-[#2b8cff]/35">
+  <body class="antialiased selection:bg-[#2b8cff]/30">
     <a
       href="#main-content"
-      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[#2b8cff] focus:px-3.5 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:no-underline focus:shadow-lg"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[#1a73e8] focus:px-3.5 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:no-underline focus:shadow-lg"
     >
-      Skip to main content
+      {locale === 'zh' ? '跳转到主要内容' : 'Skip to main content'}
     </a>
-    <PortalHeader currentPath={currentPath} />
+    <PortalHeader currentPath={currentPath} locale={locale} />
     <main id="main-content">
       <slot />
     </main>
-    <PortalFooter />
+    <PortalFooter locale={locale} />
   </body>
 </html>

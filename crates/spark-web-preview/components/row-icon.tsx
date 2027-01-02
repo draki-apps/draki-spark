@@ -17,6 +17,7 @@ import { HexagonIcon } from '@phosphor-icons/react/dist/ssr/Hexagon';
 import { LinkSimpleIcon } from '@phosphor-icons/react/dist/ssr/LinkSimple';
 import { MonitorIcon } from '@phosphor-icons/react/dist/ssr/Monitor';
 import { MoonIcon } from '@phosphor-icons/react/dist/ssr/Moon';
+import { NotePencilIcon } from '@phosphor-icons/react/dist/ssr/NotePencil';
 import { PackageIcon } from '@phosphor-icons/react/dist/ssr/Package';
 import { PaletteIcon } from '@phosphor-icons/react/dist/ssr/Palette';
 import { PlugsConnectedIcon } from '@phosphor-icons/react/dist/ssr/PlugsConnected';
@@ -41,134 +42,139 @@ export function RowIcon(row: DisplayRowExpr) {
       />,
       <Container class={ICON_TILE}>
         {row.icon_key
-          .eq('folder')
+          .eq('note')
           .branch(
-            <FolderIcon className="size-4 text-[#f59e0b]" />,
+            <NotePencilIcon className="size-4 text-[#f59e0b]" />,
             row.icon_key
-              .eq('file-code')
+              .eq('folder')
               .branch(
-                <FileCodeIcon className="size-4 text-[#38bdf8]" />,
+                <FolderIcon className="size-4 text-[#f59e0b]" />,
                 row.icon_key
-                  .eq('file-text')
+                  .eq('file-code')
                   .branch(
-                    <FileTextIcon className="size-4 text-[#94a3b8]" />,
+                    <FileCodeIcon className="size-4 text-[#38bdf8]" />,
                     row.icon_key
-                      .eq('archive')
+                      .eq('file-text')
                       .branch(
-                        <FileZipIcon className="size-4 text-[#f97316]" />,
+                        <FileTextIcon className="size-4 text-[#94a3b8]" />,
                         row.icon_key
-                          .eq('calculator')
+                          .eq('archive')
                           .branch(
-                            <CalculatorIcon className="size-4 text-[#2b8cff]" />,
+                            <FileZipIcon className="size-4 text-[#f97316]" />,
                             row.icon_key
-                              .eq('hash')
+                              .eq('calculator')
                               .branch(
-                                <HashIcon className="size-4 text-[#a78bfa]" />,
+                                <CalculatorIcon className="size-4 text-[#2b8cff]" />,
                                 row.icon_key
-                                  .eq('palette')
+                                  .eq('hash')
                                   .branch(
-                                    <PaletteIcon className="size-4 text-[#ec4899]" />,
+                                    <HashIcon className="size-4 text-[#a78bfa]" />,
                                     row.icon_key
-                                      .eq('text-aa')
+                                      .eq('palette')
                                       .branch(
-                                        <TextAaIcon className="size-4 text-[#06b6d4]" />,
+                                        <PaletteIcon className="size-4 text-[#ec4899]" />,
                                         row.icon_key
-                                          .eq('qrcode')
+                                          .eq('text-aa')
                                           .branch(
-                                            <QrCodeIcon className="size-4 text-[#374151] dark:text-[#e2e8f0]" />,
+                                            <TextAaIcon className="size-4 text-[#06b6d4]" />,
                                             row.icon_key
-                                              .eq('browser')
+                                              .eq('qrcode')
                                               .branch(
-                                                <BrowserIcon className="size-4 text-[#38bdf8]" />,
+                                                <QrCodeIcon className="size-4 text-[#374151] dark:text-[#e2e8f0]" />,
                                                 row.icon_key
-                                                  .eq('link')
+                                                  .eq('browser')
                                                   .branch(
-                                                    <LinkSimpleIcon className="size-4 text-[#34d399]" />,
+                                                    <BrowserIcon className="size-4 text-[#38bdf8]" />,
                                                     row.icon_key
-                                                      .eq('shield')
+                                                      .eq('link')
                                                       .branch(
-                                                        <ShieldCheckIcon className="size-4 text-[#10b981]" />,
+                                                        <LinkSimpleIcon className="size-4 text-[#34d399]" />,
                                                         row.icon_key
-                                                          .eq('certificate')
+                                                          .eq('shield')
                                                           .branch(
-                                                            <CertificateIcon className="size-4 text-[#fbbf24]" />,
+                                                            <ShieldCheckIcon className="size-4 text-[#10b981]" />,
                                                             row.icon_key
-                                                              .eq('docker')
+                                                              .eq('certificate')
                                                               .branch(
-                                                                <CubeIcon className="size-4 text-[#0ea5e9]" />,
+                                                                <CertificateIcon className="size-4 text-[#fbbf24]" />,
                                                                 row.icon_key
-                                                                  .eq(
-                                                                    'kubernetes',
-                                                                  )
+                                                                  .eq('docker')
                                                                   .branch(
-                                                                    <HexagonIcon className="size-4 text-[#3b82f6]" />,
+                                                                    <CubeIcon className="size-4 text-[#0ea5e9]" />,
                                                                     row.icon_key
                                                                       .eq(
-                                                                        'network',
+                                                                        'kubernetes',
                                                                       )
                                                                       .branch(
-                                                                        <PlugsConnectedIcon className="size-4 text-[#f43f5e]" />,
+                                                                        <HexagonIcon className="size-4 text-[#3b82f6]" />,
                                                                         row.icon_key
                                                                           .eq(
-                                                                            'terminal',
+                                                                            'network',
                                                                           )
                                                                           .branch(
-                                                                            <TerminalWindowIcon className="size-4 text-[#22c55e]" />,
+                                                                            <PlugsConnectedIcon className="size-4 text-[#f43f5e]" />,
                                                                             row.icon_key
                                                                               .eq(
-                                                                                'clipboard',
+                                                                                'terminal',
                                                                               )
                                                                               .branch(
-                                                                                <ClipboardTextIcon className="size-4 text-[#22c55e]" />,
+                                                                                <TerminalWindowIcon className="size-4 text-[#22c55e]" />,
                                                                                 row.icon_key
                                                                                   .eq(
-                                                                                    'package',
+                                                                                    'clipboard',
                                                                                   )
                                                                                   .branch(
-                                                                                    <PackageIcon className="size-4 text-[#fb923c]" />,
+                                                                                    <ClipboardTextIcon className="size-4 text-[#22c55e]" />,
                                                                                     row.icon_key
                                                                                       .eq(
-                                                                                        'moon',
+                                                                                        'package',
                                                                                       )
                                                                                       .branch(
-                                                                                        <MoonIcon className="size-4 text-[#818cf8]" />,
+                                                                                        <PackageIcon className="size-4 text-[#fb923c]" />,
                                                                                         row.icon_key
                                                                                           .eq(
-                                                                                            'monitor',
+                                                                                            'moon',
                                                                                           )
                                                                                           .branch(
-                                                                                            <MonitorIcon className="size-4 text-[#60a5fa]" />,
+                                                                                            <MoonIcon className="size-4 text-[#818cf8]" />,
                                                                                             row.icon_key
                                                                                               .eq(
-                                                                                                'sliders',
+                                                                                                'monitor',
                                                                                               )
                                                                                               .branch(
-                                                                                                <SlidersHorizontalIcon className="size-4 text-[#2b8cff]" />,
+                                                                                                <MonitorIcon className="size-4 text-[#60a5fa]" />,
                                                                                                 row.icon_key
                                                                                                   .eq(
-                                                                                                    'code',
+                                                                                                    'sliders',
                                                                                                   )
                                                                                                   .branch(
-                                                                                                    <CodeIcon className="size-4 text-[#38bdf8]" />,
+                                                                                                    <SlidersHorizontalIcon className="size-4 text-[#2b8cff]" />,
                                                                                                     row.icon_key
                                                                                                       .eq(
-                                                                                                        'gear',
+                                                                                                        'code',
                                                                                                       )
                                                                                                       .branch(
-                                                                                                        <GearSixIcon className="size-4 text-[#94a3b8]" />,
+                                                                                                        <CodeIcon className="size-4 text-[#38bdf8]" />,
                                                                                                         row.icon_key
                                                                                                           .eq(
-                                                                                                            'github',
+                                                                                                            'gear',
                                                                                                           )
                                                                                                           .branch(
-                                                                                                            <GithubLogoIcon className="size-4 text-[#111318] dark:text-[#e2e8f0]" />,
+                                                                                                            <GearSixIcon className="size-4 text-[#94a3b8]" />,
                                                                                                             row.icon_key
                                                                                                               .eq(
-                                                                                                                'globe',
+                                                                                                                'github',
                                                                                                               )
                                                                                                               .branch(
-                                                                                                                <GlobeIcon className="size-4 text-[#60a5fa]" />,
-                                                                                                                <SparkleIcon className="size-4 text-[#2b8cff]" />,
+                                                                                                                <GithubLogoIcon className="size-4 text-[#111318] dark:text-[#e2e8f0]" />,
+                                                                                                                row.icon_key
+                                                                                                                  .eq(
+                                                                                                                    'globe',
+                                                                                                                  )
+                                                                                                                  .branch(
+                                                                                                                    <GlobeIcon className="size-4 text-[#60a5fa]" />,
+                                                                                                                    <SparkleIcon className="size-4 text-[#2b8cff]" />,
+                                                                                                                  ),
                                                                                                               ),
                                                                                                           ),
                                                                                                       ),

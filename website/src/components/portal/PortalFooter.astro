@@ -3,98 +3,205 @@ import { SPARK_RELEASE } from '../../data/site';
 import { withBase } from '../../lib/urls';
 import BrandMark from '../BrandMark.astro';
 
-const footerColumns = [
-  {
-    title: 'Product',
-    links: [
-      { label: 'Overview', href: withBase('/') },
-      { label: 'Live Preview', href: withBase('/preview/') },
-      { label: `Download ${SPARK_RELEASE.tag}`, href: withBase('/download/') },
-      { label: 'WASM Sandbox', href: withBase('/docs/web-preview/') },
-    ],
-  },
-  {
-    title: 'Guides',
-    links: [
-      {
-        label: 'Install & Setup',
-        href: withBase('/docs/getting-started/install/'),
-      },
-      {
-        label: 'Vim & Shortcuts',
-        href: withBase('/docs/getting-started/shortcuts/'),
-      },
-      {
-        label: 'Files & Preview',
-        href: withBase('/docs/features/files-and-preview/'),
-      },
-      {
-        label: 'Context Providers',
-        href: withBase('/docs/features/context-providers/'),
-      },
-    ],
-  },
-  {
-    title: 'Architecture',
-    links: [
-      {
-        label: '37 WASM Plugins',
-        href: withBase('/docs/features/plugins/'),
-      },
-      {
-        label: 'WebDAV & TOTP',
-        href: withBase('/docs/features/sync-and-security/'),
-      },
-      {
-        label: 'Draki Framework',
-        href: SPARK_RELEASE.drakiUrl,
-        external: true,
-      },
-      { label: 'Releases', href: SPARK_RELEASE.releaseUrl, external: true },
-    ],
-  },
-  {
-    title: 'Community',
-    links: [
-      { label: 'GitHub Repo', href: SPARK_RELEASE.repoUrl, external: true },
-      {
-        label: 'Issue Tracker',
-        href: `${SPARK_RELEASE.repoUrl}/issues`,
-        external: true,
-      },
-      {
-        label: 'Changelog',
-        href: `${SPARK_RELEASE.repoUrl}/blob/main/CHANGELOG.md`,
-        external: true,
-      },
-      {
-        label: 'GPL-2.0 License',
-        href: `${SPARK_RELEASE.repoUrl}/blob/main/LICENSE`,
-        external: true,
-      },
-    ],
-  },
-];
+interface Props {
+  locale?: 'en' | 'zh';
+}
+
+const { locale = 'en' } = Astro.props;
+const prefix = locale === 'zh' ? '/zh' : '';
+
+const footerColumns =
+  locale === 'zh'
+    ? [
+        {
+          title: '产品',
+          links: [
+            { label: '产品概览', href: withBase('/zh/') },
+            { label: 'GPUI 在线预览', href: withBase('/zh/preview/') },
+            {
+              label: `下载 ${SPARK_RELEASE.tag}`,
+              href: withBase('/zh/download/'),
+            },
+            { label: 'WASM 沙箱架构', href: withBase('/docs/web-preview/') },
+          ],
+        },
+        {
+          title: '使用指南',
+          links: [
+            {
+              label: '安装与平台配置',
+              href: withBase('/docs/getting-started/install/'),
+            },
+            {
+              label: 'Vim Leap 与快捷键',
+              href: withBase('/docs/getting-started/shortcuts/'),
+            },
+            {
+              label: '文件浏览与分栏预览',
+              href: withBase('/docs/features/files-and-preview/'),
+            },
+            {
+              label: '前台上下文感知',
+              href: withBase('/docs/features/context-providers/'),
+            },
+          ],
+        },
+        {
+          title: '核心架构',
+          links: [
+            {
+              label: '37 个 WASM 插件',
+              href: withBase('/docs/features/plugins/'),
+            },
+            {
+              label: 'WebDAV 同步与密钥链',
+              href: withBase('/docs/features/sync-and-security/'),
+            },
+            {
+              label: 'Draki 框架',
+              href: SPARK_RELEASE.drakiUrl,
+              external: true,
+            },
+            {
+              label: '版本发布',
+              href: SPARK_RELEASE.releaseUrl,
+              external: true,
+            },
+          ],
+        },
+        {
+          title: '开源社区',
+          links: [
+            {
+              label: 'GitHub 仓库',
+              href: SPARK_RELEASE.repoUrl,
+              external: true,
+            },
+            {
+              label: '问题反馈',
+              href: `${SPARK_RELEASE.repoUrl}/issues`,
+              external: true,
+            },
+            {
+              label: '更新日志',
+              href: `${SPARK_RELEASE.repoUrl}/blob/main/CHANGELOG.md`,
+              external: true,
+            },
+            {
+              label: 'GPL-2.0 许可证',
+              href: `${SPARK_RELEASE.repoUrl}/blob/main/LICENSE`,
+              external: true,
+            },
+          ],
+        },
+      ]
+    : [
+        {
+          title: 'Product',
+          links: [
+            { label: 'Overview', href: withBase('/') },
+            { label: 'Live Preview', href: withBase('/preview/') },
+            {
+              label: `Download ${SPARK_RELEASE.tag}`,
+              href: withBase('/download/'),
+            },
+            { label: 'WASM Sandbox', href: withBase('/docs/web-preview/') },
+          ],
+        },
+        {
+          title: 'Guides',
+          links: [
+            {
+              label: 'Install & Setup',
+              href: withBase('/docs/getting-started/install/'),
+            },
+            {
+              label: 'Vim & Shortcuts',
+              href: withBase('/docs/getting-started/shortcuts/'),
+            },
+            {
+              label: 'Files & Preview',
+              href: withBase('/docs/features/files-and-preview/'),
+            },
+            {
+              label: 'Context Providers',
+              href: withBase('/docs/features/context-providers/'),
+            },
+          ],
+        },
+        {
+          title: 'Architecture',
+          links: [
+            {
+              label: '37 WASM Plugins',
+              href: withBase('/docs/features/plugins/'),
+            },
+            {
+              label: 'WebDAV & Keychain',
+              href: withBase('/docs/features/sync-and-security/'),
+            },
+            {
+              label: 'Draki Framework',
+              href: SPARK_RELEASE.drakiUrl,
+              external: true,
+            },
+            {
+              label: 'Releases',
+              href: SPARK_RELEASE.releaseUrl,
+              external: true,
+            },
+          ],
+        },
+        {
+          title: 'Community',
+          links: [
+            {
+              label: 'GitHub Repo',
+              href: SPARK_RELEASE.repoUrl,
+              external: true,
+            },
+            {
+              label: 'Issue Tracker',
+              href: `${SPARK_RELEASE.repoUrl}/issues`,
+              external: true,
+            },
+            {
+              label: 'Changelog',
+              href: `${SPARK_RELEASE.repoUrl}/blob/main/CHANGELOG.md`,
+              external: true,
+            },
+            {
+              label: 'GPL-2.0 License',
+              href: `${SPARK_RELEASE.repoUrl}/blob/main/LICENSE`,
+              external: true,
+            },
+          ],
+        },
+      ];
 ---
 
-<footer class="border-t border-white/[0.06] bg-[#09090b]">
+<footer class="sp-footer-shell">
   <div class="sp-container py-12 sm:py-16">
     <div class="grid gap-10 lg:grid-cols-[1.3fr_2.7fr] lg:gap-12">
       <div class="max-w-sm space-y-4">
         <a
-          href={withBase('/')}
-          class="inline-flex items-center gap-2.5 text-[#f4f4f6] no-underline"
+          href={withBase(prefix ? `${prefix}/` : '/')}
+          class="sp-heading inline-flex items-center gap-2.5 no-underline"
         >
           <BrandMark size={24} />
           <span class="text-[0.95rem] font-semibold tracking-[-0.02em]" translate="no">
             Spark
           </span>
         </a>
-        <p class="text-[0.84rem] leading-relaxed text-[#7c8194]">
-          Native GPUI desktop launcher built with Draki. Pure Rust speed, 37 toggleable WASM plugins, and macOS, Windows & Linux (GNOME) parity.
+        <p class="sp-muted text-[0.84rem] leading-relaxed">
+          {
+            locale === 'zh'
+              ? '基于 Draki 与原生 GPUI 构建的跨平台桌面启动器。0ms SQLite 频率检索、快速笔记 WebDAV 同步、本地 Ollama + BYOK AI，以及 37 个沙箱 WASM 插件。'
+              : 'Native GPUI desktop launcher built with Draki. 0ms SQLite frecency search, Quick Notes WebDAV sync, BYOK + Ollama AI, and 37 sandboxed WASM plugins across macOS, Windows & Linux (GNOME).'
+          }
         </p>
-        <p class="font-mono text-[0.72rem] text-[#585d70]">
-          macOS · Linux · Windows · WebAssembly
+        <p class="sp-dim font-mono text-[0.72rem]">
+          macOS · Windows · Linux (GNOME) · WebAssembly
         </p>
       </div>
 
@@ -102,7 +209,7 @@ const footerColumns = [
         {
           footerColumns.map(column => (
             <div class="space-y-3">
-              <h2 class="text-[0.8rem] font-medium text-[#d4d7e2]">{column.title}</h2>
+              <h2 class="sp-secondary text-[0.8rem] font-semibold">{column.title}</h2>
               <ul class="m-0 list-none space-y-2.5 p-0">
                 {column.links.map(link => (
                   <li>
@@ -110,7 +217,7 @@ const footerColumns = [
                       href={link.href}
                       target={link.external ? '_blank' : undefined}
                       rel={link.external ? 'noopener noreferrer' : undefined}
-                      class="text-[0.81rem] text-[#7c8194] no-underline transition-colors hover:text-[#eceef4]"
+                      class="sp-muted text-[0.81rem] no-underline transition-colors hover:underline"
                     >
                       {link.label}
                     </a>
@@ -123,10 +230,10 @@ const footerColumns = [
       </div>
     </div>
 
-    <div class="mt-10 flex flex-col gap-3 border-t border-white/[0.06] pt-6 text-[0.78rem] text-[#585d70] sm:mt-14 sm:flex-row sm:items-center sm:justify-between sm:pt-7">
+    <div class="sp-divider sp-dim mt-10 flex flex-col gap-3 border-t pt-6 text-[0.78rem] sm:mt-14 sm:flex-row sm:items-center sm:justify-between sm:pt-7">
       <p>GPL-2.0-only · Built with Astro, React, and Draki GPUI 0.3 WASM.</p>
-      <p class="font-mono text-[0.73rem] text-[#585d70]">
-        Zero Electron · Pure Rust GPUI
+      <p class="font-mono text-[0.73rem]">
+        Zero Electron · Pure Rust GPUI · locales/*.json i18n
       </p>
     </div>
   </div>

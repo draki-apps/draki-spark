@@ -1,5 +1,7 @@
-use super::{BreadcrumbDisplay, DisplayRow, FooterChipDisplay, PluginDisplay, State};
-use crate::engine::{FooterChip, PluginToggle};
+use super::{
+    BreadcrumbDisplay, DisplayRow, FooterChipDisplay, ModePillDisplay, PluginDisplay, State,
+};
+use crate::engine::{FooterChip, ModePillInfo, PluginToggle, truncate_chars};
 use crate::virtual_fs::BreadcrumbPart;
 
 impl State {
@@ -17,8 +19,27 @@ impl State {
             self.trigger_key.clear();
             self.trigger_label.clear();
             self.placeholder =
-                "Search apps, files, 100 km to mi, #2b8cff, hash spark, or `sys `...".to_string();
+                "Search apps, note #work, gpt summarize, = 128 * 4, #1e293b vs #ffffff..."
+                    .to_string();
         }
+
+        let pills: Vec<ModePillInfo> = self.engine.mode_pills_for(&self.query, &self.trigger_key);
+        self.has_mode_pills = pills.len() > 1;
+        self.has_three_mode_pills = pills.len() > 2;
+        self.mode_count_label = if self.has_mode_pills {
+            format!("{} tools", pills.len())
+        } else {
+            String::new()
+        };
+        self.mode_pills = pills
+            .into_iter()
+            .map(|p| ModePillDisplay {
+                id: p.id,
+                label: p.label,
+                target_query: p.target_query,
+                active: p.active,
+            })
+            .collect();
 
         self.raw_items = items;
         if self.raw_items.is_empty() {
@@ -28,6 +49,27 @@ impl State {
         }
         self.sync_view_rows();
         self.sync_plugins();
+    }
+
+    pub(super) fn apply_mode_pill(&mut self, pill: &ModePillDisplay) {
+        self.show_settings = false;
+        self.vim_normal = false;
+        self.query = pill.target_query.clone();
+        self.selected_idx = 0;
+        self.toast = format!("Context Tool -> {}", pill.label);
+        self.refresh();
+    }
+
+    pub(super) fn step_mode(&mut self, delta: isize) {
+        let len = self.mode_pills.len();
+        if len <= 1 {
+            return;
+        }
+        let cur = self.mode_pills.iter().position(|p| p.active).unwrap_or(0) as isize;
+        let next = (cur + delta).rem_euclid(len as isize) as usize;
+        if let Some(pill) = self.mode_pills.get(next).cloned() {
+            self.apply_mode_pill(&pill);
+        }
     }
 
     pub(super) fn sync_view_rows(&mut self) {
@@ -79,7 +121,7 @@ impl State {
             self.preview_title = "Spark Launcher".to_string();
             self.preview_subtitle = "No matching results".to_string();
             self.preview_body =
-                "Try `100 km to mi`, `#2b8cff`, `hash spark`, `~/projects/spark/`, `tab `, `sys `, or `wx`."
+                "Try `note #work`, `gpt summarize`, `= 128 * 4`, `#1e293b vs #ffffff`, `~/projects/spark/`, `sys `, or `wx`."
                     .to_string();
             self.preview_swatch.clear();
         }
@@ -150,16 +192,16 @@ impl State {
                 self.refresh();
             }
             "copy" => {
-                let mut chars = item.payload.chars();
-                let head: String = chars.by_ref().take(48).collect();
-                let preview = if chars.next().is_some() {
-                    format!("{head}...")
-                } else {
-                    item.payload.clone()
-                };
-                self.toast = format!("Copied: {preview}");
+                self.toast = format!("Copied: {}", truncate_chars(&item.payload, 48));
             }
-            "update_dep" | "docker_toggle" | "k8s_ctx" | "kill_port" | "zip_compress" => {
+            "create_note" => {
+                self.toast = self.engine.execute_custom("create_note", &item.payload);
+                self.query = "note ".to_string();
+                self.selected_idx = 0;
+                self.refresh();
+            }
+            "set_ai_model" | "launch_app" | "update_dep" | "docker_toggle" | "k8s_ctx"
+            | "kill_port" | "zip_compress" => {
                 self.toast = self
                     .engine
                     .execute_custom(&item.primary_action, &item.payload);

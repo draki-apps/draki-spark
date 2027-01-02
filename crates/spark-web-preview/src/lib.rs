@@ -15,6 +15,9 @@ pub fn wasm_main() {
 }
 
 #[cfg(test)]
+mod showcase_tests;
+
+#[cfg(test)]
 mod tests {
     use crate::engine::{DEMO_JWT, PreviewEngine, clean_url};
     use crate::generated::page_home;

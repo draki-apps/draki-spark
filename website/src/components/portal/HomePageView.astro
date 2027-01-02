@@ -1,0 +1,352 @@
+---
+import { FAQ_ITEMS, SPARK_RELEASE } from '../../data/site';
+import { FAQ_ITEMS_ZH } from '../../data/site-zh';
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import { withBase } from '../../lib/urls';
+import SparkWasmWorkbench from '../preview/SparkWasmWorkbench';
+import ContextHubShowcase from './ContextHubShowcase';
+import FannedWorkflowShowcase from './FannedWorkflowShowcase';
+import FlagshipPillars from './FlagshipPillars.astro';
+import KeyboardAndControlsShowcase from './KeyboardAndControlsShowcase';
+import NativeFootprintShowcase from './NativeFootprintShowcase';
+
+interface Props {
+  locale?: 'en' | 'zh';
+}
+
+const { locale = 'en' } = Astro.props;
+const zh = locale === 'zh';
+const prefix = zh ? '/zh' : '';
+const faqs = zh ? FAQ_ITEMS_ZH : FAQ_ITEMS;
+---
+
+<PortalLayout
+  title={
+    zh
+      ? 'Spark — 面向 macOS、Windows 与 Linux (GNOME) 的原生 GPUI 桌面启动器'
+      : 'Spark — Native GPUI Desktop Launcher for macOS, Windows & Linux'
+  }
+  description={
+    zh
+      ? '基于 Draki 与原生 GPUI 0.3 构建的跨平台桌面启动器：0ms SQLite 频率检索、快速笔记 WebDAV 同步、Quick AI (BYOK + 本地 Ollama)、37 个沙箱 WASM 插件与三端原生一致性。'
+      : 'Fast, minimalist Spotlight-class desktop launcher built with Draki and native GPUI. 0ms SQLite frecency search, Quick Notes WebDAV sync, Quick AI (BYOK + Ollama), and 37 sandboxed WASM plugins.'
+  }
+  currentPath={zh ? '/zh/' : '/'}
+  locale={locale}
+>
+  <div class="sp-seamless-canvas relative overflow-x-clip">
+    <div
+      class="sp-grid-backdrop pointer-events-none absolute inset-x-0 top-0 h-[560px]"
+      aria-hidden="true"
+    />
+
+    <!-- Section 1: Hero + Live GPUI WASM Stage -->
+    <section class="relative pt-9 pb-14 sm:pt-12 sm:pb-20">
+      <div class="sp-container">
+        <div class="mx-auto max-w-3xl text-center">
+          <p class="sp-animate-rise sp-eyebrow-blue font-mono text-[0.74rem] font-semibold tracking-[0.08em]">
+            {
+              zh
+                ? 'MACOS · WINDOWS · LINUX GNOME · GPUI 0.3 WEBASSEMBLY'
+                : 'MACOS · WINDOWS · LINUX GNOME · GPUI 0.3 WEBASSEMBLY'
+            }
+          </p>
+          <h1 class="sp-display sp-animate-rise sp-delay-1 sp-heading mt-3 text-[clamp(2.25rem,5.1vw,4.0rem)] leading-[1.06] font-semibold">
+            {
+              zh ? (
+                <>
+                  以原生 GPU 帧率
+                  <br />
+                  统御三端桌面生产力
+                </>
+              ) : (
+                <>
+                  Command every desktop
+                  <br />
+                  at 0ms native GPU speed
+                </>
+              )
+            }
+          </h1>
+          <p class="sp-animate-rise sp-delay-2 sp-muted mx-auto mt-4 max-w-2xl text-[0.98rem] leading-[1.68] sm:text-[1.05rem]">
+            {
+              zh
+                ? '基于 Draki 与原生 GPUI 构建的纯 Rust 启动器 — 零 Electron、0ms SQLite 频率与拼音检索、快速笔记 HTTPS WebDAV 同步、本地 Ollama + BYOK AI，以及 37 个可独立开关的沙箱 WASM 插件。'
+                : 'A pure-Rust Spotlight-class launcher built with Draki and GPUI — zero Electron, 0ms SQLite frecency & Pinyin search, Quick Notes HTTPS WebDAV sync, BYOK + Local Ollama AI, and 37 sandboxed WASM plugins across macOS, Windows, and Linux (GNOME).'
+            }
+          </p>
+          <div class="sp-animate-rise sp-delay-3 mt-6 flex flex-wrap items-center justify-center gap-3.5">
+            <a href={withBase(`${prefix}/download/`)} class="sp-btn-primary">
+              {zh ? `下载 ${SPARK_RELEASE.tag}` : `Download ${SPARK_RELEASE.tag}`}
+            </a>
+            <a href={withBase(`${prefix}/preview/`)} class="sp-btn-secondary">
+              {zh ? '打开 GPUI 在线沙箱' : 'Launch Live GPUI Preview'}
+            </a>
+          </div>
+        </div>
+
+        <div class="sp-animate-rise sp-delay-3 mt-8 sm:mt-10">
+          <SparkWasmWorkbench
+            client:load
+            baseUrl={import.meta.env.BASE_URL}
+            autoStart={false}
+            compact
+            locale={locale}
+          />
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: 6 Flagship Differentiators Grid -->
+    <section class="relative py-14 sm:py-20">
+      <div class="sp-container space-y-8">
+        <div class="max-w-2xl space-y-2.5" data-reveal>
+          <p class="sp-eyebrow-emerald font-mono text-[0.74rem] font-semibold tracking-[0.08em]">
+            {zh ? '核心架构差异化优势' : 'ARCHITECTURE DIFFERENTIATORS'}
+          </p>
+          <h2 class="sp-display sp-heading text-[clamp(1.85rem,3.4vw,2.75rem)] leading-[1.12] font-semibold">
+            {
+              zh
+                ? '本地优先、零延迟、三端架构完全对齐'
+                : 'Engineered for 0ms local latency and 3-OS parity'
+            }
+          </h2>
+        </div>
+
+        <div data-reveal data-reveal-delay="1">
+          <FlagshipPillars locale={locale} />
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: Context Providers & Stacked Switcher Hub -->
+    <section class="relative py-14 sm:py-22">
+      <div class="sp-container space-y-10">
+        <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-end" data-reveal>
+          <div class="max-w-2xl space-y-3">
+            <p class="sp-eyebrow-emerald font-mono text-[0.74rem] font-semibold tracking-[0.08em]">
+              {zh ? '前台上下文感知 + TAB ⇄ 层叠切换器' : 'CONTEXT PROVIDERS & STACKED TAB ⇄ DECK'}
+            </p>
+            <h2 class="sp-display sp-heading text-[clamp(1.85rem,3.5vw,2.85rem)] leading-[1.12] font-semibold">
+              {
+                zh
+                  ? '在敲击键盘前，已感知你的前台工作上下文'
+                  : 'Knows what is in front of you before you type'
+              }
+            </h2>
+            <p class="sp-muted text-[0.96rem] leading-[1.7]">
+              {
+                zh
+                  ? '无论在 Finder、Windows 资源管理器、GNOME Files、浏览器标签页、终端还是编辑器中呼出，当前选中文件、活动 URL 与工作目录都会流入对应工具环，按 Tab ⇄ 即可在层叠工具卡组间流畅切换。'
+                  : 'Summon Spark from Finder, File Explorer, GNOME Files, a live browser tab, your terminal, or an editor — selected files, active URLs, and working directories flow into the stacked Tab ⇄ context ring.'
+              }
+            </p>
+          </div>
+          <a
+            href={withBase('/docs/features/context-providers/')}
+            class="sp-btn-secondary shrink-0 self-start sm:self-auto"
+          >
+            {zh ? '上下文文档' : 'Context Docs'}
+          </a>
+        </div>
+
+        <div data-reveal data-reveal-delay="1">
+          <ContextHubShowcase client:visible locale={locale} />
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Core + 37 Sandboxed WASM Plugins (Fanned Deck) -->
+    <section class="relative py-14 sm:py-22">
+      <div class="sp-container space-y-12">
+        <div class="mx-auto max-w-2xl space-y-3 text-center" data-reveal>
+          <p class="sp-eyebrow-blue font-mono text-[0.74rem] font-semibold tracking-[0.08em]">
+            {zh ? '核心引擎 + 37 个 WASM 沙箱插件' : 'CORE ENGINE + 37 WASM PLUGINS'}
+          </p>
+          <h2 class="sp-display sp-heading text-[clamp(1.85rem,3.5vw,2.85rem)] leading-[1.12] font-semibold">
+            {
+              zh
+                ? '快速笔记、Quick AI、对比度校验与云运维集于一栏'
+                : 'Quick Notes, local AI, WCAG contrast & cloud ops in one bar'
+            }
+          </h2>
+        </div>
+
+        <div data-reveal data-reveal-delay="1">
+          <FannedWorkflowShowcase client:visible locale={locale} />
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: Vim Leap & Live Inline OS Controls -->
+    <section class="relative py-14 sm:py-22">
+      <div class="sp-container grid items-center gap-10 lg:grid-cols-[0.78fr_1.22fr] lg:gap-14">
+        <div class="space-y-4" data-reveal>
+          <p class="sp-eyebrow-amber font-mono text-[0.74rem] font-semibold tracking-[0.08em]">
+            {zh ? '全键盘流与行内系统控制' : 'KEYBOARD FLOW & INLINE CONTROLS'}
+          </p>
+          <h2 class="sp-display sp-heading text-[clamp(1.85rem,3.4vw,2.8rem)] leading-[1.12] font-semibold">
+            {
+              zh
+                ? 'Vim 数字行跳转，系统开关行内即拨即生效'
+                : 'Leap rows in Vim mode. Flip OS switches inline.'
+            }
+          </h2>
+          <p class="sp-muted text-[0.96rem] leading-[1.75]">
+            {
+              zh ? (
+                <>
+                  轻按 <code class="sp-code-chip">Esc</code> 进入 Normal 模式，用{' '}
+                  <code class="sp-code-chip">1–9</code> 瞬跳目标行，用{' '}
+                  <code class="sp-code-chip">Tab ⇄</code> 循环上下文工具，或按{' '}
+                  <code class="sp-code-chip">A S D F G</code> /{' '}
+                  <code class="sp-code-chip">Alt+1..5</code> 执行底部动作。无需关闭启动器即可行内切换深色模式、Wi-Fi、音量与防休眠。
+                </>
+              ) : (
+                <>
+                  Tap <code class="sp-code-chip">Esc</code> to leap with{' '}
+                  <code class="sp-code-chip">1–9</code>, cycle sibling context tools via{' '}
+                  <code class="sp-code-chip">Tab ⇄</code>, and fire footer actions with{' '}
+                  <code class="sp-code-chip">A S D F G</code> or{' '}
+                  <code class="sp-code-chip">Alt+1..5</code>. Toggle Dark Mode, Wi-Fi, Volume, Dock, and Keep Awake inline.
+                </>
+              )
+            }
+          </p>
+          <div class="pt-1">
+            <a
+              href={withBase('/docs/getting-started/shortcuts/')}
+              class="sp-eyebrow-blue inline-flex items-center gap-1.5 text-sm font-medium no-underline hover:underline"
+            >
+              {zh ? '查看完整快捷键手册 →' : 'Read full shortcut map →'}
+            </a>
+          </div>
+        </div>
+
+        <div data-reveal data-reveal-delay="1">
+          <KeyboardAndControlsShowcase client:visible locale={locale} />
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 6: 3-OS Native Footprint, WebDAV Sync & Differential Updates -->
+    <section class="relative py-14 sm:py-22">
+      <div class="sp-container space-y-10">
+        <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-end" data-reveal>
+          <div class="max-w-2xl space-y-3">
+            <p class="sp-eyebrow-blue font-mono text-[0.74rem] font-semibold tracking-[0.08em]">
+              {zh ? '三端原生 · 密钥链同步 · 差分更新' : '3-OS NATIVE · KEYCHAIN WEBDAV · DIFFERENTIAL'}
+            </p>
+            <h2 class="sp-display sp-heading text-[clamp(1.85rem,3.4vw,2.8rem)] leading-[1.12] font-semibold">
+              {
+                zh
+                  ? '三大桌面操作系统真正一致的原生二进制'
+                  : 'True native parity across macOS, Windows & Linux GNOME'
+              }
+            </h2>
+            <p class="sp-muted text-[0.96rem] leading-[1.7]">
+              {
+                zh
+                  ? '外部 locales/*.json 双语目录、HTTPS WebDAV 冲突安全笔记与配置同步、系统密钥链解锁、开机静默自启，以及基于校验基线缓存的 updater-plus 差分升级开箱即用。'
+                  : 'External locales/*.json catalogs, HTTPS WebDAV conflict-safe Markdown notes & config sync, Keychain / Credential Manager / GNOME Keyring unlock, Launch at Login, and differential updates.'
+              }
+            </p>
+          </div>
+          <a
+            href={withBase('/docs/features/sync-and-security/')}
+            class="sp-btn-secondary shrink-0 self-start sm:self-auto"
+          >
+            {zh ? '安全与同步架构' : 'Security Model'}
+          </a>
+        </div>
+
+        <div data-reveal data-reveal-delay="1">
+          <NativeFootprintShowcase client:visible locale={locale} />
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 7: FAQ + Closing CTA -->
+    <section class="relative pt-14 pb-24 sm:pt-20 sm:pb-28">
+      <div class="sp-container">
+        <div class="mx-auto max-w-3xl" data-reveal>
+          <div class="mb-8">
+            <p class="sp-eyebrow-blue font-mono text-[0.74rem] font-semibold tracking-[0.08em]">
+              FAQ
+            </p>
+            <h2 class="sp-display sp-heading mt-2.5 text-[clamp(1.65rem,3vw,2.25rem)] font-semibold">
+              {zh ? '安装前的关键技术解答' : 'Straight answers before you install'}
+            </h2>
+          </div>
+
+          <dl class="sp-divider divide-y border-y">
+            {
+              faqs.map(item => (
+                <div class="sp-divider grid gap-3 py-5 md:grid-cols-[0.95fr_1.25fr] md:gap-8">
+                  <dt class="sp-heading text-[0.94rem] leading-snug font-medium">
+                    {item.question}
+                  </dt>
+                  <dd class="sp-muted text-[0.9rem] leading-[1.7]">{item.answer}</dd>
+                </div>
+              ))
+            }
+          </dl>
+        </div>
+
+        <div class="mx-auto mt-20 max-w-2xl text-center sm:mt-24" data-reveal>
+          <h2 class="sp-display sp-heading text-[clamp(1.9rem,3.6vw,2.85rem)] leading-[1.12] font-semibold">
+            {
+              zh
+                ? '立即在浏览器体验 GPUI WASM 或安装原生客户端'
+                : 'Try Spark in your browser or install native today'
+            }
+          </h2>
+          <div class="mt-7 flex flex-wrap items-center justify-center gap-3.5">
+            <a href={withBase(`${prefix}/download/`)} class="sp-btn-primary">
+              {zh ? `下载 ${SPARK_RELEASE.tag}` : `Download ${SPARK_RELEASE.tag}`}
+            </a>
+            <a href={withBase(`${prefix}/preview/`)} class="sp-btn-secondary">
+              {zh ? '打开 GPUI WASM 预览' : 'Open GPUI WASM Preview'}
+            </a>
+            <a href={withBase('/docs/')} class="sp-btn-secondary">
+              {zh ? '阅读文档' : 'Read Docs'}
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script is:inline>
+    (() => {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const targets = Array.from(document.querySelectorAll('[data-reveal]'));
+      if (targets.length === 0) return;
+      document.documentElement.classList.add('sp-reveal-ready');
+      const reveal = el => el.classList.add('sp-revealed');
+      const checkVisible = () => {
+        const vh = window.innerHeight || 900;
+        for (const el of targets) {
+          if (el.classList.contains('sp-revealed')) continue;
+          if (el.getBoundingClientRect().top <= vh * 0.94) reveal(el);
+        }
+      };
+      if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver(
+          entries => {
+            for (const entry of entries) {
+              if (entry.isIntersecting) {
+                reveal(entry.target);
+                observer.unobserve(entry.target);
+              }
+            }
+          },
+          { threshold: 0.05, rootMargin: '0px 0px -24px 0px' },
+        );
+        for (const el of targets) observer.observe(el);
+      }
+      checkVisible();
+      window.addEventListener('scroll', checkVisible, { passive: true });
+    })();
+  </script>
+</PortalLayout>

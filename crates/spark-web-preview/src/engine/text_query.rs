@@ -1,5 +1,6 @@
 use super::casefmt::{capitalize, split_words, to_camel, to_pascal};
 use super::color::{color_items, parse_color};
+use super::contrast::{contrast_items, parse_contrast_pair};
 use super::controls::strip_prefix_ci;
 use super::hashing::{base64_decode, base64_encode, digest_all, format_digests, hash_row};
 use super::qr::{clean_url, render_qr_ascii};
@@ -9,13 +10,13 @@ use crate::virtual_fs::{self, VirtualEntry};
 impl PreviewEngine {
     pub(super) fn query_files(&self, raw: &str) -> Vec<PreviewItem> {
         let (dir_path, leaf) = virtual_fs::normalize_browse_query(raw);
-        let lower_leaf = leaf.to_ascii_lowercase();
+        let lower_leaf = leaf.to_lowercase();
         let mut matches: Vec<&VirtualEntry> = self
             .entries
             .iter()
             .filter(|e| {
                 e.parent == dir_path
-                    && (lower_leaf.is_empty() || e.name.to_ascii_lowercase().contains(&lower_leaf))
+                    && (lower_leaf.is_empty() || e.name.to_lowercase().contains(&lower_leaf))
             })
             .collect();
         matches.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
@@ -146,22 +147,25 @@ impl PreviewEngine {
         } else {
             trimmed
         };
+        if let Some((fg, bg)) = parse_contrast_pair(target, allow_bare) {
+            return contrast_items(fg, bg, 9_700);
+        }
         if let Some(parsed) = parse_color(target, allow_bare) {
             return color_items(&parsed, 9_500);
         }
         vec![PreviewItem {
             id: "color:hint".to_string(),
-            title: "Try #2b8cff, 0xfff, white, coral, or rgb(99, 102, 241)".to_string(),
-            subtitle: "Supports HEX, 0x, CSS named colors, RGB, and HSL".to_string(),
+            title: "Try #2b8cff, #1e293b vs #ffffff, or rgb(99, 102, 241)".to_string(),
+            subtitle: "Supports HEX, 0x, CSS named colors, RGB, HSL & WCAG 2.1 contrast".to_string(),
             badge: "Color".to_string(),
             icon_key: "palette".to_string(),
             swatch_hex: "#2B8CFF".to_string(),
             primary_action: "preset".to_string(),
-            payload: "color #2b8cff".to_string(),
+            payload: "#1e293b vs #ffffff".to_string(),
             copy_text: "#2B8CFF".to_string(),
-            preview_title: "Color Converter".to_string(),
-            preview_subtitle: "Live swatch & format conversions".to_string(),
-            preview_body: "Supported inputs:\n  #2b8cff   #fff   0xff6b35\n  white   gray   coral   indigo   emerald\n  rgb(43, 140, 255)   hsl(212, 100%, 58%)".to_string(),
+            preview_title: "Color & WCAG 2.1 Contrast".to_string(),
+            preview_subtitle: "Live swatch, OKLCH & AA/AAA contrast audit".to_string(),
+            preview_body: "Supported inputs:\n  #2b8cff   #fff   0xff6b35\n  #1e293b vs #ffffff   slate on white\n  white   gray   coral   indigo   emerald\n  rgb(43, 140, 255)   hsl(212, 100%, 58%)".to_string(),
             preview_path: String::new(),
             control_kind: String::new(),
             control_key: String::new(),

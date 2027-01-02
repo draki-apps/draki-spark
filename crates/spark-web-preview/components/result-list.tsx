@@ -66,7 +66,7 @@ function RowInner(row: Parameters<typeof RowIcon>[0]) {
 export function ResultList() {
   const theme = useTheme();
   return (
-    <ScrollArea class="w-[366px] h-[412px] p-2">
+    <ScrollArea class="w-[366px] h-[386px] p-2">
       <Column class="w-full gap-1">
         {model.items.each(row => (
           <Row class="w-full items-center gap-1">
