@@ -40,9 +40,7 @@
     "noTextPreview": "No text preview",
     "truncated": "Preview truncated · Press Enter to open full item"
   },
-  "snippetFill": {
-    "hint": "Tab / ⇧Tab switch · ↵ copy · Esc cancel"
-  },
+  "snippetFill": { "hint": "Tab / ⇧Tab switch · ↵ copy · Esc cancel" },
   "cheatsheet": {
     "title": "Vim / Leap",
     "shortcut": "Shift+/",
@@ -75,7 +73,6 @@
     "notNow": "Not now",
     "replaceSpotlight": "Replace Spotlight (Cmd+Space)",
     "conflict": "Cmd+Space currently belongs to Spotlight or Input Sources.",
-    "customHeading": "Or keep Spotlight and use a custom hotkey:",
     "keyboardSettings": "Keyboard Settings"
   },
   "settings": {
@@ -128,7 +125,7 @@
       "useCmdSpace": "Use Cmd+Space",
       "restoreSpotlight": "Restore Spotlight",
       "pluginsTitle": "Plugin Hotkeys",
-      "pluginsHint": "Jump directly into a trigger from anywhere"
+      "pluginsHint": "Jump directly into a trigger from anywhere (applies live)"
     },
     "plugins": {
       "all": "All",
@@ -155,7 +152,12 @@
       "noPluginPermissions": "No enabled plugins declare host permissions.",
       "statusGranted": "Granted",
       "statusSystemManaged": "System Managed",
-      "statusNotGranted": "Not Granted"
+      "statusNotGranted": "Not Granted",
+      "linuxTitle": "System & Helper Diagnostics",
+      "linuxHint": "Live availability of optional Linux CLI helpers for Wayland/X11 text injection, keyring storage, window control, OCR, and document previews.",
+      "windowsTitle": "System & Helper Readiness",
+      "windowsHint": "Live readiness of Windows Shell, PowerShell/WinRT automation, Credential Manager, and optional preview helpers.",
+      "statusUnknown": "Verify in System Settings"
     },
     "snippets": {
       "new": "New Snippet",
@@ -236,9 +238,6 @@
     "screenRecordingTitle": "Screen Recording",
     "screenRecordingDescription": "Optional. Only needed for interactive region OCR. Color picker uses NSColorSampler without it.",
     "screenRecordingFeatures": "Screen OCR · QR Capture",
-    "desktopIntegrationTitle": "Desktop Permissions",
-    "desktopIntegrationDescription": "macOS TCC privacy prompts are not required on this platform.",
-    "desktopIntegrationFeatures": "Files · Clipboard · Plugins",
     "fixtureDescription": "Fixture permission `{id}`.",
     "fixtureFeatures": "Fixture",
     "guidanceTitle": "Grant {permission} for {plugin}",

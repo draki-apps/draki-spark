@@ -3,19 +3,110 @@ import {
   Column,
   Container,
   focus,
+  pluginEffect,
   Row,
   Spacer,
+  type StrInput,
   Text,
+  useShortcut,
 } from '@draki/core';
 import { KitButton, KitDialog, KitInput } from '@draki/gpui-kit';
 import { WarningCircleIcon } from '@phosphor-icons/react/ssr';
 import { actions, model } from '../../app/.draki/page.gen';
 import { geist, geistMono } from '../../app/fonts.ts';
-import { useSparkI18n } from '../../app/i18n.ts';
+import { type SparkI18nKey, useSparkI18n } from '../../app/i18n.ts';
 import { CHOICE_BTN, FIELD, HINT } from './styles';
+
+const NORMAL_KEYS: readonly SparkI18nKey[] = [
+  'cheatsheet.normalInsert',
+  'cheatsheet.normalJumpLeft',
+  'cheatsheet.normalJumpRightMarks',
+  'cheatsheet.normalQueryToggles',
+  'cheatsheet.normalFooterActions',
+  'cheatsheet.normalSpaceControl',
+  'cheatsheet.normalTabSwitch',
+  'cheatsheet.normalActionDrawer',
+  'cheatsheet.normalMove',
+  'cheatsheet.normalPreview',
+  'cheatsheet.normalEnds',
+  'cheatsheet.normalPage',
+  'cheatsheet.normalHalfPage',
+  'cheatsheet.normalJumpList',
+  'cheatsheet.normalPreviewYank',
+];
+
+const INSERT_KEYS: readonly SparkI18nKey[] = [
+  'cheatsheet.insertNormal',
+  'cheatsheet.insertDown',
+  'cheatsheet.insertUp',
+  'cheatsheet.insertClear',
+  'cheatsheet.insertEscape',
+];
+
+function presetBtn(shortcut: string, label = shortcut) {
+  return (
+    <KitButton
+      variant="glass"
+      size="sm"
+      data-active={model.active_hotkey.eq(shortcut)}
+      className={CHOICE_BTN}
+      onClick={batch(
+        actions.onboardingAction(`hotkey:${shortcut}`),
+        pluginEffect('spark-host', 'sync-hotkeys'),
+        focus('spark-query'),
+      )}
+    >
+      <Text style={{ fontFamily: geist }} class="text-[12px] font-medium">
+        {label}
+      </Text>
+    </KitButton>
+  );
+}
+
+function snipField(
+  index: number,
+  label: StrInput,
+  value: StrInput,
+  onChange: (next: string) => unknown,
+  withTestId = false,
+) {
+  const id = `spark-snip-${index}`;
+  return model.snippet_fill_count.gt(index).branch(
+    <Column class="w-full gap-1">
+      <Text
+        style={{ fontFamily: geist }}
+        class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
+      >
+        {label}
+      </Text>
+      <KitInput
+        id={id}
+        data-testid={withTestId ? id : undefined}
+        value={value}
+        onChange={onChange}
+        onSubmit={actions.runCommand('submit-snippet')}
+        className={FIELD}
+      />
+    </Column>,
+  );
+}
 
 export function LauncherOverlays() {
   const { t } = useSparkI18n();
+  const isWin = model.hotkey_guidance.contains('Windows');
+  const isLinux = model.hotkey_guidance.contains('Linux (');
+  const isMac = isWin.not().and(isLinux.not());
+  const escActive = model.show_onboarding
+    .and(model.show_cheatsheet.not())
+    .and(model.show_snippet_fill.not())
+    .and(model.show_action_drawer.not());
+  const dismiss = batch(
+    actions.onboardingAction('dismiss'),
+    focus('spark-query'),
+  );
+  useShortcut('Escape', dismiss, { allowInInput: true, when: escActive });
+  useShortcut('Ctrl+[', dismiss, { allowInInput: true, when: escActive });
+
   return (
     <>
       {model.show_snippet_fill.branch(
@@ -52,108 +143,42 @@ export function LauncherOverlays() {
                   {model.snippet_fill_preview}
                 </Text>
               </Container>
-              {model.snippet_fill_count.gt(0).branch(
-                <Column class="w-full gap-1">
-                  <Text
-                    style={{ fontFamily: geist }}
-                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
-                  >
-                    {model.snip_label_0}
-                  </Text>
-                  <KitInput
-                    id="spark-snip-0"
-                    data-testid="spark-snip-0"
-                    value={model.snip_value_0}
-                    onChange={actions.setSnip0}
-                    onSubmit={actions.runCommand('submit-snippet')}
-                    className={FIELD}
-                  />
-                </Column>,
+              {snipField(
+                0,
+                model.snip_label_0,
+                model.snip_value_0,
+                actions.setSnip0,
+                true,
               )}
-              {model.snippet_fill_count.gt(1).branch(
-                <Column class="w-full gap-1">
-                  <Text
-                    style={{ fontFamily: geist }}
-                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
-                  >
-                    {model.snip_label_1}
-                  </Text>
-                  <KitInput
-                    id="spark-snip-1"
-                    value={model.snip_value_1}
-                    onChange={actions.setSnip1}
-                    onSubmit={actions.runCommand('submit-snippet')}
-                    className={FIELD}
-                  />
-                </Column>,
+              {snipField(
+                1,
+                model.snip_label_1,
+                model.snip_value_1,
+                actions.setSnip1,
               )}
-              {model.snippet_fill_count.gt(2).branch(
-                <Column class="w-full gap-1">
-                  <Text
-                    style={{ fontFamily: geist }}
-                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
-                  >
-                    {model.snip_label_2}
-                  </Text>
-                  <KitInput
-                    id="spark-snip-2"
-                    value={model.snip_value_2}
-                    onChange={actions.setSnip2}
-                    onSubmit={actions.runCommand('submit-snippet')}
-                    className={FIELD}
-                  />
-                </Column>,
+              {snipField(
+                2,
+                model.snip_label_2,
+                model.snip_value_2,
+                actions.setSnip2,
               )}
-              {model.snippet_fill_count.gt(3).branch(
-                <Column class="w-full gap-1">
-                  <Text
-                    style={{ fontFamily: geist }}
-                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
-                  >
-                    {model.snip_label_3}
-                  </Text>
-                  <KitInput
-                    id="spark-snip-3"
-                    value={model.snip_value_3}
-                    onChange={actions.setSnip3}
-                    onSubmit={actions.runCommand('submit-snippet')}
-                    className={FIELD}
-                  />
-                </Column>,
+              {snipField(
+                3,
+                model.snip_label_3,
+                model.snip_value_3,
+                actions.setSnip3,
               )}
-              {model.snippet_fill_count.gt(4).branch(
-                <Column class="w-full gap-1">
-                  <Text
-                    style={{ fontFamily: geist }}
-                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
-                  >
-                    {model.snip_label_4}
-                  </Text>
-                  <KitInput
-                    id="spark-snip-4"
-                    value={model.snip_value_4}
-                    onChange={actions.setSnip4}
-                    onSubmit={actions.runCommand('submit-snippet')}
-                    className={FIELD}
-                  />
-                </Column>,
+              {snipField(
+                4,
+                model.snip_label_4,
+                model.snip_value_4,
+                actions.setSnip4,
               )}
-              {model.snippet_fill_count.gt(5).branch(
-                <Column class="w-full gap-1">
-                  <Text
-                    style={{ fontFamily: geist }}
-                    class="text-[11px] font-medium text-[#586065] dark:text-[#b4b7be]"
-                  >
-                    {model.snip_label_5}
-                  </Text>
-                  <KitInput
-                    id="spark-snip-5"
-                    value={model.snip_value_5}
-                    onChange={actions.setSnip5}
-                    onSubmit={actions.runCommand('submit-snippet')}
-                    className={FIELD}
-                  />
-                </Column>,
+              {snipField(
+                5,
+                model.snip_label_5,
+                model.snip_value_5,
+                actions.setSnip5,
               )}
             </Column>
           </Container>
@@ -190,51 +215,11 @@ export function LauncherOverlays() {
                   >
                     {t('cheatsheet.normalTitle')}
                   </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalInsert')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalJumpLeft')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalJumpRightMarks')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalQueryToggles')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalFooterActions')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalSpaceControl')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalTabSwitch')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalActionDrawer')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalMove')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalPreview')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalEnds')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalPage')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalHalfPage')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalJumpList')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.normalPreviewYank')}
-                  </Text>
+                  {NORMAL_KEYS.map(key => (
+                    <Text key={key} style={{ fontFamily: geist }} class={HINT}>
+                      {t(key)}
+                    </Text>
+                  ))}
                 </Column>
                 <Column class="w-full gap-1">
                   <Text
@@ -243,21 +228,11 @@ export function LauncherOverlays() {
                   >
                     {t('cheatsheet.insertTitle')}
                   </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.insertNormal')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.insertDown')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.insertUp')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.insertClear')}
-                  </Text>
-                  <Text style={{ fontFamily: geist }} class={HINT}>
-                    {t('cheatsheet.insertEscape')}
-                  </Text>
+                  {INSERT_KEYS.map(key => (
+                    <Text key={key} style={{ fontFamily: geist }} class={HINT}>
+                      {t(key)}
+                    </Text>
+                  ))}
                 </Column>
               </Row>
             </Column>
@@ -267,10 +242,7 @@ export function LauncherOverlays() {
 
       <KitDialog
         open={model.show_onboarding}
-        onClose={batch(
-          actions.onboardingAction('dismiss'),
-          focus('spark-query'),
-        )}
+        onClose={dismiss}
         title={t('onboarding.title')}
         description={model.hotkey_guidance
           .isEmpty()
@@ -281,10 +253,7 @@ export function LauncherOverlays() {
               data-testid="spark-onboarding-dismiss-btn"
               variant="ghost"
               size="sm"
-              onClick={batch(
-                actions.onboardingAction('dismiss'),
-                focus('spark-query'),
-              )}
+              onClick={dismiss}
             >
               <Text
                 style={{ fontFamily: geist }}
@@ -294,23 +263,37 @@ export function LauncherOverlays() {
               </Text>
             </KitButton>
             <Spacer />
-            <KitButton
-              variant="primary"
-              size="sm"
-              onClick={actions.onboardingAction('spotlight')}
-            >
-              <Text
-                style={{ fontFamily: geist }}
-                class="text-[12px] font-medium text-white"
+            {isMac.branch(
+              <KitButton
+                variant="primary"
+                size="sm"
+                onClick={batch(
+                  actions.onboardingAction('spotlight'),
+                  pluginEffect('spark-host', 'sync-hotkeys'),
+                  focus('spark-query'),
+                )}
               >
-                {t('onboarding.replaceSpotlight')}
-              </Text>
-            </KitButton>
+                <Text
+                  style={{ fontFamily: geist }}
+                  class="text-[12px] font-medium text-white"
+                >
+                  {t('onboarding.replaceSpotlight')}
+                </Text>
+              </KitButton>,
+              <KitButton variant="primary" size="sm" onClick={dismiss}>
+                <Text
+                  style={{ fontFamily: geist }}
+                  class="text-[12px] font-medium text-white"
+                >
+                  Continue with Active Shortcut
+                </Text>
+              </KitButton>,
+            )}
           </Row>
         }
       >
         <Column data-testid="spark-onboarding-dialog" class="w-full gap-3">
-          {model.spotlight_conflict.branch(
+          {isMac.and(model.spotlight_conflict).branch(
             <Container class="w-full px-3 py-2 rounded-xl bg-[#ed8100]/12 border border-[#ed8100]/26">
               <Row class="w-full gap-2 items-center">
                 <WarningCircleIcon className="size-4 text-[#c46a00] dark:text-[#f5a756]" />
@@ -323,56 +306,22 @@ export function LauncherOverlays() {
               </Row>
             </Container>,
           )}
-          <Column class="w-full gap-2">
-            <Text
-              style={{ fontFamily: geist }}
-              class="text-[12px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
-            >
-              {t('onboarding.customHeading')}
-            </Text>
+          {isLinux.and(model.hotkey_guidance.contains('Wayland')).branch(
+            <Container class="w-full px-3 py-2 rounded-xl bg-[#005cd4]/10 border border-[#005cd4]/24">
+              <Text
+                style={{ fontFamily: geist }}
+                class="text-[12px] text-[#0b4f9c] dark:text-[#8ec4ff]"
+              >
+                GNOME Wayland: open Settings → Keyboard → View and Customize
+                Shortcuts and bind a custom shortcut to `spark`.
+              </Text>
+            </Container>,
+          )}
+          {isMac.branch(
             <Row class="w-full gap-1.5 flex-wrap items-center">
-              <KitButton
-                variant="glass"
-                size="sm"
-                data-active={model.active_hotkey.eq('Alt+Space')}
-                className={CHOICE_BTN}
-                onClick={actions.onboardingAction('hotkey:Alt+Space')}
-              >
-                <Text
-                  style={{ fontFamily: geist }}
-                  class="text-[12px] font-medium"
-                >
-                  Alt+Space
-                </Text>
-              </KitButton>
-              <KitButton
-                variant="glass"
-                size="sm"
-                data-active={model.active_hotkey.eq('Ctrl+Space')}
-                className={CHOICE_BTN}
-                onClick={actions.onboardingAction('hotkey:Ctrl+Space')}
-              >
-                <Text
-                  style={{ fontFamily: geist }}
-                  class="text-[12px] font-medium"
-                >
-                  Ctrl+Space
-                </Text>
-              </KitButton>
-              <KitButton
-                variant="glass"
-                size="sm"
-                data-active={model.active_hotkey.eq('Cmd+Shift+Space')}
-                className={CHOICE_BTN}
-                onClick={actions.onboardingAction('hotkey:Cmd+Shift+Space')}
-              >
-                <Text
-                  style={{ fontFamily: geist }}
-                  class="text-[12px] font-medium"
-                >
-                  Cmd+Shift+Space
-                </Text>
-              </KitButton>
+              {presetBtn('Alt+Space', 'Use Alt+Space')}
+              {presetBtn('Ctrl+Space')}
+              {presetBtn('Cmd+Shift+Space')}
               <KitButton
                 variant="ghost"
                 size="sm"
@@ -385,8 +334,22 @@ export function LauncherOverlays() {
                   {t('onboarding.keyboardSettings')}
                 </Text>
               </KitButton>
-            </Row>
-          </Column>
+            </Row>,
+          )}
+          {isWin.branch(
+            <Row class="w-full gap-1.5 flex-wrap items-center">
+              {presetBtn('Alt+Space')}
+              {presetBtn('Ctrl+Space')}
+              {presetBtn('Win+Alt+Space')}
+            </Row>,
+          )}
+          {isLinux.branch(
+            <Row class="w-full gap-1.5 flex-wrap items-center">
+              {presetBtn('Alt+Space')}
+              {presetBtn('Ctrl+Space')}
+              {presetBtn('Super+Alt+Space')}
+            </Row>,
+          )}
         </Column>
       </KitDialog>
     </>

@@ -180,9 +180,160 @@ fn guidance_item_is_a_one_click_permission_card() {
     assert_eq!(other.icon_key, "lock");
 }
 
+#[test]
+fn linux_and_windows_diagnostics_probe_helpers_without_macos_tcc_copy() {
+    assert!(diagnostics::is_wayland_session(Some(" WAYLAND "), None));
+    assert!(diagnostics::is_wayland_session(
+        Some("x11"),
+        Some("wayland-0")
+    ));
+    assert!(!diagnostics::is_wayland_session(Some("x11"), Some("   ")));
+    assert!(!diagnostics::is_wayland_session(None, None));
+
+    let linux_wayland = diagnostics::list_diagnostics_for_os("linux", true, |bin| {
+        matches!(bin, "wtype" | "secret-tool" | "pdftoppm")
+    });
+    assert_eq!(linux_wayland.len(), 5);
+    let by_id = |cards: &[OsPermissionStatus], id: &str| -> PermissionState {
+        cards
+            .iter()
+            .find(|card| card.id == id)
+            .expect("diagnostic card")
+            .status
+    };
+    assert_eq!(
+        by_id(&linux_wayland, "linux-text-injection"),
+        PermissionState::Granted
+    );
+    assert_eq!(
+        by_id(&linux_wayland, "linux-secret-tool"),
+        PermissionState::Granted
+    );
+    assert_eq!(
+        by_id(&linux_wayland, "linux-wmctrl"),
+        PermissionState::Missing
+    );
+    assert_eq!(
+        by_id(&linux_wayland, "linux-tesseract"),
+        PermissionState::Missing
+    );
+    assert_eq!(
+        by_id(&linux_wayland, "linux-preview-renderers"),
+        PermissionState::Missing
+    );
+    for card in &linux_wayland {
+        assert!(!card.description_en.contains("macOS"));
+        assert!(!card.description_zh.contains("macOS"));
+    }
+
+    let linux_x11 = diagnostics::list_diagnostics_for_os("linux", false, |bin| {
+        matches!(bin, "xdotool" | "pdftoppm" | "rsvg-convert")
+    });
+    assert_eq!(
+        by_id(&linux_x11, "linux-text-injection"),
+        PermissionState::Granted
+    );
+    assert_eq!(
+        by_id(&linux_x11, "linux-preview-renderers"),
+        PermissionState::Granted
+    );
+
+    let windows = diagnostics::list_diagnostics_for_os("windows", false, |bin| {
+        matches!(bin, "pwsh" | "explorer" | "cmdkey")
+    });
+    assert_eq!(windows.len(), 4);
+    assert_eq!(
+        by_id(&windows, "windows-shell-host"),
+        PermissionState::Granted
+    );
+    assert_eq!(
+        by_id(&windows, "windows-powershell-winrt"),
+        PermissionState::Granted
+    );
+    assert_eq!(
+        by_id(&windows, "windows-credential-vault"),
+        PermissionState::Granted
+    );
+    assert_eq!(
+        by_id(&windows, "windows-pdf-renderer"),
+        PermissionState::Missing
+    );
+    let win_missing = diagnostics::list_diagnostics_for_os("windows", false, |_| false);
+    assert!(
+        win_missing
+            .iter()
+            .all(|card| card.status == PermissionState::Missing)
+    );
+    let win_alt = diagnostics::list_diagnostics_for_os("windows", false, |bin| {
+        matches!(bin, "powershell" | "cmd")
+    });
+    assert_eq!(
+        by_id(&win_alt, "windows-shell-host"),
+        PermissionState::Granted
+    );
+    assert_eq!(
+        by_id(&win_alt, "windows-powershell-winrt"),
+        PermissionState::Granted
+    );
+    for card in windows.iter().chain(&win_missing) {
+        assert!(!card.description_en.contains("macOS"));
+        assert!(!card.description_zh.contains("macOS"));
+    }
+}
+
+#[test]
+fn executable_probe_checks_paths_pathext_permissions_and_rejects_directories() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir = temp.path().to_path_buf();
+    let fake_bin = dir.join("wtype.exe");
+    std::fs::write(&fake_bin, b"#!/bin/sh\nexit 0\n").expect("write fake helper");
+    std::fs::create_dir(dir.join("dir-collision")).expect("mkdir collision");
+    let non_exec = dir.join("plain-file");
+    std::fs::write(&non_exec, b"not executable").expect("write plain file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake_bin, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod +x");
+        std::fs::set_permissions(&non_exec, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod -x");
+        assert!(!diagnostics::has_executable_in_paths(
+            "plain-file",
+            std::slice::from_ref(&dir),
+            &[],
+        ));
+    }
+    let pathext = vec![".exe".to_string(), "  ".to_string()];
+    assert!(diagnostics::has_executable_in_paths(
+        "wtype",
+        std::slice::from_ref(&dir),
+        &pathext,
+    ));
+    assert!(!diagnostics::has_executable_in_paths(
+        "  ",
+        std::slice::from_ref(&dir),
+        &pathext,
+    ));
+    assert!(!diagnostics::has_executable_in_paths(
+        "dir-collision",
+        std::slice::from_ref(&dir),
+        &pathext,
+    ));
+    assert!(!diagnostics::has_executable_in_paths(
+        "missing-helper",
+        std::slice::from_ref(&dir),
+        &pathext,
+    ));
+}
+
 #[cfg(not(target_os = "macos"))]
 #[test]
-fn non_macos_required_permissions_never_block() {
+fn non_macos_required_permissions_never_block_and_request_explains_platform() {
     let missing = missing_required_os_permissions(&["accessibility".to_string()]);
     assert!(missing.is_empty());
+    let err = request_os_permission("accessibility").unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("does not require macOS privacy approval")
+    );
 }

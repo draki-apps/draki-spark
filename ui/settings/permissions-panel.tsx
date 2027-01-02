@@ -14,12 +14,19 @@ const DENIED =
   'shrink-0 px-2 py-0.5 rounded-full bg-[#fff4df] dark:bg-[#9a6200]/25';
 const MANAGED =
   'shrink-0 px-2 py-0.5 rounded-full bg-[#e6ecf0] dark:bg-white/8';
+const UNKNOWN =
+  'shrink-0 px-2 py-0.5 rounded-full bg-[#e8eef7] dark:bg-[#2a3b55]/35';
 const TAG =
   'px-2 py-0.5 rounded-full bg-[#eef3f7] dark:bg-white/8 border border-[#151618]/8 dark:border-white/10';
 
 export function PermissionsPanel() {
   const i18n = useSparkI18n();
   const { t, pick } = i18n;
+  const hasLinuxDiag = model.os_permissions.any(p => p.id.contains('linux-'));
+  const hasWindowsDiag = model.os_permissions.any(p =>
+    p.id.contains('windows-'),
+  );
+  const hasMacosPerms = hasLinuxDiag.not().and(hasWindowsDiag.not());
   const capable = model.plugins.filter(plugin =>
     plugin.enabled
       .and(plugin.category.toLower().eq('wasm'))
@@ -32,12 +39,30 @@ export function PermissionsPanel() {
       <Container class={CARD}>
         <Column class="w-full gap-1.5">
           <Row class="w-full gap-2 items-center">
-            <Text
-              style={{ fontFamily: geist }}
-              class={`${TITLE} flex-1 min-w-0 truncate`}
-            >
-              {t('settings.permissions.systemTitle')}
-            </Text>
+            {hasLinuxDiag.branch(
+              <Text
+                style={{ fontFamily: geist }}
+                class={`${TITLE} flex-1 min-w-0 truncate`}
+              >
+                {t('settings.permissions.linuxTitle')}
+              </Text>,
+            )}
+            {hasWindowsDiag.branch(
+              <Text
+                style={{ fontFamily: geist }}
+                class={`${TITLE} flex-1 min-w-0 truncate`}
+              >
+                {t('settings.permissions.windowsTitle')}
+              </Text>,
+            )}
+            {hasMacosPerms.branch(
+              <Text
+                style={{ fontFamily: geist }}
+                class={`${TITLE} flex-1 min-w-0 truncate`}
+              >
+                {t('settings.permissions.systemTitle')}
+              </Text>,
+            )}
             {helpButton(
               'spark-permissions-help-btn',
               t('settings.nav.help'),
@@ -57,9 +82,21 @@ export function PermissionsPanel() {
               </Text>
             </KitButton>
           </Row>
-          <Text style={{ fontFamily: geist }} class={HINT}>
-            {t('settings.permissions.macosHint')}
-          </Text>
+          {hasLinuxDiag.branch(
+            <Text style={{ fontFamily: geist }} class={HINT}>
+              {t('settings.permissions.linuxHint')}
+            </Text>,
+          )}
+          {hasWindowsDiag.branch(
+            <Text style={{ fontFamily: geist }} class={HINT}>
+              {t('settings.permissions.windowsHint')}
+            </Text>,
+          )}
+          {hasMacosPerms.branch(
+            <Text style={{ fontFamily: geist }} class={HINT}>
+              {t('settings.permissions.macosHint')}
+            </Text>,
+          )}
         </Column>
       </Container>
       {model.os_permissions.each(
@@ -92,6 +129,8 @@ export function PermissionsPanel() {
               {perm.status
                 .eq('not_applicable')
                 .not()
+                .and(perm.id.contains('linux-').not())
+                .and(perm.id.contains('windows-').not())
                 .branch(
                   <Row class="w-full pt-0.5 items-center">
                     <KitButton
@@ -171,35 +210,57 @@ export function PermissionsPanel() {
 }
 
 function statusPill(status: StatusExpr, { t }: SparkI18nHandle) {
-  return status.eq('granted').branch(
-    <Container class={GRANTED}>
-      <Text
-        data-testid="spark-permission-status"
-        style={{ fontFamily: geist }}
-        class="text-[10px] font-semibold text-[#137333] dark:text-[#8ee0aa]"
-      >
-        {t('settings.permissions.statusGranted')}
-      </Text>
-    </Container>,
-    status.eq('not_applicable').branch(
-      <Container class={MANAGED}>
-        <Text
-          data-testid="spark-permission-status"
-          style={{ fontFamily: geist }}
-          class="text-[10px] font-semibold text-[#5a5c60] dark:text-[#a1a5ae]"
-        >
-          {t('settings.permissions.statusSystemManaged')}
-        </Text>
-      </Container>,
-      <Container class={DENIED}>
-        <Text
-          data-testid="spark-permission-status"
-          style={{ fontFamily: geist }}
-          class="text-[10px] font-semibold text-[#9a6200] dark:text-[#f5c16c]"
-        >
-          {t('settings.permissions.statusNotGranted')}
-        </Text>
-      </Container>,
-    ),
+  const isDenied = status
+    .eq('granted')
+    .not()
+    .and(status.eq('not_applicable').not())
+    .and(status.eq('unknown').not());
+  return (
+    <Row class="shrink-0 items-center">
+      {status.eq('granted').branch(
+        <Container class={GRANTED}>
+          <Text
+            data-testid="spark-permission-status"
+            style={{ fontFamily: geist }}
+            class="text-[10px] font-semibold text-[#137333] dark:text-[#8ee0aa]"
+          >
+            {t('settings.permissions.statusGranted')}
+          </Text>
+        </Container>,
+      )}
+      {status.eq('not_applicable').branch(
+        <Container class={MANAGED}>
+          <Text
+            data-testid="spark-permission-status"
+            style={{ fontFamily: geist }}
+            class="text-[10px] font-semibold text-[#5a5c60] dark:text-[#a1a5ae]"
+          >
+            {t('settings.permissions.statusSystemManaged')}
+          </Text>
+        </Container>,
+      )}
+      {status.eq('unknown').branch(
+        <Container class={UNKNOWN}>
+          <Text
+            data-testid="spark-permission-status"
+            style={{ fontFamily: geist }}
+            class="text-[10px] font-semibold text-[#334e73] dark:text-[#9fc1f0]"
+          >
+            {t('settings.permissions.statusUnknown')}
+          </Text>
+        </Container>,
+      )}
+      {isDenied.branch(
+        <Container class={DENIED}>
+          <Text
+            data-testid="spark-permission-status"
+            style={{ fontFamily: geist }}
+            class="text-[10px] font-semibold text-[#9a6200] dark:text-[#f5c16c]"
+          >
+            {t('settings.permissions.statusNotGranted')}
+          </Text>
+        </Container>,
+      )}
+    </Row>
   );
 }

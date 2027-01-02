@@ -108,21 +108,24 @@ fn main() {
 
     if !disable_os_integrations {
         let shortcut = runtime_bridge::safe_startup_hotkey();
-        let mut hotkey_plugin = GlobalHotkeyPlugin::with_backend(Arc::new(
-            hotkey_backend::PreemptingHotkeyBackend::new(),
-        ))
-        .with_listener(Arc::new(LauncherHotkey));
-        if let Err(err) = hotkey_plugin.register(TOGGLE_HOTKEY_ID, &shortcut) {
-            eprintln!("spark: global hotkey `{shortcut}` was not registered: {err}");
-        }
+        let backend = hotkey_backend::install_global_backend(Arc::new(LauncherHotkey));
+        let mut hotkey_plugin = GlobalHotkeyPlugin::with_backend(Arc::clone(&backend) as _)
+            .with_conflict_policy(draki_plugin_global_hotkey::ConflictPolicy::WarnAndContinue)
+            .with_listener(Arc::new(LauncherHotkey));
+        hotkey_backend::stage_boot_hotkey(
+            &backend,
+            &mut hotkey_plugin,
+            TOGGLE_HOTKEY_ID,
+            &shortcut,
+        );
         for binding in runtime_bridge::enabled_plugin_hotkeys() {
             let hotkey_id = format!("plugin:{}", binding.plugin_id);
-            if let Err(err) = hotkey_plugin.register(&hotkey_id, &binding.shortcut) {
-                eprintln!(
-                    "spark: plugin hotkey `{}` ({}) skipped: {err}",
-                    binding.shortcut, binding.plugin_id
-                );
-            }
+            hotkey_backend::stage_boot_hotkey(
+                &backend,
+                &mut hotkey_plugin,
+                &hotkey_id,
+                &binding.shortcut,
+            );
         }
         builder = builder
             .plugin(hotkey_plugin)
@@ -198,6 +201,13 @@ fn main() {
                     );
                 }
             }
+            draki_runtime::SystemEvent::Plugin(ev)
+                if !disable_os_integrations
+                    && ev.plugin == "spark-host"
+                    && ev.kind == "sync-hotkeys" =>
+            {
+                let _ = hotkey_backend::sync_live_hotkeys_from_runtime();
+            }
             _ => {}
         })
         .on_window_ready(move |_ctx, window| {
@@ -211,7 +221,10 @@ fn main() {
             }
             Ok(())
         })
-        .on_shutdown(|_| runtime_bridge::cancel_runtime())
+        .on_shutdown(|_| {
+            hotkey_backend::unregister_all_live();
+            runtime_bridge::cancel_runtime();
+        })
         .run();
 }
 

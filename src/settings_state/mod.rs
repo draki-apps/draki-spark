@@ -2,6 +2,7 @@ mod ai;
 mod defaults;
 mod general;
 mod help;
+mod hotkeys;
 mod marks;
 mod permissions;
 mod plugins;
@@ -16,6 +17,8 @@ pub(crate) use defaults::default_state;
 pub(crate) use general::*;
 #[allow(unused_imports)]
 pub(crate) use help::*;
+#[allow(unused_imports)]
+pub(crate) use hotkeys::*;
 #[allow(unused_imports)]
 pub(crate) use marks::*;
 #[allow(unused_imports)]

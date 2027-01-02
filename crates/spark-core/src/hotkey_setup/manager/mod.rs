@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::commands::{HotkeyCommands, LiveCommands};
 use super::document::{HotkeySnapshot, SPOTLIGHT_HOTKEY_ID, parse_hotkey_document};
+use super::guidance::{HotkeyPlatform, build_guidance};
 
 const DEFAULTS: &str = "/usr/bin/defaults";
 const PLUTIL: &str = "/usr/bin/plutil";
@@ -26,7 +27,7 @@ pub enum HotkeyStrategy {
     Custom { shortcut: String },
 }
 
-/// Live Spotlight conflict report plus the shortcut Spark will register.
+/// Live hotkey conflict report plus OS-aware guidance and the shortcut Spark will register.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpotlightConflictStatus {
     pub macos_spotlight_enabled: bool,
@@ -59,27 +60,42 @@ impl Default for HotkeyState {
     }
 }
 
-/// Persists `hotkey.json` and applies confirmed Spotlight shortcut changes.
+/// Persists `hotkey.json`, generates OS-aware guidance, and applies confirmed Spotlight changes.
 pub struct HotkeySetupManager {
     config_dir: PathBuf,
     state: HotkeyState,
+    platform: HotkeyPlatform,
     commands: Box<dyn HotkeyCommands>,
 }
 
 impl HotkeySetupManager {
-    /// Loads `hotkey.json` or the Alt+Space onboarding default.
+    /// Loads `hotkey.json` or the `Alt+Space` onboarding default for the active OS.
     ///
     /// A saved [`HotkeyStrategy::ReplaceSpotlight`] choice is preserved.
     pub fn load_or_default(config_dir: &Path) -> Self {
-        Self::from_parts(config_dir, Box::new(LiveCommands))
+        Self::from_parts_for_platform(
+            config_dir,
+            HotkeyPlatform::current(),
+            Box::new(LiveCommands),
+        )
     }
 
-    /// Reads Spotlight symbolic hotkeys without changing them.
+    /// Loads `hotkey.json` targeting an explicit [`HotkeyPlatform`] for deterministic testing.
+    pub fn load_for_platform(config_dir: &Path, platform: HotkeyPlatform) -> Self {
+        Self::from_parts_for_platform(config_dir, platform, Box::new(LiveCommands))
+    }
+
+    /// Reads Spotlight symbolic hotkeys (on macOS) and returns OS-aware guidance without mutating OS settings.
     ///
     /// Missing commands and non-macOS hosts report both conflict flags as `false`.
     pub fn inspect_status(&self) -> SpotlightConflictStatus {
         let snapshot = self.snapshot();
-        self.status_from(snapshot)
+        self.status_from(self.platform, snapshot)
+    }
+
+    /// Returns the OS-aware hotkey guidance string for the current state.
+    pub fn guidance(&self) -> String {
+        self.inspect_status().guidance
     }
 
     /// Parses an exported macOS symbolic-hotkeys JSON or XML plist document against this
@@ -87,10 +103,10 @@ impl HotkeySetupManager {
     pub fn inspect_document(&self, document: &str) -> anyhow::Result<SpotlightConflictStatus> {
         let snapshot = parse_hotkey_document(document)
             .context("spotlight plist document could not be parsed")?;
-        Ok(self.status_from(snapshot))
+        Ok(self.status_from(HotkeyPlatform::Macos, snapshot))
     }
 
-    /// Opens Keyboard settings so the user can move Input Sources off `Cmd+Space`.
+    /// Opens macOS Keyboard settings so the user can move Input Sources off `Cmd+Space`.
     pub fn open_macos_keyboard_settings() -> anyhow::Result<()> {
         if !cfg!(target_os = "macos") {
             anyhow::bail!("macOS Keyboard settings can only be opened on macOS");
@@ -153,22 +169,40 @@ impl HotkeySetupManager {
         self.save()
     }
 
+    /// Persists onboarding dismissal (`needs_onboarding = false`) and returns updated status.
+    pub fn dismiss_onboarding(&mut self) -> anyhow::Result<SpotlightConflictStatus> {
+        self.complete_onboarding()?;
+        Ok(self.inspect_status())
+    }
+
     /// Shortcut Spark should register with the global hotkey plugin.
     pub fn active_hotkey(&self) -> &str {
         &self.state.active_hotkey
     }
 
+    #[cfg(test)]
     fn from_parts(config_dir: &Path, commands: Box<dyn HotkeyCommands>) -> Self {
+        Self::from_parts_for_platform(config_dir, HotkeyPlatform::Macos, commands)
+    }
+
+    fn from_parts_for_platform(
+        config_dir: &Path,
+        platform: HotkeyPlatform,
+        commands: Box<dyn HotkeyCommands>,
+    ) -> Self {
         let state = load_state(&config_dir.join(HOTKEY_FILE)).unwrap_or_default();
         Self {
             config_dir: config_dir.to_path_buf(),
             state,
+            platform,
             commands,
         }
     }
 
     fn snapshot(&self) -> HotkeySnapshot {
-        if self.commands.is_live() && !cfg!(target_os = "macos") {
+        if self.platform != HotkeyPlatform::Macos
+            || (self.commands.is_live() && !cfg!(target_os = "macos"))
+        {
             return HotkeySnapshot::unknown();
         }
         self.read_hotkey_document()
@@ -208,7 +242,9 @@ impl HotkeySetupManager {
     }
 
     fn write_spotlight_enabled(&self, enabled: bool, parameters: [i64; 3]) -> anyhow::Result<()> {
-        if self.commands.is_live() && !cfg!(target_os = "macos") {
+        if self.platform != HotkeyPlatform::Macos
+            || (self.commands.is_live() && !cfg!(target_os = "macos"))
+        {
             anyhow::bail!("macOS Spotlight hotkeys can only be changed on macOS");
         }
         let xml = spotlight_hotkey_xml(enabled, parameters);
@@ -231,7 +267,11 @@ impl HotkeySetupManager {
         Ok(())
     }
 
-    fn status_from(&self, snapshot: HotkeySnapshot) -> SpotlightConflictStatus {
+    fn status_from(
+        &self,
+        platform: HotkeyPlatform,
+        snapshot: HotkeySnapshot,
+    ) -> SpotlightConflictStatus {
         SpotlightConflictStatus {
             macos_spotlight_enabled: snapshot.spotlight_enabled,
             input_source_conflict: snapshot.input_source_conflict,
@@ -239,7 +279,13 @@ impl HotkeySetupManager {
             strategy: self.state.strategy.clone(),
             needs_onboarding: self.state.needs_onboarding,
             spotlight_disabled_by_spark: self.state.spotlight_disabled_by_spark,
-            guidance: guidance(&self.state, &snapshot),
+            guidance: build_guidance(
+                platform,
+                &self.state.active_hotkey,
+                self.state.needs_onboarding,
+                self.state.spotlight_disabled_by_spark,
+                &snapshot,
+            ),
         }
     }
 
@@ -263,40 +309,6 @@ impl HotkeySetupManager {
 fn load_state(path: &Path) -> Option<HotkeyState> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
-}
-
-fn guidance(state: &HotkeyState, snapshot: &HotkeySnapshot) -> String {
-    let mut parts = Vec::new();
-    if state.needs_onboarding {
-        parts.push(
-            "Choose Cmd+Space by disabling macOS Spotlight, or keep a custom shortcut such as Alt+Space."
-                .to_string(),
-        );
-    }
-    if snapshot.spotlight_enabled {
-        parts.push("macOS Spotlight is currently using Cmd+Space.".to_string());
-    } else if state.spotlight_disabled_by_spark {
-        parts.push(
-            "Spark disabled the macOS Spotlight shortcut. Restore it if you want Spotlight back on Cmd+Space."
-                .to_string(),
-        );
-    } else {
-        parts.push("macOS Spotlight shortcut is not enabled.".to_string());
-    }
-    if snapshot.input_source_conflict {
-        parts.push(
-            "Input Sources (symbolic hotkeys 60/61) also use Cmd+Space. Open Keyboard settings and change the input source shortcut."
-                .to_string(),
-        );
-    }
-    if state.active_hotkey.eq_ignore_ascii_case(SPOTLIGHT_SHORTCUT) && snapshot.spotlight_enabled {
-        parts.push(
-            "Spark is set to Cmd+Space while Spotlight still owns that shortcut. Disable Spotlight or pick another shortcut."
-                .to_string(),
-        );
-    }
-    parts.push(format!("Spark active hotkey: {}.", state.active_hotkey));
-    parts.join(" ")
 }
 
 fn spotlight_hotkey_xml(enabled: bool, parameters: [i64; 3]) -> String {

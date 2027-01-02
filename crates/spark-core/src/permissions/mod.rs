@@ -12,6 +12,7 @@ use crate::i18n::{DEFAULT_LOCALE, FormatValue, ZH_CN_LOCALE, format_for, t_for};
 use crate::model::{ItemAction, ItemKind, SearchItem};
 
 mod cache;
+pub mod diagnostics;
 #[cfg(target_os = "macos")]
 mod macos;
 
@@ -280,16 +281,6 @@ fn load_permission_cards() -> Vec<OsPermissionStatus> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        non_macos_permissions()
+        diagnostics::list_platform_diagnostics()
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn non_macos_permissions() -> Vec<OsPermissionStatus> {
-    vec![localized_permission_card(
-        "desktop-integration",
-        "desktopIntegration",
-        PermissionState::NotApplicable,
-        "",
-    )]
 }

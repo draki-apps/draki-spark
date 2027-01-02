@@ -184,7 +184,13 @@ pub fn save_locale_pref(pref: &str) -> anyhow::Result<(String, String)> {
     Ok((saved, effective))
 }
 pub fn current_hotkey_view() -> super::HotkeyView {
-    install().hotkey_view()
+    let mut view = install().hotkey_view();
+    if let Some(alert) = crate::hotkey_backend::active_registration_alert()
+        && !view.hotkey_guidance.contains("Registration issue:")
+    {
+        view.hotkey_guidance = format!("{alert} {}", view.hotkey_guidance);
+    }
+    view
 }
 pub fn github_token_saved() -> bool {
     super::has_github_token()

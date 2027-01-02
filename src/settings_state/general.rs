@@ -118,33 +118,6 @@ impl State {
         }
         self.locale_pref = crate::runtime_bridge::load_locale_pref();
     }
-    pub(crate) fn do_open_keyboard_settings(&mut self) {
-        match crate::runtime_bridge::open_keyboard_settings() {
-            Ok(view) => self.apply_hotkey_view(view, "Opened Keyboard settings"),
-            Err(err) => self.status_toast = format!("Could not open Keyboard settings: {err}"),
-        }
-    }
-    pub(crate) fn do_disable_spotlight_and_bind_cmd_space(&mut self) {
-        match crate::runtime_bridge::disable_spotlight_and_bind_cmd_space() {
-            Ok(view) => self.apply_hotkey_view(view, "Cmd+Space saved. Restart Spark to bind it."),
-            Err(err) => self.status_toast = format!("Could not disable Spotlight: {err}"),
-        }
-    }
-    pub(crate) fn do_restore_spotlight_hotkey(&mut self) {
-        match crate::runtime_bridge::restore_spotlight_hotkey() {
-            Ok(view) => self.apply_hotkey_view(view, "Spotlight hotkey restored"),
-            Err(err) => self.status_toast = format!("Could not restore Spotlight: {err}"),
-        }
-    }
-    pub(crate) fn do_choose_custom_hotkey(&mut self, shortcut: String) {
-        match crate::runtime_bridge::choose_custom_hotkey(&shortcut) {
-            Ok(view) => self.apply_hotkey_view(
-                view,
-                &format!("Hotkey saved as {shortcut}. Restart Spark to bind it."),
-            ),
-            Err(err) => self.status_toast = format!("Hotkey not applied: {err}"),
-        }
-    }
     pub(crate) fn do_reload_index(&mut self) -> crate::runtime_bridge::MessageFuture {
         self.status_toast = "Reloading apps…".to_string();
         crate::runtime_bridge::reload_index_async()
@@ -181,19 +154,5 @@ impl State {
         self.reload_marks();
         self.apply_webdav_view(crate::runtime_bridge::load_webdav_config());
         self.do_refresh_permissions();
-    }
-    pub(crate) fn apply_hotkey_view(
-        &mut self,
-        view: crate::runtime_bridge::HotkeyView,
-        toast: &str,
-    ) {
-        self.active_hotkey = view.active_hotkey;
-        self.spotlight_conflict = view.spotlight_conflict;
-        self.spotlight_disabled_by_spark = view.spotlight_disabled_by_spark;
-        self.hotkey_guidance = view.hotkey_guidance;
-        if !(!toast.is_empty()) {
-            return;
-        }
-        self.status_toast = toast.to_string();
     }
 }

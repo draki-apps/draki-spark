@@ -2,6 +2,9 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use super::super::commands::HotkeyCommands;
+use super::super::guidance::{
+    HotkeyPlatform, format_registration_issue, normalize_shortcut_tokens,
+};
 use super::{HotkeySetupManager, HotkeyStrategy};
 
 struct ScriptedCommands {
@@ -201,4 +204,99 @@ fn missing_document_does_not_panic_on_live_inspect() {
     assert_eq!(status.active_hotkey, "Alt+Space");
     assert!(status.needs_onboarding);
     assert!(!status.guidance.is_empty());
+}
+
+#[test]
+fn platform_guidance_branches_cleanly_without_macos_leakage_on_windows_and_linux()
+-> anyhow::Result<()> {
+    assert_eq!(
+        HotkeyPlatform::detect("macos", None, None),
+        HotkeyPlatform::Macos
+    );
+    assert_eq!(
+        HotkeyPlatform::detect("windows", None, None),
+        HotkeyPlatform::Windows
+    );
+    assert_eq!(
+        HotkeyPlatform::detect("linux", Some(" WAYLAND "), None),
+        HotkeyPlatform::Linux { wayland: true }
+    );
+    assert_eq!(
+        HotkeyPlatform::detect("linux", Some("x11"), Some("wayland-0")),
+        HotkeyPlatform::Linux { wayland: true }
+    );
+    assert_eq!(
+        HotkeyPlatform::detect("linux", Some("x11"), Some("   ")),
+        HotkeyPlatform::Linux { wayland: false }
+    );
+
+    assert_eq!(
+        normalize_shortcut_tokens(" win + alt + space "),
+        "Super+alt+space"
+    );
+    assert_eq!(
+        normalize_shortcut_tokens("Windows+Shift+K"),
+        "Super+Shift+K"
+    );
+    assert_eq!(normalize_shortcut_tokens("Ctrl+Win"), "Ctrl+Win");
+
+    let wayland_issue = format_registration_issue(
+        HotkeyPlatform::Linux { wayland: true },
+        "Alt+Space",
+        "compositor denied grab",
+    );
+    assert!(wayland_issue.starts_with("Registration issue:"));
+    assert!(wayland_issue.contains("Wayland"));
+    assert!(wayland_issue.contains("Settings → Keyboard → View and Customize Shortcuts"));
+    let win_issue = format_registration_issue(HotkeyPlatform::Windows, "Alt+Space", "taken");
+    assert!(win_issue.contains("Choose a non-conflicting shortcut."));
+    assert!(!win_issue.contains("Wayland"));
+
+    let dir = tempfile::tempdir()?;
+    let scripted = ScriptedCommands::new(&enabled_spotlight_json());
+    let mut win_mgr = HotkeySetupManager::from_parts_for_platform(
+        dir.path(),
+        HotkeyPlatform::Windows,
+        Box::new(scripted),
+    );
+    let win_guidance = win_mgr.guidance();
+    assert!(win_guidance.contains("Windows") && win_guidance.contains("Win+Alt+Space"));
+    assert!(!win_guidance.contains("Spotlight") && !win_guidance.contains("Cmd"));
+
+    let disable_err = win_mgr.disable_macos_spotlight_hotkey().unwrap_err();
+    assert!(disable_err.to_string().contains("only be changed on macOS"));
+    let restore_err = win_mgr.restore_macos_spotlight_hotkey().unwrap_err();
+    assert!(restore_err.to_string().contains("only be changed on macOS"));
+    assert!(win_mgr.commands.recorded_calls().is_empty());
+    assert_eq!(win_mgr.active_hotkey(), "Alt+Space");
+
+    let win_dismissed = win_mgr.dismiss_onboarding()?;
+    assert!(!win_dismissed.needs_onboarding);
+    assert!(
+        win_dismissed
+            .guidance
+            .contains("Windows global shortcut configured")
+    );
+    assert!(!win_dismissed.guidance.contains("Spotlight"));
+
+    let reloaded = HotkeySetupManager::load_for_platform(dir.path(), HotkeyPlatform::Windows);
+    assert!(!reloaded.inspect_status().needs_onboarding);
+
+    for (wayland, expected_tag) in [(true, "Linux (GNOME Wayland)"), (false, "Linux (X11)")] {
+        let linux_dir = tempfile::tempdir()?;
+        let mut mgr = HotkeySetupManager::from_parts_for_platform(
+            linux_dir.path(),
+            HotkeyPlatform::Linux { wayland },
+            Box::new(ScriptedCommands::new("")),
+        );
+        let onboard = mgr.guidance();
+        assert!(onboard.contains(expected_tag));
+        assert!(onboard.contains("Settings → Keyboard → View and Customize Shortcuts"));
+        assert!(!onboard.contains("Spotlight") && !onboard.contains("Cmd"));
+        let after = mgr.dismiss_onboarding()?;
+        assert!(!after.needs_onboarding);
+        assert!(after.guidance.contains(expected_tag));
+        assert!(!after.guidance.contains("Spotlight") && !after.guidance.contains("Cmd"));
+    }
+    Ok(())
 }

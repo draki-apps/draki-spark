@@ -40,9 +40,7 @@
     "noTextPreview": "无文本预览",
     "truncated": "预览已截断 · 按回车打开完整内容"
   },
-  "snippetFill": {
-    "hint": "Tab / ⇧Tab 切换 · ↵ 复制 · Esc 取消"
-  },
+  "snippetFill": { "hint": "Tab / ⇧Tab 切换 · ↵ 复制 · Esc 取消" },
   "cheatsheet": {
     "title": "Vim / Leap",
     "shortcut": "Shift+/",
@@ -75,7 +73,6 @@
     "notNow": "暂不设置",
     "replaceSpotlight": "替换聚焦 (Cmd+Space)",
     "conflict": "Cmd+Space 当前仍属于聚焦或输入法。",
-    "customHeading": "或保留聚焦并使用自定义快捷键：",
     "keyboardSettings": "键盘设置"
   },
   "settings": {
@@ -128,7 +125,7 @@
       "useCmdSpace": "使用 Cmd+Space",
       "restoreSpotlight": "恢复聚焦",
       "pluginsTitle": "插件快捷键",
-      "pluginsHint": "从任意位置直接进入某个触发器"
+      "pluginsHint": "从任意位置直接进入某个触发器（即时生效）"
     },
     "plugins": {
       "all": "全部",
@@ -155,7 +152,12 @@
       "noPluginPermissions": "没有已启用的插件声明宿主权限。",
       "statusGranted": "已授权",
       "statusSystemManaged": "系统管理",
-      "statusNotGranted": "未授权"
+      "statusNotGranted": "未授权",
+      "linuxTitle": "系统与辅助工具诊断",
+      "linuxHint": "实时检测用于 Wayland/X11 文本输入、密钥环存储、窗口控制、OCR 与文档预览的 Linux 辅助工具状态。",
+      "windowsTitle": "系统环境与辅助工具",
+      "windowsHint": "实时检测 Windows Shell、PowerShell/WinRT 自动化、凭据管理器及可选预览工具就绪状态。",
+      "statusUnknown": "在系统设置中确认"
     },
     "snippets": {
       "new": "新建片段",
@@ -236,9 +238,6 @@
     "screenRecordingTitle": "屏幕录制",
     "screenRecordingDescription": "可选。仅用于区域截图识字与扫码；屏幕拾色无需此权限。",
     "screenRecordingFeatures": "截图识字 · 屏幕扫码",
-    "desktopIntegrationTitle": "桌面系统权限",
-    "desktopIntegrationDescription": "当前操作系统不需要 macOS TCC 隐私授权。",
-    "desktopIntegrationFeatures": "文件 · 剪贴板 · 插件",
     "fixtureDescription": "测试权限 `{id}`。",
     "fixtureFeatures": "测试",
     "guidanceTitle": "授予「{permission}」权限以使用{plugin}",

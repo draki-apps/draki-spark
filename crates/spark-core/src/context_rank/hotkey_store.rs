@@ -25,8 +25,9 @@ pub struct PluginHotkeyStore {
 impl PluginHotkeyStore {
     /// Loads bindings from disk, or seeds clipboard / snippets / AI presets.
     ///
-    /// Clipboard is enabled. Its shortcut is `Alt+Cmd+V` on macOS and `Ctrl+Shift+V`
-    /// elsewhere. Snippets (`Alt+Cmd+S`) and AI (`Alt+Cmd+G`) are present but disabled.
+    /// Clipboard is enabled (`Alt+Cmd+V` on macOS, `Ctrl+Shift+V` on Windows & Linux).
+    /// Snippets (`Alt+Cmd+S` on macOS, `Ctrl+Alt+S` elsewhere) and AI (`Alt+Cmd+G` on
+    /// macOS, `Ctrl+Alt+G` elsewhere) are seeded disabled.
     pub fn load_or_default(config_dir: &Path) -> Self {
         let path = config_dir.join(HOTKEY_FILE);
         let bindings = std::fs::read_to_string(&path)
@@ -34,7 +35,7 @@ impl PluginHotkeyStore {
             .and_then(|raw| serde_json::from_str::<Vec<PluginHotkeyBinding>>(&raw).ok())
             .map(sanitize_bindings)
             .filter(|bindings| !bindings.is_empty())
-            .unwrap_or_else(default_bindings);
+            .unwrap_or_else(|| default_bindings_for(cfg!(target_os = "macos")));
         Self { path, bindings }
     }
 
@@ -121,38 +122,46 @@ impl PluginHotkeyStore {
     }
 }
 
-fn default_bindings() -> Vec<PluginHotkeyBinding> {
+fn default_bindings_for(is_macos: bool) -> Vec<PluginHotkeyBinding> {
     vec![
         PluginHotkeyBinding {
             plugin_id: "clipboard".to_string(),
             label: "Clipboard History".to_string(),
             trigger: "cb ".to_string(),
-            shortcut: default_clipboard_shortcut().to_string(),
+            shortcut: default_clipboard_shortcut_for(is_macos).to_string(),
             enabled: true,
         },
         PluginHotkeyBinding {
             plugin_id: "snippets".to_string(),
             label: "Snippets".to_string(),
             trigger: "snip ".to_string(),
-            shortcut: "Alt+Cmd+S".to_string(),
+            shortcut: default_snippets_shortcut_for(is_macos).to_string(),
             enabled: false,
         },
         PluginHotkeyBinding {
             plugin_id: "ai".to_string(),
             label: "AI Chat".to_string(),
             trigger: "gpt ".to_string(),
-            shortcut: "Alt+Cmd+G".to_string(),
+            shortcut: default_ai_shortcut_for(is_macos).to_string(),
             enabled: false,
         },
     ]
 }
 
-fn default_clipboard_shortcut() -> &'static str {
-    if cfg!(target_os = "macos") {
+const fn default_clipboard_shortcut_for(is_macos: bool) -> &'static str {
+    if is_macos {
         "Alt+Cmd+V"
     } else {
         "Ctrl+Shift+V"
     }
+}
+
+const fn default_snippets_shortcut_for(is_macos: bool) -> &'static str {
+    if is_macos { "Alt+Cmd+S" } else { "Ctrl+Alt+S" }
+}
+
+const fn default_ai_shortcut_for(is_macos: bool) -> &'static str {
+    if is_macos { "Alt+Cmd+G" } else { "Ctrl+Alt+G" }
 }
 
 fn sanitize_bindings(bindings: Vec<PluginHotkeyBinding>) -> Vec<PluginHotkeyBinding> {
@@ -197,10 +206,15 @@ fn normalize_binding(binding: PluginHotkeyBinding, plugin_id: &str) -> PluginHot
 
 #[cfg(test)]
 mod tests {
-    use super::{HOTKEY_FILE, PluginHotkeyStore, default_clipboard_shortcut};
+    use super::{HOTKEY_FILE, PluginHotkeyStore, default_bindings_for};
 
     #[test]
     fn hotkey_store_seeds_persists_and_resolves_triggers() {
+        let (want_cb, want_snip, want_ai) = if cfg!(target_os = "macos") {
+            ("Alt+Cmd+V", "Alt+Cmd+S", "Alt+Cmd+G")
+        } else {
+            ("Ctrl+Shift+V", "Ctrl+Alt+S", "Ctrl+Alt+G")
+        };
         let dir = tempfile::tempdir().expect("tempdir");
         let mut store = PluginHotkeyStore::load_or_default(dir.path());
         assert!(!dir.path().join(HOTKEY_FILE).exists());
@@ -211,7 +225,7 @@ mod tests {
             .find(|binding| binding.plugin_id == "clipboard")
             .expect("clipboard preset");
         assert_eq!(clipboard.trigger, "cb ");
-        assert_eq!(clipboard.shortcut, default_clipboard_shortcut());
+        assert_eq!(clipboard.shortcut, want_cb);
         assert!(clipboard.enabled);
         assert_eq!(clipboard.label, "Clipboard History");
 
@@ -220,7 +234,7 @@ mod tests {
             .iter()
             .find(|binding| binding.plugin_id == "snippets")
             .expect("snippets preset");
-        assert_eq!(snippets.shortcut, "Alt+Cmd+S");
+        assert_eq!(snippets.shortcut, want_snip);
         assert_eq!(snippets.trigger, "snip ");
         assert!(!snippets.enabled);
 
@@ -229,7 +243,7 @@ mod tests {
             .iter()
             .find(|binding| binding.plugin_id == "ai")
             .expect("ai preset");
-        assert_eq!(ai.shortcut, "Alt+Cmd+G");
+        assert_eq!(ai.shortcut, want_ai);
         assert!(!ai.enabled);
 
         assert_eq!(store.enabled_bindings().len(), 1);
@@ -248,10 +262,12 @@ mod tests {
             .set_binding("clipboard", "Ctrl+Alt+V", false)
             .expect("update clipboard");
         store
-            .set_binding("github", "Alt+Cmd+H", true)
+            .set_binding("github", "Ctrl+Alt+H", true)
             .expect("insert github");
-        assert!(store.set_binding("  ", "Alt+Cmd+X", true).is_err());
-        assert!(store.set_binding("github", "   ", true).is_err());
+        let id_err = store.set_binding("  ", "Ctrl+Alt+X", true).unwrap_err();
+        assert!(id_err.to_string().contains("plugin_id must not be empty"));
+        let sc_err = store.set_binding("github", "   ", true).unwrap_err();
+        assert!(sc_err.to_string().contains("shortcut must not be empty"));
 
         let reloaded = PluginHotkeyStore::load_or_default(dir.path());
         let clipboard = reloaded
@@ -287,11 +303,46 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_hotkey_file_falls_back_to_defaults() {
+    fn default_bindings_use_macos_cmd_on_macos_and_ctrl_alt_on_windows_and_linux() {
+        let mac = default_bindings_for(true);
+        assert_eq!(mac[0].shortcut, "Alt+Cmd+V");
+        assert_eq!(mac[1].shortcut, "Alt+Cmd+S");
+        assert_eq!(mac[2].shortcut, "Alt+Cmd+G");
+
+        let non_mac = default_bindings_for(false);
+        assert_eq!(non_mac[0].shortcut, "Ctrl+Shift+V");
+        assert_eq!(non_mac[1].shortcut, "Ctrl+Alt+S");
+        assert_eq!(non_mac[2].shortcut, "Ctrl+Alt+G");
+        assert!(non_mac.iter().all(|b| !b.shortcut.contains("Cmd")));
+    }
+
+    #[test]
+    fn corrupt_or_empty_file_falls_back_and_sanitizes_duplicates() {
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::write(dir.path().join(HOTKEY_FILE), "{not json").expect("write");
+        for payload in [
+            "{not json",
+            "[]",
+            r#"[{"plugin_id":"  ","label":"x","trigger":"x","shortcut":"Alt+X","enabled":true}]"#,
+        ] {
+            std::fs::write(dir.path().join(HOTKEY_FILE), payload).expect("write");
+            let store = PluginHotkeyStore::load_or_default(dir.path());
+            assert_eq!(store.bindings().len(), 3);
+            assert_eq!(store.trigger_for_hotkey_id("plugin:clipboard"), Some("cb "));
+        }
+
+        let dirty = r#"[
+            {"plugin_id":"  ","label":"","trigger":"","shortcut":"Alt+1","enabled":true},
+            {"plugin_id":" custom ","label":"  ","trigger":"  ","shortcut":" Alt+1 ","enabled":false},
+            {"plugin_id":"custom","label":" Custom Tool ","trigger":" ct ","shortcut":" Ctrl+Alt+C ","enabled":true}
+        ]"#;
+        std::fs::write(dir.path().join(HOTKEY_FILE), dirty).expect("write dirty");
         let store = PluginHotkeyStore::load_or_default(dir.path());
-        assert_eq!(store.bindings().len(), 3);
-        assert_eq!(store.trigger_for_hotkey_id("plugin:clipboard"), Some("cb "));
+        assert_eq!(store.bindings().len(), 1);
+        let row = &store.bindings()[0];
+        assert_eq!(row.plugin_id, "custom");
+        assert_eq!(row.label, "Custom Tool");
+        assert_eq!(row.trigger, "ct ");
+        assert_eq!(row.shortcut, "Ctrl+Alt+C");
+        assert!(row.enabled);
     }
 }
