@@ -11,8 +11,8 @@ pub(crate) use crate::parse::{
 };
 pub(crate) use spark_plugin_guest::{ActionKind, QueryInput};
 
-pub(crate) const HOME: &str = "/home/spark";
-pub(crate) const SSH: &str = "/home/spark/.ssh";
+pub(crate) const HOME: &str = "/var/spark";
+pub(crate) const SSH: &str = "/var/spark/.ssh";
 
 pub(crate) struct MemFs {
     files: HashMap<String, String>,
@@ -45,7 +45,7 @@ impl MemFs {
                 if !entry.contains(&name) {
                     entry.push(name);
                 }
-                if cursor == "/" || cursor.is_empty() {
+                if cursor == "/" || cursor.ends_with(":/") || cursor.is_empty() {
                     break;
                 }
                 child = cursor.clone();
@@ -75,6 +75,9 @@ impl HostApi for MemFs {
     }
 
     fn fs_stat(&self, path: &str) -> Result<FsStat, String> {
+        if path.starts_with("/C:") || path.starts_with("/c:") {
+            return Err(format!("invalid leading slash on Windows path: {path}"));
+        }
         let key = normalize_key(path);
         let is_file = self.files.contains_key(&key);
         let is_dir = self.dirs.contains_key(&key);
@@ -92,6 +95,9 @@ impl HostApi for MemFs {
     }
 
     fn fs_list_dir(&self, path: &str) -> Result<Vec<FsDirEntry>, String> {
+        if path.starts_with("/C:") || path.starts_with("/c:") {
+            return Err(format!("invalid leading slash on Windows path: {path}"));
+        }
         let key = normalize_key(path);
         let names = self.dirs.get(&key).cloned().unwrap_or_default();
         Ok(names
@@ -113,6 +119,9 @@ impl HostApi for MemFs {
     }
 
     fn fs_read_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
+        if path.starts_with("/C:") || path.starts_with("/c:") {
+            return Err(format!("invalid leading slash on Windows path: {path}"));
+        }
         self.files
             .get(&normalize_key(path))
             .map(|text| text.as_bytes().to_vec())
@@ -145,8 +154,19 @@ impl crate::parse::ConfigFs for MemFs {
 }
 
 pub(crate) fn normalize_key(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let drive = if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        Some(&path[..2])
+    } else {
+        None
+    };
+    let body = if drive.is_some() { &path[2..] } else { path };
     let mut parts = Vec::new();
-    for part in path.split(['/', '\\']) {
+    for part in body.split(['/', '\\']) {
         if part.is_empty() || part == "." {
             continue;
         }
@@ -156,19 +176,35 @@ pub(crate) fn normalize_key(path: &str) -> String {
         }
         parts.push(part);
     }
-    format!("/{}", parts.join("/"))
+    if let Some(prefix) = drive {
+        if parts.is_empty() {
+            format!("{prefix}/")
+        } else {
+            format!("{prefix}/{}", parts.join("/"))
+        }
+    } else {
+        format!("/{}", parts.join("/"))
+    }
 }
 
 pub(crate) fn parent_of(path: &str) -> String {
-    match path.rfind('/') {
+    let trimmed = path.trim_end_matches('/');
+    match trimmed.rfind('/') {
         Some(0) | None => "/".to_owned(),
-        Some(index) => path[..index].to_owned(),
+        Some(index) => {
+            let head = &trimmed[..index];
+            if head.len() == 2 && head.as_bytes()[1] == b':' {
+                format!("{head}/")
+            } else {
+                head.to_owned()
+            }
+        }
     }
 }
 
 pub(crate) fn join(dir: &str, name: &str) -> String {
-    if dir == "/" {
-        format!("/{name}")
+    if dir == "/" || dir.ends_with('/') {
+        format!("{dir}{name}")
     } else {
         format!("{dir}/{name}")
     }

@@ -10,7 +10,8 @@ mod parse;
 mod tests;
 
 use spark_plugin_guest::{
-    ActionOutcome, HostApi, PluginInfo, QueryInput, ResultItem, SparkGuestPlugin, WasmHost,
+    ActionOutcome, ActiveContext, HostApi, PluginInfo, QueryInput, ResultItem, SparkGuestPlugin,
+    WasmHost,
 };
 
 use items::{items_for_loaded, query_terms};
@@ -52,10 +53,11 @@ pub(crate) fn query_with(
     if host.is_canceled() {
         return Ok(Vec::new());
     }
-    let triggered = input
-        .trigger
-        .as_deref()
-        .is_some_and(|trigger| !trigger.trim().is_empty());
+    let trigger = input.trigger.as_deref().map(str::trim).unwrap_or("");
+    let triggered = trigger.eq_ignore_ascii_case("ssh");
+    if !trigger.is_empty() && !triggered {
+        return Ok(Vec::new());
+    }
     let raw = if input.terms.trim().is_empty() {
         input.raw_query.trim()
     } else {
@@ -65,13 +67,17 @@ pub(crate) fn query_with(
         return Ok(Vec::new());
     }
     let context = host.get_context()?;
-    let home = context.home_dir.unwrap_or_default();
+    let raw_home = context.home_dir.unwrap_or_default();
+    let home = raw_home.trim().trim_end_matches(['/', '\\']);
+    let terms = query_terms(input.trigger.as_deref(), &input.terms, &input.raw_query);
+    if home.is_empty() {
+        return Ok(items_for_loaded(Vec::new(), &terms, input.limit));
+    }
     let config = format!("{home}/.ssh/config");
-    let hosts = parse_ssh_config(&HostFs(host), &config, &home);
+    let hosts = parse_ssh_config(&HostFs(host), &config, home);
     if host.is_canceled() {
         return Ok(Vec::new());
     }
-    let terms = query_terms(input.trigger.as_deref(), &input.terms, &input.raw_query);
     Ok(items_for_loaded(hosts, &terms, input.limit))
 }
 
@@ -88,8 +94,22 @@ pub(crate) fn execute_with(
     }
     let alias = payload.trim();
     let context = host.get_context()?;
-    let hint = context.frontmost_app.unwrap_or_default();
+    let hint = terminal_hint_from_context(&context);
     connect(host, alias, &context.os, &hint)
+}
+
+fn terminal_hint_from_context(context: &ActiveContext) -> String {
+    match (
+        context.frontmost_app.as_deref().map(str::trim),
+        context.frontmost_bundle_id.as_deref().map(str::trim),
+    ) {
+        (Some(app), Some(bundle)) if !app.is_empty() && !bundle.is_empty() => {
+            format!("{app} {bundle}")
+        }
+        (Some(app), _) if !app.is_empty() => app.to_owned(),
+        (_, Some(bundle)) if !bundle.is_empty() => bundle.to_owned(),
+        _ => String::new(),
+    }
 }
 
 spark_plugin_guest::export_spark_plugin!(SshPlugin);

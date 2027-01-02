@@ -19,7 +19,10 @@ pub(crate) fn tokenize(input: &str) -> Vec<String> {
             end += 1;
         }
         let end_byte = chars.get(end).map(|pair| pair.0).unwrap_or(input.len());
-        let token = input[start..end_byte].to_ascii_lowercase();
+        let token: String = input[start..end_byte]
+            .chars()
+            .flat_map(char::to_lowercase)
+            .collect();
         if !token.is_empty() {
             tokens.push(token);
         }
@@ -29,14 +32,13 @@ pub(crate) fn tokenize(input: &str) -> Vec<String> {
 }
 
 fn is_word_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric()
+    ch.is_alphanumeric()
 }
 
 fn splits_before(prev: char, curr: char, next: Option<char>) -> bool {
-    let lower_or_digit_to_upper =
-        (prev.is_ascii_lowercase() || prev.is_ascii_digit()) && curr.is_ascii_uppercase();
-    let acronym_to_word = prev.is_ascii_uppercase()
-        && curr.is_ascii_uppercase()
-        && next.is_some_and(|ch| ch.is_ascii_lowercase());
-    lower_or_digit_to_upper || acronym_to_word
+    let non_upper_to_upper = !prev.is_uppercase() && curr.is_uppercase();
+    let acronym_to_word = prev.is_uppercase()
+        && curr.is_uppercase()
+        && next.is_some_and(|ch| is_word_char(ch) && ch.is_lowercase());
+    non_upper_to_upper || acronym_to_word
 }

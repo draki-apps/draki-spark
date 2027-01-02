@@ -11,7 +11,12 @@ pub(crate) fn query_with(
     if host.is_canceled() {
         return Ok(Vec::new());
     }
-    if normalized_trigger(&input).is_none() && !matches_global_query(search_text(&input)) {
+    let trigger = normalized_trigger(&input);
+    let triggered = trigger.is_some_and(|value| value.eq_ignore_ascii_case("port"));
+    if trigger.is_some() && !triggered {
+        return Ok(Vec::new());
+    }
+    if !triggered && !matches_global_query(search_text(&input)) {
         return Ok(Vec::new());
     }
     let os = match host.get_context() {

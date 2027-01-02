@@ -73,10 +73,8 @@ pub fn format_oklch(color: &Rgba) -> String {
 pub fn parse_hsl_body(body: &str) -> Option<Rgba> {
     let (main, alpha) = split_alpha(body)?;
     let parts = split_parts(main)?;
-    if parts.len() != 3 && !(parts.len() == 4 && alpha.is_none()) {
-        return None;
-    }
-    if parts.len() == 4 && alpha.is_some() {
+    let valid_arity = parts.len() == 3 || (parts.len() == 4 && alpha.is_none());
+    if !valid_arity {
         return None;
     }
     let hue = parse_hue(parts[0])?;
@@ -92,10 +90,8 @@ pub fn parse_hsl_body(body: &str) -> Option<Rgba> {
 pub fn parse_oklch_body(body: &str) -> Option<Rgba> {
     let (main, alpha) = split_alpha(body)?;
     let parts = split_parts(main)?;
-    if parts.len() != 3 && !(parts.len() == 4 && alpha.is_none()) {
-        return None;
-    }
-    if parts.len() == 4 && alpha.is_some() {
+    let valid_arity = parts.len() == 3 || (parts.len() == 4 && alpha.is_none());
+    if !valid_arity {
         return None;
     }
     let lightness = parse_oklch_lightness(parts[0])?;
@@ -122,38 +118,65 @@ fn split_parts(main: &str) -> Option<Vec<&str>> {
 }
 
 fn parse_percent(text: &str) -> Option<f64> {
-    let text = text.strip_suffix('%').unwrap_or(text);
-    let value = parse_number(text)?;
+    let trimmed = text.trim();
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    let raw = trimmed.strip_suffix('%').unwrap_or(trimmed);
+    let value = parse_number(raw)?;
     (0.0..=100.0).contains(&value).then_some(value / 100.0)
 }
 
 fn parse_oklch_lightness(text: &str) -> Option<f64> {
-    if let Some(percent) = text.strip_suffix('%') {
+    let trimmed = text.trim();
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    if let Some(percent) = trimmed.strip_suffix('%') {
         let value = parse_number(percent)?;
         return (0.0..=100.0).contains(&value).then_some(value / 100.0);
     }
-    let value = parse_number(text)?;
+    let value = parse_number(trimmed)?;
     (0.0..=1.0).contains(&value).then_some(value)
 }
 
 fn parse_chroma(text: &str) -> Option<f64> {
-    let value = parse_number(text)?;
-    (0.0..=0.5).contains(&value).then_some(value)
+    let trimmed = text.trim();
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    if let Some(percent) = trimmed.strip_suffix('%') {
+        let value = parse_number(percent)?;
+        return (0.0..=250.0)
+            .contains(&value)
+            .then_some(value * 0.4 / 100.0);
+    }
+    let value = parse_number(trimmed)?;
+    (0.0..=1.0).contains(&value).then_some(value)
 }
 
 fn parse_hue(text: &str) -> Option<f64> {
-    let (raw, scale) = if let Some(stripped) = text.strip_suffix("deg") {
-        (stripped, 1.0)
-    } else if let Some(stripped) = text.strip_suffix("turn") {
-        (stripped, 360.0)
+    let trimmed = text.trim();
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let (raw, scale) = if let Some(stripped) = lower.strip_suffix("grad") {
+        (&trimmed[..stripped.len()], 0.9)
+    } else if let Some(stripped) = lower.strip_suffix("turn") {
+        (&trimmed[..stripped.len()], 360.0)
+    } else if let Some(stripped) = lower.strip_suffix("deg") {
+        (&trimmed[..stripped.len()], 1.0)
+    } else if let Some(stripped) = lower.strip_suffix("rad") {
+        (&trimmed[..stripped.len()], 180.0 / std::f64::consts::PI)
     } else {
-        (text, 1.0)
+        (trimmed, 1.0)
     };
     let value = parse_number(raw)?;
     Some((value * scale).rem_euclid(360.0))
 }
 
-fn channel_unit(channel: u8) -> f64 {
+pub(super) fn channel_unit(channel: u8) -> f64 {
     f64::from(channel) / 255.0
 }
 
@@ -161,7 +184,7 @@ fn srgb_u8(channel: f64) -> u8 {
     (channel.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-fn srgb_to_linear(channel: f64) -> f64 {
+pub(super) fn srgb_to_linear(channel: f64) -> f64 {
     if channel <= 0.04045 {
         channel / 12.92
     } else {

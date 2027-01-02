@@ -10,8 +10,11 @@ pub(crate) fn safe_path_arg(path: &Path) -> String {
         return ".".into();
     }
     if path.is_absolute()
+        || is_windows_drive_path(&text)
         || text.starts_with("./")
         || text.starts_with("../")
+        || text.starts_with(".\\")
+        || text.starts_with("..\\")
         || text.starts_with('/')
         || text.starts_with('\\')
     {
@@ -19,6 +22,14 @@ pub(crate) fn safe_path_arg(path: &Path) -> String {
     } else {
         format!("./{text}")
     }
+}
+
+pub(crate) fn is_windows_drive_path(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
 }
 
 pub(crate) fn zip_argv(
@@ -146,9 +157,12 @@ fn quote_powershell(text: &str) -> String {
 }
 
 pub(crate) fn is_tar(path: &Path) -> bool {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
+    let raw = path.display().to_string();
+    let name = raw
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(&raw)
+        .to_ascii_lowercase();
     name.ends_with(".tar") || name.ends_with(".tar.gz") || name.ends_with(".tgz")
 }

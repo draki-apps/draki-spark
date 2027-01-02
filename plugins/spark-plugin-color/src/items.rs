@@ -7,7 +7,11 @@ use spark_plugin_guest::{
 
 use super::convert::{format_hex, format_hsl, format_oklch, format_rgb, opaque_hex};
 use super::names::{css_named_color, named_prefix_matches};
-use super::parse::{parse_color_with_mode, parse_hex_digits};
+use super::parse::{Rgba, parse_color_with_mode, parse_hex_digits};
+use super::wcag::{
+    color_preview_markdown, contrast_ratio, format_wcag_summary, pair_preview_markdown,
+    split_contrast_pair, wcag_large_level, wcag_level,
+};
 
 const USAGE: &str = "Use #hex, 0xhex, white/gray, rgb(...), hsl(...), or oklch(...)";
 const PICK: &str = "pick-screen";
@@ -38,6 +42,8 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
         triggered_items(text)
     } else if text.is_empty() {
         Vec::new()
+    } else if let Some((fg, bg)) = parse_pair(text, false) {
+        contrast_pair_items(&fg, &bg, 1_100)
     } else if let Some(color) = parse_color(text, false) {
         let score = if css_named_color(text).is_some() {
             5_000
@@ -65,8 +71,8 @@ pub fn execute_with(
         return Err(format!("unsupported color action `{action_id}`"));
     }
     match host.pick_screen_color() {
-        Ok(Some(raw)) => {
-            let hex = normalize_picked(&raw).unwrap_or(raw);
+        Ok(Some(raw)) if !raw.trim().is_empty() => {
+            let hex = normalize_picked(&raw).unwrap_or_else(|| raw.trim().to_owned());
             Ok(ActionOutcome {
                 close_launcher: false,
                 toast: Some(format!("Picked {hex} · copied to clipboard")),
@@ -76,7 +82,7 @@ pub fn execute_with(
                 refresh_results: false,
             })
         }
-        Ok(None) => Ok(ActionOutcome {
+        Ok(Some(_)) | Ok(None) => Ok(ActionOutcome {
             close_launcher: false,
             toast: Some("Color picking cancelled".to_owned()),
             copy_text: None,
@@ -95,6 +101,9 @@ fn triggered_items(text: &str) -> Vec<ResultItem> {
     if is_screen_eyedropper(text) {
         return vec![screen_pick_item(9_600)];
     }
+    if let Some((fg, bg)) = parse_pair(text, true) {
+        return contrast_pair_items(&fg, &bg, 1_100);
+    }
     if let Some(color) = parse_color(text, true) {
         return color_items(&color, 900);
     }
@@ -106,17 +115,27 @@ fn triggered_items(text: &str) -> Vec<ResultItem> {
     }
 }
 
-fn parse_color(text: &str, allow_bare_hex: bool) -> Option<super::parse::Rgba> {
+fn parse_color(text: &str, allow_bare_hex: bool) -> Option<Rgba> {
     parse_color_with_mode(text, allow_bare_hex, css_named_color)
 }
 
-fn color_items(color: &super::parse::Rgba, base: i64) -> Vec<ResultItem> {
-    let swatch = opaque_hex(color);
+fn parse_pair(text: &str, allow_bare_hex: bool) -> Option<(Rgba, Rgba)> {
+    let (left, right) = split_contrast_pair(text)?;
+    Some((
+        parse_color(left, allow_bare_hex)?,
+        parse_color(right, allow_bare_hex)?,
+    ))
+}
+
+fn color_items(color: &Rgba, base: i64) -> Vec<ResultItem> {
+    let swatch = format_hex(color);
+    let preview = color_preview_markdown(color);
     let rows = [
         ("hex", "HEX", format_hex(color)),
         ("rgb", "RGB", format_rgb(color)),
         ("hsl", "HSL", format_hsl(color)),
         ("oklch", "OKLCH", format_oklch(color)),
+        ("wcag", "WCAG Contrast", format_wcag_summary(color)),
     ];
     rows.into_iter()
         .enumerate()
@@ -129,10 +148,48 @@ fn color_items(color: &super::parse::Rgba, base: i64) -> Vec<ResultItem> {
                 base - index as i64 * 10,
                 action_copy(key, title),
             );
-            row.preview_text = Some(swatch.clone());
+            row.preview_text = Some(preview.clone());
             row
         })
         .collect()
+}
+
+fn contrast_pair_items(fg: &Rgba, bg: &Rgba, base: i64) -> Vec<ResultItem> {
+    let ratio = contrast_ratio(fg, bg);
+    let normal = wcag_level(ratio);
+    let large = wcag_large_level(ratio);
+    let preview = pair_preview_markdown(fg, bg, ratio);
+    let fg_hex = format_hex(fg);
+    let bg_hex = format_hex(bg);
+    let ratio_text = format!("{ratio:.2}:1");
+    let mut main = blank(
+        "color-picker:wcag-pair",
+        format!("{ratio_text} · {normal}"),
+        &format!("WCAG 2.1 ({fg_hex} on {bg_hex}) · Normal: {normal} · Large: {large}"),
+        Some(fg_hex.clone()),
+        base,
+        action_copy("wcag-ratio", ratio_text),
+    );
+    main.preview_text = Some(preview.clone());
+    let mut fg_row = blank(
+        "color-picker:pair-fg",
+        fg_hex.clone(),
+        "Foreground HEX",
+        Some(fg_hex.clone()),
+        base - 10,
+        action_copy("fg-hex", fg_hex),
+    );
+    fg_row.preview_text = Some(preview.clone());
+    let mut bg_row = blank(
+        "color-picker:pair-bg",
+        bg_hex.clone(),
+        "Background HEX",
+        Some(bg_hex.clone()),
+        base - 20,
+        action_copy("bg-hex", bg_hex),
+    );
+    bg_row.preview_text = Some(preview);
+    vec![main, fg_row, bg_row]
 }
 
 fn suggestion_items(prefix: &str) -> Vec<ResultItem> {
@@ -141,7 +198,7 @@ fn suggestion_items(prefix: &str) -> Vec<ResultItem> {
         .enumerate()
         .map(|(index, (name, color))| {
             let hex = format_hex(&color);
-            let swatch = opaque_hex(&color);
+            let preview = color_preview_markdown(&color);
             let mut row = blank(
                 &format!("color-picker:suggest:{name}"),
                 name.to_owned(),
@@ -150,7 +207,7 @@ fn suggestion_items(prefix: &str) -> Vec<ResultItem> {
                 760 - index as i64 * 10,
                 action_copy("copy", hex),
             );
-            row.preview_text = Some(swatch);
+            row.preview_text = Some(preview);
             row.secondary_actions = vec![item_action(
                 "complete",
                 "Use this color",
@@ -257,13 +314,23 @@ fn is_screen_eyedropper(input: &str) -> bool {
 
 fn normalize_picked(raw: &str) -> Option<String> {
     let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
     let digits = trimmed
         .strip_prefix('#')
         .or_else(|| trimmed.strip_prefix("0x"))
         .or_else(|| trimmed.strip_prefix("0X"))
         .unwrap_or(trimmed);
-    let color = parse_hex_digits(digits)?;
-    Some(opaque_hex(&color))
+    if let Some(color) = parse_hex_digits(digits) {
+        return Some(if color.a == 255 {
+            opaque_hex(&color)
+        } else {
+            format_hex(&color)
+        });
+    }
+    let color = parse_color(trimmed, true)?;
+    Some(format_hex(&color))
 }
 
 fn limit(mut items: Vec<ResultItem>, limit: u32) -> Vec<ResultItem> {

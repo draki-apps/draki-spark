@@ -8,7 +8,9 @@ use super::argv::{
     is_tar, powershell_args, powershell_compress, powershell_extract, seven_zip_compress,
     seven_zip_extract, tar_extract, tar_list, unzip_argv, zip_argv,
 };
-use super::names::{is_zip_file, sanitize_stem, success_toast};
+use super::names::{
+    cross_join, cross_strip_prefix, file_name, is_zip_file, sanitize_stem, success_toast,
+};
 use super::plan::{JobPayload, redact};
 use super::zip_bytes::ByteSource;
 use super::zip_safety::inspect_zip;
@@ -46,9 +48,9 @@ fn compress(
     }
     let stem = validated_stem(&job.stem)?;
     let directory = PathBuf::from(&job.directory);
-    let destination = directory.join(format!("{stem}.zip"));
+    let destination = cross_join(&directory, &format!("{stem}.zip"));
     if occupied(host, &destination) {
-        return Err(format!("refusing to overwrite {}", destination.display()));
+        return Err(format!("refusing to overwrite {}", file_name(&destination)));
     }
     let relatives = relative_names(&directory, &job.sources)?;
     let secret = password.filter(|value| !value.is_empty());
@@ -72,9 +74,10 @@ fn compress(
         &args,
         Some(directory.display().to_string()),
         secret,
+        &job.directory,
     )?;
     if response.exit_code != 0 {
-        return Err(tool_failure(program, &response, secret));
+        return Err(tool_failure(program, &response, secret, &job.directory));
     }
     Ok(success_toast(&destination, secret.is_some(), secret))
 }
@@ -85,27 +88,35 @@ fn extract(
     password: Option<&str>,
 ) -> Result<String, String> {
     if job.sources.len() != 1 {
-        return Err("choose one .zip to extract".into());
+        return Err("choose one archive to extract".into());
     }
     let stem = validated_stem(&job.stem)?;
     let archive = PathBuf::from(&job.sources[0]);
     if !is_zip_file(&archive) && !is_tar(&archive) {
-        return Err("select a .zip file to extract".into());
+        return Err("select a .zip or .tar archive to extract".into());
     }
     let secret = password.filter(|value| !value.is_empty());
     if job.encrypted && secret.is_none() {
         return Err("password expired, run the search again".into());
     }
-    let destination = PathBuf::from(&job.directory).join(&stem);
+    let directory = PathBuf::from(&job.directory);
+    let destination = cross_join(&directory, &stem);
     if occupied(host, &destination) {
-        return Err(format!("refusing to overwrite {}", destination.display()));
+        return Err(format!("refusing to overwrite {}", file_name(&destination)));
     }
     if is_zip_file(&archive) {
         inspect_archive_path(host, &archive.display().to_string())?;
     } else {
-        let listed = exec(host, "tar", &tar_list(&archive), None, secret)?;
+        let listed = exec(
+            host,
+            "tar",
+            &tar_list(&archive),
+            None,
+            secret,
+            &job.directory,
+        )?;
         if listed.exit_code != 0 {
-            return Err(tool_failure("tar", &listed, secret));
+            return Err(tool_failure("tar", &listed, secret, &job.directory));
         }
         ensure_listing_safe(&String::from_utf8_lossy(&listed.stdout), secret)?;
     }
@@ -122,9 +133,9 @@ fn extract(
     } else {
         ("unzip", unzip_argv(&archive, &destination, secret))
     };
-    let response = exec(host, program, &args, None, secret)?;
+    let response = exec(host, program, &args, None, secret, &job.directory)?;
     if response.exit_code != 0 {
-        return Err(tool_failure(program, &response, secret));
+        return Err(tool_failure(program, &response, secret, &job.directory));
     }
     Ok(success_toast(&destination, false, secret))
 }
@@ -139,9 +150,10 @@ fn ensure_listing_safe(listing: &str, secret: Option<&str>) -> Result<(), String
         any = true;
         if super::zip_safety::unsafe_zip_path(name.as_bytes()) || !super::plan::entry_is_safe(name)
         {
+            let leaf = file_name(Path::new(name));
             return Err(format!(
                 "refusing to extract an unsafe path ({})",
-                redact(name, secret)
+                redact(&leaf, secret)
             ));
         }
     }
@@ -165,7 +177,8 @@ impl<H: HostApi> ByteSource for HostBytes<'_, H> {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), String> {
         let chunk = self
             .host
-            .fs_read_chunk(self.path, offset, buf.len() as u32)?;
+            .fs_read_chunk(self.path, offset, buf.len() as u32)
+            .map_err(|err| sanitize_host_error(&err, self.path))?;
         if chunk.len() != buf.len() {
             return Err(super::zip_bytes::malformed());
         }
@@ -175,8 +188,10 @@ impl<H: HostApi> ByteSource for HostBytes<'_, H> {
 }
 
 pub fn inspect_archive_path(host: &impl HostApi, path: &str) -> Result<(), String> {
-    let stat = host.fs_stat(path)?;
-    if !stat.is_file {
+    let stat = host
+        .fs_stat(path)
+        .map_err(|err| sanitize_host_error(&err, path))?;
+    if !stat.exists || !stat.is_file {
         return Err("select a .zip file to extract".into());
     }
     let source = HostBytes {
@@ -193,6 +208,7 @@ fn exec(
     args: &[String],
     cwd: Option<String>,
     secret: Option<&str>,
+    dir_to_redact: &str,
 ) -> Result<ExecResponse, String> {
     host.exec_command(&ExecRequest {
         program: program.to_owned(),
@@ -202,33 +218,48 @@ fn exec(
         stdin: None,
         timeout_ms: Some(120_000),
     })
-    .map_err(|err| redact(&err, secret))
+    .map_err(|err| sanitize_host_error(&redact(&err, secret), dir_to_redact))
 }
 
-fn tool_failure(name: &str, output: &ExecResponse, secret: Option<&str>) -> String {
+fn tool_failure(
+    name: &str,
+    output: &ExecResponse,
+    secret: Option<&str>,
+    dir_to_redact: &str,
+) -> String {
     if name == "unzip" && output.exit_code == 82 {
         return "Incorrect password".into();
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let combined = format!("{stderr} {stdout}");
-    if name == "7z" {
-        let lower = combined.to_ascii_lowercase();
-        if lower.contains("wrong password") || lower.contains("can not open encrypted") {
-            return "Incorrect password".into();
-        }
+    let lower = combined.to_ascii_lowercase();
+    if lower.contains("wrong password")
+        || lower.contains("incorrect password")
+        || lower.contains("can not open encrypted")
+    {
+        return "Incorrect password".into();
     }
     let detail = if stderr.trim().is_empty() {
         stdout.trim()
     } else {
         stderr.trim()
     };
-    let detail = redact(detail, secret);
+    let detail = sanitize_host_error(&redact(detail, secret), dir_to_redact);
     if detail.is_empty() {
         format!("{name} failed")
     } else {
         format!("{name} failed: {detail}")
     }
+}
+
+fn sanitize_host_error(message: &str, path: &str) -> String {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return message.trim().to_owned();
+    }
+    let replacement = file_name(Path::new(trimmed));
+    message.replace(trimmed, &replacement).trim().to_owned()
 }
 
 fn occupied(host: &impl HostApi, path: &Path) -> bool {
@@ -245,14 +276,19 @@ fn host_os(host: &impl HostApi) -> String {
 fn relative_names(directory: &Path, sources: &[String]) -> Result<Vec<PathBuf>, String> {
     let mut names = Vec::new();
     for source in sources {
-        let path = PathBuf::from(source);
-        let relative = path
-            .strip_prefix(directory)
-            .map_err(|_| format!("refusing a path outside {}", directory.display()))?;
-        if super::zip_safety::unsafe_zip_path(relative.to_string_lossy().as_bytes()) {
+        let relative = cross_strip_prefix(source, directory)
+            .or_else(|| {
+                Path::new(source)
+                    .strip_prefix(directory)
+                    .ok()
+                    .map(Path::to_path_buf)
+            })
+            .ok_or_else(|| "refusing a path outside target directory".to_owned())?;
+        let rel_str = relative.display().to_string();
+        if rel_str.is_empty() || super::zip_safety::unsafe_zip_path(rel_str.as_bytes()) {
             return Err("refusing an unsafe archive name".into());
         }
-        names.push(relative.to_path_buf());
+        names.push(relative);
     }
     Ok(names)
 }

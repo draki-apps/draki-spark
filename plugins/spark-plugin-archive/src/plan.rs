@@ -4,8 +4,8 @@ use std::path::{Component, Path, PathBuf};
 
 use super::names::{
     archive_stem, assign_password, compress_title, extract_title, file_stem, is_intent_keyword,
-    is_password_flag, looks_like_path, non_clobber, sanitize_stem, shared_parent, single_zip,
-    strip_zip_suffix, subtitle_for, target_label, tokenize,
+    is_password_flag, looks_like_path, non_clobber, sanitize_stem, shared_parent,
+    single_extractable, strip_zip_suffix, subtitle_for, target_label, tokenize,
 };
 
 use serde::{Deserialize, Serialize};
@@ -51,12 +51,11 @@ pub fn parse_archive_args(input: &str) -> ArchiveArgs {
             }
             continue;
         }
-        if let Some(value) = token.strip_prefix("--password=") {
-            assign_password(&mut args, value);
-            index += 1;
-            continue;
-        }
-        if let Some(value) = token.strip_prefix("pass:") {
+        if let Some(value) = token
+            .strip_prefix("--password=")
+            .or_else(|| token.strip_prefix("--pass="))
+            .or_else(|| token.strip_prefix("pass:"))
+        {
             assign_password(&mut args, value);
             index += 1;
             continue;
@@ -86,10 +85,7 @@ pub fn contains_archive_keyword(query: &str) -> bool {
 
 pub fn entry_is_safe(name: &str) -> bool {
     let trimmed = name.trim();
-    if trimmed.is_empty() || trimmed.contains('\0') {
-        return false;
-    }
-    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
+    if trimmed.is_empty() || super::zip_safety::unsafe_zip_path(trimmed.as_bytes()) {
         return false;
     }
     let path = Path::new(trimmed);
@@ -135,7 +131,7 @@ pub fn items_for(
     let stem = archive_stem(targets, parsed.output_name.as_deref());
     let archive_path = non_clobber(&directory, &stem, Some("zip"), &occupied);
     let mut items = Vec::new();
-    if let Some(archive) = single_zip(targets) {
+    if let Some(archive) = single_extractable(targets, encrypted) {
         let folder_stem = file_stem(archive);
         let folder = non_clobber(&directory, &folder_stem, None, &occupied);
         items.push(action_row(

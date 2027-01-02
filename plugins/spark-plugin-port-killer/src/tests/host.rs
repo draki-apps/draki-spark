@@ -205,6 +205,8 @@ python 88 dev 21u IPv4 TCP *:8080 (LISTEN)
     let named = query_with(&mock, input(Some("port"), "node", "port node", 0)).unwrap();
     assert_eq!(named.len(), 1);
     assert_eq!(named[0].title, ":3000 · node");
+    let other_trigger = query_with(&mock, input(Some("ssh"), "3000", "ssh 3000", 10)).unwrap();
+    assert!(other_trigger.is_empty());
 }
 
 fn assert_success(outcome: &spark_plugin_guest::ActionOutcome, force: bool, pid: u32) {

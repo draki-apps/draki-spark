@@ -1,13 +1,9 @@
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
-use spark_plugin_guest as _;
-
 mod format;
+mod guest;
 mod items;
 mod tokenize;
-
-#[cfg(target_arch = "wasm32")]
-mod guest;
 
 #[cfg(test)]
 mod tests;

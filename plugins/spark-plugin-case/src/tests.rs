@@ -1,5 +1,18 @@
+use spark_plugin_guest::{HostApi, QueryInput};
+
+use super::guest::{execute_with, query_with};
 use super::items::{CaseAction as ItemAction, case_items, run_execute, run_query};
 use super::tokenize::tokenize;
+
+struct TestHost {
+    canceled: bool,
+}
+
+impl HostApi for TestHost {
+    fn is_canceled(&self) -> bool {
+        self.canceled
+    }
+}
 
 fn titles(text: &str) -> Vec<String> {
     case_items(text)
@@ -11,6 +24,8 @@ fn titles(text: &str) -> Vec<String> {
 #[test]
 fn splits_acronyms_digits_and_separators() {
     assert_eq!(tokenize("HTTPServer"), vec!["http", "server"]);
+    assert_eq!(tokenize("HTTPSConnection"), vec!["https", "connection"]);
+    assert_eq!(tokenize("XMLHttpRequest"), vec!["xml", "http", "request"]);
     assert_eq!(tokenize("myVar2Name"), vec!["my", "var2", "name"]);
     assert_eq!(
         tokenize("hello-world_test.case/path"),
@@ -22,6 +37,24 @@ fn splits_acronyms_digits_and_separators() {
     );
     assert_eq!(tokenize("getURLPath"), vec!["get", "url", "path"]);
     assert_eq!(tokenize("innerHTML"), vec!["inner", "html"]);
+}
+
+#[test]
+fn preserves_unicode_words_and_cases_accurately() {
+    assert_eq!(tokenize("caféBar"), vec!["café", "bar"]);
+    assert_eq!(tokenize("überDriver"), vec!["über", "driver"]);
+    assert_eq!(tokenize("ПриветМир"), vec!["привет", "мир"]);
+    assert_eq!(tokenize("中文CaseName"), vec!["中文", "case", "name"]);
+
+    let items = case_items("caféBar");
+    let map: Vec<_> = items
+        .iter()
+        .map(|item| (item.subtitle.as_str(), item.title.as_str()))
+        .collect();
+    assert!(map.contains(&("snake_case", "café_bar")));
+    assert!(map.contains(&("PascalCase", "CaféBar")));
+    assert!(map.contains(&("SCREAMING_SNAKE_CASE", "CAFÉ_BAR")));
+    assert!(map.contains(&("UPPERCASE", "CAFÉ BAR")));
 }
 
 #[test]
@@ -86,7 +119,7 @@ fn dedupes_identical_styles_but_keeps_a_single_word() {
 
 #[test]
 fn empty_input_is_a_usage_hint() {
-    for sample in ["", "   ", "---", "/._"] {
+    for sample in ["", "   ", "---", "/._", "🚀✨"] {
         let items = case_items(sample);
         assert_eq!(items.len(), 1, "{sample}");
         assert_eq!(items[0].title, "Type text to convert case");
@@ -99,9 +132,10 @@ fn empty_input_is_a_usage_hint() {
 }
 
 #[test]
-fn query_respects_trigger_and_execute_rejects_unknown_actions() {
-    let items = run_query(Some("case"), "HTTPServer", false);
+fn query_and_guest_respect_trigger_limit_and_cancellation() {
+    let items = run_query(Some("case"), "HTTPSConnection", false);
     assert_eq!(items.len(), 9);
+    assert_eq!(items[1].title, "https_connection");
     assert!(
         items
             .iter()
@@ -110,6 +144,53 @@ fn query_respects_trigger_and_execute_rejects_unknown_actions() {
 
     assert!(run_query(None, "HTTPServer", false).is_empty());
 
+    let host = TestHost { canceled: false };
+    let untriggered = query_with(
+        &host,
+        QueryInput {
+            raw_query: "HTTPSConnection".into(),
+            trigger: None,
+            terms: "HTTPSConnection".into(),
+            limit: 10,
+        },
+    )
+    .unwrap();
+    assert!(untriggered.is_empty());
+
+    let limited = query_with(
+        &host,
+        QueryInput {
+            raw_query: "case HTTPSConnection".into(),
+            trigger: Some("case".into()),
+            terms: "HTTPSConnection".into(),
+            limit: 3,
+        },
+    )
+    .unwrap();
+    assert_eq!(limited.len(), 3);
+    assert_eq!(limited[0].title, "httpsConnection");
+    assert_eq!(limited[1].title, "https_connection");
+    assert_eq!(limited[2].title, "HttpsConnection");
+
+    let canceled_host = TestHost { canceled: true };
+    let canceled = query_with(
+        &canceled_host,
+        QueryInput {
+            raw_query: "case HTTPSConnection".into(),
+            trigger: Some("case".into()),
+            terms: "HTTPSConnection".into(),
+            limit: 10,
+        },
+    )
+    .unwrap();
+    assert!(canceled.is_empty());
+    assert_eq!(
+        execute_with(&canceled_host, "copy").unwrap_err(),
+        "cancelled"
+    );
+
     let err = run_execute("nope", false).unwrap_err();
     assert!(err.contains("unsupported case action"));
+    let guest_err = execute_with(&host, "nope").unwrap_err();
+    assert!(guest_err.contains("unsupported case action"));
 }

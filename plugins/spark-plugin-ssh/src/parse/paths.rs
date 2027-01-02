@@ -1,6 +1,7 @@
 use super::ConfigFs;
 
 fn expand_home(raw: &str, home: &str) -> String {
+    let home = home.trim_end_matches(['/', '\\']);
     if raw == "~" {
         return if home.is_empty() {
             raw.to_owned()
@@ -8,7 +9,7 @@ fn expand_home(raw: &str, home: &str) -> String {
             home.to_owned()
         };
     }
-    if let Some(rest) = raw.strip_prefix("~/")
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\"))
         && !home.is_empty()
     {
         return join_path(home, rest);
@@ -108,14 +109,20 @@ fn path_has_glob(path: &str) -> bool {
 }
 
 fn split_glob(path: &str) -> (String, Vec<String>) {
-    let mut anchor = String::new();
+    let drive = windows_drive_prefix(path);
+    let mut anchor = match drive {
+        Some(prefix) => format!("{prefix}/"),
+        None if path.starts_with('/') => "/".to_owned(),
+        None => String::new(),
+    };
     let mut rest = Vec::new();
     let mut globbing = false;
     let absolute = is_absolute(path);
-    if absolute {
-        anchor.push('/');
-    }
-    for component in path_components(path) {
+    let body = match drive {
+        Some(_) => &path[2..],
+        None => path,
+    };
+    for component in path_components(body) {
         if component == "." {
             if globbing {
                 rest.push(".".to_owned());
@@ -155,9 +162,14 @@ pub(super) fn canonical_inside(path: &str, ssh_dir: &str) -> Option<String> {
 }
 
 fn normalize_path(path: &str) -> Option<String> {
+    let drive = windows_drive_prefix(path);
     let absolute = is_absolute(path);
+    let body = match drive {
+        Some(_) => &path[2..],
+        None => path,
+    };
     let mut parts: Vec<&str> = Vec::new();
-    for component in path_components(path) {
+    for component in path_components(body) {
         if component.is_empty() || component == "." {
             continue;
         }
@@ -169,7 +181,13 @@ fn normalize_path(path: &str) -> Option<String> {
         }
         parts.push(component);
     }
-    if absolute {
+    if let Some(prefix) = drive {
+        if parts.is_empty() {
+            Some(format!("{prefix}/"))
+        } else {
+            Some(format!("{prefix}/{}", parts.join("/")))
+        }
+    } else if absolute {
         Some(format!("/{}", parts.join("/")))
     } else if parts.is_empty() {
         Some(".".to_owned())
@@ -179,6 +197,21 @@ fn normalize_path(path: &str) -> Option<String> {
 }
 
 fn path_is_within(path: &str, root: &str) -> bool {
+    if windows_drive_prefix(path).is_some() && windows_drive_prefix(root).is_some() {
+        if !path[..2].eq_ignore_ascii_case(&root[..2]) {
+            return false;
+        }
+        let path_tail = &path[2..];
+        let root_tail = root[2..].trim_end_matches('/');
+        return path_tail == root_tail
+            || path_tail
+                .strip_prefix(root_tail)
+                .is_some_and(|rest| rest.starts_with('/'));
+    }
+    let root = root.trim_end_matches('/');
+    if root.is_empty() {
+        return path.starts_with('/');
+    }
     path == root
         || path
             .strip_prefix(root)
@@ -190,26 +223,40 @@ fn path_components(path: &str) -> impl Iterator<Item = &str> {
 }
 
 fn is_absolute(path: &str) -> bool {
-    path.starts_with('/') || is_windows_absolute(path)
+    path.starts_with('/') || windows_drive_prefix(path).is_some()
 }
 
-fn is_windows_absolute(path: &str) -> bool {
+fn windows_drive_prefix(path: &str) -> Option<&str> {
     let bytes = path.as_bytes();
-    bytes.len() >= 3
+    if bytes.len() >= 3
         && bytes[0].is_ascii_alphabetic()
         && bytes[1] == b':'
         && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        Some(&path[..2])
+    } else {
+        None
+    }
 }
 
 pub(super) fn parent_dir(path: &str) -> String {
-    match path.rfind(['/', '\\']) {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    match trimmed.rfind(['/', '\\']) {
         Some(0) => "/".to_owned(),
-        Some(index) => path[..index].to_owned(),
+        Some(index) => {
+            let head = &trimmed[..index];
+            if head.len() == 2 && head.as_bytes()[1] == b':' {
+                format!("{head}/")
+            } else {
+                head.to_owned()
+            }
+        }
         None => ".".to_owned(),
     }
 }
 
 fn join_path(dir: &str, child: &str) -> String {
+    let child = child.trim_start_matches(['/', '\\']);
     if dir == "/" {
         format!("/{child}")
     } else if dir.ends_with('/') || dir.ends_with('\\') {
@@ -228,6 +275,17 @@ fn push_component(anchor: &str, component: &str, rooted: bool) -> String {
 }
 
 fn pop_component(anchor: &str) -> String {
+    if let Some(prefix) = windows_drive_prefix(anchor) {
+        let trimmed = anchor.trim_end_matches('/');
+        if trimmed.len() <= 2 {
+            return format!("{prefix}/");
+        }
+        return match trimmed.rfind('/') {
+            Some(idx) if idx <= 2 => format!("{prefix}/"),
+            Some(idx) => trimmed[..idx].to_owned(),
+            None => format!("{prefix}/"),
+        };
+    }
     match anchor.rfind('/') {
         Some(0) => "/".to_owned(),
         Some(index) => anchor[..index].to_owned(),

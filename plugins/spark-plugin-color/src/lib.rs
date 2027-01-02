@@ -5,6 +5,7 @@ mod guest;
 mod items;
 mod names;
 mod parse;
+mod wcag;
 
 #[cfg(test)]
 mod tests;

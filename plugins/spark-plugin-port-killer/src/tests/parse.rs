@@ -1,7 +1,7 @@
 use spark_plugin_guest::ActionKind;
 
 use crate::items::items_from_ports;
-use crate::model::{PortRow, matches_global_query};
+use crate::model::{PortRow, matches_global_query, split_host_port};
 use crate::parse::{parse_lsof_output, parse_netstat_output, parse_ss_output};
 
 fn row(port: u16, pid: u32, proto: &str, process: &str, bind: &str, user: &str) -> PortRow {
@@ -42,41 +42,79 @@ ssh         50 dev    3u  IPv4 0x9      0t0  TCP 10.0.0.1:22->10.0.0.2:50000 (ES
 }
 
 #[test]
-fn parses_linux_ss_listeners() {
+fn parses_lsof_multibyte_utf8_commands_and_tcp_username() {
+    let sample = "\
+\\xe5\\xbe\\xae\\xe4\\xbf\\xa1 4096 tcp 12u IPv4 0x10 0t0 TCP 127.0.0.1:9000 (LISTEN)
+";
+    let rows = parse_lsof_output(sample);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0], row(9000, 4096, "TCP", "微信", "127.0.0.1", "tcp"));
+}
+
+#[test]
+fn parses_linux_ss_listeners_including_netid_zone_and_commas_in_process() {
     let sample = "\
 LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=800,fd=3))
 LISTEN 0 511 127.0.0.1:5173 0.0.0.0:* users:((\"vite\",pid=9123,fd=19))
 LISTEN 0 511 [::1]:5173 [::]:* users:((\"vite\",pid=9123,fd=19))
+LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:* users:((\"systemd-resolve\",pid=612,fd=14))
+tcp LISTEN 0 128 [fe80::1]%eth0:8443 [::]:* users:((\"proxy,worker\",pid=7700,fd=8),(pid=7701,fd=9))
+udp UNCONN 0 0 0.0.0.0:5353 0.0.0.0:* users:((\"avahi-daemon\",pid=410,fd=12))
 ";
     let rows = parse_ss_output(sample);
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 6);
     assert_eq!(rows[0], row(22, 800, "TCP", "sshd", "0.0.0.0", ""));
-    assert_eq!(rows[1].port, 5173);
-    assert_eq!(rows[1].pid, 9123);
-    assert_eq!(rows[1].process, "vite");
-    assert_eq!(rows[1].proto, "TCP");
-    assert_eq!(rows[1].bind, "127.0.0.1");
+    assert_eq!(
+        rows[1],
+        row(53, 612, "TCP", "systemd-resolve", "127.0.0.53%lo", "")
+    );
+    assert_eq!(rows[2].port, 5173);
+    assert_eq!(rows[2].pid, 9123);
+    assert_eq!(rows[2].process, "vite");
+    assert_eq!(
+        rows[3],
+        row(5353, 410, "UDP", "avahi-daemon", "0.0.0.0", "")
+    );
+    assert_eq!(
+        rows[4],
+        row(8443, 7700, "TCP", "proxy,worker", "[fe80::1%eth0]", "")
+    );
+    assert_eq!(
+        rows[5],
+        row(8443, 7701, "TCP", "unknown", "[fe80::1%eth0]", "")
+    );
+    assert!(split_host_port("0.0.0.0:0").is_none());
+    assert!(split_host_port("[::]:0").is_none());
 }
 
 #[test]
-fn parses_windows_netstat_and_tasklist_names() {
+fn parses_windows_netstat_udp_localized_states_and_utf8_bom_tasklist() {
     let netstat = "\
-Active Connections
+\u{feff}Active Connections
 
   Proto  Local Address          Foreign Address        State           PID
   TCP    0.0.0.0:3000           0.0.0.0:0              LISTENING       4412
   TCP    127.0.0.1:3000         0.0.0.0:0              LISTENING       4412
   TCP    10.0.0.8:51234         1.2.3.4:443            ESTABLISHED     4412
-  TCP    [::1]:8080             [::]:0                 LISTENING       5500
+  TCP    [::1]:8080             [::]:0                 ABHÖREN         5500
+  TCP    127.0.0.1:9090         0.0.0.0:0              IN ASCOLTO      6600
+  UDP    0.0.0.0:5353           *:*                                    7700
 ";
     let tasklist = "\
-\"node.exe\",\"4412\",\"Console\",\"1\",\"12,345 K\"
+\u{feff}\"node.exe\",\"4412\",\"Console\",\"1\",\"12,345 K\"
 \"Code.exe\",\"5500\",\"Console\",\"1\",\"80,000 K\"
+\"prometheus.exe\",\"6600\",\"Services\",\"0\",\"40,000 K\"
+\"mdns.exe\",\"7700\",\"Services\",\"0\",\"8,000 K\"
 ";
     let rows = parse_netstat_output(netstat, tasklist);
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 4);
     assert_eq!(rows[0], row(3000, 4412, "TCP", "node", "0.0.0.0", ""));
-    assert_eq!(rows[1], row(8080, 5500, "TCP", "Code", "[::1]", ""));
+    assert_eq!(rows[1], row(5353, 7700, "UDP", "mdns", "0.0.0.0", ""));
+    assert_eq!(rows[2], row(8080, 5500, "TCP", "Code", "[::1]", ""));
+    assert_eq!(
+        rows[3],
+        row(9090, 6600, "TCP", "prometheus", "127.0.0.1", "")
+    );
 }
 
 #[test]

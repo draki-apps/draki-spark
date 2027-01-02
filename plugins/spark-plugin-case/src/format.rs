@@ -38,7 +38,7 @@ pub(crate) fn styles(words: &[String]) -> Vec<Style> {
             badge: "scream",
             text: parts
                 .iter()
-                .map(|word| word.to_ascii_uppercase())
+                .map(|word| word.to_uppercase())
                 .collect::<Vec<_>>()
                 .join("_"),
         },
@@ -70,7 +70,7 @@ pub(crate) fn styles(words: &[String]) -> Vec<Style> {
             badge: "upper",
             text: parts
                 .iter()
-                .map(|word| word.to_ascii_uppercase())
+                .map(|word| word.to_uppercase())
                 .collect::<Vec<_>>()
                 .join(" "),
         },
@@ -81,7 +81,7 @@ fn camel(words: &[&str]) -> String {
     let mut out = String::new();
     for (index, word) in words.iter().enumerate() {
         if index == 0 {
-            out.push_str(&word.to_ascii_lowercase());
+            out.push_str(&word.to_lowercase());
         } else {
             out.push_str(&capitalize(word));
         }
@@ -96,6 +96,6 @@ fn capitalize(word: &str) -> String {
     };
     let mut out = String::new();
     out.extend(first.to_uppercase());
-    out.extend(chars.flat_map(|ch| ch.to_lowercase()));
+    out.extend(chars.flat_map(char::to_lowercase));
     out
 }

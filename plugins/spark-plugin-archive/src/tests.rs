@@ -3,16 +3,30 @@ use std::path::{Path, PathBuf};
 
 use spark_plugin_guest::{ActiveContext, ExecRequest, ExecResponse, FsStat, HostApi, QueryInput};
 
-use super::argv::{tar_extract, tar_list, unzip_argv, zip_argv};
+use super::argv::{safe_path_arg, seven_zip_compress, tar_extract, tar_list, unzip_argv, zip_argv};
 use super::exec::run_job;
 use super::names::sanitize_stem;
-use super::plan::{PASSWORD_MASK, items_for, parse_archive_args, redact};
+use super::plan::{PASSWORD_MASK, entry_is_safe, items_for, parse_archive_args, redact};
 use super::zip_safety::{inspect_zip, unsafe_zip_path};
 
 struct MemHost {
     files: HashMap<String, Vec<u8>>,
     os: String,
+    home: String,
+    selected: Vec<String>,
     execs: std::sync::Mutex<Vec<String>>,
+}
+
+impl MemHost {
+    fn new(os: &str) -> Self {
+        Self {
+            files: HashMap::new(),
+            os: os.into(),
+            home: "/var/spark".into(),
+            selected: vec!["/work/notes.txt".into()],
+            execs: std::sync::Mutex::new(Vec::new()),
+        }
+    }
 }
 
 impl HostApi for MemHost {
@@ -20,7 +34,7 @@ impl HostApi for MemHost {
         Ok(ActiveContext {
             os: self.os.clone(),
             active_dir: Some("/work".into()),
-            selected_files: vec!["/work/notes.txt".into()],
+            selected_files: self.selected.clone(),
             frontmost_app: None,
             frontmost_bundle_id: None,
             frontmost_pid: None,
@@ -29,7 +43,7 @@ impl HostApi for MemHost {
             browser_title: None,
             config_dir: "/cfg".into(),
             cache_dir: "/cache".into(),
-            home_dir: Some("/home".into()),
+            home_dir: Some(self.home.clone()),
             desktop_dir: None,
         })
     }
@@ -143,6 +157,9 @@ fn rejects_zip_slip_symlink_and_declared_bomb() {
     assert!(unsafe_zip_path(b"C:evil"));
     assert!(unsafe_zip_path(b"ok\0name"));
     assert!(!unsafe_zip_path(b"docs/notes.txt"));
+    assert!(!entry_is_safe("foo\\..\\evil"));
+    assert!(!entry_is_safe("C:\\Windows\\win.ini"));
+    assert!(entry_is_safe("docs/notes.txt"));
     let slip = zip_with(b"../escape", 4, 4, 20, 0);
     assert!(inspect_zip(&slip).unwrap_err().contains("Zip-Slip"));
     let link = zip_with(b"link", 4, 4, (3 << 8) | 20, 0o120000 << 16);
@@ -156,14 +173,11 @@ fn rejects_zip_slip_symlink_and_declared_bomb() {
 fn extract_uses_chunked_inspection_and_blocks_bombs_without_full_ram_read() {
     let bomb = zip_with(b"bomb", 1, (64 * 1024 * 1024) + 2, 20, 0);
     let safe = zip_with(b"notes.txt", 4, 4, 20, 0);
-    let host = MemHost {
-        files: HashMap::from([
-            ("/work/bomb.zip".into(), bomb),
-            ("/work/safe.zip".into(), safe),
-        ]),
-        os: "macos".into(),
-        execs: std::sync::Mutex::new(Vec::new()),
-    };
+    let mut host = MemHost::new("macos");
+    host.files = HashMap::from([
+        ("/work/bomb.zip".into(), bomb),
+        ("/work/safe.zip".into(), safe),
+    ]);
     let bomb_job = super::plan::JobPayload {
         op: "extract".into(),
         sources: vec!["/work/bomb.zip".into()],
@@ -192,6 +206,7 @@ fn extract_uses_chunked_inspection_and_blocks_bombs_without_full_ram_read() {
 fn argv_and_stems_prevent_flag_injection() {
     assert!(sanitize_stem("-TT").is_none());
     assert!(sanitize_stem(".-evil").is_none());
+    assert!(sanitize_stem("C:evil").is_none());
     assert_eq!(sanitize_stem("release-1").as_deref(), Some("release-1"));
 
     let zip_args = zip_argv(
@@ -203,6 +218,18 @@ fn argv_and_stems_prevent_flag_injection() {
     assert!(zip_args.contains(&"./-TT".to_owned()));
     assert!(zip_args.contains(&"./notes.txt".to_owned()));
     assert!(!zip_args.contains(&"-TT".to_owned()));
+
+    // Windows drive paths stay absolute without a bogus `./` prefix on WASI targets.
+    assert_eq!(
+        safe_path_arg(Path::new("C:\\Work\\out.zip")),
+        "C:\\Work\\out.zip"
+    );
+    let win_7z = seven_zip_compress(
+        Path::new("C:\\Work\\out.zip"),
+        &[PathBuf::from("notes.txt")],
+        Some("pw"),
+    );
+    assert!(win_7z.contains(&"C:\\Work\\out.zip".to_owned()));
 
     let unzip_args = unzip_argv(Path::new("-evil.zip"), Path::new("-dest"), None);
     let sep = unzip_args.iter().position(|arg| arg == "--").unwrap();
@@ -217,11 +244,7 @@ fn argv_and_stems_prevent_flag_injection() {
         vec!["-xf", "./-archive.tar", "-C", "./-dest", "--"]
     );
 
-    let host = MemHost {
-        files: HashMap::new(),
-        os: "macos".into(),
-        execs: std::sync::Mutex::new(Vec::new()),
-    };
+    let host = MemHost::new("macos");
     let bad_stem_job = super::plan::JobPayload {
         op: "compress".into(),
         sources: vec!["/work/notes.txt".into()],
@@ -236,7 +259,7 @@ fn argv_and_stems_prevent_flag_injection() {
 
 #[test]
 fn password_is_masked_in_rows_and_redacted_text() {
-    let parsed = parse_archive_args("zip -p hunter2 notes /work/notes.txt");
+    let parsed = parse_archive_args("zip --pass=hunter2 notes /work/notes.txt");
     assert_eq!(parsed.password.as_deref(), Some("hunter2"));
     let items = items_for(
         &parsed,
@@ -258,12 +281,95 @@ fn password_is_masked_in_rows_and_redacted_text() {
 }
 
 #[test]
-fn query_uses_the_selected_file() {
-    let host = MemHost {
-        files: HashMap::new(),
-        os: "macos".into(),
-        execs: std::sync::Mutex::new(Vec::new()),
+fn windows_paths_tilde_expansion_tar_extract_and_safe_errors() {
+    // Windows backslash paths compress into sibling `.zip` using native `\` separator.
+    let mut win_host = MemHost::new("windows");
+    win_host.home = "C:\\Work\\spark".into();
+    win_host.selected = vec!["C:\\Work\\spark\\Docs\\report.docx".into()];
+
+    let win_items = super::guest::query_with(
+        &win_host,
+        &QueryInput {
+            raw_query: "zip".into(),
+            trigger: Some("zip".into()),
+            terms: "".into(),
+            limit: 8,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        win_items[0].path.as_deref(),
+        Some("C:\\Work\\spark\\Docs\\report.zip")
+    );
+    let outcome =
+        super::guest::execute_with(&win_host, "compress", &win_items[0].primary_action.target)
+            .unwrap();
+    assert_eq!(outcome.toast.as_deref(), Some("Created report.zip"));
+
+    // Tilde path expansion (`zip backup ~/Documents/notes.txt`) and 12+ password typing strokes
+    // without premature secret eviction!
+    let mut mac_host = MemHost::new("macos");
+    let mut first_payload = String::new();
+    for step in 1..=12 {
+        let items = super::guest::query_with(
+            &mac_host,
+            &QueryInput {
+                raw_query: "zip".into(),
+                trigger: Some("zip".into()),
+                terms: format!("-p secret{step} backup ~/Documents/notes.txt"),
+                limit: 8,
+            },
+        )
+        .unwrap();
+        if step == 1 {
+            first_payload = items[0].primary_action.target.clone();
+            assert_eq!(
+                items[0].path.as_deref(),
+                Some("/var/spark/Documents/backup.zip")
+            );
+        }
+    }
+    let enc_outcome = super::guest::execute_with(&mac_host, "compress", &first_payload).unwrap();
+    assert_eq!(
+        enc_outcome.toast.as_deref(),
+        Some("Created encrypted backup.zip")
+    );
+
+    // Selecting a `.tar.gz` offers Extract with clean `release` stem (not `release.tar`).
+    mac_host.selected = vec!["/work/release.tar.gz".into()];
+    let tar_items = super::guest::query_with(
+        &mac_host,
+        &QueryInput {
+            raw_query: "zip".into(),
+            trigger: Some("zip".into()),
+            terms: "".into(),
+            limit: 8,
+        },
+    )
+    .unwrap();
+    assert_eq!(tar_items[0].primary_action.id, "extract");
+    assert_eq!(tar_items[0].path.as_deref(), Some("/work/release"));
+
+    // Overwrite refusal error redacts full host directory path.
+    mac_host
+        .files
+        .insert("/private/vault/taken.zip".into(), vec![1]);
+    let clobber_job = super::plan::JobPayload {
+        op: "compress".into(),
+        sources: vec!["/private/vault/a.txt".into()],
+        directory: "/private/vault".into(),
+        stem: "taken".into(),
+        secret_id: None,
+        encrypted: false,
     };
+    let clobber_err = run_job(&mac_host, &clobber_job, None).unwrap_err();
+    assert_eq!(clobber_err, "refusing to overwrite taken.zip");
+    assert!(!clobber_err.contains("/private/vault"));
+}
+
+#[test]
+fn query_uses_the_selected_file() {
+    let host = MemHost::new("macos");
     let items = super::guest::query_with(
         &host,
         &QueryInput {

@@ -82,7 +82,7 @@ fn known_terminal_from_hint(os: OsKind, hint: &str) -> Option<&'static str> {
                 Some("ghostty")
             } else if lower.contains("iterm") {
                 Some("iterm")
-            } else if lower.contains("terminal") {
+            } else if lower.contains("terminal") || trimmed.contains("终端") {
                 Some("terminal")
             } else {
                 None
@@ -91,14 +91,20 @@ fn known_terminal_from_hint(os: OsKind, hint: &str) -> Option<&'static str> {
         OsKind::Linux => {
             if name == "ptyxis" || lower.contains("ptyxis") {
                 Some("ptyxis")
-            } else if name == "kgx" || lower.contains("kgx") || lower.contains("console") {
+            } else if name == "kgx"
+                || lower.contains("kgx")
+                || lower.contains("org.gnome.console")
+                || lower.contains("gnome console")
+                || lower == "console"
+            {
                 Some("kgx")
             } else if name == "gnome-terminal"
                 || lower.contains("gnome-terminal")
                 || lower.contains("gnome terminal")
+                || lower.contains("org.gnome.terminal")
             {
                 Some("gnome-terminal")
-            } else if name == "xterm" {
+            } else if name == "xterm" || lower.contains("xterm") {
                 Some("xterm")
             } else {
                 None
@@ -116,6 +122,8 @@ fn known_terminal_from_hint(os: OsKind, hint: &str) -> Option<&'static str> {
                 Some("pwsh")
             } else if name == "powershell" || lower.contains("powershell") {
                 Some("powershell")
+            } else if name == "cmd" || lower.contains("cmd.exe") {
+                Some("cmd")
             } else {
                 None
             }

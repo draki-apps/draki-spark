@@ -2,14 +2,19 @@ use std::collections::HashMap;
 
 use spark_plugin_guest::{ActionKind, ActiveContext, FsStat, HostApi, QueryInput};
 
-use super::digest::{decode_base64, digest_bytes, encode_base64, is_checksum_hex};
+use super::digest::{
+    decode_base64, digest_bytes, encode_base64, is_checksum_hex, looks_like_base64,
+};
 use super::items::{execute_with, query_with};
 
 struct MapHost {
     files: HashMap<String, Vec<u8>>,
+    dirs: Vec<String>,
+    stat_error: Option<String>,
     canceled_after: u32,
     reads: std::cell::Cell<u32>,
     selected: Vec<String>,
+    home: String,
 }
 
 impl HostApi for MapHost {
@@ -30,12 +35,24 @@ impl HostApi for MapHost {
             browser_title: None,
             config_dir: "/cfg".into(),
             cache_dir: "/cache".into(),
-            home_dir: Some("/home".into()),
+            home_dir: Some(self.home.clone()),
             desktop_dir: Some("/desk".into()),
         })
     }
 
     fn fs_stat(&self, path: &str) -> Result<FsStat, String> {
+        if let Some(err) = &self.stat_error {
+            return Err(format!("{err}: {path}"));
+        }
+        if self.dirs.iter().any(|dir| dir == path) {
+            return Ok(FsStat {
+                exists: true,
+                is_dir: true,
+                is_file: false,
+                size: 0,
+                modified_ms: 1,
+            });
+        }
         match self.files.get(path) {
             Some(bytes) => Ok(FsStat {
                 exists: true,
@@ -59,7 +76,10 @@ impl HostApi for MapHost {
         if self.is_canceled() {
             return Err("cancelled".into());
         }
-        let bytes = self.files.get(path).ok_or_else(|| "missing".to_owned())?;
+        let bytes = self
+            .files
+            .get(path)
+            .ok_or_else(|| format!("missing {path}"))?;
         let start = usize::try_from(offset).unwrap_or(usize::MAX);
         if start >= bytes.len() {
             return Ok(Vec::new());
@@ -72,7 +92,7 @@ impl HostApi for MapHost {
         self.files
             .get(path)
             .cloned()
-            .ok_or_else(|| "missing".to_owned())
+            .ok_or_else(|| format!("missing {path}"))
     }
 }
 
@@ -90,14 +110,17 @@ fn host_with(path: &str, bytes: &[u8]) -> MapHost {
     files.insert(path.to_owned(), bytes.to_vec());
     MapHost {
         files,
+        dirs: Vec::new(),
+        stat_error: None,
         canceled_after: 0,
         reads: std::cell::Cell::new(0),
         selected: vec![path.to_owned()],
+        home: "/var/spark".into(),
     }
 }
 
 #[test]
-fn hashes_text_and_round_trips_base64() {
+fn hashes_text_and_round_trips_standard_and_unpadded_url_base64() {
     let host = host_with("/tmp/a.txt", b"hi");
     let rows = query_with(&host, &query(Some("hash"), "abc")).unwrap();
     let sha = digest_bytes(b"abc").sha256;
@@ -107,11 +130,35 @@ fn hashes_text_and_round_trips_base64() {
     assert!(rows.iter().any(|row| row.subtitle == "BLAKE2b-256"));
     assert!(rows.iter().any(|row| row.subtitle == "SM3"));
 
+    // Focused sub-command under `hash` trigger (`hash sha256 abc`).
+    let focused = query_with(&host, &query(Some("hash"), "sha256 abc")).unwrap();
+    assert_eq!(focused.len(), 1);
+    assert_eq!(focused[0].title, sha);
+
     let encoded = encode_base64(b"hi", false);
     assert_eq!(encoded, "aGk=");
     assert_eq!(decode_base64(&encoded).as_deref(), Some(&b"hi"[..]));
-    let url = encode_base64(&[0xfb, 0xff], true);
-    assert!(!url.contains('+') && !url.contains('/'));
+
+    // Unpadded Base64url round-trip for 1-byte and 2-byte remainders.
+    let url_two = encode_base64(b"hi", true);
+    assert_eq!(url_two, "aGk");
+    assert_eq!(decode_base64(&url_two).as_deref(), Some(&b"hi"[..]));
+    let url_bin = encode_base64(&[0xfb, 0xff], true);
+    assert!(!url_bin.contains('+') && !url_bin.contains('/'));
+    assert_eq!(decode_base64(&url_bin).as_deref(), Some(&[0xfb, 0xff][..]));
+
+    // Multi-byte UTF-8 Base64 decodes cleanly to Unicode text instead of "6 bytes".
+    let utf8_b64 = encode_base64("你好".as_bytes(), false);
+    let decoded_utf8 = query_with(&host, &query(Some("b64"), &utf8_b64)).unwrap();
+    assert_eq!(decoded_utf8[0].title, "你好");
+
+    // 4-letter plain word `b64 test` still offers Base64 encoding (`dGVzdA==`),
+    // and 8-letter English words do NOT false-positive in untriggered global search.
+    let plain_word = query_with(&host, &query(Some("b64"), "test")).unwrap();
+    assert!(plain_word.iter().any(|row| row.title == "dGVzdA=="));
+    assert!(!looks_like_base64("terminal"));
+    assert!(looks_like_base64("aGVsbG8gd29ybGQ="));
+
     let decoded = query_with(&host, &query(Some("b64"), &encoded)).unwrap();
     assert_eq!(decoded[0].title, "hi");
 }
@@ -145,12 +192,52 @@ fn streams_file_and_matches_checksum() {
 }
 
 #[test]
+fn supports_windows_and_tilde_paths_and_redacts_error_paths() {
+    let payload = b"win-and-tilde";
+    let expected_sha = digest_bytes(payload).sha256;
+    let mut host = host_with("C:\\Builds\\app.exe", payload);
+    host.files
+        .insert("/var/spark/Downloads/pkg.tar.gz".into(), payload.to_vec());
+    host.dirs.push("/secret/folder".into());
+
+    let win_rows = query_with(&host, &query(Some("hash"), "C:\\Builds\\app.exe")).unwrap();
+    assert_eq!(win_rows[0].title, expected_sha);
+
+    let tilde_rows = query_with(
+        &host,
+        &query(
+            Some("hash"),
+            &format!("\"~/Downloads/pkg.tar.gz\" {expected_sha}"),
+        ),
+    )
+    .unwrap();
+    assert_eq!(tilde_rows[0].badge.as_deref(), Some("Match"));
+
+    let missing = query_with(&host, &query(Some("hash"), "/secret/private/missing.bin")).unwrap();
+    assert_eq!(missing[0].title, "File not found");
+    assert_eq!(missing[0].subtitle, "missing.bin");
+    assert!(!missing[0].subtitle.contains("/secret/private"));
+
+    let not_file = query_with(&host, &query(Some("hash"), "/secret/folder")).unwrap();
+    assert_eq!(not_file[0].title, "Not a file");
+    assert_eq!(not_file[0].subtitle, "folder");
+
+    host.stat_error = Some("permission denied".into());
+    let denied = query_with(&host, &query(Some("hash"), "/secret/private/locked.bin")).unwrap();
+    assert_eq!(denied[0].title, "Cannot read file");
+    assert!(!denied[0].subtitle.contains("/secret/private"));
+}
+
+#[test]
 fn cancel_checked_between_chunks() {
     let host = MapHost {
         files: HashMap::from([("/big".into(), vec![1_u8; 70_000])]),
+        dirs: Vec::new(),
+        stat_error: None,
         canceled_after: 1,
         reads: std::cell::Cell::new(0),
         selected: Vec::new(),
+        home: "/var/spark".into(),
     };
     let err = query_with(&host, &query(Some("hash"), "/big")).unwrap_err();
     assert_eq!(err, "cancelled");

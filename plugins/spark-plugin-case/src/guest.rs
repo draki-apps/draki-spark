@@ -1,6 +1,6 @@
 use spark_plugin_guest::{
-    ActionKind, HostApi, PluginInfo, QueryInput, ResultItem, SparkGuestPlugin, WasmHost,
-    item_action,
+    ActionKind, ActionOutcome, HostApi, PluginInfo, QueryInput, ResultItem, SparkGuestPlugin,
+    WasmHost, item_action,
 };
 
 use super::items::{CaseAction, CaseItem, run_execute, run_query};
@@ -57,27 +57,32 @@ impl SparkGuestPlugin for CasePlugin {
         query_with(&WasmHost, input)
     }
 
-    fn execute(
-        action_id: String,
-        _payload: String,
-    ) -> Result<spark_plugin_guest::ActionOutcome, String> {
+    fn execute(action_id: String, _payload: String) -> Result<ActionOutcome, String> {
         execute_with(&WasmHost, &action_id)
     }
 }
 
-fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultItem>, String> {
-    let trigger = input.trigger.as_deref().unwrap_or("case");
-    Ok(run_query(Some(trigger), &input.terms, host.is_canceled())
-        .into_iter()
-        .map(to_item)
-        .collect())
+pub(crate) fn query_with(
+    host: &impl HostApi,
+    input: QueryInput,
+) -> Result<Vec<ResultItem>, String> {
+    let mut items: Vec<ResultItem> =
+        run_query(input.trigger.as_deref(), &input.terms, host.is_canceled())
+            .into_iter()
+            .map(to_item)
+            .collect();
+    let limit = usize::try_from(input.limit).unwrap_or(usize::MAX);
+    if limit > 0 && items.len() > limit {
+        items.truncate(limit);
+    }
+    Ok(items)
 }
 
-fn execute_with(
-    host: &impl HostApi,
-    action_id: &str,
-) -> Result<spark_plugin_guest::ActionOutcome, String> {
-    Err(run_execute(action_id, host.is_canceled()).unwrap_err())
+pub(crate) fn execute_with(host: &impl HostApi, action_id: &str) -> Result<ActionOutcome, String> {
+    match run_execute(action_id, host.is_canceled()) {
+        Ok(()) => Err(format!("unsupported case action `{action_id}`")),
+        Err(err) => Err(err),
+    }
 }
 
 spark_plugin_guest::export_spark_plugin!(CasePlugin);

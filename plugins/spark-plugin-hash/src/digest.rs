@@ -210,6 +210,9 @@ pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
         return None;
     }
     let url_safe = compact.contains('-') || compact.contains('_');
+    if url_safe && (compact.contains('+') || compact.contains('/')) {
+        return None;
+    }
     let bytes = compact.as_bytes();
     if let Some(eq) = bytes.iter().position(|byte| *byte == b'=')
         && bytes[eq..].iter().any(|byte| *byte != b'=')
@@ -221,7 +224,11 @@ pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
         return None;
     }
     let body = &bytes[..bytes.len() - pad];
-    if body.is_empty() || !(body.len() + pad).is_multiple_of(4) {
+    let rem = body.len() % 4;
+    if body.is_empty() || rem == 1 {
+        return None;
+    }
+    if pad > 0 && !(body.len() + pad).is_multiple_of(4) {
         return None;
     }
     if !body
@@ -230,7 +237,7 @@ pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
     {
         return None;
     }
-    let mut out = Vec::with_capacity(body.len() / 4 * 3);
+    let mut out = Vec::with_capacity(body.len() / 4 * 3 + 2);
     let mut index = 0;
     while index < body.len() {
         let mut quad = [b'A'; 4];
@@ -247,6 +254,17 @@ pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
         index += take;
     }
     Some(out)
+}
+
+pub fn decoded_utf8_text(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let printable = text
+        .chars()
+        .all(|ch| !ch.is_control() || matches!(ch, '\n' | '\r' | '\t'));
+    printable.then(|| text.to_owned())
 }
 
 fn quantum(chars: &[u8], url_safe: bool) -> Option<u32> {
@@ -277,10 +295,25 @@ pub fn is_checksum_hex(value: &str) -> bool {
 
 pub fn looks_like_base64(input: &str) -> bool {
     let compact: String = input.chars().filter(|ch| !ch.is_whitespace()).collect();
-    compact.len() >= 8
-        && compact.len().is_multiple_of(4)
-        && compact.bytes().all(|byte| {
+    if compact.len() < 8
+        || !compact.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_' | b'=')
         })
-        && decode_base64(&compact).is_some()
+        || !has_base64_signal(&compact)
+    {
+        return false;
+    }
+    decode_base64(&compact)
+        .as_deref()
+        .and_then(decoded_utf8_text)
+        .is_some()
+}
+
+fn has_base64_signal(compact: &str) -> bool {
+    let has_punct_or_digit = compact
+        .bytes()
+        .any(|b| b.is_ascii_digit() || matches!(b, b'+' | b'/' | b'-' | b'_' | b'='));
+    let has_upper = compact.bytes().any(|b| b.is_ascii_uppercase());
+    let has_lower = compact.bytes().any(|b| b.is_ascii_lowercase());
+    has_punct_or_digit || (has_upper && has_lower)
 }

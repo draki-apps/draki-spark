@@ -11,7 +11,7 @@ use super::format::{
     blank_to_none, claim_text, colon_hex, expiry_text, format_ip, format_unix, json_i64, jwt_badge,
     pretty_object, serial_hex,
 };
-use super::scan::{base64url_decode, pem_certificate_block, trim_token};
+use super::scan::{base64url_decode, compact_jwt_candidate, pem_certificate_block};
 
 const MAX_CERT_BYTES: usize = 4 * 1024 * 1024;
 
@@ -63,13 +63,8 @@ pub struct CertSummary {
 }
 
 pub fn decode_jwt(token: &str, now_secs: i64) -> Option<DecodedJwt> {
-    let token = trim_token(token.trim());
-    let token = token
-        .strip_prefix("Bearer ")
-        .or_else(|| token.strip_prefix("bearer "))
-        .unwrap_or(token)
-        .trim();
-    let mut parts = token.split('.');
+    let cleaned = compact_jwt_candidate(token);
+    let mut parts = cleaned.split('.');
     let header_b64 = parts.next()?;
     let payload_b64 = parts.next()?;
     let signature_b64 = parts.next()?;
@@ -90,8 +85,9 @@ pub fn decode_jwt(token: &str, now_secs: i64) -> Option<DecodedJwt> {
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
-    let unsigned = alg_raw.is_empty() || alg_raw.eq_ignore_ascii_case("none");
-    let alg = if unsigned {
+    let unsigned =
+        alg_raw.is_empty() || alg_raw.eq_ignore_ascii_case("none") || signature_b64.is_empty();
+    let alg = if alg_raw.is_empty() || alg_raw.eq_ignore_ascii_case("none") {
         "none".to_owned()
     } else {
         alg_raw.to_owned()
@@ -118,14 +114,17 @@ pub fn decode_jwt(token: &str, now_secs: i64) -> Option<DecodedJwt> {
         nbf_text: nbf.map(format_unix),
         exp,
         exp_text: exp.map(format_unix),
-        expiry: expiry_text(exp, now_secs),
-        badge: jwt_badge(unsigned, exp, now_secs).to_owned(),
+        expiry: expiry_text(exp, nbf, now_secs),
+        badge: jwt_badge(unsigned, exp, nbf, now_secs).to_owned(),
     })
 }
 
 /// Inspect one PEM or DER X.509 certificate. Files larger than 4 MiB are rejected
 /// before parsing so a huge selection cannot be loaded.
 pub fn inspect_cert_bytes(bytes: &[u8], now_secs: i64) -> anyhow::Result<CertSummary> {
+    if bytes.is_empty() {
+        anyhow::bail!("certificate file is empty");
+    }
     if bytes.len() > MAX_CERT_BYTES {
         anyhow::bail!("certificate exceeds 4 MiB limit ({} bytes)", bytes.len());
     }
@@ -142,10 +141,10 @@ fn summarize_cert(cert: &Certificate, now_secs: i64) -> CertSummary {
     let not_before = validity.not_before.to_unix();
     let not_after = validity.not_after.to_unix();
     let expired = now_secs > not_after;
-    let days_remaining = (not_after - now_secs).div_euclid(86_400);
+    let days_remaining = not_after.saturating_sub(now_secs).div_euclid(86_400);
     let not_yet = now_secs < not_before;
-    let (badge, status) = if now_secs > not_after {
-        let ago = (now_secs - not_after).div_euclid(86_400).max(0);
+    let (badge, status) = if expired {
+        let ago = now_secs.saturating_sub(not_after).div_euclid(86_400).max(0);
         let status = if ago == 0 {
             "Expired".to_owned()
         } else {

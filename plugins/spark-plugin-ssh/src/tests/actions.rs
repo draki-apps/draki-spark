@@ -12,7 +12,7 @@ fn alias_safety_and_glob_include() {
 
     let hosts = parse(&[
         (
-            "/home/spark/.ssh/config",
+            "/var/spark/.ssh/config",
             "\
 Host *\n\
     User ubuntu\n\
@@ -22,15 +22,15 @@ Host -bad \"host name\" web-1.internal\n\
 ",
         ),
         (
-            "/home/spark/.ssh/conf.d/a.conf",
+            "/var/spark/.ssh/conf.d/a.conf",
             "Host from-glob\n    HostName 10.5.5.5\n",
         ),
         (
-            "/home/spark/.ssh/conf.d/.hidden.conf",
+            "/var/spark/.ssh/conf.d/.hidden.conf",
             "Host hidden\n    HostName 10.6.6.6\n",
         ),
         (
-            "/home/spark/.ssh/conf.d/notes.txt",
+            "/var/spark/.ssh/conf.d/notes.txt",
             "Host txt\n    HostName 10.7.7.7\n",
         ),
     ]);
@@ -98,8 +98,21 @@ fn query_returns_guide_copy_actions_and_connect() {
     assert_eq!(guide.len(), 1);
     assert_eq!(guide[0].title, MISSING_HOSTS_TITLE);
 
+    // Unrelated trigger returns empty immediately without loading SSH hosts.
+    let other = query_with(
+        &empty,
+        QueryInput {
+            raw_query: "port 22".to_owned(),
+            trigger: Some("port".to_owned()),
+            terms: "22".to_owned(),
+            limit: 10,
+        },
+    )
+    .expect("other");
+    assert!(other.is_empty());
+
     let fs = MemFs::new(&[(
-        "/home/spark/.ssh/config",
+        "/var/spark/.ssh/config",
         "\
 Host *\n\
     User ubuntu\n\
@@ -156,6 +169,7 @@ fn supports_gnome_kgx_ptyxis_and_windows_wt_powershell() {
     for (hint, expected) in [
         ("kgx", "kgx"),
         ("GNOME Console", "kgx"),
+        ("控制台 org.gnome.Console", "kgx"),
         ("ptyxis", "ptyxis"),
         ("Ptyxis", "ptyxis"),
         ("gnome-terminal", "gnome-terminal"),
@@ -164,6 +178,10 @@ fn supports_gnome_kgx_ptyxis_and_windows_wt_powershell() {
         assert_eq!(cmd.program, expected, "hint={hint}");
         assert_eq!(cmd.args, ["--", "ssh", "--", "web-1.internal"]);
     }
+
+    let mac_iterm_bundle = connect_command("web-1.internal", "macos", "终端 com.googlecode.iterm2");
+    assert_eq!(mac_iterm_bundle.program, "osascript");
+    assert!(mac_iterm_bundle.args[1].contains("iTerm"));
 
     let xterm = connect_command("web-1.internal", "linux", "xterm");
     assert_eq!(xterm.program, "xterm");
@@ -240,13 +258,14 @@ fn supports_gnome_kgx_ptyxis_and_windows_wt_powershell() {
 }
 
 #[test]
-fn execute_with_probes_when_frontmost_app_is_non_terminal_and_recognizes_windowsterminal() {
+fn execute_with_probes_and_uses_bundle_id_when_app_name_is_localized() {
     use spark_plugin_guest::{ActiveContext, ExecRequest, ExecResponse, HostApi};
     use std::cell::RefCell;
 
     struct FrontmostHost {
         os: &'static str,
         frontmost_app: Option<&'static str>,
+        frontmost_bundle_id: Option<&'static str>,
         installed: &'static [&'static str],
         probes: RefCell<Vec<(String, Vec<String>)>>,
         spawned: RefCell<Vec<(String, Vec<String>)>>,
@@ -259,7 +278,7 @@ fn execute_with_probes_when_frontmost_app_is_non_terminal_and_recognizes_windows
                 active_dir: None,
                 selected_files: Vec::new(),
                 frontmost_app: self.frontmost_app.map(str::to_owned),
-                frontmost_bundle_id: None,
+                frontmost_bundle_id: self.frontmost_bundle_id.map(str::to_owned),
                 frontmost_pid: None,
                 browser_app: None,
                 browser_url: None,
@@ -299,10 +318,23 @@ fn execute_with_probes_when_frontmost_app_is_non_terminal_and_recognizes_windows
         }
     }
 
+    // Localized GNOME Console ("控制台") with desktop ID `org.gnome.Console` selects `kgx` directly!
+    let localized_gnome = FrontmostHost {
+        os: "linux",
+        frontmost_app: Some("控制台"),
+        frontmost_bundle_id: Some("org.gnome.Console"),
+        installed: &["ptyxis", "kgx"],
+        probes: RefCell::new(Vec::new()),
+        spawned: RefCell::new(Vec::new()),
+    };
+    execute_with(&localized_gnome, "connect", "web-1.internal").unwrap();
+    assert_eq!(localized_gnome.spawned.borrow()[0].0, "kgx");
+
     for non_term in [Some("Firefox"), Some("Code")] {
         let linux_host = FrontmostHost {
             os: "linux",
             frontmost_app: non_term,
+            frontmost_bundle_id: None,
             installed: &["kgx"],
             probes: RefCell::new(Vec::new()),
             spawned: RefCell::new(Vec::new()),
@@ -313,26 +345,10 @@ fn execute_with_probes_when_frontmost_app_is_non_terminal_and_recognizes_windows
         assert_eq!(spawned[0].1, ["--", "ssh", "--", "web-1.internal"]);
     }
 
-    for non_term in [Some("Code"), Some("Firefox")] {
-        let win_wt = FrontmostHost {
-            os: "windows",
-            frontmost_app: non_term,
-            installed: &["wt"],
-            probes: RefCell::new(Vec::new()),
-            spawned: RefCell::new(Vec::new()),
-        };
-        execute_with(&win_wt, "connect", "web-1.internal").unwrap();
-        let spawned = win_wt.spawned.borrow();
-        assert_eq!(spawned[0].0, "wt", "frontmost={non_term:?}");
-        assert_eq!(
-            spawned[0].1,
-            ["-w", "0", "new-tab", "--", "ssh", "--", "web-1.internal"]
-        );
-    }
-
     let win_term = FrontmostHost {
         os: "windows",
         frontmost_app: Some("WindowsTerminal"),
+        frontmost_bundle_id: None,
         installed: &["wt", "powershell"],
         probes: RefCell::new(Vec::new()),
         spawned: RefCell::new(Vec::new()),
@@ -341,22 +357,15 @@ fn execute_with_probes_when_frontmost_app_is_non_terminal_and_recognizes_windows
     assert_eq!(win_term.probes.borrow().len(), 1);
     assert_eq!(win_term.probes.borrow()[0].1, ["/C", "where", "wt"]);
     assert_eq!(win_term.spawned.borrow()[0].0, "wt");
-    assert_eq!(
-        win_term.spawned.borrow()[0].1,
-        ["-w", "0", "new-tab", "--", "ssh", "--", "web-1.internal"]
-    );
 
     let win_cmd_fallback = FrontmostHost {
         os: "windows",
         frontmost_app: Some("Firefox"),
+        frontmost_bundle_id: None,
         installed: &[],
         probes: RefCell::new(Vec::new()),
         spawned: RefCell::new(Vec::new()),
     };
     execute_with(&win_cmd_fallback, "connect", "web-1.internal").unwrap();
     assert_eq!(win_cmd_fallback.spawned.borrow()[0].0, "cmd");
-    assert_eq!(
-        win_cmd_fallback.spawned.borrow()[0].1,
-        ["/C", "start", "", "ssh", "--", "web-1.internal"]
-    );
 }

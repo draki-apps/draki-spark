@@ -2,77 +2,116 @@
 
 use serde_json::Value;
 
-const PEM_BEGIN: &str = "-----BEGIN CERTIFICATE-----";
-const PEM_BEGIN_X509: &str = "-----BEGIN X509 CERTIFICATE-----";
-const PEM_END: &str = "-----END CERTIFICATE-----";
-const PEM_END_X509: &str = "-----END X509 CERTIFICATE-----";
+const PEM_BEGIN: &[u8] = b"-----BEGIN CERTIFICATE-----";
+const PEM_BEGIN_X509: &[u8] = b"-----BEGIN X509 CERTIFICATE-----";
+const PEM_END: &[u8] = b"-----END CERTIFICATE-----";
+const PEM_END_X509: &[u8] = b"-----END X509 CERTIFICATE-----";
+
+const JOSE_HEADER_KEYS: &[&str] = &[
+    "alg", "typ", "kid", "enc", "cty", "jku", "jwk", "x5c", "x5t", "crit",
+];
 
 pub(super) fn contains_pem_certificate(text: &str) -> bool {
-    text.contains(PEM_BEGIN) || text.contains(PEM_BEGIN_X509)
+    find_subslice(text.as_bytes(), PEM_BEGIN).is_some()
+        || find_subslice(text.as_bytes(), PEM_BEGIN_X509).is_some()
 }
 
 pub(super) fn pem_certificate_block(bytes: &[u8]) -> Option<&str> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    if !contains_pem_certificate(text) {
-        return None;
-    }
-    let (start, end_marker) = if let Some(start) = text.find(PEM_BEGIN) {
+    let (start, end_marker) = if let Some(start) = find_subslice(bytes, PEM_BEGIN) {
         (start, PEM_END)
     } else {
-        let start = text.find(PEM_BEGIN_X509)?;
+        let start = find_subslice(bytes, PEM_BEGIN_X509)?;
         (start, PEM_END_X509)
     };
-    let end_rel = text[start..].find(end_marker)?;
+    let end_rel = find_subslice(&bytes[start..], end_marker)?;
     let end = start + end_rel + end_marker.len();
-    Some(&text[start..end])
+    std::str::from_utf8(&bytes[start..end]).ok()
 }
 
-pub(super) fn find_jwt(text: &str) -> Option<&str> {
-    let trimmed = text.trim();
-    if looks_like_jwt(trimmed) {
-        return Some(trim_token(trimmed));
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
     }
-    text.split_whitespace()
-        .find(|token| looks_like_jwt(token))
-        .map(trim_token)
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+pub(super) fn strip_bearer(token: &str) -> &str {
+    let trimmed = trim_token(token);
+    if let Some(prefix) = trimmed.get(..6)
+        && prefix.eq_ignore_ascii_case("bearer")
+    {
+        let rest = &trimmed[6..];
+        if rest.starts_with(char::is_whitespace) {
+            return trim_token(rest.trim_start());
+        }
+    }
+    trimmed
+}
+
+pub(super) fn compact_jwt_candidate(text: &str) -> String {
+    let stripped = strip_bearer(text);
+    if stripped.contains(char::is_whitespace) && stripped.matches('.').count() == 2 {
+        stripped.chars().filter(|ch| !ch.is_whitespace()).collect()
+    } else {
+        stripped.to_owned()
+    }
+}
+
+pub(super) fn find_jwt(text: &str) -> Option<String> {
+    let candidate = compact_jwt_candidate(text);
+    if looks_like_jwt(&candidate) {
+        return Some(candidate);
+    }
+    text.split_whitespace().find_map(|token| {
+        let cleaned = strip_bearer(token);
+        looks_like_jwt(cleaned).then(|| cleaned.to_owned())
+    })
 }
 
 pub(super) fn looks_like_jwt(token: &str) -> bool {
-    let token = trim_token(token);
-    let token = token
-        .strip_prefix("Bearer ")
-        .or_else(|| token.strip_prefix("bearer "))
-        .unwrap_or(token)
-        .trim();
+    let token = strip_bearer(token);
     let mut parts = token.split('.');
     let (Some(header), Some(payload), Some(signature)) = (parts.next(), parts.next(), parts.next())
     else {
         return false;
     };
     if parts.next().is_some()
-        || !header.starts_with("eyJ")
+        || !has_json_b64_prefix(header)
         || header.is_empty()
         || payload.is_empty()
     {
         return false;
     }
-    let Ok(header_raw) = base64url_decode(header).ok_or(()) else {
+    let Some(header_raw) = base64url_decode(header) else {
         return false;
     };
-    if base64url_decode(payload).is_none() {
+    let Some(payload_raw) = base64url_decode(payload) else {
         return false;
-    }
+    };
     if !signature.is_empty() && base64url_decode(signature).is_none() {
         return false;
     }
-    serde_json::from_slice::<Value>(&header_raw)
+    let header_ok = serde_json::from_slice::<Value>(&header_raw)
         .ok()
-        .is_some_and(|value| value.is_object())
+        .and_then(|value| value.as_object().cloned())
+        .is_some_and(|obj| JOSE_HEADER_KEYS.iter().any(|key| obj.contains_key(*key)));
+    let payload_ok = serde_json::from_slice::<Value>(&payload_raw)
+        .ok()
+        .is_some_and(|value| value.is_object());
+    header_ok && payload_ok
+}
+
+fn has_json_b64_prefix(header: &str) -> bool {
+    header.starts_with("eyJ")
+        || header.starts_with("eyA")
+        || header.starts_with("ew")
+        || header.starts_with("e3")
 }
 
 pub(super) fn is_cert_name(name: &str) -> bool {
-    let file = name.rsplit('/').next().unwrap_or(name);
-    let file = file.rsplit('\\').next().unwrap_or(file);
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let Some((_, ext)) = file.rsplit_once('.') else {
         return false;
     };
@@ -108,11 +147,9 @@ pub(super) fn base64url_decode(input: &str) -> Option<Vec<u8>> {
         return None;
     }
     let pad_chars = bytes.len() - pad_from;
-    if pad_chars > 2 || (pad_chars > 0 && !bytes.len().is_multiple_of(4)) {
-        return None;
-    }
     let data = &bytes[..pad_from];
-    if data.len() % 4 == 1 {
+    let rem = data.len() % 4;
+    if pad_chars > 2 || rem == 1 || (rem == 0 && pad_chars > 0) || (rem == 3 && pad_chars > 1) {
         return None;
     }
     let mut out = Vec::with_capacity(data.len() / 4 * 3 + 2);
@@ -151,8 +188,8 @@ pub(super) fn b64_value(byte: u8) -> Option<u8> {
         b'A'..=b'Z' => Some(byte - b'A'),
         b'a'..=b'z' => Some(byte - b'a' + 26),
         b'0'..=b'9' => Some(byte - b'0' + 52),
-        b'-' => Some(62),
-        b'_' => Some(63),
+        b'-' | b'+' => Some(62),
+        b'_' | b'/' => Some(63),
         _ => None,
     }
 }

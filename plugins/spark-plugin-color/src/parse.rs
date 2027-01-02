@@ -111,7 +111,7 @@ pub fn split_alpha(body: &str) -> Option<(&str, Option<&str>)> {
         return None;
     }
     if let Some(alpha) = alpha
-        && alpha.is_empty()
+        && (alpha.is_empty() || main.contains(','))
     {
         return None;
     }
@@ -156,14 +156,18 @@ fn parse_rgb_body(body: &str) -> Option<Rgba> {
 }
 
 fn parse_rgb_channel(text: &str) -> Option<u8> {
-    if let Some(percent) = text.strip_suffix('%') {
+    let trimmed = text.trim();
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(0);
+    }
+    if let Some(percent) = trimmed.strip_suffix('%') {
         let value = parse_number(percent)?;
-        if !(0.0..=100.0).contains(&value) {
+        if value < 0.0 || value > 100.0 {
             return None;
         }
         return Some((value / 100.0 * 255.0).round().clamp(0.0, 255.0) as u8);
     }
-    let value = parse_number(text)?;
+    let value = parse_number(trimmed)?;
     if (0.0..=255.0).contains(&value) {
         Some(value.round().clamp(0.0, 255.0) as u8)
     } else {
@@ -172,11 +176,15 @@ fn parse_rgb_channel(text: &str) -> Option<u8> {
 }
 
 pub fn parse_alpha(text: &str) -> Option<f64> {
-    if let Some(percent) = text.strip_suffix('%') {
+    let trimmed = text.trim();
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    if let Some(percent) = trimmed.strip_suffix('%') {
         let value = parse_number(percent)?;
         return (0.0..=100.0).contains(&value).then_some(value / 100.0);
     }
-    let value = parse_number(text)?;
+    let value = parse_number(trimmed)?;
     (0.0..=1.0).contains(&value).then_some(value)
 }
 

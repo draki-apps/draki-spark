@@ -64,7 +64,13 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
     let items = if triggered && trigger.eq_ignore_ascii_case("b64") {
         b64_mode(host, text)?
     } else if triggered {
-        command_mode(host, Cmd::Hash, text)?
+        if let Some((sub_cmd, sub_rest)) = match_command(text)
+            && (!sub_rest.is_empty() || selected_file(host).is_some())
+        {
+            command_mode(host, sub_cmd, sub_rest)?
+        } else {
+            command_mode(host, Cmd::Hash, text)?
+        }
     } else if text.is_empty() {
         Vec::new()
     } else if let Some((cmd, rest)) = match_command(text) {
@@ -93,7 +99,11 @@ pub fn execute_with(
     }
     let algo =
         parse_compute(action_id).ok_or_else(|| format!("unsupported hash action `{action_id}`"))?;
-    let digests = digest_file(host, payload)?;
+    if payload.trim().is_empty() {
+        return Err("missing file path".to_owned());
+    }
+    let resolved = resolve_path(host, payload);
+    let digests = digest_file(host, &resolved).map_err(|err| sanitize_error(&err, &resolved))?;
     let text = if algo == Algo::All {
         format_digests(&digests)
     } else {
@@ -141,7 +151,8 @@ fn command_mode(host: &impl HostApi, cmd: Cmd, rest: &str) -> Result<Vec<ResultI
     }
     let (front, expected) = split_expected(rest);
     if looks_like_path(&front) {
-        return file_rows(host, &front, expected.as_deref(), focus);
+        let resolved = resolve_path(host, &front);
+        return file_rows(host, &resolved, expected.as_deref(), focus);
     }
     if expected.is_none()
         && is_checksum_hex(rest)
@@ -158,14 +169,39 @@ fn file_rows(
     expected: Option<&str>,
     focus: Option<Algo>,
 ) -> Result<Vec<ResultItem>, String> {
-    let stat = host.fs_stat(path)?;
+    let label = file_name(path);
+    let stat = match host.fs_stat(path) {
+        Ok(stat) => stat,
+        Err(err) => {
+            if is_cancelled_err(host, &err) {
+                return Err("cancelled".to_owned());
+            }
+            let detail = sanitize_error(&err, path);
+            return Ok(vec![hint(
+                "Cannot read file",
+                &format!("{label}: {detail}"),
+            )]);
+        }
+    };
     if !stat.exists {
-        return Ok(vec![hint("File not found", path)]);
+        return Ok(vec![hint("File not found", &label)]);
     }
     if !stat.is_file {
-        return Ok(vec![hint("Not a file", path)]);
+        return Ok(vec![hint("Not a file", &label)]);
     }
-    let digests = digest_file(host, path)?;
+    let digests = match digest_file(host, path) {
+        Ok(digests) => digests,
+        Err(err) => {
+            if is_cancelled_err(host, &err) {
+                return Err("cancelled".to_owned());
+            }
+            let detail = sanitize_error(&err, path);
+            return Ok(vec![hint(
+                "Cannot hash file",
+                &format!("{label}: {detail}"),
+            )]);
+        }
+    };
     let mut rows = digest_rows(&digests, focus, Some(path));
     if let Some(expected) = expected {
         rows.insert(0, verify_row(expected, &digests, path));
@@ -174,12 +210,29 @@ fn file_rows(
         && !host.is_canceled()
         && let Ok(bytes) = host.fs_read_bytes(path)
     {
-        rows.extend(base64_byte_rows(&file_name(path), &bytes));
+        rows.extend(base64_byte_rows(&label, &bytes));
     }
     if host.is_canceled() {
         return Err("cancelled".to_owned());
     }
     Ok(rows)
+}
+
+fn is_cancelled_err(host: &impl HostApi, err: &str) -> bool {
+    host.is_canceled()
+        || err.eq_ignore_ascii_case("cancelled")
+        || err.eq_ignore_ascii_case("canceled")
+}
+
+fn sanitize_error(err: &str, path: &str) -> String {
+    if err.eq_ignore_ascii_case("cancelled") || err.eq_ignore_ascii_case("canceled") {
+        return "cancelled".to_owned();
+    }
+    let trimmed = unquote_path(path);
+    if trimmed.is_empty() {
+        return err.trim().to_owned();
+    }
+    err.replace(trimmed, &file_name(trimmed)).trim().to_owned()
 }
 
 fn match_command(input: &str) -> Option<(Cmd, &str)> {
@@ -212,14 +265,66 @@ fn split_expected(rest: &str) -> (String, Option<String>) {
     if let Some((front, last)) = rest.rsplit_once(char::is_whitespace)
         && is_checksum_hex(last.trim())
     {
-        return (front.trim().to_owned(), Some(last.trim().to_owned()));
+        return (unquote_path(front).to_owned(), Some(last.trim().to_owned()));
     }
-    (rest.to_owned(), None)
+    (unquote_path(rest).to_owned(), None)
+}
+
+fn unquote_path(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    }
 }
 
 fn looks_like_path(raw: &str) -> bool {
-    let raw = raw.trim();
-    raw.starts_with('/') || raw.starts_with('~') || raw.starts_with("./") || raw.starts_with("../")
+    let raw = unquote_path(raw);
+    let bytes = raw.as_bytes();
+    let windows_drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/');
+    raw.starts_with('/')
+        || raw == "~"
+        || raw.starts_with("~/")
+        || raw.starts_with("~\\")
+        || raw.starts_with("./")
+        || raw.starts_with("../")
+        || raw.starts_with(".\\")
+        || raw.starts_with("..\\")
+        || raw.starts_with("\\\\")
+        || windows_drive
+}
+
+fn resolve_path(host: &impl HostApi, raw: &str) -> String {
+    let cleaned = unquote_path(raw);
+    expand_tilde(host, cleaned).unwrap_or_else(|| cleaned.to_owned())
+}
+
+fn expand_tilde(host: &impl HostApi, cleaned: &str) -> Option<String> {
+    let is_tilde = cleaned == "~" || cleaned.starts_with("~/") || cleaned.starts_with("~\\");
+    if !is_tilde {
+        return None;
+    }
+    let raw_home = host.get_context().ok()?.home_dir?;
+    let home = raw_home.trim_end_matches(['/', '\\']);
+    if home.is_empty() {
+        return None;
+    }
+    if cleaned == "~" {
+        return Some(home.to_owned());
+    }
+    let sep = if home.contains('\\') && !home.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    Some(format!("{home}{sep}{}", &cleaned[2..]))
 }
 
 fn selected_file(host: &impl HostApi) -> Option<String> {
@@ -231,7 +336,12 @@ fn selected_file(host: &impl HostApi) -> Option<String> {
 }
 
 fn file_name(path: &str) -> String {
-    path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(path)
+        .to_owned()
 }
 
 fn format_digests(digests: &Digests) -> String {

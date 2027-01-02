@@ -5,6 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crown::pki::asn1::Asn1Time;
 use serde_json::Value;
 
+const MIN_ASN1_UNIX: i64 = -62_167_219_200;
+const MAX_ASN1_UNIX: i64 = 253_402_300_799;
+
 pub fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -13,26 +16,36 @@ pub fn now_secs() -> i64 {
 }
 
 pub(super) fn format_unix(timestamp: i64) -> String {
-    let time = Asn1Time::from_unix(timestamp, true);
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
-        time.year, time.month, time.day, time.hour, time.minute, time.second
-    )
+    if (MIN_ASN1_UNIX..=MAX_ASN1_UNIX).contains(&timestamp) {
+        let time = Asn1Time::from_unix(timestamp, true);
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+            time.year, time.month, time.day, time.hour, time.minute, time.second
+        )
+    } else {
+        format!("unix:{timestamp}")
+    }
 }
 
-pub(super) fn expiry_text(exp: Option<i64>, now_secs: i64) -> String {
-    let Some(exp) = exp else {
-        return "No expiry".to_owned();
-    };
-    if now_secs >= exp {
-        let delta = now_secs - exp;
-        if delta == 0 {
+pub(super) fn expiry_text(exp: Option<i64>, nbf: Option<i64>, now_secs: i64) -> String {
+    if let Some(exp) = exp
+        && now_secs >= exp
+    {
+        let delta = now_secs.saturating_sub(exp);
+        return if delta == 0 {
             "Expired just now".to_owned()
         } else {
             format!("Expired {} ago", format_span(delta))
-        }
-    } else {
-        format!("Expires in {}", format_span(exp - now_secs))
+        };
+    }
+    if let Some(nbf) = nbf
+        && now_secs < nbf
+    {
+        return format!("Valid in {}", format_span(nbf.saturating_sub(now_secs)));
+    }
+    match exp {
+        Some(exp) => format!("Expires in {}", format_span(exp.saturating_sub(now_secs))),
+        None => "No expiry".to_owned(),
     }
 }
 
@@ -61,11 +74,18 @@ pub(super) fn format_span(total_secs: i64) -> String {
     }
 }
 
-pub(super) fn jwt_badge(unsigned: bool, exp: Option<i64>, now_secs: i64) -> &'static str {
+pub(super) fn jwt_badge(
+    unsigned: bool,
+    exp: Option<i64>,
+    nbf: Option<i64>,
+    now_secs: i64,
+) -> &'static str {
     if unsigned {
         "Unsigned"
     } else if exp.is_some_and(|exp| now_secs >= exp) {
         "Expired"
+    } else if nbf.is_some_and(|nbf| now_secs < nbf) {
+        "Not yet valid"
     } else {
         "Valid"
     }
@@ -106,13 +126,26 @@ pub(super) fn claim_text(value: &Value) -> Option<String> {
 }
 
 pub(super) fn json_i64(value: &Value) -> Option<i64> {
-    value
-        .as_i64()
-        .or_else(|| value.as_u64().and_then(|number| i64::try_from(number).ok()))
+    if let Some(int) = value.as_i64() {
+        return Some(int);
+    }
+    if let Some(uint) = value.as_u64() {
+        return i64::try_from(uint).ok();
+    }
+    let float = value.as_f64()?;
+    if !float.is_finite() {
+        return None;
+    }
+    let floored = float.floor();
+    if (-9.0e18..=9.0e18).contains(&floored) {
+        Some(floored as i64)
+    } else {
+        None
+    }
 }
 
 pub(super) fn blank_to_none(value: Option<String>) -> Option<String> {
-    value.filter(|text| !text.is_empty())
+    value.filter(|text| !text.trim().is_empty())
 }
 
 pub(super) fn serial_hex(bytes: &[u8]) -> String {

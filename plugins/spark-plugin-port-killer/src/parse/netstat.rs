@@ -11,7 +11,10 @@ pub(crate) fn parse_netstat_output(netstat: &str, tasklist: &str) -> Vec<PortRow
 }
 
 fn parse_netstat_line(line: &str) -> Option<PortRow> {
-    let line = line.trim().trim_end_matches('\r');
+    let line = line
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .trim_end_matches('\r');
     if line.is_empty() || line.starts_with("Active") || line.starts_with("Proto") {
         return None;
     }
@@ -23,9 +26,12 @@ fn parse_netstat_line(line: &str) -> Option<PortRow> {
     if proto != "TCP" && proto != "UDP" {
         return None;
     }
-    let state_idx = tokens.iter().position(|token| is_listening_state(token))?;
-    let pid = tokens.get(state_idx + 1)?.parse::<u32>().ok()?;
     let (bind, port) = split_host_port(tokens[1])?;
+    let pid = if proto == "UDP" {
+        parse_udp_listener_pid(&tokens)?
+    } else {
+        parse_tcp_listener_pid(&tokens)?
+    };
     Some(PortRow {
         port,
         pid,
@@ -36,10 +42,40 @@ fn parse_netstat_line(line: &str) -> Option<PortRow> {
     })
 }
 
+fn parse_udp_listener_pid(tokens: &[&str]) -> Option<u32> {
+    if tokens.len() == 4 && is_unconnected_foreign(tokens[2]) {
+        return tokens[3].parse::<u32>().ok();
+    }
+    let state_idx = tokens.iter().position(|token| is_listening_state(token))?;
+    tokens.get(state_idx + 1)?.parse::<u32>().ok()
+}
+
+fn parse_tcp_listener_pid(tokens: &[&str]) -> Option<u32> {
+    if let Some(state_idx) = tokens.iter().position(|token| is_listening_state(token)) {
+        return tokens.get(state_idx + 1)?.parse::<u32>().ok();
+    }
+    // Fallback for localized Windows `netstat -ano` states (e.g. multi-word localized "LISTENING"):
+    // foreign endpoint must be `:0` or `:*`, last token is PID, and state is not a connected TCP state.
+    if tokens.len() >= 5 && is_unconnected_foreign(tokens[2]) {
+        let state_tokens = &tokens[3..tokens.len() - 1];
+        if !state_tokens.is_empty() && !state_tokens.iter().any(|tok| is_non_listening_state(tok)) {
+            return tokens.last()?.parse::<u32>().ok();
+        }
+    }
+    None
+}
+
+fn is_unconnected_foreign(foreign: &str) -> bool {
+    foreign == "*:*" || foreign.ends_with(":0") || foreign.ends_with(":*")
+}
+
 fn parse_tasklist_names(text: &str) -> BTreeMap<u32, String> {
     let mut names = BTreeMap::new();
     for line in text.lines() {
-        let line = line.trim().trim_end_matches('\r');
+        let line = line
+            .trim_start_matches('\u{feff}')
+            .trim()
+            .trim_end_matches('\r');
         if line.is_empty() {
             continue;
         }
@@ -118,5 +154,30 @@ fn normalize_image_name(name: &str) -> String {
 
 fn is_listening_state(token: &str) -> bool {
     let upper = token.to_ascii_uppercase();
-    upper == "LISTENING" || upper == "LISTEN" || token == "侦听" || token == "正在侦听"
+    matches!(
+        upper.as_str(),
+        "LISTENING"
+            | "LISTEN"
+            | "ABHÖREN"
+            | "ABHOREN"
+            | "ÉCOUTE"
+            | "ECOUTE"
+            | "ESCUCHANDO"
+            | "LUISTEREN"
+            | "LYSSNAR"
+    ) || matches!(
+        token,
+        "侦听" | "正在侦听" | "正在接聽" | "聆聽" | "聽候" | "受信待ち"
+    )
+}
+
+fn is_non_listening_state(token: &str) -> bool {
+    let upper = token.to_ascii_uppercase();
+    upper.contains("ESTABLISHED")
+        || upper.contains("WAIT")
+        || upper.contains("SYN")
+        || upper.contains("FIN")
+        || upper.contains("CLOS")
+        || upper.contains("LAST_ACK")
+        || upper.contains("BOUND")
 }

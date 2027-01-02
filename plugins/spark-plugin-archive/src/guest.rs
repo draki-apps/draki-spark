@@ -14,6 +14,8 @@ use super::plan::{JobPayload, contains_archive_keyword, items_for, parse_archive
 
 struct ArchivePlugin;
 
+const MAX_RETAINED_SECRETS: u64 = 32;
+
 struct Secrets {
     values: HashMap<String, String>,
     next: u64,
@@ -33,8 +35,10 @@ fn remember_secret(password: &str) -> String {
     let mut secrets = secrets().lock().unwrap_or_else(|err| err.into_inner());
     secrets.next = secrets.next.saturating_add(1);
     let id = format!("pw-{}", secrets.next);
-    if secrets.values.len() >= 8 {
-        secrets.values.clear();
+    if let Some(evict) = secrets.next.checked_sub(MAX_RETAINED_SECRETS)
+        && evict > 0
+    {
+        secrets.values.remove(&format!("pw-{evict}"));
     }
     secrets.values.insert(id.clone(), password.to_owned());
     id
@@ -58,27 +62,38 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
     if host.is_canceled() {
         return Ok(Vec::new());
     }
-    let triggered = input
-        .trigger
-        .as_deref()
-        .is_some_and(|trigger| trigger.eq_ignore_ascii_case("zip"));
+    let trigger = input.trigger.as_deref().map(str::trim).unwrap_or("");
+    let triggered = trigger.eq_ignore_ascii_case("zip");
+    if !trigger.is_empty() && !triggered {
+        return Ok(Vec::new());
+    }
     let text = input.terms.trim();
     let context = host.get_context().ok();
+    let home = context
+        .as_ref()
+        .and_then(|ctx| ctx.home_dir.as_deref())
+        .unwrap_or("");
     let selected = context
         .as_ref()
         .map(|ctx| ctx.selected_files.clone())
         .unwrap_or_default();
-    if !triggered
-        && !(contains_archive_keyword(text) && !selected.is_empty())
-        && parse_archive_args(text).paths.is_empty()
-    {
+    let parsed = parse_archive_args(text);
+    let global_match =
+        (contains_archive_keyword(text) && !selected.is_empty()) || !parsed.paths.is_empty();
+    if !triggered && !global_match {
         return Ok(Vec::new());
     }
-    let parsed = parse_archive_args(text);
     let targets = if parsed.paths.is_empty() {
-        selected.into_iter().map(PathBuf::from).collect::<Vec<_>>()
+        selected
+            .into_iter()
+            .map(|p| expand_tilde_path(&p, home))
+            .collect::<Vec<_>>()
     } else {
-        parsed.paths.clone()
+        parsed
+            .paths
+            .iter()
+            .map(|p| expand_tilde_path(&p.display().to_string(), home))
+            .collect::<Vec<_>>()
     };
     if targets.is_empty() {
         return Ok(vec![super::plan::hint(
@@ -92,10 +107,34 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
         .as_deref()
         .filter(|value| !value.is_empty())
         .map(remember_secret);
-    Ok(items_for(&parsed, &targets, secret_id, |path| {
+    let mut items = items_for(&parsed, &targets, secret_id, |path| {
         host.fs_stat(&path.display().to_string())
             .is_ok_and(|stat| stat.exists)
-    }))
+    });
+    let limit = usize::try_from(input.limit).unwrap_or(usize::MAX);
+    if limit > 0 && items.len() > limit {
+        items.truncate(limit);
+    }
+    Ok(items)
+}
+
+fn expand_tilde_path(raw: &str, home: &str) -> PathBuf {
+    let trimmed_home = home.trim_end_matches(['/', '\\']);
+    if trimmed_home.is_empty() {
+        return PathBuf::from(raw);
+    }
+    if raw == "~" {
+        return PathBuf::from(trimmed_home);
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        let sep = if trimmed_home.contains('\\') && !trimmed_home.contains('/') {
+            '\\'
+        } else {
+            '/'
+        };
+        return PathBuf::from(format!("{trimmed_home}{sep}{rest}"));
+    }
+    PathBuf::from(raw)
 }
 
 pub fn execute_with(
@@ -103,10 +142,14 @@ pub fn execute_with(
     action_id: &str,
     payload: &str,
 ) -> Result<ActionOutcome, String> {
+    if host.is_canceled() {
+        return Err("cancelled".into());
+    }
     if action_id == "hint" {
         return Ok(outcome_toast("Type a password after -p. It stays masked."));
     }
-    let job: JobPayload = serde_json::from_str(payload).map_err(|err| err.to_string())?;
+    let job: JobPayload =
+        serde_json::from_str(payload).map_err(|_| "invalid archive action payload".to_owned())?;
     if job.op != action_id {
         return Err(format!("unsupported archive action `{action_id}`"));
     }

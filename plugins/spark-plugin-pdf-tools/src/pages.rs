@@ -9,6 +9,9 @@ pub struct PageRangeError;
 
 pub fn parse_page_range(spec: &str, total_pages: u32) -> Result<Vec<u32>, PageRangeError> {
     let spec = spec.trim();
+    if spec.is_empty() {
+        return Err(PageRangeError);
+    }
     if spec.eq_ignore_ascii_case("all") {
         let end = total_pages.min(MAX_EXPORT_PAGES);
         return Ok((1..=end).collect());
@@ -19,10 +22,21 @@ pub fn parse_page_range(spec: &str, total_pages: u32) -> Result<Vec<u32>, PageRa
         if part.is_empty() {
             return Err(PageRangeError);
         }
-        if let Some((start_text, end_text)) = part.split_once('-') {
+        if part.eq_ignore_ascii_case("all") {
+            let end = total_pages.min(MAX_EXPORT_PAGES);
+            for page in 1..=end {
+                if push(&mut pages, page) {
+                    return Ok(pages);
+                }
+            }
+            continue;
+        }
+        if let Some((start_raw, end_raw)) = part.split_once('-') {
+            let start_text = start_raw.trim();
+            let end_text = end_raw.trim();
             if start_text.is_empty()
                 || end_text.is_empty()
-                || part.matches('-').count() != 1
+                || end_text.contains('-')
                 || !digits(start_text)
                 || !digits(end_text)
             {
@@ -82,12 +96,11 @@ pub fn page_spec_from_text(text: &str) -> Result<Option<String>, PageRangeError>
         if token.is_empty() || token.to_ascii_lowercase().ends_with(".pdf") {
             continue;
         }
-        if token.eq_ignore_ascii_case("all")
-            || token
-                .chars()
-                .all(|ch| ch.is_ascii_digit() || ch == '-' || ch == ',')
-                && token.chars().any(|ch| ch.is_ascii_digit())
-        {
+        let is_range_chars = token
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || ch == '-' || ch == ',')
+            && token.chars().any(|ch| ch.is_ascii_digit());
+        if token.eq_ignore_ascii_case("all") || is_range_chars {
             specs.push(token.to_owned());
         }
     }

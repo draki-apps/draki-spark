@@ -61,7 +61,8 @@ fn bind_rank(bind: &str) -> u8 {
         .strip_prefix('[')
         .and_then(|value| value.strip_suffix(']'))
         .unwrap_or(trimmed);
-    match inner {
+    let without_zone = inner.split('%').next().unwrap_or(inner);
+    match without_zone {
         "*" | "0.0.0.0" | "::" | "" => 0,
         _ => 1,
     }
@@ -82,19 +83,35 @@ pub(crate) fn split_host_port(endpoint: &str) -> Option<(String, u16)> {
     let endpoint = endpoint.trim();
     let local = endpoint.split("->").next()?.trim();
     if local.starts_with('[') {
-        let end = local.find("]:")?;
-        let host = &local[1..end];
+        let close = local.find(']')?;
+        let host = &local[1..close];
         if host.is_empty() {
             return None;
         }
-        let port = local.get(end + 2..)?.parse::<u16>().ok()?;
-        return Some((format!("[{host}]"), port));
+        let after = &local[close + 1..];
+        let (zone, port_text) = after.rsplit_once(':')?;
+        if !zone.is_empty() && !zone.starts_with('%') {
+            return None;
+        }
+        let port = port_text.parse::<u16>().ok()?;
+        if port == 0 {
+            return None;
+        }
+        let formatted = if zone.is_empty() {
+            format!("[{host}]")
+        } else {
+            format!("[{host}{zone}]")
+        };
+        return Some((formatted, port));
     }
     let (host, port_text) = local.rsplit_once(':')?;
     if host.is_empty() {
         return None;
     }
     let port = port_text.parse::<u16>().ok()?;
+    if port == 0 {
+        return None;
+    }
     Some((host.to_owned(), port))
 }
 

@@ -1,8 +1,16 @@
 //! OpenSSH client config reader. Includes stay inside `{home}/.ssh`.
 
-use std::collections::HashSet;
-
 use spark_plugin_guest::{FsDirEntry, HostApi};
+
+mod lex;
+mod paths;
+mod rules;
+
+use lex::{logical_lines, tokenize_line};
+use paths::{canonical_inside, expand_include_pattern};
+#[cfg(test)]
+pub(crate) use paths::{component_matches, glob_match};
+use rules::{Acc, Frame};
 
 /// Root config is depth 0. Included files are parsed through this depth and no further.
 pub(crate) const MAX_INCLUDE_DEPTH: usize = 4;
@@ -72,216 +80,6 @@ pub(crate) fn parse_ssh_config(fs: &impl ConfigFs, path: &str, home: &str) -> Ve
     acc.finish()
 }
 
-#[derive(Debug, Clone, Default)]
-struct HostSettings {
-    hostname: Option<String>,
-    user: Option<String>,
-    port: Option<u16>,
-    identity_file: Option<String>,
-    proxy_jump: Option<String>,
-    proxy_cleared: bool,
-}
-
-impl HostSettings {
-    fn fill_from(&mut self, other: &HostSettings) {
-        if self.hostname.is_none() {
-            self.hostname.clone_from(&other.hostname);
-        }
-        if self.user.is_none() {
-            self.user.clone_from(&other.user);
-        }
-        if self.port.is_none() {
-            self.port = other.port;
-        }
-        if self.identity_file.is_none() {
-            self.identity_file.clone_from(&other.identity_file);
-        }
-        if self.proxy_jump.is_none() && !self.proxy_cleared {
-            if other.proxy_cleared {
-                self.proxy_cleared = true;
-            } else {
-                self.proxy_jump.clone_from(&other.proxy_jump);
-            }
-        }
-    }
-
-    fn set_port(&mut self, value: &str) {
-        if self.port.is_some() {
-            return;
-        }
-        if let Ok(port) = value.parse::<u16>()
-            && port > 0
-        {
-            self.port = Some(port);
-        }
-    }
-
-    fn set_proxy(&mut self, value: &str) {
-        if self.proxy_jump.is_some() || self.proxy_cleared {
-            return;
-        }
-        if value.eq_ignore_ascii_case("none") {
-            self.proxy_cleared = true;
-        } else if !value.is_empty() {
-            self.proxy_jump = Some(value.to_owned());
-        }
-    }
-}
-
-struct PartialHost {
-    alias: String,
-    settings: HostSettings,
-}
-
-impl PartialHost {
-    fn into_host(self) -> SshHost {
-        SshHost {
-            alias: self.alias,
-            hostname: self.settings.hostname.unwrap_or_default(),
-            user: self.settings.user.unwrap_or_default(),
-            port: self.settings.port,
-            identity_file: self.settings.identity_file.unwrap_or_default(),
-            proxy_jump: if self.settings.proxy_cleared {
-                String::new()
-            } else {
-                self.settings.proxy_jump.unwrap_or_default()
-            },
-        }
-    }
-}
-
-#[derive(Default)]
-struct Acc {
-    visited: HashSet<String>,
-    hosts: Vec<PartialHost>,
-    defaults: HostSettings,
-}
-
-impl Acc {
-    fn finish(mut self) -> Vec<SshHost> {
-        for host in &mut self.hosts {
-            host.settings.fill_from(&self.defaults);
-        }
-        self.hosts.into_iter().map(PartialHost::into_host).collect()
-    }
-}
-
-enum Targets {
-    Prelude,
-    DefaultsOnly,
-    Concrete {
-        aliases: Vec<String>,
-        also_defaults: bool,
-    },
-    Ignore,
-}
-
-struct Frame {
-    targets: Targets,
-    settings: HostSettings,
-}
-
-impl Frame {
-    fn prelude() -> Self {
-        Self {
-            targets: Targets::Prelude,
-            settings: HostSettings::default(),
-        }
-    }
-
-    fn ignore() -> Self {
-        Self {
-            targets: Targets::Ignore,
-            settings: HostSettings::default(),
-        }
-    }
-
-    fn from_patterns(args: &[String]) -> Self {
-        let mut aliases = Vec::new();
-        let mut star = false;
-        for pattern in args {
-            if pattern == "*" {
-                star = true;
-            } else if !is_skipped_pattern(pattern) {
-                aliases.push(pattern.clone());
-            }
-        }
-        let targets = if !aliases.is_empty() {
-            Targets::Concrete {
-                aliases,
-                also_defaults: star,
-            }
-        } else if star {
-            Targets::DefaultsOnly
-        } else {
-            Targets::Ignore
-        };
-        Self {
-            targets,
-            settings: HostSettings::default(),
-        }
-    }
-
-    fn commit(&mut self, acc: &mut Acc) {
-        let settings = std::mem::take(&mut self.settings);
-        let targets = std::mem::replace(&mut self.targets, Targets::Ignore);
-        match targets {
-            Targets::Prelude | Targets::DefaultsOnly => acc.defaults.fill_from(&settings),
-            Targets::Concrete {
-                aliases,
-                also_defaults,
-            } => {
-                if also_defaults {
-                    acc.defaults.fill_from(&settings);
-                }
-                for alias in aliases {
-                    upsert_host(&mut acc.hosts, &alias, &settings);
-                }
-            }
-            Targets::Ignore => {}
-        }
-    }
-
-    fn apply(&mut self, key: &str, args: &[String]) {
-        if matches!(self.targets, Targets::Ignore) {
-            return;
-        }
-        let Some(value) = args.first() else {
-            return;
-        };
-        match key {
-            "hostname" => set_string(&mut self.settings.hostname, value),
-            "user" => set_string(&mut self.settings.user, value),
-            "port" => self.settings.set_port(value),
-            "identityfile" => set_string(&mut self.settings.identity_file, value),
-            "proxyjump" => self.settings.set_proxy(value),
-            _ => {}
-        }
-    }
-}
-
-fn is_skipped_pattern(pattern: &str) -> bool {
-    pattern.starts_with('!') || pattern.contains('*') || pattern.contains('?')
-}
-
-fn set_string(slot: &mut Option<String>, value: &str) {
-    if !(slot.is_none() && !value.is_empty()) {
-        return;
-    }
-    *slot = Some(value.to_owned());
-}
-
-fn upsert_host(hosts: &mut Vec<PartialHost>, alias: &str, settings: &HostSettings) {
-    if let Some(existing) = hosts.iter_mut().find(|host| host.alias == alias) {
-        existing.settings.fill_from(settings);
-        return;
-    }
-    hosts.push(PartialHost {
-        alias: alias.to_owned(),
-        settings: settings.clone(),
-    });
-}
-
 fn parse_file(
     fs: &impl ConfigFs,
     path: &str,
@@ -320,6 +118,7 @@ fn parse_file(
                 frame = Frame::ignore();
             }
             "include" => {
+                frame.flush(acc);
                 for pattern in &args {
                     for include_path in expand_include_pattern(fs, pattern, ssh_dir, home) {
                         parse_file(fs, &include_path, ssh_dir, home, depth + 1, acc);
@@ -331,10 +130,3 @@ fn parse_file(
     }
     frame.commit(acc);
 }
-
-mod lex;
-mod paths;
-use lex::{logical_lines, tokenize_line};
-use paths::{canonical_inside, expand_include_pattern};
-#[cfg(test)]
-pub(crate) use paths::{component_matches, glob_match};
