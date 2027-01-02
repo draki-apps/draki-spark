@@ -53,7 +53,7 @@ impl AutosuggestEngine {
         if prefix.is_empty() || prefix.trim().is_empty() {
             return None;
         }
-        let entries = store.snapshot();
+        let entries = store.snapshot_arc();
         Self::suggest_in_entries(prefix, &entries, now_ms)
     }
 
@@ -66,7 +66,7 @@ impl AutosuggestEngine {
         if prefix.is_empty() || prefix.trim().is_empty() {
             return None;
         }
-        let mut best: Option<(&QueryHistoryEntry, String, f64)> = None;
+        let mut best: Option<(&QueryHistoryEntry, &str, f64)> = None;
         for entry in entries {
             let Some(ghost_suffix) = strip_prefix_case_insensitive(&entry.query, prefix) else {
                 continue;
@@ -85,22 +85,30 @@ impl AutosuggestEngine {
                 }
             };
             if better {
-                best = Some((entry, ghost_suffix.to_string(), score));
+                best = Some((entry, ghost_suffix, score));
             }
         }
-        best.map(|(entry, ghost_suffix, _)| AutosuggestMatch {
-            full_query: format!("{prefix}{ghost_suffix}"),
-            ghost_suffix,
-            entry_id: entry.id,
-            use_count: entry.use_count,
-            last_used_ms: entry.last_used_ms,
+        best.map(|(entry, ghost_suffix, _)| {
+            let mut full_query = String::with_capacity(prefix.len() + ghost_suffix.len());
+            full_query.push_str(prefix);
+            full_query.push_str(ghost_suffix);
+            AutosuggestMatch {
+                full_query,
+                ghost_suffix: ghost_suffix.to_owned(),
+                entry_id: entry.id,
+                use_count: entry.use_count,
+                last_used_ms: entry.last_used_ms,
+            }
         })
     }
 
     /// Returns the accepted full query string for `Ctrl+E`.
     pub fn accept_full(current_input: &str, full_query: &str) -> String {
         if let Some(suffix) = strip_prefix_case_insensitive(full_query, current_input) {
-            format!("{current_input}{suffix}")
+            let mut out = String::with_capacity(current_input.len() + suffix.len());
+            out.push_str(current_input);
+            out.push_str(suffix);
+            out
         } else {
             full_query.to_string()
         }
@@ -151,7 +159,10 @@ impl AutosuggestEngine {
             }
         }
         let take = &suffix[..end];
-        format!("{current_input}{take}")
+        let mut out = String::with_capacity(current_input.len() + take.len());
+        out.push_str(current_input);
+        out.push_str(take);
+        out
     }
 }
 

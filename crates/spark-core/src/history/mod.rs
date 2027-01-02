@@ -4,6 +4,7 @@ mod autosuggest;
 mod filter;
 mod navigator;
 mod search;
+mod search_score;
 mod store;
 mod store_sql;
 

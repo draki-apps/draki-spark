@@ -1,7 +1,7 @@
-//! Persistent SQLite-backed query history store with an in-memory MRU cache.
+//! Persistent SQLite-backed query history store with a copy-on-write MRU cache.
 
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 use rusqlite::{Connection, params};
@@ -11,6 +11,7 @@ use super::store_sql::{
     HISTORY_FILE_NAME, default_history_data_dir, delete_ids_sql, init_schema, load_all_rows,
     persist_upsert,
 };
+use super::{AutosuggestEngine, AutosuggestMatch, HistorySearchHit};
 
 pub(crate) use super::store_sql::now_unix_ms;
 
@@ -44,15 +45,17 @@ impl Default for QueryHistoryConfig {
 
 struct HistoryInner {
     conn: Option<Connection>,
-    /// Kept sorted in MRU order: `last_used_ms DESC, id DESC`.
-    entries: Vec<QueryHistoryEntry>,
+    /// Kept sorted in MRU order (`last_used_ms DESC, id DESC`) behind an `Arc`
+    /// so read-path callers (`suggest`, `search_history`, `HistoryNavigator`)
+    /// share an immutable snapshot in O(1) with zero heap allocations.
+    entries: Arc<Vec<QueryHistoryEntry>>,
     next_id: i64,
     config: QueryHistoryConfig,
 }
 
 impl HistoryInner {
     fn sort_mru(&mut self) {
-        self.entries.sort_by(|left, right| {
+        Arc::make_mut(&mut self.entries).sort_by(|left, right| {
             right
                 .last_used_ms
                 .cmp(&left.last_used_ms)
@@ -81,7 +84,7 @@ impl HistoryInner {
             .take(remove_count)
             .map(|idx| self.entries[idx].id)
             .collect();
-        self.entries.retain(|entry| !remove_ids.contains(&entry.id));
+        Arc::make_mut(&mut self.entries).retain(|entry| !remove_ids.contains(&entry.id));
         self.sort_mru();
         remove_ids
     }
@@ -117,7 +120,7 @@ impl QueryHistoryStore {
         let next_id = entries.iter().map(|e| e.id).max().unwrap_or(0) + 1;
         let mut inner = HistoryInner {
             conn: Some(conn),
-            entries,
+            entries: Arc::new(entries),
             next_id,
             config,
         };
@@ -145,7 +148,7 @@ impl QueryHistoryStore {
         Self {
             inner: Mutex::new(HistoryInner {
                 conn: Some(conn),
-                entries: Vec::new(),
+                entries: Arc::new(Vec::new()),
                 next_id: 1,
                 config,
             }),
@@ -191,11 +194,13 @@ impl QueryHistoryStore {
             return None;
         }
 
-        let entry = if let Some(existing) = guard
+        let existing_idx = guard
             .entries
-            .iter_mut()
-            .find(|entry| entry.query_norm == query_norm)
-        {
+            .iter()
+            .position(|entry| entry.query_norm == query_norm);
+        let entry = if let Some(idx) = existing_idx {
+            let entries = Arc::make_mut(&mut guard.entries);
+            let existing = &mut entries[idx];
             existing.query = trimmed.to_string();
             existing.trigger_kind = trigger_norm;
             existing.use_count = existing.use_count.saturating_add(1);
@@ -213,7 +218,7 @@ impl QueryHistoryStore {
                 last_used_ms: now_ms,
                 created_ms: now_ms,
             };
-            guard.entries.push(created.clone());
+            Arc::make_mut(&mut guard.entries).push(created.clone());
             created
         };
 
@@ -231,13 +236,14 @@ impl QueryHistoryStore {
     /// Deletes a single entry by its `id`. Returns `true` if a row was removed.
     pub fn delete(&self, id: i64) -> bool {
         let mut guard = self.lock();
-        let before = guard.entries.len();
-        guard.entries.retain(|entry| entry.id != id);
-        let removed = guard.entries.len() != before;
-        if removed && let Some(conn) = guard.conn.as_mut() {
+        if !guard.entries.iter().any(|entry| entry.id == id) {
+            return false;
+        }
+        Arc::make_mut(&mut guard.entries).retain(|entry| entry.id != id);
+        if let Some(conn) = guard.conn.as_mut() {
             let _ = conn.execute("DELETE FROM query_history WHERE id = ?1", params![id]);
         }
-        removed
+        true
     }
 
     /// Deletes the entry matching `query` (case-insensitive, trimmed). Returns `true` if removed.
@@ -256,7 +262,7 @@ impl QueryHistoryStore {
         if removed_ids.is_empty() {
             return false;
         }
-        guard.entries.retain(|entry| entry.query_norm != target);
+        Arc::make_mut(&mut guard.entries).retain(|entry| entry.query_norm != target);
         if let Some(conn) = guard.conn.as_mut() {
             let _ = delete_ids_sql(conn, &removed_ids);
         }
@@ -266,7 +272,13 @@ impl QueryHistoryStore {
     /// Clears all persisted and cached query history entries.
     pub fn clear(&self) {
         let mut guard = self.lock();
-        guard.entries.clear();
+        if !guard.entries.is_empty() {
+            if let Some(entries) = Arc::get_mut(&mut guard.entries) {
+                entries.clear();
+            } else {
+                guard.entries = Arc::new(Vec::new());
+            }
+        }
         if let Some(conn) = guard.conn.as_mut() {
             let _ = conn.execute("DELETE FROM query_history", []);
         }
@@ -287,13 +299,36 @@ impl QueryHistoryStore {
         if limit == 0 {
             return Vec::new();
         }
-        let guard = self.lock();
-        guard.entries.iter().take(limit).cloned().collect()
+        let entries = self.snapshot_arc();
+        entries.iter().take(limit).cloned().collect()
+    }
+
+    /// Returns a zero-allocation `Arc` handle to the current immutable MRU snapshot.
+    ///
+    /// Subsequent mutations (`record`, `delete`, `clear`, `set_max_entries`) perform
+    /// copy-on-write via [`Arc::make_mut`], leaving previously acquired snapshots untouched.
+    pub fn snapshot_arc(&self) -> Arc<Vec<QueryHistoryEntry>> {
+        Arc::clone(&self.lock().entries)
     }
 
     /// Returns a cloned MRU snapshot of all entries.
     pub fn snapshot(&self) -> Vec<QueryHistoryEntry> {
-        self.lock().entries.clone()
+        (*self.snapshot_arc()).clone()
+    }
+
+    /// Finds the best inline ghost suggestion for `prefix` without cloning the MRU cache.
+    pub fn suggest(&self, prefix: &str) -> Option<AutosuggestMatch> {
+        AutosuggestEngine::suggest(prefix, self)
+    }
+
+    /// Deterministic variant of [`Self::suggest`] evaluated at `now_ms`.
+    pub fn suggest_at(&self, prefix: &str, now_ms: i64) -> Option<AutosuggestMatch> {
+        AutosuggestEngine::suggest_at(prefix, self, now_ms)
+    }
+
+    /// Searches history in `Ctrl+R` fuzzy reverse-search order without cloning the MRU cache.
+    pub fn search_history(&self, query: &str, limit: usize) -> Vec<HistorySearchHit> {
+        super::search_history(self, query, limit)
     }
 
     /// Returns the configured max entry cap.

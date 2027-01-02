@@ -1,7 +1,7 @@
 //! Stateful Zsh-style `up-line-or-search` / `down-line-or-search` history navigator.
 
 use super::autosuggest::strip_prefix_case_insensitive;
-use super::store::QueryHistoryStore;
+use super::store::{QueryHistoryEntry, QueryHistoryStore};
 
 /// Tracks draft input, optional prefix filter, and cursor offset while cycling history.
 ///
@@ -45,7 +45,7 @@ impl HistoryNavigator {
 
     /// Steps one entry older in history, returning the query string to place in the input.
     ///
-    /// Returns `None` when no matching entry exists (or already at the oldest match).
+    /// Returns `None` when no matching entry exists (or clamps at the oldest match).
     pub fn step_older(&mut self, current_input: &str, store: &QueryHistoryStore) -> Option<String> {
         if self.cursor.is_none() {
             self.draft_query = Some(current_input.to_string());
@@ -56,25 +56,42 @@ impl HistoryNavigator {
             };
         }
 
-        let candidates = self.matching_queries(store);
-        if candidates.is_empty() {
-            if self.cursor.is_none() {
-                self.reset();
+        let entries = store.snapshot_arc();
+        let target_idx = self.cursor.map_or(0, |idx| idx + 1);
+
+        if self.prefix_filter.is_none() {
+            if entries.is_empty() {
+                if self.cursor.is_none() {
+                    self.reset();
+                }
+                return None;
             }
-            return None;
+            let clamped = target_idx.min(entries.len() - 1);
+            self.cursor = Some(clamped);
+            return Some(entries[clamped].query.clone());
         }
 
-        let next_idx = match self.cursor {
-            None => 0,
-            Some(idx) => {
-                if idx + 1 >= candidates.len() {
-                    return Some(candidates[idx].clone());
-                }
-                idx + 1
+        let mut last_seen: Option<(usize, &str)> = None;
+        for (idx, query) in matching_iter(&entries, self.prefix_filter.as_deref()).enumerate() {
+            if idx == target_idx {
+                self.cursor = Some(idx);
+                return Some(query.to_owned());
             }
-        };
-        self.cursor = Some(next_idx);
-        Some(candidates[next_idx].clone())
+            last_seen = Some((idx, query));
+        }
+
+        match last_seen {
+            None => {
+                if self.cursor.is_none() {
+                    self.reset();
+                }
+                None
+            }
+            Some((last_idx, query)) => {
+                self.cursor = Some(last_idx);
+                Some(query.to_owned())
+            }
+        }
     }
 
     /// Steps one entry newer in history, restoring the saved draft past index `0`.
@@ -87,15 +104,38 @@ impl HistoryNavigator {
             self.reset();
             return Some(draft);
         }
-        let candidates = self.matching_queries(store);
-        let next_idx = (idx - 1).min(candidates.len().saturating_sub(1));
-        if candidates.is_empty() {
-            let draft = self.draft_query.take().unwrap_or_default();
-            self.reset();
-            return Some(draft);
+
+        let entries = store.snapshot_arc();
+        if self.prefix_filter.is_none() {
+            if entries.is_empty() {
+                let draft = self.draft_query.take().unwrap_or_default();
+                self.reset();
+                return Some(draft);
+            }
+            let next_idx = (idx - 1).min(entries.len() - 1);
+            self.cursor = Some(next_idx);
+            return Some(entries[next_idx].query.clone());
         }
-        self.cursor = Some(next_idx);
-        Some(candidates[next_idx].clone())
+
+        let mut last_seen: Option<(usize, &str)> = None;
+        for (cand_idx, query) in matching_iter(&entries, self.prefix_filter.as_deref())
+            .enumerate()
+            .take(idx)
+        {
+            last_seen = Some((cand_idx, query));
+        }
+
+        match last_seen {
+            None => {
+                let draft = self.draft_query.take().unwrap_or_default();
+                self.reset();
+                Some(draft)
+            }
+            Some((next_idx, query)) => {
+                self.cursor = Some(next_idx);
+                Some(query.to_owned())
+            }
+        }
     }
 
     /// Clears navigation state when the user edits the input, submits, or closes the launcher.
@@ -104,19 +144,16 @@ impl HistoryNavigator {
         self.prefix_filter = None;
         self.cursor = None;
     }
+}
 
-    fn matching_queries(&self, store: &QueryHistoryStore) -> Vec<String> {
-        let snapshot = store.snapshot();
-        match self.prefix_filter.as_deref() {
-            None => snapshot.into_iter().map(|entry| entry.query).collect(),
-            Some(prefix) => snapshot
-                .into_iter()
-                .filter(|entry| {
-                    strip_prefix_case_insensitive(&entry.query, prefix)
-                        .is_some_and(|rest| !rest.is_empty())
-                })
-                .map(|entry| entry.query)
-                .collect(),
-        }
-    }
+fn matching_iter<'a>(
+    entries: &'a [QueryHistoryEntry],
+    prefix_filter: Option<&'a str>,
+) -> impl Iterator<Item = &'a str> + 'a {
+    entries.iter().filter_map(move |entry| match prefix_filter {
+        None => Some(entry.query.as_str()),
+        Some(prefix) => strip_prefix_case_insensitive(&entry.query, prefix)
+            .filter(|rest| !rest.is_empty())
+            .map(|_| entry.query.as_str()),
+    })
 }

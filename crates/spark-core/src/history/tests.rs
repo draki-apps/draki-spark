@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::*;
 
 fn t(secs: i64) -> i64 {
@@ -242,4 +244,67 @@ fn fuzzy_search_ranks_and_returns_valid_utf8_highlight_ranges() {
     assert_eq!(cjk_hits.len(), 1);
     let (s, e) = cjk_hits[0].match_ranges[0];
     assert_eq!(&cjk_hits[0].entry.query[s..e], "主题");
+}
+
+#[test]
+fn cow_snapshot_arc_shares_reads_and_isolates_concurrent_mutations() {
+    let store = QueryHistoryStore::in_memory();
+    for i in 0..1_000i64 {
+        store.record_at(&format!("cargo test target_{i:04}"), None, t(i + 1));
+    }
+    assert_eq!(store.len(), 1_000);
+
+    let snap_before = store.snapshot_arc();
+    let snap_again = store.snapshot_arc();
+    // Read fast path shares the exact same underlying Vec allocation (zero clone).
+    assert!(Arc::ptr_eq(&snap_before, &snap_again));
+
+    // Read operations (`suggest`, `search_history`, `HistoryNavigator`, no-op `delete`)
+    // never break Arc pointer sharing.
+    let suggested = store.suggest_at("cargo test target_09", t(2_000)).unwrap();
+    assert_eq!(suggested.full_query, "cargo test target_0999");
+    let hits = store.search_history("target_099", 5);
+    assert_eq!(hits.len(), 5);
+    assert_eq!(hits[0].entry.query, "cargo test target_0999");
+    let mut nav = HistoryNavigator::new();
+    assert_eq!(
+        nav.step_older("cargo test target_099", &store).as_deref(),
+        Some("cargo test target_0999")
+    );
+    assert_eq!(
+        nav.step_older("cargo test target_0999", &store).as_deref(),
+        Some("cargo test target_0998")
+    );
+    assert_eq!(
+        nav.step_newer(&store).as_deref(),
+        Some("cargo test target_0999")
+    );
+    assert!(!store.delete(-42));
+    assert!(!store.delete_query("nonexistent query"));
+    assert!(Arc::ptr_eq(&snap_before, &store.snapshot_arc()));
+    drop(snap_again);
+
+    // Mutating `record_at` while `snap_before` is still held performs copy-on-write:
+    // `snap_before` remains frozen at its original 1,000 entries while the store updates.
+    let inserted = store
+        .record_at("fresh mru top query", None, t(5_000))
+        .expect("recorded");
+    let snap_after_record = store.snapshot_arc();
+    assert!(!Arc::ptr_eq(&snap_before, &snap_after_record));
+    assert_eq!(snap_before[0].query, "cargo test target_0999");
+    assert_eq!(snap_after_record[0].query, "fresh mru top query");
+
+    // `delete` while `snap_after_record` is held isolates the previous snapshot.
+    assert!(store.delete(inserted.id));
+    let snap_after_delete = store.snapshot_arc();
+    assert!(!Arc::ptr_eq(&snap_after_record, &snap_after_delete));
+    assert_eq!(snap_after_record[0].query, "fresh mru top query");
+    assert_eq!(snap_after_delete[0].query, "cargo test target_0999");
+
+    // `clear` while `snap_after_delete` is held swaps to an empty Arc without mutating
+    // the held 999-entry snapshot.
+    store.clear();
+    assert!(store.is_empty());
+    assert_eq!(snap_after_delete.len(), 999);
+    assert_eq!(snap_before.len(), 1_000);
 }
