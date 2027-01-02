@@ -11,7 +11,8 @@ import {
 } from '@draki/core';
 import { KitInput } from '@draki/gpui-kit';
 import { Motion, springs } from '@draki/motion';
-import { MagnifyingGlassIcon, XIcon } from '@phosphor-icons/react/ssr';
+import { MagnifyingGlassIcon } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
+import { XIcon } from '@phosphor-icons/react/dist/ssr/X';
 import { actions, model } from '../app/.draki/page.gen';
 import { geist, geistMono } from '../app/fonts';
 

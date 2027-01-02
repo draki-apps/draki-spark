@@ -1,9 +1,13 @@
+const SPARK_REPO_URL = 'https://github.com/draki-apps/spark';
+const SPARK_VERSION = '0.3.1';
+const SPARK_TAG = `v${SPARK_VERSION}`;
+
 export const SPARK_RELEASE = {
-  version: '0.1.1',
-  tag: 'v0.1.1',
-  releaseUrl: 'https://github.com/draki-apps/spark/releases/tag/v0.1.1',
-  downloadBase: 'https://github.com/draki-apps/spark/releases/download/v0.1.1',
-  repoUrl: 'https://github.com/draki-apps/spark',
+  version: SPARK_VERSION,
+  tag: SPARK_TAG,
+  releaseUrl: `${SPARK_REPO_URL}/releases/tag/${SPARK_TAG}`,
+  downloadBase: `${SPARK_REPO_URL}/releases/download/${SPARK_TAG}`,
+  repoUrl: SPARK_REPO_URL,
   drakiUrl: 'https://draki-apps.github.io/draki/',
 };
 
@@ -81,10 +85,10 @@ export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
         notes: 'Fedora, Rocky, openSUSE',
       },
       {
-        label: 'Portable AppDir (.AppDir.tar.gz)',
-        filename: 'Spark_0.1.1_x86_64.AppDir.tar.gz',
+        label: 'Portable AppImage (.AppImage)',
+        filename: 'spark-linux-x86_64.AppImage',
         size: '45.6 MB',
-        notes: 'Self-contained portable directory bundle',
+        notes: 'Self-contained single-file bundle with .blockmap',
       },
       {
         label: 'Raw Binary (.tar.gz)',
@@ -122,14 +126,14 @@ export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
 ];
 
 export const WASM_PLUGIN_BUNDLE = {
-  filename: 'spark-wasm-plugins-v0.1.1.tar.gz',
-  size: '247 KB',
-  plugins: [
-    'spark-plugin-github (gh)',
-    'spark-plugin-ai (gpt / claude / gemini / grok)',
-    'spark-plugin-emoji (em)',
-    'spark-plugin-devtools (dev)',
-    'spark-plugin-translate (tr)',
+  filename: `spark-wasm-plugins-${SPARK_TAG}.tar.gz`,
+  count: 37,
+  highlights: [
+    'System & Window (sys, wm, win, menu)',
+    'Browser & Vault (tab, bm, hist, clip, otp, bw, qr, ocr)',
+    'Files & Crypto (rg, proj, zip, img, pdf, hash, jwt, color)',
+    'Dev & Cloud Ops (dk, k8s, ssh, port, top, ts, tmux, crate, npm)',
+    'AI & Text (gpt/claude/gemini, gh, dev, snip, ql, em, tr, case)',
   ],
 };
 

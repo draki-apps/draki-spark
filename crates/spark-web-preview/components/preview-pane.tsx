@@ -1,5 +1,5 @@
 import { Button, Column, Container, Row, ScrollArea, Text } from '@draki/core';
-import { CaretRightIcon } from '@phosphor-icons/react/ssr';
+import { CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { actions, model } from '../app/.draki/page.gen';
 import { geist, geistMono } from '../app/fonts';
 

@@ -1,6 +1,6 @@
 {
   "name": "spark-website",
-  "version": "0.1.1",
+  "version": "0.3.1",
   "description": "Draki Spark official product website, documentation, and live GPUI WebAssembly preview",
   "private": true,
   "license": "GPL-2.0-only",

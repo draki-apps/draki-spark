@@ -62,9 +62,11 @@ export default function ContextHubShowcase() {
             return (
               <button
                 key={provider.id}
+                id={`sp-ctx-tab-${provider.id}`}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls="sp-ctx-tabpanel"
                 onClick={() => setActiveId(provider.id)}
                 className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                   active
@@ -79,12 +81,18 @@ export default function ContextHubShowcase() {
         </div>
       </div>
 
-      <ContextHubDesktopSvg
-        activeId={activeId}
-        current={current}
-        setActiveId={setActiveId}
-      />
-      <ContextHubMobileSvg activeId={activeId} current={current} />
+      <div
+        id="sp-ctx-tabpanel"
+        role="tabpanel"
+        aria-labelledby={`sp-ctx-tab-${activeId}`}
+      >
+        <ContextHubDesktopSvg
+          activeId={activeId}
+          current={current}
+          setActiveId={setActiveId}
+        />
+        <ContextHubMobileSvg activeId={activeId} current={current} />
+      </div>
     </div>
   );
 }

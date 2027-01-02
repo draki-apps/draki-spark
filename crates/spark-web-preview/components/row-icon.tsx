@@ -1,32 +1,31 @@
 import { Container } from '@draki/core';
-import {
-  BrowserIcon,
-  CalculatorIcon,
-  CertificateIcon,
-  ClipboardTextIcon,
-  CodeIcon,
-  CubeIcon,
-  FileCodeIcon,
-  FileTextIcon,
-  FileZipIcon,
-  FolderIcon,
-  GearSixIcon,
-  GlobeIcon,
-  HashIcon,
-  HexagonIcon,
-  LinkSimpleIcon,
-  MonitorIcon,
-  MoonIcon,
-  PackageIcon,
-  PaletteIcon,
-  PlugsConnectedIcon,
-  QrCodeIcon,
-  ShieldCheckIcon,
-  SlidersHorizontalIcon,
-  SparkleIcon,
-  TerminalWindowIcon,
-  TextAaIcon,
-} from '@phosphor-icons/react/ssr';
+import { BrowserIcon } from '@phosphor-icons/react/dist/ssr/Browser';
+import { CalculatorIcon } from '@phosphor-icons/react/dist/ssr/Calculator';
+import { CertificateIcon } from '@phosphor-icons/react/dist/ssr/Certificate';
+import { ClipboardTextIcon } from '@phosphor-icons/react/dist/ssr/ClipboardText';
+import { CodeIcon } from '@phosphor-icons/react/dist/ssr/Code';
+import { CubeIcon } from '@phosphor-icons/react/dist/ssr/Cube';
+import { FileCodeIcon } from '@phosphor-icons/react/dist/ssr/FileCode';
+import { FileTextIcon } from '@phosphor-icons/react/dist/ssr/FileText';
+import { FileZipIcon } from '@phosphor-icons/react/dist/ssr/FileZip';
+import { FolderIcon } from '@phosphor-icons/react/dist/ssr/Folder';
+import { GearSixIcon } from '@phosphor-icons/react/dist/ssr/GearSix';
+import { GithubLogoIcon } from '@phosphor-icons/react/dist/ssr/GithubLogo';
+import { GlobeIcon } from '@phosphor-icons/react/dist/ssr/Globe';
+import { HashIcon } from '@phosphor-icons/react/dist/ssr/Hash';
+import { HexagonIcon } from '@phosphor-icons/react/dist/ssr/Hexagon';
+import { LinkSimpleIcon } from '@phosphor-icons/react/dist/ssr/LinkSimple';
+import { MonitorIcon } from '@phosphor-icons/react/dist/ssr/Monitor';
+import { MoonIcon } from '@phosphor-icons/react/dist/ssr/Moon';
+import { PackageIcon } from '@phosphor-icons/react/dist/ssr/Package';
+import { PaletteIcon } from '@phosphor-icons/react/dist/ssr/Palette';
+import { PlugsConnectedIcon } from '@phosphor-icons/react/dist/ssr/PlugsConnected';
+import { QrCodeIcon } from '@phosphor-icons/react/dist/ssr/QrCode';
+import { ShieldCheckIcon } from '@phosphor-icons/react/dist/ssr/ShieldCheck';
+import { SlidersHorizontalIcon } from '@phosphor-icons/react/dist/ssr/SlidersHorizontal';
+import { SparkleIcon } from '@phosphor-icons/react/dist/ssr/Sparkle';
+import { TerminalWindowIcon } from '@phosphor-icons/react/dist/ssr/TerminalWindow';
+import { TextAaIcon } from '@phosphor-icons/react/dist/ssr/TextAa';
 import type { DisplayRowExpr } from '../app/.draki/page.gen';
 
 import { ICON_TILE } from './classes';
@@ -76,7 +75,7 @@ export function RowIcon(row: DisplayRowExpr) {
                                         row.icon_key
                                           .eq('qrcode')
                                           .branch(
-                                            <QrCodeIcon className="size-4 text-[#e2e8f0]" />,
+                                            <QrCodeIcon className="size-4 text-[#374151] dark:text-[#e2e8f0]" />,
                                             row.icon_key
                                               .eq('browser')
                                               .branch(
@@ -159,11 +158,18 @@ export function RowIcon(row: DisplayRowExpr) {
                                                                                                         <GearSixIcon className="size-4 text-[#94a3b8]" />,
                                                                                                         row.icon_key
                                                                                                           .eq(
-                                                                                                            'globe',
+                                                                                                            'github',
                                                                                                           )
                                                                                                           .branch(
-                                                                                                            <GlobeIcon className="size-4 text-[#60a5fa]" />,
-                                                                                                            <SparkleIcon className="size-4 text-[#2b8cff]" />,
+                                                                                                            <GithubLogoIcon className="size-4 text-[#111318] dark:text-[#e2e8f0]" />,
+                                                                                                            row.icon_key
+                                                                                                              .eq(
+                                                                                                                'globe',
+                                                                                                              )
+                                                                                                              .branch(
+                                                                                                                <GlobeIcon className="size-4 text-[#60a5fa]" />,
+                                                                                                                <SparkleIcon className="size-4 text-[#2b8cff]" />,
+                                                                                                              ),
                                                                                                           ),
                                                                                                       ),
                                                                                                   ),

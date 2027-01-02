@@ -4,14 +4,14 @@ const VIM_ROWS = [
   {
     key: '1',
     title: 'Cargo.toml',
-    sub: '~/projects/spark · 4.1 KB',
+    sub: '~/projects/spark · 6.5 KB',
     tag: 'TOML',
   },
   {
     key: '2',
-    title: 'release-v0.1.1.zip',
+    title: 'release-v0.3.1.zip',
     sub: '6 entries · ZIP-Bomb Safe',
-    tag: '28.4 MB',
+    tag: '28.6 MB',
   },
   {
     key: '3',
@@ -23,7 +23,7 @@ const VIM_ROWS = [
     key: '4',
     title: 'README.md',
     sub: 'Markdown · Syntax preview',
-    tag: '6.2 KB',
+    tag: '8.8 KB',
   },
   {
     key: '5',
@@ -34,7 +34,7 @@ const VIM_ROWS = [
 ];
 
 const FOOTER_SLOTS = [
-  { key: 'Alt+1', vim: 'A', label: 'Reveal in Finder' },
+  { key: 'Alt+1', vim: 'A', label: 'Reveal in File Manager' },
   { key: 'Alt+2', vim: 'S', label: 'Open in VS Code' },
   { key: 'Alt+3', vim: 'D', label: 'Copy Path' },
   { key: 'Alt+4', vim: 'F', label: 'Copy Name' },
@@ -70,7 +70,7 @@ export default function KeyboardAndControlsShowcase() {
           <span>
             {mode === 'vim'
               ? 'Vim / Leap + Alt+1..5'
-              : '11 Live Inline Controls'}
+              : 'Live Inline OS Controls (macOS · Windows · GNOME)'}
           </span>
         </div>
 
@@ -80,9 +80,11 @@ export default function KeyboardAndControlsShowcase() {
           aria-label="Keyboard and system control showcase"
         >
           <button
+            id="sp-kb-tab-vim"
             type="button"
             role="tab"
             aria-selected={mode === 'vim'}
+            aria-controls="sp-kb-panel-vim"
             onClick={() => setMode('vim')}
             className={`cursor-pointer rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
               mode === 'vim'
@@ -93,9 +95,11 @@ export default function KeyboardAndControlsShowcase() {
             Vim Leap
           </button>
           <button
+            id="sp-kb-tab-controls"
             type="button"
             role="tab"
             aria-selected={mode === 'controls'}
+            aria-controls="sp-kb-panel-controls"
             onClick={() => setMode('controls')}
             className={`cursor-pointer rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
               mode === 'controls'
@@ -109,7 +113,12 @@ export default function KeyboardAndControlsShowcase() {
       </div>
 
       {mode === 'vim' ? (
-        <div className="p-4 sm:p-5">
+        <div
+          id="sp-kb-panel-vim"
+          role="tabpanel"
+          aria-labelledby="sp-kb-tab-vim"
+          className="p-4 sm:p-5"
+        >
           <div className="space-y-1.5">
             {VIM_ROWS.map((row, idx) => {
               const active = idx === selectedRow;
@@ -164,7 +173,7 @@ export default function KeyboardAndControlsShowcase() {
                   }
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-1 text-[11px] text-[#dce2f0] transition-colors hover:border-[#2b8cff]/50 hover:bg-[#2b8cff]/15"
                 >
-                  <span className="rounded bg-[#f59e0b]/20 px-1 py-0.2 font-mono text-[10px] font-bold text-[#fde68a]">
+                  <span className="rounded bg-[#f59e0b]/20 px-1 py-0.5 font-mono text-[10px] font-bold text-[#fde68a]">
                     {slot.vim}
                   </span>
                   <span>{slot.label}</span>
@@ -174,7 +183,12 @@ export default function KeyboardAndControlsShowcase() {
           </div>
         </div>
       ) : (
-        <div className="space-y-2 p-4 sm:p-5">
+        <div
+          id="sp-kb-panel-controls"
+          role="tabpanel"
+          aria-labelledby="sp-kb-tab-controls"
+          className="space-y-2 p-4 sm:p-5"
+        >
           {[
             {
               label: 'Dark Mode',
@@ -196,7 +210,7 @@ export default function KeyboardAndControlsShowcase() {
             },
             {
               label: 'Keep Awake',
-              desc: 'caffeinate sleep prevention',
+              desc: 'Sleep & idle prevention',
               value: awake,
               set: setAwake,
             },

@@ -153,7 +153,12 @@ impl PreviewEngine {
                 "JWT & Cert",
                 "Paste JWT token or inspect cert",
             ),
-            ("sys", "system", "System", "Toggle macOS / OS controls..."),
+            (
+                "sys",
+                "system",
+                "System",
+                "Toggle macOS / Windows / GNOME controls...",
+            ),
             ("dk", "docker", "Docker", "Filter containers & images..."),
             (
                 "k8s",

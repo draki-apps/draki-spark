@@ -6,11 +6,9 @@ pub(super) fn on_off(v: bool) -> &'static str {
 
 pub(super) fn strip_trigger<'a>(text: &'a str, trigger: &str) -> Option<&'a str> {
     let bytes = text.as_bytes();
-    let tlen = trigger.len();
-    if bytes.len() <= tlen {
-        return None;
-    }
-    if !text[..tlen].eq_ignore_ascii_case(trigger) {
+    let tbytes = trigger.as_bytes();
+    let tlen = tbytes.len();
+    if bytes.len() <= tlen || !bytes[..tlen].eq_ignore_ascii_case(tbytes) {
         return None;
     }
     let next = bytes[tlen];
@@ -22,8 +20,10 @@ pub(super) fn strip_trigger<'a>(text: &'a str, trigger: &str) -> Option<&'a str>
 }
 
 pub(super) fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    if text.len() >= prefix.len() && text[..prefix.len()].eq_ignore_ascii_case(prefix) {
-        Some(&text[prefix.len()..])
+    let bytes = text.as_bytes();
+    let pbytes = prefix.as_bytes();
+    if bytes.len() >= pbytes.len() && bytes[..pbytes.len()].eq_ignore_ascii_case(pbytes) {
+        Some(&text[pbytes.len()..])
     } else {
         None
     }

@@ -31,7 +31,7 @@ impl PreviewEngine {
                 subtitle: "Application · GPU-accelerated terminal".to_string(),
                 badge: "App".to_string(),
                 icon_key: "terminal".to_string(),
-                preview_body: "Ghostty Terminal\n\nContext Provider reads live working directory via proc_pidinfo / /proc/<pid>/cwd.".to_string(),
+                preview_body: "Ghostty Terminal\n\nContext Provider reads live working directory via proc_pidinfo (macOS), child-shell PEB (Windows), and /proc/<pid>/cwd + tmux (Linux).".to_string(),
                 path: String::new(),
             },
             CatalogEntry {

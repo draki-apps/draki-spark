@@ -24,8 +24,14 @@ const { title, description, currentPath = '/' } = Astro.props;
     <title>{title}</title>
   </head>
   <body class="bg-[#09090b] text-[#f4f4f6] antialiased selection:bg-[#2b8cff]/35">
+    <a
+      href="#main-content"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[#2b8cff] focus:px-3.5 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:no-underline focus:shadow-lg"
+    >
+      Skip to main content
+    </a>
     <PortalHeader currentPath={currentPath} />
-    <main>
+    <main id="main-content">
       <slot />
     </main>
     <PortalFooter />

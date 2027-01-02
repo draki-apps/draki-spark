@@ -8,7 +8,9 @@ import {
   Text,
   useTheme,
 } from '@draki/core';
-import { GearSixIcon, MoonIcon, SunIcon } from '@phosphor-icons/react/ssr';
+import { GearSixIcon } from '@phosphor-icons/react/dist/ssr/GearSix';
+import { MoonIcon } from '@phosphor-icons/react/dist/ssr/Moon';
+import { SunIcon } from '@phosphor-icons/react/dist/ssr/Sun';
 import { actions, model } from '../app/.draki/page.gen';
 import { geist, geistMono } from '../app/fonts';
 

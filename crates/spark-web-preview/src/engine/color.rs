@@ -29,6 +29,9 @@ pub(super) fn parse_color(input: &str, allow_bare_hex: bool) -> Option<Rgb> {
             });
         }
     }
+    if let Some(inner) = s.strip_prefix("hsl(").and_then(|v| v.strip_suffix(')')) {
+        return parse_hsl_rgb(inner);
+    }
     if allow_bare_hex {
         return parse_hex_rgb(&s);
     }
@@ -36,6 +39,9 @@ pub(super) fn parse_color(input: &str, allow_bare_hex: bool) -> Option<Rgb> {
 }
 
 pub(super) fn parse_hex_rgb(hex: &str) -> Option<Rgb> {
+    if !hex.is_ascii() {
+        return None;
+    }
     match hex.len() {
         3 => {
             let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
@@ -51,6 +57,41 @@ pub(super) fn parse_hex_rgb(hex: &str) -> Option<Rgb> {
         }
         _ => None,
     }
+}
+
+fn parse_hsl_rgb(inner: &str) -> Option<Rgb> {
+    let parts: Vec<&str> = inner
+        .split([',', ' '])
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let h_raw = parts[0].strip_suffix("deg").unwrap_or(parts[0]);
+    let h = h_raw.parse::<f64>().ok()?.rem_euclid(360.0);
+    let s = parts[1].strip_suffix('%')?.parse::<f64>().ok()?;
+    let l = parts[2].strip_suffix('%')?.parse::<f64>().ok()?;
+    if !h.is_finite() || !(0.0..=100.0).contains(&s) || !(0.0..=100.0).contains(&l) {
+        return None;
+    }
+    let s = s / 100.0;
+    let l = l / 100.0;
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r1, g1, b1) = match h as u16 {
+        0..=59 => (c, x, 0.0),
+        60..=119 => (x, c, 0.0),
+        120..=179 => (0.0, c, x),
+        180..=239 => (0.0, x, c),
+        240..=299 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    Some(Rgb {
+        r: ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        g: ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        b: ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+    })
 }
 
 pub(super) fn named_color(name: &str) -> Option<Rgb> {

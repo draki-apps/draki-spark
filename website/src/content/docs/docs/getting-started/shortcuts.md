@@ -22,7 +22,7 @@ seamlessly across macOS, Linux (GNOME), and Windows.
 | `Cmd+Shift+C`                    | Copy full path or primary payload                                                                                              |
 | `Alt+Cmd+V` / `Ctrl+Shift+V`     | Summon directly into Clipboard & OCR History (`cb`)                                                                            |
 | `Cmd+Shift+B` / `Alt+B`          | Add/remove selected file or folder in the 64-item **File Buffer** (`buf`)                                                      |
-| `Cmd+,` / `Ctrl+,`               | Open standalone Settings window (`General`, `Hotkeys`, `Marks`, `Plugins`, `Permissions`, `Sync`, `Help`)                      |
+| `Cmd+,` / `Ctrl+,`               | Open standalone Settings window (`General`, `Hotkeys`, `Plugins`, `Permissions`, `Snippets`, `Quicklinks`, `Marks`, `Sync`, `Help`) |
 
 ## Vim / Leap Mode
 

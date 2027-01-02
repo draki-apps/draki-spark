@@ -53,9 +53,11 @@ export default function NativeFootprintShowcase() {
           {PLATFORM_DOWNLOADS.map(p => (
             <button
               key={p.id}
+              id={`sp-os-tab-${p.id}`}
               type="button"
               role="tab"
               aria-selected={p.id === os}
+              aria-controls="sp-os-tabpanel"
               onClick={() => setOs(p.id)}
               className={`cursor-pointer rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
                 p.id === os
@@ -69,7 +71,12 @@ export default function NativeFootprintShowcase() {
         </div>
       </div>
 
-      <div className="grid gap-5 p-5 md:grid-cols-[1.15fr_0.85fr]">
+      <div
+        id="sp-os-tabpanel"
+        role="tabpanel"
+        aria-labelledby={`sp-os-tab-${os}`}
+        className="grid gap-5 p-5 md:grid-cols-[1.15fr_0.85fr]"
+      >
         <div className="space-y-3">
           {[
             { label: 'Renderer', value: spec.gpu },

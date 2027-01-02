@@ -61,7 +61,7 @@ export default defineConfig({
               label: 'Context Providers',
               slug: 'docs/features/context-providers',
             },
-            { label: 'Built-in & WASM Plugins', slug: 'docs/features/plugins' },
+            { label: 'Core & WASM Plugins', slug: 'docs/features/plugins' },
             {
               label: 'Sync, TOTP Vault & Security',
               slug: 'docs/features/sync-and-security',

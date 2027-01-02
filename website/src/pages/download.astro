@@ -10,7 +10,7 @@ import { withBase } from '../lib/urls';
 
 <PortalLayout
   title={`Download Spark ${SPARK_RELEASE.tag} — macOS, Linux & Windows`}
-  description="Download native Draki Spark GPUI installers for macOS Apple Silicon, Linux (.deb, .rpm, AppDir), and Windows (.exe, .zip) with differential blockmaps and SHA-256 verification."
+  description="Download native Draki Spark GPUI installers for macOS Apple Silicon, Linux (.deb, .rpm, .AppImage), and Windows (-setup.exe, .zip) with bundled ripgrep, 37 WASM plugins, differential blockmaps, and SHA-256 verification."
   currentPath="/download"
 >
   <div class="sp-seamless-canvas relative min-h-[82vh] overflow-x-clip">
@@ -120,13 +120,13 @@ import { withBase } from '../lib/urls';
           <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div class="space-y-1.5">
               <p class="font-mono text-[11px] font-semibold text-[#6ee7b7]">
-                SANDBOXED WASM32-WASIP2 EXTENSIONS
+                SANDBOXED WASM32-WASIP2 EXTENSIONS · PRE-BUNDLED IN EVERY INSTALLER
               </p>
               <h2 class="text-lg font-semibold text-[#f8f9fc]">
-                Official WASM Plugin Pack ({WASM_PLUGIN_BUNDLE.size})
+                Standalone {WASM_PLUGIN_BUNDLE.count}-Plugin WASM Archive ({SPARK_RELEASE.tag})
               </h2>
-              <p class="text-xs text-[#9ea4b8]">
-                Includes {WASM_PLUGIN_BUNDLE.plugins.join(' · ')}.
+              <p class="text-xs leading-relaxed text-[#9ea4b8]">
+                All {WASM_PLUGIN_BUNDLE.count} data-only plugins ship pre-bundled inside the desktop installers above and are also published standalone: {WASM_PLUGIN_BUNDLE.highlights.join(' · ')}.
               </p>
             </div>
             <div class="flex shrink-0 flex-wrap items-center gap-2.5">

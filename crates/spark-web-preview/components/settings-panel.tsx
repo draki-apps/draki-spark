@@ -10,7 +10,7 @@ import {
   Text,
   useTheme,
 } from '@draki/core';
-import { GearSixIcon } from '@phosphor-icons/react/ssr';
+import { GearSixIcon } from '@phosphor-icons/react/dist/ssr/GearSix';
 import { actions, model } from '../app/.draki/page.gen';
 import { geist, geistMono } from '../app/fonts';
 
@@ -66,6 +66,18 @@ export function SettingsPanel() {
               class="text-[12px] font-medium text-[#151821] dark:text-[#eceef4]"
             >
               Shortcuts
+            </Text>
+          </Button>
+          <Button
+            data-active={model.settings_tab.eq('help')}
+            onClick={actions.setSettingsTab('help')}
+            class={SEG_TAB}
+          >
+            <Text
+              style={{ fontFamily: geist }}
+              class="text-[12px] font-medium text-[#151821] dark:text-[#eceef4]"
+            >
+              Help
             </Text>
           </Button>
         </Row>
@@ -137,15 +149,16 @@ export function SettingsPanel() {
                   style={{ fontFamily: geist }}
                   class="text-[13px] font-semibold text-[#111318] dark:text-[#f4f5f8]"
                 >
-                  About This WebAssembly Preview
+                  About This WebAssembly Preview (Draki v0.3.0)
                 </Text>
                 <Text
                   style={{ fontFamily: geist }}
                   class="text-[11px] text-[#5a5c60] dark:text-[#989fae]"
                 >
-                  Compiled ahead-of-time from Draki TSX + pure-Rust engines
-                  (nucleo-matcher, numbat, crown, qrcode, embedded pinyin.bin)
-                  to wasm32-unknown-unknown using GPUI 0.3 WebGPU/WebGL2.
+                  Compiled ahead-of-time from Draki v0.3.0 TSX + pure-Rust
+                  engines (nucleo-matcher, numbat, crown, qrcode, embedded
+                  pinyin.bin) to wasm32-unknown-unknown using GPUI 0.3
+                  WebGPU/WebGL2.
                 </Text>
               </Column>
             </Container>
@@ -194,61 +207,109 @@ export function SettingsPanel() {
                 </Container>
               ))}
             </Column>,
-            <Column class="w-full gap-2.5">
-              <Container class="w-full p-4 rounded-xl bg-white/75 dark:bg-white/5 border border-black/8 dark:border-white/10">
-                <Column class="gap-2">
-                  <Text
-                    style={{ fontFamily: geist }}
-                    class="text-[13px] font-semibold text-[#111318] dark:text-[#f4f5f8]"
-                  >
-                    Keyboard Flow &amp; Vim Leap
-                  </Text>
-                  <Text
-                    style={{ fontFamily: geistMono }}
-                    class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                  >
-                    ArrowUp / ArrowDown Move selection &amp; update live split
-                    preview
-                  </Text>
-                  <Text
-                    style={{ fontFamily: geistMono }}
-                    class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                  >
-                    Enter Activate item, enter plugin, or toggle control
-                  </Text>
-                  <Text
-                    style={{ fontFamily: geistMono }}
-                    class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                  >
-                    Esc Enter Vim NORMAL mode (disables query input)
-                  </Text>
-                  <Text
-                    style={{ fontFamily: geistMono }}
-                    class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                  >
-                    1 .. 9 (NORMAL) Leap directly to visible row 1..9
-                  </Text>
-                  <Text
-                    style={{ fontFamily: geistMono }}
-                    class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                  >
-                    A S D F G (NORMAL) Trigger footer action slots 1..5
-                  </Text>
-                  <Text
-                    style={{ fontFamily: geistMono }}
-                    class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                  >
-                    Alt+1 .. Alt+5 Run footer action slots from any mode
-                  </Text>
-                  <Text
-                    style={{ fontFamily: geistMono }}
-                    class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
-                  >
-                    i / / (NORMAL) Return to INSERT mode and focus search box
-                  </Text>
-                </Column>
-              </Container>
-            </Column>,
+            model.settings_tab.eq('shortcuts').branch(
+              <Column class="w-full gap-2.5">
+                <Container class="w-full p-4 rounded-xl bg-white/75 dark:bg-white/5 border border-black/8 dark:border-white/10">
+                  <Column class="gap-2">
+                    <Text
+                      style={{ fontFamily: geist }}
+                      class="text-[13px] font-semibold text-[#111318] dark:text-[#f4f5f8]"
+                    >
+                      Keyboard Flow &amp; Vim Leap
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
+                    >
+                      ArrowUp / ArrowDown Move selection &amp; update live split
+                      preview
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
+                    >
+                      Enter Activate item, enter plugin, or toggle control
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
+                    >
+                      Cmd+, / Ctrl+, Toggle Spark Settings from anywhere
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
+                    >
+                      Esc Enter Vim NORMAL mode (disables query input)
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
+                    >
+                      1 .. 9 (NORMAL) Leap directly to visible row 1..9
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
+                    >
+                      A S D F G (NORMAL) Trigger footer action slots 1..5
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
+                    >
+                      Alt+1 .. Alt+5 Run footer action slots from any mode
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geistMono }}
+                      class="text-[11px] text-[#374151] dark:text-[#cbd5e1]"
+                    >
+                      i / / (NORMAL) Return to INSERT mode and focus search box
+                    </Text>
+                  </Column>
+                </Container>
+              </Column>,
+              <Column class="w-full gap-3">
+                <Container class="w-full p-4 rounded-xl bg-white/75 dark:bg-white/5 border border-black/8 dark:border-white/10">
+                  <Column class="gap-1.5">
+                    <Text
+                      style={{ fontFamily: geist }}
+                      class="text-[13px] font-semibold text-[#111318] dark:text-[#f4f5f8]"
+                    >
+                      Unified Offline Help Guides (/settings/help)
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geist }}
+                      class="text-[11px] text-[#5a5c60] dark:text-[#989fae]"
+                    >
+                      Desktop Spark compiles 45 bilingual MDX guides directly
+                      into native GPUI under Settings -&gt; Help (/settings/help)
+                      covering every core capability and all 37 sandboxed
+                      wasm32-wasip2 plugins.
+                    </Text>
+                  </Column>
+                </Container>
+                <Container class="w-full p-4 rounded-xl bg-white/75 dark:bg-white/5 border border-black/8 dark:border-white/10">
+                  <Column class="gap-1.5">
+                    <Text
+                      style={{ fontFamily: geist }}
+                      class="text-[13px] font-semibold text-[#111318] dark:text-[#f4f5f8]"
+                    >
+                      3-OS Desktop Parity (macOS · Windows 10/11 · Linux GNOME)
+                    </Text>
+                    <Text
+                      style={{ fontFamily: geist }}
+                      class="text-[11px] text-[#5a5c60] dark:text-[#989fae]"
+                    >
+                      Native 64x64 icons, Finder / Explorer / GNOME Files &amp;
+                      terminal CWD context, Keychain / Credential Manager /
+                      GNOME Keyring secrets, Launch at Login (--hidden), and
+                      updater-plus cached-baseline differential updates.
+                    </Text>
+                  </Column>
+                </Container>
+              </Column>,
+            ),
           ),
         )}
       </ScrollArea>

@@ -69,6 +69,7 @@ impl State {
         };
 
         let active = self.raw_items.get(self.selected_idx);
+        self.selected_is_dark_control = active.is_some_and(|i| i.control_key == "dark_mode");
         if let Some(item) = active {
             self.preview_title = item.preview_title.clone();
             self.preview_subtitle = item.preview_subtitle.clone();
@@ -149,8 +150,10 @@ impl State {
                 self.refresh();
             }
             "copy" => {
-                let preview = if item.payload.len() > 48 {
-                    format!("{}...", &item.payload[..48])
+                let mut chars = item.payload.chars();
+                let head: String = chars.by_ref().take(48).collect();
+                let preview = if chars.next().is_some() {
+                    format!("{head}...")
                 } else {
                     item.payload.clone()
                 };

@@ -9,7 +9,7 @@ const footerColumns = [
     links: [
       { label: 'Overview', href: withBase('/') },
       { label: 'Live Preview', href: withBase('/preview/') },
-      { label: 'Download v0.1.1', href: withBase('/download/') },
+      { label: `Download ${SPARK_RELEASE.tag}`, href: withBase('/download/') },
       { label: 'WASM Sandbox', href: withBase('/docs/web-preview/') },
     ],
   },
@@ -93,7 +93,7 @@ const footerColumns = [
         <p class="text-[0.84rem] leading-relaxed text-[#7c8194]">
           Native GPUI desktop launcher built with Draki. Pure Rust speed, 37 toggleable WASM plugins, and macOS, Windows & Linux (GNOME) parity.
         </p>
-        <p class="whitespace-nowrap font-mono text-[0.72rem] text-[#585d70]">
+        <p class="font-mono text-[0.72rem] text-[#585d70]">
           macOS · Linux · Windows · WebAssembly
         </p>
       </div>

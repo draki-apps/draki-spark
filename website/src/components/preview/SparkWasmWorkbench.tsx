@@ -149,14 +149,16 @@ export default function SparkWasmWorkbench({
       </div>
 
       {/* Interactive Stage */}
-      <div className={`relative w-full ${stageHeight} bg-[#090b10]`}>
+      <div
+        className={`relative w-full ${stageHeight} overflow-x-auto overflow-y-hidden bg-[#090b10]`}
+      >
         {mounted ? (
           <>
             <iframe
               key={reloadNonce}
               src={iframeUrl}
               title="Spark Live GPUI 0.3 WebAssembly Preview"
-              className="h-full w-full border-0 bg-[#090b10]"
+              className="h-full min-w-[852px] w-full border-0 bg-[#090b10]"
               allow="clipboard-write"
             />
             {status === 'error' && errorMsg && (
@@ -201,14 +203,14 @@ export default function SparkWasmWorkbench({
                   {[
                     {
                       name: 'Cargo.toml',
-                      sub: 'TOML · 4.1 KB',
+                      sub: 'TOML · 6.5 KB',
                       tag: 'Active',
                       active: true,
                     },
                     {
-                      name: 'release-v0.1.1.zip',
+                      name: 'release-v0.3.1.zip',
                       sub: 'ZIP · 6 entries (Safe)',
-                      tag: '28.4 MB',
+                      tag: '28.6 MB',
                       active: false,
                     },
                     {
@@ -258,7 +260,7 @@ export default function SparkWasmWorkbench({
                     <span className="text-[#93c5fd]">Cargo.toml</span>
                   </div>
                   <pre className="m-0 overflow-hidden rounded-xl border border-white/[0.07] bg-[#0a0c12] p-3 font-mono text-[11px] leading-relaxed text-[#c9d2e5]">
-                    {`[workspace.package]\nversion = "0.1.1"\nedition = "2024"\n\n[dependencies]\ngpui = "=0.3.0"\nnucleo-matcher = "0.3"\nnumbat = "1.24"\ncrown = "0.36.1"`}
+                    {`[workspace.package]\nversion = "0.3.1"\nedition = "2024"\n\n[dependencies]\ngpui = "=0.3.0"\ndraki-gpui-core = "0.3.0"\nnucleo-matcher = "0.3"\nnumbat = "1.24"`}
                   </pre>
                 </div>
               </div>

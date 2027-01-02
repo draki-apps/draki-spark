@@ -20,8 +20,8 @@ impl PreviewEngine {
             ),
             (
                 "Chrome",
-                "Spark v0.1.1 Release — GitHub Releases",
-                "https://github.com/draki-apps/spark/releases/tag/v0.1.1",
+                "Spark v0.3.1 Release — GitHub Repository",
+                "https://github.com/draki-apps/spark",
                 false,
             ),
             (
@@ -166,7 +166,7 @@ impl PreviewEngine {
                 preview_title: format!("{issuer} (TOTP)"),
                 preview_subtitle: "Encrypted Vault · Argon2id + AES-256-GCM".to_string(),
                 preview_body: format!(
-                    "Issuer:  {issuer}\nAccount: {acc}\nCode:    {display_code}\nTTL:     24s remaining\n\nDesktop Spark unlocks via macOS Touch ID / Keychain ACL and syncs encrypted totp_vault.enc.json over WebDAV."
+                    "Issuer:  {issuer}\nAccount: {acc}\nCode:    {display_code}\nTTL:     24s remaining\n\nDesktop Spark unlocks via macOS Keychain (Touch ID), Windows Credential Manager (advapi32), or GNOME Keyring (secret-tool) and syncs encrypted totp_vault.enc.json over WebDAV."
                 ),
                 preview_path: String::new(),
                 control_kind: String::new(),

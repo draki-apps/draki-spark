@@ -4,7 +4,7 @@ description: How Spark compiles its Draki TSX UI and pure-Rust domain engines to
 ---
 
 The interactive Spark preview on this site is not a JavaScript mock. It is a
-real Rust crate (`crates/spark-web-preview`) built with **Draki 0.2.2** and
+real Rust crate (`crates/spark-web-preview`) built with **Draki 0.3.0** and
 **GPUI 0.3** (`gpui_platform_web`), compiled ahead-of-time to
 `wasm32-unknown-unknown` and rendered directly on **WebGPU / WebGL2**.
 
