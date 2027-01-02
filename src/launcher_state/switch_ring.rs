@@ -9,6 +9,18 @@ use super::switch_plan::*;
 use super::triggers::*;
 type ViewCatalog = Option<(String, String, Vec<(String, String)>)>;
 
+pub(crate) fn format_shortcut_hint(leap_key: &str, is_macos: bool) -> String {
+    if is_macos {
+        format!("⌥{leap_key}")
+    } else {
+        format!("Alt+{leap_key}")
+    }
+}
+
+pub(crate) fn toggle_tooltip(label: &str, leap_key: &str, is_macos: bool) -> String {
+    format!("{label} ({})", format_shortcut_hint(leap_key, is_macos))
+}
+
 impl State {
     pub(crate) fn do_cycle_mode(&mut self, delta: i32) -> crate::runtime_bridge::SearchFuture {
         if delta == 0 || self.show_action_drawer {
@@ -131,7 +143,7 @@ impl State {
             };
             return;
         }
-        if self.is_live_grep() || self.is_package_tool() {
+        if self.is_live_grep() || self.active_trigger_in_active_dir_ring() {
             if self.internal.ring_dir.is_empty()
                 && let Some(dir) = crate::runtime_bridge::active_directory_display()
             {
@@ -142,19 +154,41 @@ impl State {
         self.internal.ring_dir.clear();
     }
 
+    fn active_trigger_in_active_dir_ring(&self) -> bool {
+        let dir_raw = if !self.internal.ring_dir.is_empty() {
+            self.internal.ring_dir.clone()
+        } else if let Some(dir) = crate::runtime_bridge::active_directory_display() {
+            dir
+        } else {
+            return false;
+        };
+        let dir = crate::runtime_bridge::expand_context_path(&dir_raw);
+        let tools = crate::runtime_bridge::directory_ring_tools(&dir);
+        self.trigger_matches_ring(&tools)
+    }
+
+    fn trigger_matches_ring(&self, tools: &[crate::runtime_bridge::RingTool]) -> bool {
+        if self.trigger_kind == "files" {
+            return true;
+        }
+        let kw = self.internal.trigger_keyword.as_str();
+        let kind = self.trigger_kind.as_str();
+        tools.iter().any(|tool| {
+            (!kw.is_empty()
+                && (tool.keyword.eq_ignore_ascii_case(kw) || tool.id.eq_ignore_ascii_case(kw)))
+                || (!kind.is_empty() && tool.id.eq_ignore_ascii_case(kind))
+        })
+    }
+
     fn on_directory_ring(&self) -> bool {
-        self.trigger_kind == "files" || self.is_live_grep() || self.is_package_tool()
+        if self.trigger_kind == "files" || self.is_live_grep() {
+            return true;
+        }
+        self.active_trigger_in_active_dir_ring()
     }
 
     fn is_live_grep(&self) -> bool {
         self.internal.trigger_keyword.eq_ignore_ascii_case("rg") || self.trigger_kind == "live-grep"
-    }
-
-    fn is_package_tool(&self) -> bool {
-        matches!(
-            self.internal.trigger_keyword.to_ascii_lowercase().as_str(),
-            "crate" | "npm"
-        ) || self.trigger_kind == "pkg-registry"
     }
 
     fn grep_flags(&self) -> GrepFlags {
@@ -171,7 +205,7 @@ impl State {
         if tools.len() < 2 {
             return None;
         }
-        let current = self.active_ring_id();
+        let current = self.active_ring_id(&tools);
         let index = tools
             .iter()
             .position(|tool| tool.id == current)
@@ -195,18 +229,21 @@ impl State {
         if tools.len() < 2 { None } else { Some(tools) }
     }
 
-    fn active_ring_id(&self) -> String {
-        if self.is_live_grep() {
-            "rg".to_string()
-        } else if self.internal.trigger_keyword.eq_ignore_ascii_case("npm") {
-            "npm".to_string()
-        } else if self.internal.trigger_keyword.eq_ignore_ascii_case("crate")
-            || self.trigger_kind == "pkg-registry"
-        {
-            "crate".to_string()
-        } else {
-            "files".to_string()
+    fn active_ring_id(&self, tools: &[crate::runtime_bridge::RingTool]) -> String {
+        if self.trigger_kind == "files" {
+            return "files".to_string();
         }
+        let kw = self.internal.trigger_keyword.as_str();
+        let kind = self.trigger_kind.as_str();
+        tools
+            .iter()
+            .find(|tool| {
+                (!kw.is_empty()
+                    && (tool.keyword.eq_ignore_ascii_case(kw) || tool.id.eq_ignore_ascii_case(kw)))
+                    || (!kind.is_empty() && tool.id.eq_ignore_ascii_case(kind))
+            })
+            .map(|tool| tool.id.clone())
+            .unwrap_or_else(|| "files".to_string())
     }
 
     fn query_for_ring_tool(&self, tool: &crate::runtime_bridge::RingTool) -> String {
@@ -267,53 +304,34 @@ impl State {
             self.query_toggles.clear();
             return;
         }
+        let is_macos = cfg!(target_os = "macos");
         let flags = [
-            (
-                "case",
-                "Aa",
-                "Case sensitive (⌥Q)",
-                "Q",
-                self.internal.grep_case,
-            ),
-            (
-                "word",
-                "\\b",
-                "Whole word (⌥W)",
-                "W",
-                self.internal.grep_word,
-            ),
-            (
-                "regex",
-                ".*",
-                "Regex mode (⌥E)",
-                "E",
-                self.internal.grep_regex,
-            ),
+            ("case", "Aa", "Case sensitive", "Q", self.internal.grep_case),
+            ("word", "\\b", "Whole word", "W", self.internal.grep_word),
+            ("regex", ".*", "Regex mode", "E", self.internal.grep_regex),
             (
                 "ignored",
                 ".git",
-                "Include ignored & hidden (⌥R)",
+                "Include ignored & hidden",
                 "R",
                 self.internal.grep_ignored,
             ),
         ];
         self.query_toggles = flags
             .into_iter()
-            .map(
-                |(id, label, tooltip, leap_key, enabled)| QueryToggleDisplay {
-                    id: id.to_string(),
-                    label: label.to_string(),
-                    tooltip: tooltip.to_string(),
-                    leap_key: leap_key.to_string(),
-                    enabled,
-                },
-            )
+            .map(|(id, label, desc, leap_key, enabled)| QueryToggleDisplay {
+                id: id.to_string(),
+                label: label.to_string(),
+                tooltip: toggle_tooltip(desc, leap_key, is_macos),
+                leap_key: leap_key.to_string(),
+                enabled,
+            })
             .collect();
     }
 
     fn sync_mode_pills(&mut self) {
         if let Some(tools) = self.ring_tools() {
-            let active = self.active_ring_id();
+            let active = self.active_ring_id(&tools);
             self.mode_pills = tools
                 .into_iter()
                 .map(|tool| ModePillDisplay {
@@ -344,3 +362,7 @@ impl State {
             .collect();
     }
 }
+
+#[cfg(test)]
+#[path = "switch_ring_tests.rs"]
+mod tests;

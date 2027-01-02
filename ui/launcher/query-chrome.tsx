@@ -1,6 +1,9 @@
 import { Button, Container, Row, Text } from '@draki/core';
+import { FolderOpenIcon } from '@phosphor-icons/react/ssr';
 import { actions, model } from '../../app/.draki/page.gen';
 import { geist, geistMono } from '../../app/fonts.ts';
+
+export { ModePills } from './context-switcher';
 
 export function QueryPathPill() {
   return model.context_path_pill
@@ -12,12 +15,13 @@ export function QueryPathPill() {
         class="shrink-0 max-w-[170px] overflow-hidden px-2 py-0.5 rounded-full bg-[#f59e0b]/14 border border-[#f59e0b]/35"
       >
         <Row class="w-full min-w-0 gap-1 items-center">
+          <FolderOpenIcon className="size-3.5 shrink-0 text-[#9a5b00] dark:text-[#fbbf24]" />
           <Text
             data-testid="spark-path-pill-text"
             style={{ fontFamily: geist }}
             class="flex-1 min-w-0 truncate text-[12px] font-medium text-[#9a5b00] dark:text-[#fbbf24]"
           >
-            📁 {model.context_path_pill}
+            {model.context_path_pill}
           </Text>
           <Button
             data-testid="spark-path-pill-clear"
@@ -70,38 +74,6 @@ export function QueryToggles() {
             </Button>
           ),
           { key: toggle => toggle.id },
-        )}
-      </Row>,
-    );
-}
-
-export function ModePills() {
-  return model.mode_pills
-    .isEmpty()
-    .not()
-    .branch(
-      <Row
-        data-testid="spark-mode-pills"
-        class="w-full px-4 pb-2 gap-1.5 items-center"
-      >
-        {model.mode_pills.each(
-          pill => (
-            <Button
-              data-testid="spark-mode-pill"
-              data-active={pill.active}
-              class="shrink-0 px-2.5 py-0.5 rounded-full border border-[#151618]/10 bg-white/60 data-[active]:bg-[#006cec]/16 data-[active]:border-[#006cec]/40 dark:bg-white/8 dark:border-white/12"
-              onClick={actions.selectMode(pill.id)}
-            >
-              <Text
-                data-testid="spark-mode-pill-label"
-                style={{ fontFamily: geist }}
-                class="text-[12px] font-medium whitespace-nowrap text-[#0d0e10] dark:text-[#f2f3f5]"
-              >
-                {pill.label}
-              </Text>
-            </Button>
-          ),
-          { key: pill => pill.id },
         )}
       </Row>,
     );
