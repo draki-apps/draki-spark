@@ -5,10 +5,8 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-import requests
-
 from spark_bdd import config
-from spark_bdd.devtools_client import LiveNode
+from spark_bdd.devtools_client import DevToolsError, LiveNode
 
 from .base_page import BasePage
 
@@ -74,7 +72,7 @@ class LauncherPage(BasePage):
         self.enter_insert_mode()
         try:
             self.client.type_into("spark-query", "", clear=True, window_label="main", await_frame=True)
-        except requests.HTTPError:
+        except DevToolsError:
             self.press_shortcut(self.platform.select_all_combo)
             self.press_key("backspace")
 
@@ -137,7 +135,7 @@ class LauncherPage(BasePage):
                 raise AssertionError("Launcher remained in NORMAL mode after entering insert mode")
         try:
             self.client.focus_input("spark-query", window_label="main", await_frame=True)
-        except requests.HTTPError:
+        except DevToolsError:
             if self.find_node("spark-query") is not None:
                 self.click_test_id("spark-query")
 

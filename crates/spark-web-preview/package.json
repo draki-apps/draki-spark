@@ -4,11 +4,11 @@
   "license": "GPL-2.0-only",
   "type": "module",
   "dependencies": {
-    "@draki/core": "^0.2.2",
-    "@draki/gpui-core": "^0.2.2",
-    "@draki/gpui-kit": "^0.2.2",
-    "@draki/motion": "^0.2.2",
-    "@draki/tailwind": "^0.2.2"
+    "@draki/core": "^0.3.0",
+    "@draki/gpui-core": "^0.3.0",
+    "@draki/gpui-kit": "^0.3.0",
+    "@draki/motion": "^0.3.0",
+    "@draki/tailwind": "^0.3.0"
   },
   "devDependencies": {
     "@fontsource/geist": "^5.3.1",

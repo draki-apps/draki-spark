@@ -111,15 +111,15 @@ pub(crate) use settings_host::ClearAutostartGuard;
 pub use settings_host::{
     AutostartToggleError, AutostartView, MessageFuture, QuicklinkCard, UpdateFuture, WebDavDraft,
     WebDavFeedback, WebDavFuture, WebDavView, apply_saved_theme, autostart_plugin,
-    check_updates_async, close_settings, current_hotkey_view, current_settings_tab,
-    delete_quicklink, discover_vscode_snippet_sources, effective_locale, github_token_saved,
-    import_vscode_snippets, install_update_async, list_browser_sources, list_plugin_hotkeys,
-    list_plugins, list_quicklinks, list_snippets, load_autostart_view, load_locale_pref,
-    load_theme_pref, load_webdav_config, navigate_settings, open_config_path, open_quicklinks_file,
-    open_settings, reload_index_async, save_locale_pref, save_quicklink, save_settings_tab,
-    save_webdav_config, set_autostart_enabled, set_return_to_help_index, set_theme_global,
-    settings_sidebar_counts, take_return_to_help_index, updater_plugin, updater_snapshot,
-    webdav_pull_async, webdav_push_async, webdav_test_async,
+    check_updates_async, close_settings, current_help_titles, current_hotkey_view,
+    current_settings_tab, delete_quicklink, discover_vscode_snippet_sources, effective_locale,
+    github_token_saved, import_vscode_snippets, install_update_async, list_browser_sources,
+    list_plugin_hotkeys, list_plugins, list_quicklinks, list_snippets, load_autostart_view,
+    load_locale_pref, load_theme_pref, load_webdav_config, navigate_settings, open_config_path,
+    open_quicklinks_file, open_settings, reload_index_async, save_help_titles, save_locale_pref,
+    save_quicklink, save_settings_tab, save_webdav_config, set_autostart_enabled,
+    set_return_to_help_index, set_theme_global, settings_sidebar_counts, take_return_to_help_index,
+    updater_plugin, updater_snapshot, webdav_pull_async, webdav_push_async, webdav_test_async,
 };
 #[allow(unused_imports)]
 pub(crate) use settings_host::{load_autostart_view_with, set_autostart_enabled_with};

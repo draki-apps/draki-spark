@@ -1,78 +1,72 @@
-"""Typed HTTP client for the embedded Draki v0.2.3 multi-window DevTools server."""
+"""Typed JSON-RPC 2.0 (IPC / TCP) client for the embedded Draki v0.3.0 DevTools server."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import base64
 from pathlib import Path
 from typing import Any
 
-import requests
+from ._devtools_codemap import parse_inspect_response, symbolize_inspect_response
+from ._devtools_transport import JsonRpcTransport, normalize_windows_pipe_name
+from ._devtools_types import (
+    ERR_CODEMAP_ERROR,
+    ERR_CODEMAP_MISMATCH,
+    ERR_EXPORT_FAILED,
+    ERR_SCREENSHOT_UNAVAILABLE,
+    ERR_WINDOW_NOT_FOUND,
+    DevToolsCodeMapError,
+    DevToolsCodeMapMismatchError,
+    DevToolsError,
+    DevToolsExportError,
+    DevToolsWindowNotFoundError,
+    InspectNode,
+    InspectResponse,
+    LayoutAnomaly,
+    LiveNode,
+    LiveNodesResponse,
+    LiveWindow,
+    SourceLocation,
+    parse_live_nodes_response,
+    parse_live_windows,
+)
 
-
-@dataclass(frozen=True)
-class LiveNode:
-    """One live rendered UI element reported by `GET /api/nodes`."""
-
-    node_id: str
-    test_id: str | None
-    tag: str | None
-    text: str | None
-    x: float
-    y: float
-    width: float
-    height: float
-    window_label: str = "main"
-
-    @property
-    def center(self) -> tuple[float, float]:
-        return (self.x + self.width / 2.0, self.y + self.height / 2.0)
-
-    @property
-    def is_visible(self) -> bool:
-        return self.width > 0.5 and self.height > 0.5
-
-
-@dataclass(frozen=True)
-class LiveNodesResponse:
-    """Atomic per-frame snapshot returned by `GET /api/nodes`."""
-
-    frame_seq: int
-    viewport_width: float
-    viewport_height: float
-    nodes: list[LiveNode]
-
-
-@dataclass(frozen=True)
-class LiveWindow:
-    """Live metadata for one registered window returned by `GET /api/windows`."""
-
-    label: str
-    title: str
-    route: str
-    visible: bool
-    focused: bool
-    viewport_width: float
-    viewport_height: float
-    frame_seq: int
-    page_state_debug: str = ""
-
-
-def _parse_window_label(raw: dict[str, Any]) -> str:
-    explicit = raw.get("window_label")
-    if isinstance(explicit, str) and explicit.strip():
-        return explicit.strip()
-    if str(raw.get("node_id", "")).startswith("page:Settings#"):
-        return "settings"
-    return "main"
+__all__ = [
+    "ERR_CODEMAP_ERROR",
+    "ERR_CODEMAP_MISMATCH",
+    "ERR_EXPORT_FAILED",
+    "ERR_SCREENSHOT_UNAVAILABLE",
+    "ERR_WINDOW_NOT_FOUND",
+    "DevToolsClient",
+    "DevToolsCodeMapError",
+    "DevToolsCodeMapMismatchError",
+    "DevToolsError",
+    "DevToolsExportError",
+    "DevToolsWindowNotFoundError",
+    "InspectNode",
+    "InspectResponse",
+    "LayoutAnomaly",
+    "LiveNode",
+    "LiveNodesResponse",
+    "LiveWindow",
+    "SourceLocation",
+    "normalize_windows_pipe_name",
+    "symbolize_inspect_response",
+]
 
 
 class DevToolsClient:
-    """HTTP client talking to one running Draki app's DevTools server."""
+    """High-level `StateApi.*` and `ControlApi.*` client over local IPC (`ipc://`) or TCP (`tcp://`)."""
 
-    def __init__(self, base_url: str, *, timeout: float = 5.0) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.timeout = timeout
-        self._session = requests.Session()
+    def __init__(self, endpoint: str, *, timeout: float = 5.0) -> None:
+        self._transport = JsonRpcTransport(endpoint, timeout=timeout)
+
+    @property
+    def endpoint(self) -> str:
+        return self._transport.endpoint
+
+    @property
+    def timeout(self) -> float:
+        return self._transport.timeout
 
     def __enter__(self) -> DevToolsClient:
         return self
@@ -81,77 +75,57 @@ class DevToolsClient:
         self.close()
 
     def close(self) -> None:
-        self._session.close()
+        self._transport.close()
+
+    def rpc(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> Any:
+        return self._transport.call(method, params, timeout=timeout)
 
     def health(self) -> dict[str, Any]:
-        resp = self._session.get(f"{self.base_url}/api/health", timeout=self.timeout)
-        resp.raise_for_status()
-        return resp.json()
+        return dict(self.rpc("StateApi.health"))
 
     def snapshot(self) -> dict[str, Any]:
-        resp = self._session.get(f"{self.base_url}/api/snapshot", timeout=self.timeout)
-        resp.raise_for_status()
-        return resp.json()
+        return dict(self.rpc("StateApi.snapshot"))
+
+    def diagnostics(self) -> dict[str, Any]:
+        return dict(self.rpc("StateApi.diagnostics"))
 
     def windows(self) -> list[LiveWindow]:
-        """Return every live window registered in the running Draki app."""
-        resp = self._session.get(f"{self.base_url}/api/windows", timeout=self.timeout)
-        resp.raise_for_status()
-        data = resp.json()
-        raw_windows = data.get("windows", []) if isinstance(data, dict) else data
-        parsed: list[LiveWindow] = []
-        for item in raw_windows:
-            parsed.append(
-                LiveWindow(
-                    label=str(item.get("label") or "main"),
-                    title=str(item.get("title") or ""),
-                    route=str(item.get("route") or "/"),
-                    visible=bool(item.get("visible", True)),
-                    focused=bool(item.get("focused", False)),
-                    viewport_width=float(item.get("viewport_width", 0.0)),
-                    viewport_height=float(item.get("viewport_height", 0.0)),
-                    frame_seq=int(item.get("frame_seq", 0)),
-                    page_state_debug=str(item.get("page_state_debug") or ""),
-                )
-            )
-        return parsed
+        return parse_live_windows(self.rpc("StateApi.windows"))
 
-    def nodes(self) -> LiveNodesResponse:
-        resp = self._session.get(f"{self.base_url}/api/nodes", timeout=self.timeout)
-        resp.raise_for_status()
-        data = resp.json()
-        parsed = [
-            LiveNode(
-                node_id=str(item["node_id"]),
-                test_id=item.get("test_id"),
-                tag=item.get("tag"),
-                text=item.get("text"),
-                x=float(item["x"]),
-                y=float(item["y"]),
-                width=float(item["width"]),
-                height=float(item["height"]),
-                window_label=_parse_window_label(item),
-            )
-            for item in data.get("nodes", [])
-        ]
-        return LiveNodesResponse(
-            frame_seq=int(data.get("frame_seq", 0)),
-            viewport_width=float(data.get("viewport_width", 0.0)),
-            viewport_height=float(data.get("viewport_height", 0.0)),
-            nodes=parsed,
-        )
+    def nodes(self, *, window_label: str | None = None) -> LiveNodesResponse:
+        params: dict[str, Any] = {"window_label": window_label} if window_label is not None else {}
+        return parse_live_nodes_response(self.rpc("StateApi.nodes", params))
+
+    def inspect(self, *, window_label: str | None = None, strict: bool = False) -> InspectResponse:
+        params: dict[str, Any] = {}
+        if window_label is not None:
+            params["window_label"] = window_label
+        if strict:
+            params["strict"] = True
+        return parse_inspect_response(self.rpc("StateApi.inspect", params))
 
     def screenshot(self, path: Path, *, window: str | None = None) -> Path:
-        """Fetch an on-demand PNG capture from `GET /api/screenshot` and save it to `path`."""
-        params = {"window": window} if window else None
-        resp = self._session.get(
-            f"{self.base_url}/api/screenshot",
-            params=params,
-            timeout=max(self.timeout, 15.0),
-        )
-        resp.raise_for_status()
+        """Fetch an inline PNG capture via `StateApi.screenshot` and write it to `path`."""
+        params: dict[str, Any] = {"inline_base64": True}
+        if window:
+            params["window_label"] = window
+        res = self.rpc("StateApi.screenshot", params, timeout=max(self.timeout, 15.0))
+        if not isinstance(res, dict):
+            raise DevToolsError(f"Unexpected screenshot RPC result: {res!r}")
+        if res.get("png_base64"):
+            png_bytes = base64.b64decode(res["png_base64"])
+        elif res.get("path"):
+            png_bytes = Path(str(res["path"])).read_bytes()
+        else:
+            raise DevToolsError(f"Screenshot RPC returned neither png_base64 nor path: {res!r}")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(resp.content)
+        path.write_bytes(png_bytes)
         return path
 
     def command(
@@ -161,45 +135,25 @@ class DevToolsClient:
         await_frame: bool = False,
         timeout_ms: int = 2000,
     ) -> dict[str, Any]:
-        """POST a `DevToolsCommand` payload, optionally waiting for the next painted frame."""
-        params: dict[str, str] | None = None
-        req_timeout = self.timeout
-        if await_frame:
-            params = {"await_frame": "true", "timeout_ms": str(int(timeout_ms))}
-            req_timeout = max(self.timeout, timeout_ms / 1000.0 + 2.0)
-        resp = self._session.post(
-            f"{self.base_url}/api/command",
-            params=params,
-            json=payload,
-            timeout=req_timeout,
-        )
-        resp.raise_for_status()
-        return resp.json()
+        """Invoke `ControlApi.<type>`, optionally waiting for the next painted frame."""
+        cmd_type = payload.get("type")
+        if not isinstance(cmd_type, str) or not cmd_type:
+            raise DevToolsError(f"Missing command type in payload: {payload!r}")
+        params = {k: v for k, v in payload.items() if k not in ("type", "await_frame", "timeout_ms")}
+        eff_await = bool(await_frame or payload.get("await_frame", False))
+        if eff_await:
+            params["sync"] = {"await_frame": True, "timeout_ms": int(timeout_ms)}
+        req_timeout = max(self.timeout, int(timeout_ms) / 1000.0 + 3.0) if eff_await else self.timeout
+        return dict(self.rpc(f"ControlApi.{cmd_type}", params, timeout=req_timeout))
 
-    def focus_window(
-        self,
-        label: str,
-        *,
-        await_frame: bool = True,
-        timeout_ms: int = 2000,
-    ) -> dict[str, Any]:
+    def focus_window(self, label: str, *, await_frame: bool = True, timeout_ms: int = 2000) -> dict[str, Any]:
         return self.command(
-            {"type": "focus_window", "label": label},
-            await_frame=await_frame,
-            timeout_ms=timeout_ms,
+            {"type": "focus_window", "label": label}, await_frame=await_frame, timeout_ms=timeout_ms
         )
 
-    def close_window(
-        self,
-        label: str,
-        *,
-        await_frame: bool = True,
-        timeout_ms: int = 2000,
-    ) -> dict[str, Any]:
+    def close_window(self, label: str, *, await_frame: bool = True, timeout_ms: int = 2000) -> dict[str, Any]:
         return self.command(
-            {"type": "close_window", "label": label},
-            await_frame=await_frame,
-            timeout_ms=timeout_ms,
+            {"type": "close_window", "label": label}, await_frame=await_frame, timeout_ms=timeout_ms
         )
 
     def focus_input(
@@ -224,11 +178,7 @@ class DevToolsClient:
         await_frame: bool = True,
         timeout_ms: int = 2000,
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "type": "click_node",
-            "test_id": test_id,
-            "button": button,
-        }
+        payload: dict[str, Any] = {"type": "click_node", "test_id": test_id, "button": button}
         if window_label:
             payload["window_label"] = window_label
         return self.command(payload, await_frame=await_frame, timeout_ms=timeout_ms)
@@ -243,12 +193,7 @@ class DevToolsClient:
         await_frame: bool = True,
         timeout_ms: int = 2000,
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "type": "type_into",
-            "test_id": test_id,
-            "text": text,
-            "clear": clear,
-        }
+        payload: dict[str, Any] = {"type": "type_into", "test_id": test_id, "text": text, "clear": clear}
         if window_label:
             payload["window_label"] = window_label
         return self.command(payload, await_frame=await_frame, timeout_ms=timeout_ms)
@@ -278,13 +223,8 @@ class DevToolsClient:
         await_frame: bool = True,
         timeout_ms: int = 2000,
     ) -> dict[str, Any]:
-        """Dispatch a synthetic `key_down` + `key_up` pair via `inject_input`."""
         mods = list(modifiers or [])
-        self.inject_input(
-            {"action": "key_down", "key": key, "modifiers": mods},
-            window_label=window_label,
-            await_frame=False,
-        )
+        self.inject_input({"action": "key_down", "key": key, "modifiers": mods}, window_label=window_label)
         return self.inject_input(
             {"action": "key_up", "key": key, "modifiers": mods},
             window_label=window_label,
@@ -300,7 +240,6 @@ class DevToolsClient:
         await_frame: bool = True,
         timeout_ms: int = 2000,
     ) -> dict[str, Any]:
-        """Insert arbitrary UTF-8/CJK text via `inject_input` `insert_text`."""
         return self.inject_input(
             {"action": "insert_text", "text": text},
             window_label=window_label,
@@ -309,9 +248,7 @@ class DevToolsClient:
         )
 
     def trace(self) -> dict[str, Any]:
-        resp = self._session.get(f"{self.base_url}/api/trace", timeout=max(self.timeout, 15.0))
-        resp.raise_for_status()
-        return resp.json()
+        return dict(self.rpc("StateApi.trace", timeout=max(self.timeout, 15.0)))
 
     def export_recording(
         self,
@@ -321,14 +258,10 @@ class DevToolsClient:
         draw_cursor: bool = True,
         timeout: float = 60.0,
     ) -> dict[str, Any]:
-        resp = self._session.post(
-            f"{self.base_url}/api/trace/export",
-            json={
-                "format": fmt,
-                "path": str(path),
-                "draw_cursor": draw_cursor,
-            },
-            timeout=timeout,
+        return dict(
+            self.rpc(
+                "ControlApi.record_export",
+                {"format": fmt, "path": str(path), "draw_cursor": draw_cursor},
+                timeout=timeout,
+            )
         )
-        resp.raise_for_status()
-        return resp.json()

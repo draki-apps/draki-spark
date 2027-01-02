@@ -69,24 +69,22 @@ wasmtime = { version = "52", default-features = false, features = [
 ] }
 wasmtime-wasi = { version = "52", default-features = false, features = ["p2"] }
 
-# Draki framework dependencies tracked directly from Git for rapid iteration
+# Draki framework dependencies published on crates.io
 gpui = "=0.3.0"
 gpui-component = { version = "1.1", features = ["syntect"] }
-draki-contract = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
-draki-ops = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
-draki-runtime = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
-draki-gpui-core = { git = "https://github.com/draki-apps/draki.git", branch = "main", features = [
-  "motion",
-] }
-draki-plugin-autostart = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
-draki-plugin-clipboard = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
-draki-plugin-global-hotkey = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
-draki-plugin-i18n = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
-draki-plugin-multi-window = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
-draki-plugin-opener = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
-draki-plugin-single-instance = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
-draki-plugin-tray = { git = "https://github.com/draki-apps/draki.git", branch = "main" }
-draki-plugin-updater = { git = "https://github.com/draki-apps/draki.git", branch = "main", features = [
+draki-contract = "0.3.0"
+draki-ops = "0.3.0"
+draki-runtime = "0.3.0"
+draki-gpui-core = { version = "0.3.0", features = ["motion"] }
+draki-plugin-autostart = "0.3.0"
+draki-plugin-clipboard = "0.3.0"
+draki-plugin-global-hotkey = "0.3.0"
+draki-plugin-i18n = "0.3.0"
+draki-plugin-multi-window = "0.3.0"
+draki-plugin-opener = "0.3.0"
+draki-plugin-single-instance = "0.3.0"
+draki-plugin-tray = "0.3.0"
+draki-plugin-updater = { version = "0.3.0", features = [
   "engine",
   "http",
   "native-installer",
@@ -113,7 +111,8 @@ description = "Fast, minimalist Spotlight-class desktop launcher built with Drak
 
 [features]
 default = []
-devtools = ["draki-gpui-core/devtools-capture"]
+devtools-release = ["draki-gpui-core/devtools"]
+devtools = ["devtools-release", "draki-gpui-core/devtools-capture"]
 
 [dependencies]
 anyhow.workspace = true

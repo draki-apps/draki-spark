@@ -5,10 +5,8 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-import requests
-
 from spark_bdd import config
-from spark_bdd.devtools_client import LiveNode
+from spark_bdd.devtools_client import DevToolsError, LiveNode
 
 from .base_page import BasePage
 
@@ -62,7 +60,7 @@ class SettingsWindowPage(BasePage):
         self.wait_for_node("spark-settings-overlay", timeout=timeout)
         try:
             self.client.focus_window("settings", await_frame=True)
-        except requests.HTTPError:
+        except DevToolsError:
             pass
 
     def wait_closed(self, *, timeout: float = config.UI_TIMEOUT) -> None:
@@ -246,7 +244,7 @@ class SettingsWindowPage(BasePage):
     def close(self) -> None:
         try:
             self.client.close_window("settings", await_frame=True)
-        except requests.HTTPError:
+        except DevToolsError:
             self.press_key("escape")
         self.wait_closed(timeout=config.UI_TIMEOUT)
 
@@ -254,7 +252,7 @@ class SettingsWindowPage(BasePage):
         try:
             self.client.type_into(input_id, value, clear=True, window_label="settings", await_frame=True)
             return
-        except requests.HTTPError:
+        except DevToolsError:
             pass
         self.client.focus_input(input_id, window_label="settings", await_frame=True)
         self.press_shortcut(self.platform.select_all_combo)

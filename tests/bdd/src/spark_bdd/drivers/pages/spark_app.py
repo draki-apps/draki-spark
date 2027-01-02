@@ -14,9 +14,9 @@ from spark_bdd.devtools_client import DevToolsClient, LiveNode, LiveWindow
 from spark_bdd.drivers._process import (
     RecordingMetrics,
     X11FallbackRecorder,
+    allocate_ipc_endpoint,
     build_spark_env,
     export_devtools_recording,
-    free_port,
     spawn_spark_process,
     terminate_process,
     wait_for_devtools_health,
@@ -81,6 +81,7 @@ class SparkAppDriver:
         self.record = record
 
         self.port: int = 0
+        self.endpoint: str = ""
         self.client: DevToolsClient | None = None
         self.window: WindowGeometry | None = None
         self._proc: subprocess.Popen[bytes] | None = None
@@ -105,9 +106,9 @@ class SparkAppDriver:
     def launch(self, *, timeout: float = config.UI_TIMEOUT) -> SparkAppDriver:
         if self.workspace is not None and self.fixture_path == self.workspace.fixture_path:
             self.workspace.materialize()
-        self.port = free_port()
+        self.endpoint = allocate_ipc_endpoint()
         env = build_spark_env(
-            port=self.port,
+            endpoint=self.endpoint,
             config_dir=self.config_dir,
             data_dir=self.data_dir,
             fixture_path=self.fixture_path,
@@ -122,10 +123,10 @@ class SparkAppDriver:
         with _ACTIVE_LOCK:
             _ACTIVE_APPS.append(self)
         try:
-            self.client = DevToolsClient(f"http://127.0.0.1:{self.port}")
+            self.client = DevToolsClient(self.endpoint)
             wait_for_devtools_health(
                 self.client,
-                port=self.port,
+                endpoint=self.endpoint,
                 timeout=timeout,
                 ensure_alive=self.ensure_alive,
             )
@@ -138,7 +139,7 @@ class SparkAppDriver:
             )
             self.launcher.wait_for_node("spark-shell", timeout=timeout)
             if self.record:
-                self._x11_recorder.start(self.port)
+                self._x11_recorder.start(self._proc.pid)
             return self
         except BaseException:
             self.stop()
@@ -256,5 +257,9 @@ class SparkAppDriver:
         if self._log_handle is not None:
             self._log_handle.close()
             self._log_handle = None
+        if self.endpoint.startswith("ipc://"):
+            sock_path = Path(self.endpoint[len("ipc://") :])
+            sock_path.unlink(missing_ok=True)
+        self.endpoint = ""
         self.port = 0
         self.window = None

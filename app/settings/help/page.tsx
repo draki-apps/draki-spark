@@ -2,7 +2,6 @@ import {
   Button,
   Column,
   Container,
-  type DrakiChild,
   Row,
   ScrollArea,
   Text,
@@ -12,17 +11,15 @@ import {
 import { useI18n } from '@draki/i18n';
 import { ArrowLeftIcon } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { XIcon } from '@phosphor-icons/react/dist/ssr/X';
+import { ALL_HELP_DOCS } from '../../../ui/help/registry';
+import { HelpDocGroup } from '../../../ui/settings/help-doc-view';
 import { SettingsSidebar } from '../../../ui/settings/sidebar';
 import { INK } from '../../../ui/settings/styles';
 import { geist } from '../../fonts.ts';
 import { SPARK_CATALOG } from '../../i18n.ts';
-import { actions, model } from './.draki/layout.gen';
+import { actions, model } from './.draki/page.gen';
 
-export default function SettingsHelpLayout({
-  children,
-}: {
-  children?: DrakiChild;
-}) {
+export default function SettingsHelpPage() {
   useWindowTitle('Spark Settings');
   const i18n = useI18n(SPARK_CATALOG, {
     defaultLocale: 'en',
@@ -82,7 +79,7 @@ export default function SettingsHelpLayout({
                 style={{ fontFamily: geist }}
                 class="flex-1 min-w-0 truncate text-[15px] font-semibold text-[#0d0e10] dark:text-[#f2f3f5]"
               >
-                {tx('Help & Guides', '帮助文档')}
+                {zh.select(model.help_title_zh, model.help_title_en)}
               </Text>
               <Button
                 data-testid="spark-help-index-btn"
@@ -105,7 +102,9 @@ export default function SettingsHelpLayout({
             </Row>
           </Container>
           <ScrollArea class="w-full flex-1 min-h-0">
-            <Column class="w-full px-6 py-5 gap-4">{children}</Column>
+            <Column class="w-full px-6 py-5 gap-4">
+              <HelpDocGroup docs={ALL_HELP_DOCS} />
+            </Column>
           </ScrollArea>
         </Column>
       </Row>

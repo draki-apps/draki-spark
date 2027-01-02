@@ -8,6 +8,8 @@ pub struct State {
     pub snippet_count: usize,
     pub quicklink_count: usize,
     pub mark_count: usize,
+    pub help_title_en: String,
+    pub help_title_zh: String,
 }
 
 impl Default for State {
@@ -18,6 +20,8 @@ impl Default for State {
             snippet_count: 0,
             quicklink_count: 0,
             mark_count: 0,
+            help_title_en: "Help & Guides".to_string(),
+            help_title_zh: "帮助文档".to_string(),
         }
     }
 }
@@ -33,6 +37,9 @@ impl State {
         self.snippet_count = snippets;
         self.quicklink_count = quicklinks;
         self.mark_count = marks;
+        let (title_en, title_zh) = crate::runtime_bridge::current_help_titles();
+        self.help_title_en = title_en;
+        self.help_title_zh = title_zh;
         crate::runtime_bridge::apply_saved_theme();
     }
 

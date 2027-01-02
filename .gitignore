@@ -1,9 +1,8 @@
 /target
 /node_modules
 /src/generated
-/app/**/.draki
+**/.draki/
 /crates/spark-web-preview/src/generated
-/crates/spark-web-preview/app/**/.draki
 /plugins/**/target
 /dist
 /release

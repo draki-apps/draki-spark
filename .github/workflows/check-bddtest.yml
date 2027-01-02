@@ -24,6 +24,7 @@ env:
   DRAKI_BDD_TIMEOUT: "30"
   DRAKI_BDD_ARTIFACTS_DIR: tests/bdd/ci-artifacts
   DRAKI_DEVTOOLS: "1"
+  DRAKI_DEVTOOLS_CONTROL: "1"
   DRAKI_DEVTOOLS_RECORD: "1"
 
 defaults:
@@ -186,6 +187,9 @@ jobs:
             test -x target/debug/spark
             cp target/debug/spark dist/bdd-host/
           fi
+          if [ -f .draki/gpui/spark.draki-codemap.json ]; then
+            cp .draki/gpui/spark.draki-codemap.json dist/bdd-host/
+          fi
 
       - name: Upload devtools host
         uses: actions/upload-artifact@v7
@@ -271,6 +275,11 @@ jobs:
           test -n "$spark"
           cp "$spark" target/debug/spark
           chmod +x target/debug/spark
+          codemap="$(find dist/bdd-host -type f -name 'spark.draki-codemap.json' | head -n 1 || true)"
+          if [ -n "$codemap" ]; then
+            mkdir -p .draki/gpui
+            cp "$codemap" .draki/gpui/spark.draki-codemap.json
+          fi
 
       - name: Run BDD shard under Xvfb
         run: |
@@ -395,6 +404,11 @@ jobs:
           test -n "$spark"
           cp "$spark" target/debug/spark
           chmod +x target/debug/spark
+          codemap="$(find dist/bdd-host -type f -name 'spark.draki-codemap.json' | head -n 1 || true)"
+          if [ -n "$codemap" ]; then
+            mkdir -p .draki/gpui
+            cp "$codemap" .draki/gpui/spark.draki-codemap.json
+          fi
 
       - name: Run full recorded E2E BDD suite
         run: |
@@ -557,6 +571,11 @@ jobs:
           spark="$(find dist/bdd-host -type f -name spark.exe | head -n 1)"
           test -n "$spark"
           cp "$spark" target/debug/spark.exe
+          codemap="$(find dist/bdd-host -type f -name 'spark.draki-codemap.json' | head -n 1 || true)"
+          if [ -n "$codemap" ]; then
+            mkdir -p .draki/gpui
+            cp "$codemap" .draki/gpui/spark.draki-codemap.json
+          fi
 
       - name: Run full recorded E2E BDD suite
         run: |

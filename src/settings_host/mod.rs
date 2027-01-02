@@ -333,8 +333,9 @@ pub use autostart::{
 #[allow(unused_imports)]
 pub(crate) use autostart::{load_autostart_view_with, set_autostart_enabled_with};
 pub use nav::{
-    current_settings_tab, navigate_settings, save_settings_tab, set_return_to_help_index,
-    settings_sidebar_counts, take_return_to_help_index,
+    current_help_titles, current_settings_tab, navigate_settings, save_help_titles,
+    save_settings_tab, set_return_to_help_index, settings_sidebar_counts,
+    take_return_to_help_index,
 };
 pub use permissions::{OsPermissionView, list_os_permissions, request_os_permission};
 pub use webdav::{

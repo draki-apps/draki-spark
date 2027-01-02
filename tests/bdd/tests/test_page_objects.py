@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -64,7 +65,7 @@ class PageObjectTests(unittest.TestCase):
     def test_launcher_drawer_preview_settings_emit_exact_commands(self) -> None:
         with FakeDevToolsHarness() as fake, FixtureWorkspace() as ws:
             app = SparkAppDriver(workspace=ws, platform_backend=DevToolsBackend(platform_name="linux"))
-            app.client = DevToolsClient(fake.server.base_url)
+            app.client = DevToolsClient(fake.endpoint)
             try:
                 self.assertEqual(app.launcher.trigger_pill_text(), "Google")
                 self.assertEqual(app.launcher.result_texts(), ["Search Google for rust", "Dark Mode"])
@@ -122,6 +123,8 @@ class PageObjectTests(unittest.TestCase):
                     app.launcher.click_inline_toggle("Search Google for rust")
 
                 app.launcher.require_absent("DefinitelyMissingText", timeout=0.2)
+                with self.assertRaisesRegex(AssertionError, "stayed visible"):
+                    app.launcher.require_absent("Dark Mode", timeout=0.05)
 
                 # Action drawer exits NORMAL mode before typing into `spark-drawer-query`.
                 self.assertEqual(app.drawer.visible_actions(), ["Reveal in Finder"])
@@ -208,7 +211,7 @@ class PageObjectTests(unittest.TestCase):
     def test_export_scenario_artifacts_routes_videos_traces_and_clears_stale(self) -> None:
         with FakeDevToolsHarness() as fake, FixtureWorkspace() as ws, tempfile.TemporaryDirectory() as art:
             app = SparkAppDriver(workspace=ws, platform_backend=DevToolsBackend(platform_name="linux"))
-            app.client = DevToolsClient(fake.server.base_url)
+            app.client = DevToolsClient(fake.endpoint)
             try:
                 artifacts = ScenarioArtifacts(
                     Path(art),
@@ -258,7 +261,7 @@ class PageObjectTests(unittest.TestCase):
                 ]
             )
             app = SparkAppDriver(workspace=ws, platform_backend=DevToolsBackend(platform_name="linux"))
-            app.client = DevToolsClient(fake.server.base_url)
+            app.client = DevToolsClient(fake.endpoint)
             try:
                 with self.assertRaisesRegex(AssertionError, "Launcher did not settle"):
                     app.launcher.wait_ready(timeout=0.25)
@@ -268,7 +271,7 @@ class PageObjectTests(unittest.TestCase):
     def test_enter_insert_mode_raises_if_stuck_and_search_does_not_stall_multiword(self) -> None:
         with FakeDevToolsHarness() as fake, FixtureWorkspace() as ws:
             app = SparkAppDriver(workspace=ws, platform_backend=DevToolsBackend(platform_name="linux"))
-            app.client = DevToolsClient(fake.server.base_url)
+            app.client = DevToolsClient(fake.endpoint)
             try:
                 # Launcher stays in NORMAL mode -> enter_insert_mode raises loudly.
                 fake.set_nodes(
@@ -314,6 +317,8 @@ class SparkAppLifecycleTests(unittest.TestCase):
     def test_failed_launch_cleans_up_process_handles_and_registry(self) -> None:
         with FixtureWorkspace() as ws, tempfile.TemporaryDirectory() as tmp:
             log_path = Path(tmp) / "spark.log"
+            sock_path = Path(tmp) / "spark-failed.sock"
+            sock_path.write_bytes(b"")
             app = SparkAppDriver(workspace=ws, binary=Path(sys.executable), log_path=log_path)
             log_handle = log_path.open("wb")
             proc = subprocess.Popen(
@@ -324,6 +329,8 @@ class SparkAppLifecycleTests(unittest.TestCase):
             )
             try:
                 with (
+                    patch.dict(os.environ, {"SPARK_BDD_ARTIFACTS_DIR": str(Path(tmp) / "art")}, clear=False),
+                    patch.object(spark_app_mod, "allocate_ipc_endpoint", return_value=f"ipc://{sock_path}"),
                     patch.object(spark_app_mod, "spawn_spark_process", return_value=(proc, log_handle)),
                     patch.object(
                         spark_app_mod,
@@ -338,6 +345,8 @@ class SparkAppLifecycleTests(unittest.TestCase):
                 self.assertTrue(log_handle.closed)
                 self.assertIsNone(app.client)
                 self.assertIsNone(app._log_handle)
+                self.assertEqual(app.endpoint, "")
+                self.assertFalse(sock_path.exists())
                 self.assertEqual(app.port, 0)
                 self.assertIsNone(app.window)
                 self.assertNotIn(app, spark_app_mod._ACTIVE_APPS)

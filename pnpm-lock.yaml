@@ -9,26 +9,26 @@ importers:
   .:
     dependencies:
       '@draki/core':
-        specifier: ^0.2.3
-        version: 0.2.3
+        specifier: ^0.3.0
+        version: 0.3.0
       '@draki/gpui-core':
-        specifier: ^0.2.3
-        version: 0.2.3
+        specifier: ^0.3.0
+        version: 0.3.0
       '@draki/gpui-kit':
-        specifier: ^0.2.3
-        version: 0.2.3(@draki/tailwind@0.2.3)
+        specifier: ^0.3.0
+        version: 0.3.0(@draki/tailwind@0.3.0)
       '@draki/i18n':
-        specifier: ^0.2.3
-        version: 0.2.3
+        specifier: ^0.3.0
+        version: 0.3.0
       '@draki/mdx':
-        specifier: ^0.2.3
-        version: 0.2.3(@draki/tailwind@0.2.3)
+        specifier: ^0.3.0
+        version: 0.3.0(@draki/tailwind@0.3.0)
       '@draki/motion':
-        specifier: ^0.2.3
-        version: 0.2.3
+        specifier: ^0.3.0
+        version: 0.3.0
       '@draki/tailwind':
-        specifier: ^0.2.3
-        version: 0.2.3
+        specifier: ^0.3.0
+        version: 0.3.0
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -57,33 +57,33 @@ importers:
 
 packages:
 
-  '@draki/chart@0.2.3':
-    resolution: {integrity: sha512-A/b+YSi1wnOmEnA+ZYlrhBWhZZF5gB/nXeNj2b+p1zcMoTB2RYlfm7OQR/U244y52lQ4XK3OezlwHsUU6qhQXg==}
+  '@draki/chart@0.3.0':
+    resolution: {integrity: sha512-F94qR1/ZF4Yl0WH+/og3l6WqRoK7mNmtsduAU6UK71ma1eP5gcWbIi8HWgQcArFolbQq8Y845lBAU9+/Cx9moQ==}
 
-  '@draki/core@0.2.3':
-    resolution: {integrity: sha512-WkKQgnoOvJwTi55k1PTdbG7Svk3O8yZScw5yO0xAxEv+zq731Edw+9d67jUPhLOzYz/6zWRGf+KaqHgbqOtpng==}
+  '@draki/core@0.3.0':
+    resolution: {integrity: sha512-UT2VDxDbHQQe1clzJ3fL1Yb285iEmzYmAjlDZqPi4ftOmKb1uKiqM0L3q2zcwM9xaTrlnmugBUsvm6sGCU94fw==}
 
-  '@draki/gpui-core@0.2.3':
-    resolution: {integrity: sha512-bKGC4BCWWLPpzM+WZMPBWSP5CoYVwuwkCXBFjEjQbyGbxr9JrB6LK7cvCtk5wb7ZRO72pHwdXgC8SIBMX/bhWw==}
+  '@draki/gpui-core@0.3.0':
+    resolution: {integrity: sha512-U2O0N9Vgfiqo/NXcsbnaIB8gE9mgi2KB+KBrEBAPlcqtymGXst3v94yiNwznSwKX4Zc+6v5/+ku3EFt2qnZfbQ==}
 
-  '@draki/gpui-kit@0.2.3':
-    resolution: {integrity: sha512-5ewelc98uJQDJyUZxtGmLE1dRZeHjFhzMvAvhzBaoJOFJRuPP/6930uJy3TYN8o4QezgSSuSoceZ2Z8GrF+rEQ==}
+  '@draki/gpui-kit@0.3.0':
+    resolution: {integrity: sha512-Pq95j+7hOIPJyfm0ZwY8RJfjzWiJHzMIBlXdF4DZUkkCTQgNWcZtn/q7hcY0UDiwutrTbYcT0SRvR2FC0anUYQ==}
     peerDependencies:
-      '@draki/tailwind': 0.2.3
+      '@draki/tailwind': 0.3.0
 
-  '@draki/i18n@0.2.3':
-    resolution: {integrity: sha512-LtuCAq+8LbMxLV+S8y33Q7mMxqrLUx88YwfJvX+G0ybyfBAlyLWSxzad23L0J2ry6CTU8CzIjPRGCHrLJ+auIw==}
+  '@draki/i18n@0.3.0':
+    resolution: {integrity: sha512-12uuTgQJs0twdH4WAvYVi90fEFuhDOKkH5J2VLX73EgqOk1DoPCkArh6mIp5WOxHuLt+tOuDw/P4u+WLbdRSOQ==}
 
-  '@draki/mdx@0.2.3':
-    resolution: {integrity: sha512-TVg3JF4igBGHoAYB/V9FXq60iTevlBMDWRznJzdVLyI+uD+BU/H02V4vzhtIeR/p/dti8sYvCYxpM1d23w7Jnw==}
+  '@draki/mdx@0.3.0':
+    resolution: {integrity: sha512-EIJmJU48fjaEfWrJpYbeADQPjRqBfpF+cIo7SgsyUL6HodbApLCg/AFHEWZQ9rFJtjHEXzT581shoLw7+8J97A==}
     peerDependencies:
-      '@draki/tailwind': 0.2.3
+      '@draki/tailwind': 0.3.0
 
-  '@draki/motion@0.2.3':
-    resolution: {integrity: sha512-sI1nkl5dXM+vgir9HqGp3yUuJKoEe4L1WXMatlG0Yx/XWAZA12n3vgrbqSJlS65ba/k1oa8pQEq3grH5d0wOnw==}
+  '@draki/motion@0.3.0':
+    resolution: {integrity: sha512-vr0WCeYkUbuih+Mcnu0dgyiVfkTrDfqo6DshiR0zsu8o5mcD0lSEOBOoYnX+4xkelK2dCPhfrtWC7t4L9rg4wg==}
 
-  '@draki/tailwind@0.2.3':
-    resolution: {integrity: sha512-vTKo3r6o/8MjIf38CTS3cgOJOx3MA3K4qBtggeQNax4CaWCCAIDisLdn84j7wMRNy1Uiy2Rnmi6tijWLr3fqAQ==}
+  '@draki/tailwind@0.3.0':
+    resolution: {integrity: sha512-gOkXN2TRnBSYHVZ8sUnX9okNRKp2K5f8HM8Pxtp/8aQzw764eYx1nUb7bRL6wNZG1SJ9arAVOI6xy9fuhCULAA==}
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -864,36 +864,36 @@ packages:
 
 snapshots:
 
-  '@draki/chart@0.2.3':
+  '@draki/chart@0.3.0':
     dependencies:
-      '@draki/core': 0.2.3
+      '@draki/core': 0.3.0
 
-  '@draki/core@0.2.3':
+  '@draki/core@0.3.0':
     dependencies:
       esbuild: 0.28.2
 
-  '@draki/gpui-core@0.2.3':
+  '@draki/gpui-core@0.3.0':
     dependencies:
-      '@draki/core': 0.2.3
+      '@draki/core': 0.3.0
 
-  '@draki/gpui-kit@0.2.3(@draki/tailwind@0.2.3)':
+  '@draki/gpui-kit@0.3.0(@draki/tailwind@0.3.0)':
     dependencies:
-      '@draki/chart': 0.2.3
-      '@draki/core': 0.2.3
-      '@draki/gpui-core': 0.2.3
-      '@draki/motion': 0.2.3
-      '@draki/tailwind': 0.2.3
+      '@draki/chart': 0.3.0
+      '@draki/core': 0.3.0
+      '@draki/gpui-core': 0.3.0
+      '@draki/motion': 0.3.0
+      '@draki/tailwind': 0.3.0
       class-variance-authority: 0.7.1
       tailwind-merge: 3.7.3
 
-  '@draki/i18n@0.2.3':
+  '@draki/i18n@0.3.0':
     dependencies:
-      '@draki/core': 0.2.3
+      '@draki/core': 0.3.0
 
-  '@draki/mdx@0.2.3(@draki/tailwind@0.2.3)':
+  '@draki/mdx@0.3.0(@draki/tailwind@0.3.0)':
     dependencies:
-      '@draki/core': 0.2.3
-      '@draki/tailwind': 0.2.3
+      '@draki/core': 0.3.0
+      '@draki/tailwind': 0.3.0
       '@mdx-js/mdx': 3.2.0
       remark-frontmatter: 5.0.0
       remark-gfm: 4.0.1
@@ -902,13 +902,13 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@draki/motion@0.2.3':
+  '@draki/motion@0.3.0':
     dependencies:
-      '@draki/core': 0.2.3
+      '@draki/core': 0.3.0
 
-  '@draki/tailwind@0.2.3':
+  '@draki/tailwind@0.3.0':
     dependencies:
-      '@draki/core': 0.2.3
+      '@draki/core': 0.3.0
       lightningcss: 1.33.0
       tailwindcss: 4.3.5
 

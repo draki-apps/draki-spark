@@ -1,134 +1,73 @@
-"""Reusable thread-safe fake Draki v0.2.3 DevTools HTTP harness for unit tests."""
+"""Reusable thread-safe fake Draki v0.3.0 JSON-RPC 2.0 DevTools harness for unit tests."""
 
 from __future__ import annotations
 
 import base64
 import json
+import shutil
+import socket
+import sys
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs
 
-from spark_bdd.mock_http import MockHttpServer, RecordedRequest
-
-TINY_PNG = (
-    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
-    b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
-    b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+from _fake_devtools_data import (
+    DRAWER_NODE_IDS,
+    FAKE_BUILD_ID,
+    FAKE_BUILD_ID_HEX,
+    TINY_PNG,
+    default_nodes_payload,
+    default_windows_payload,
+    make_node,
 )
+from spark_bdd.devtools_client import ERR_WINDOW_NOT_FOUND
+from spark_bdd.mock_http import MockHttpServer
 
+_node = make_node
 
-_DRAWER_NODE_IDS = frozenset(
-    {"page:Home#12", "page:Home#13", "page:Home#13b", "page:Home#14", "page:Home#15", "page:Home#16"}
-)
-
-
-def _node(
-    node_id: str,
-    test_id: str | None,
-    tag: str,
-    text: str | None,
-    x: float,
-    y: float,
-    w: float,
-    h: float,
-    window: str | None = "main",
-) -> dict[str, Any]:
-    raw: dict[str, Any] = {
-        "node_id": node_id,
-        "test_id": test_id,
-        "tag": tag,
-        "text": text,
-        "x": x,
-        "y": y,
-        "width": w,
-        "height": h,
-    }
-    if window is not None:
-        raw["window_label"] = window
-    return raw
+__all__ = [
+    "FAKE_BUILD_ID",
+    "FAKE_BUILD_ID_HEX",
+    "TINY_PNG",
+    "FakeDevToolsHarness",
+    "_node",
+]
 
 
 class FakeDevToolsHarness:
-    """Thread-safe fake Draki v0.2.3 DevTools server built on `MockHttpServer`."""
+    """Thread-safe fake Draki v0.3.0 NDJSON JSON-RPC 2.0 DevTools server (`ipc://` or `tcp://`)."""
 
-    def __init__(self, *, enable_windows_api: bool = True, enable_screenshot_api: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        transport: str = "auto",
+        enable_windows_api: bool = True,
+        enable_screenshot_api: bool = True,
+    ) -> None:
         self.server = MockHttpServer()
-        self._lock = threading.Lock()
-        self._commands: list[tuple[dict[str, Any], dict[str, list[str]]]] = []
+        self.transport_mode = ("tcp" if sys.platform == "win32" else "ipc") if transport == "auto" else transport
         self.enable_windows_api = enable_windows_api
         self.enable_screenshot_api = enable_screenshot_api
-        self._windows_payload: list[dict[str, Any]] = [
-            {
-                "label": "main",
-                "title": "Spark",
-                "route": "/",
-                "visible": True,
-                "focused": True,
-                "viewport_width": 720.0,
-                "viewport_height": 520.0,
-                "frame_seq": 5,
-                "page_state_debug": "LauncherPage{}",
-            },
-            {
-                "label": "settings",
-                "title": "Spark Settings",
-                "route": "/settings",
-                "visible": True,
-                "focused": False,
-                "viewport_width": 680.0,
-                "viewport_height": 540.0,
-                "frame_seq": 2,
-                "page_state_debug": "SettingsPage{}",
-            },
-        ]
-        self._nodes_payload: list[dict[str, Any]] = [
-            _node("page:Home#0", "spark-shell", "Container", None, 0, 0, 720, 520, window=None),
-            _node("page:Home#1", "spark-query", "Input", "", 16, 14, 520, 34),
-            _node("page:Home#2", "spark-trigger-pill", "Container", None, 16, 14, 72, 24),
-            _node("page:Home#3", "spark-trigger-pill-label", "Text", "Google", 24, 18, 50, 16),
-            _node("page:Home#4", "spark-result-title", "Text", "Search Google for rust", 40, 90, 240, 20),
-            _node("page:Home#5", "spark-result-title", "Text", "Dark Mode", 40, 130, 120, 20),
-            _node("page:Home#6", "spark-inline-toggle", "Container", None, 620, 130, 36, 20),
-            _node("page:Home#7", "spark-inline-choice", "Button", "High", 560, 90, 52, 20),
-            _node("page:Home#8", "spark-mark-chip-a", "Button", "'a docs", 100, 14, 60, 22),
-            _node("page:Home#9", "spark-mark-chip", "Button", "'z repo", 170, 14, 60, 22),
-            _node("page:Home#10", "spark-vim-mode", "Container", "NORMAL", 610, 14, 55, 20),
-            _node("page:Home#11", "spark-query-toggle", "Button", "Aa", 450, 14, 32, 22),
-            _node("page:Home#12", "spark-action-drawer", "Container", None, 380, 240, 320, 220),
-            _node("page:Home#13", "spark-drawer-mode", "Container", "NORMAL · j/k · 1-9", 540, 250, 120, 18),
-            _node("page:Home#13b", "spark-drawer-query", "Input", "", 392, 278, 280, 26),
-            _node("page:Home#14", "spark-drawer-row", "Button", None, 392, 310, 280, 28),
-            _node("page:Home#15", None, "Text", "1", 398, 316, 14, 16),
-            _node("page:Home#16", None, "Text", "Reveal in Finder", 420, 316, 120, 16),
-            _node("page:Home#17", "spark-preview-pane", "Container", None, 270, 60, 447, 420),
-            _node("page:Home#18", "spark-preview-body", "ScrollArea", None, 272, 110, 443, 360),
-            _node("page:Home#19", "spark-preview-leap", "Container", "T", 280, 120, 16, 16),
-            _node("page:Home#20", None, "Text", "Cargo.toml", 310, 120, 110, 16),
-            _node("page:Home#21", "spark-grep-highlight", "Container", "needle_match", 310, 160, 90, 16),
-            _node("page:Home#22", None, "Image", None, 290, 200, 200, 120),
-            _node("page:Settings#0", "spark-settings-overlay", "Container", None, 0, 0, 680, 540, window=None),
-            _node(
-                "page:Settings#1", "spark-tab-permissions", "Button", "Permissions", 20, 140, 110, 28, "settings"
-            ),
-            _node("page:Settings#2", None, "Text", "Accessibility", 180, 180, 120, 20, "settings"),
-            _node("page:Settings#3", None, "Text", "Granted", 540, 180, 64, 20, "settings"),
-            _node("page:Settings#4", "spark-tab-sync", "Button", "Sync", 20, 210, 110, 28, "settings"),
-            _node("page:Settings#5", None, "Text", "Save", 180, 420, 60, 26, "settings"),
-            _node("page:Settings#6", None, "Text", "Push Now", 260, 420, 80, 26, "settings"),
-            _node("page:Settings#7", None, "Text", "Pull & Restore", 360, 420, 96, 26, "settings"),
-            _node("page:Settings#8", "spark-tab-general", "Button", "General", 20, 80, 110, 28, "settings"),
-            _node("page:Settings#9", "spark-theme-dark", "Button", "Dark", 420, 110, 64, 26, "settings"),
-            _node("page:Settings#10", "spark-lang-zh", "Button", "简体中文", 500, 160, 72, 26, "settings"),
-        ]
-        self._register_routes()
+        self.endpoint: str = ""
+        self._listener: socket.socket | None = None
+        self._sock_dir: Path | None = None
+        self._sock_path: Path | None = None
+        self._stop_event = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self._client_socks: list[socket.socket] = []
+        self._lock = threading.Lock()
+        self._rpc_calls: list[dict[str, Any]] = []
+        self._commands: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        self._windows_payload = default_windows_payload()
+        self._nodes_payload = default_nodes_payload()
 
     @property
-    def commands(self) -> list[tuple[dict[str, Any], dict[str, list[str]]]]:
+    def rpc_calls(self) -> list[dict[str, Any]]:
         with self._lock:
-            return list(self._commands)
+            return list(self._rpc_calls)
 
-    def take_commands(self) -> list[tuple[dict[str, Any], dict[str, list[str]]]]:
+    def take_commands(self) -> list[tuple[dict[str, Any], dict[str, Any]]]:
         with self._lock:
             captured = list(self._commands)
             self._commands.clear()
@@ -138,67 +77,216 @@ class FakeDevToolsHarness:
         with self._lock:
             self._nodes_payload = list(nodes)
 
-    def _register_routes(self) -> None:
-        self.server.add_json_route("/api/health", {"ok": True, "engine": "gpui", "port": 1})
-        if self.enable_windows_api:
-            self.server.add_route("/api/windows", self._on_windows, method="GET")
-        self.server.add_route("/api/nodes", self._on_nodes, method="GET")
-        if self.enable_screenshot_api:
-            self.server.add_route("/api/screenshot", self._on_screenshot, method="GET")
-        self.server.add_route("/api/command", self._on_command, method="POST")
-        self.server.add_route("/api/trace", self._on_trace, method="GET")
-        self.server.add_route("/api/trace/export", self._on_export, method="POST")
+    def start(self) -> FakeDevToolsHarness:
+        self.server.start()
+        self._stop_event.clear()
+        try:
+            if self.transport_mode == "ipc" and hasattr(socket, "AF_UNIX"):
+                self._sock_dir = Path(tempfile.mkdtemp(dir="/tmp", prefix="dt-"))
+                self._sock_dir.chmod(0o700)
+                self._sock_path = self._sock_dir / "dt.sock"
+                listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                listener.bind(str(self._sock_path))
+                listener.listen(16)
+                self.endpoint = f"ipc://{self._sock_path}"
+            else:
+                listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                listener.bind(("127.0.0.1", 0))
+                listener.listen(16)
+                host, port = listener.getsockname()
+                self.endpoint = f"tcp://{host}:{port}"
+            listener.settimeout(0.1)
+            self._listener = listener
+            accept_thread = threading.Thread(target=self._accept_loop, daemon=True)
+            accept_thread.start()
+            self._threads.append(accept_thread)
+            return self
+        except BaseException:
+            self.stop()
+            raise
 
-    def _on_windows(self, _req: RecordedRequest) -> tuple[int, dict[str, str], bytes]:
+    def stop(self) -> None:
+        self._stop_event.set()
+        if self._listener is not None:
+            try:
+                self._listener.close()
+            except OSError:
+                pass
+            self._listener = None
         with self._lock:
-            windows = list(self._windows_payload)
-        body = json.dumps({"focused_window": "main", "windows": windows}).encode()
-        return (200, {"Content-Type": "application/json"}, body)
+            clients = list(self._client_socks)
+            self._client_socks.clear()
+        for conn in clients:
+            try:
+                conn.close()
+            except OSError:
+                pass
+        for thread in self._threads:
+            thread.join(timeout=2.0)
+        self._threads.clear()
+        if self._sock_path is not None:
+            self._sock_path.unlink(missing_ok=True)
+            self._sock_path = None
+        if self._sock_dir is not None:
+            shutil.rmtree(self._sock_dir, ignore_errors=True)
+            self._sock_dir = None
+        self.server.stop()
 
-    def _on_nodes(self, _req: RecordedRequest) -> tuple[int, dict[str, str], bytes]:
+    def _accept_loop(self) -> None:
+        while not self._stop_event.is_set():
+            listener = self._listener
+            if listener is None:
+                return
+            try:
+                conn, _ = listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            with self._lock:
+                self._client_socks.append(conn)
+            worker = threading.Thread(target=self._serve_client, args=(conn,), daemon=True)
+            worker.start()
+            self._threads.append(worker)
+
+    def _serve_client(self, conn: socket.socket) -> None:
+        buf = bytearray()
+        conn.settimeout(0.25)
+        try:
+            while not self._stop_event.is_set():
+                try:
+                    chunk = conn.recv(65536)
+                except TimeoutError:
+                    continue
+                except OSError:
+                    return
+                if not chunk:
+                    return
+                buf.extend(chunk)
+                while True:
+                    nl = buf.find(b"\n")
+                    if nl == -1:
+                        break
+                    raw_line = bytes(buf[:nl])
+                    del buf[: nl + 1]
+                    resp = self._dispatch_jsonrpc(raw_line)
+                    conn.sendall(json.dumps(resp, separators=(",", ":")).encode("utf-8") + b"\n")
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def _dispatch_jsonrpc(self, raw_line: bytes) -> dict[str, Any]:
+        req = json.loads(raw_line.decode("utf-8"))
+        req_id = req.get("id")
+        method = str(req.get("method") or "")
+        params = dict(req.get("params") or {})
         with self._lock:
-            nodes = list(self._nodes_payload)
-        body = json.dumps(
-            {
-                "frame_seq": 7,
-                "viewport_width": 720.0,
-                "viewport_height": 520.0,
-                "nodes": nodes,
-            }
-        ).encode()
-        return (200, {"Content-Type": "application/json"}, body)
+            self._rpc_calls.append({"method": method, "params": params})
+        if method == "StateApi.health":
+            return self._ok(
+                req_id,
+                {
+                    "ok": True,
+                    "engine": "gpui",
+                    "endpoint": self.endpoint,
+                    "mode": "control",
+                    "build_id": FAKE_BUILD_ID,
+                    "build_id_hex": FAKE_BUILD_ID_HEX,
+                    "protocol_version": "1.0.0",
+                },
+            )
+        if method == "StateApi.snapshot":
+            return self._ok(req_id, {"current_url": "/", "recorder": {"frame_count": 12}})
+        if method == "StateApi.diagnostics":
+            return self._ok(req_id, {"jank_frames": 0, "sample_count": 24})
+        if method == "StateApi.windows":
+            if not self.enable_windows_api:
+                return self._err(req_id, -32601, "Method not found")
+            with self._lock:
+                windows = list(self._windows_payload)
+            return self._ok(req_id, {"focused_window": "main", "windows": windows})
+        if method == "StateApi.nodes":
+            win_filter = params.get("window_label")
+            with self._lock:
+                nodes = [
+                    n for n in self._nodes_payload if win_filter is None or n.get("window_label") == win_filter
+                ]
+            return self._ok(
+                req_id,
+                {
+                    "frame_seq": 7,
+                    "viewport_width": 720.0,
+                    "viewport_height": 520.0,
+                    "build_id": FAKE_BUILD_ID,
+                    "build_id_hex": FAKE_BUILD_ID_HEX,
+                    "nodes": nodes,
+                },
+            )
+        if method == "StateApi.inspect":
+            with self._lock:
+                nodes = [
+                    {"index": idx, "uid": int(item.get("uid", 0)), "children": [], "depth": 0, **item}
+                    for idx, item in enumerate(self._nodes_payload)
+                ]
+            return self._ok(
+                req_id,
+                {
+                    "engine": "gpui",
+                    "build_id": FAKE_BUILD_ID,
+                    "build_id_hex": FAKE_BUILD_ID_HEX,
+                    "codemap_status": "none",
+                    "symbolized": False,
+                    "anomaly_count": 0,
+                    "frame_seq": 7,
+                    "viewport_width": 720.0,
+                    "viewport_height": 520.0,
+                    "nodes": nodes,
+                },
+            )
+        if method == "StateApi.screenshot":
+            if not self.enable_screenshot_api:
+                return self._err(req_id, -32002, "screenshot unavailable")
+            if params.get("window_label") == "missing":
+                return self._err(req_id, ERR_WINDOW_NOT_FOUND, "window not found")
+            return self._ok(req_id, {"png_base64": base64.b64encode(TINY_PNG).decode("ascii")})
+        if method == "StateApi.trace":
+            return self._ok(req_id, {"frames": [{"png_base64": base64.b64encode(TINY_PNG).decode("ascii")}]})
+        if method == "ControlApi.record_export":
+            target = Path(str(params["path"]))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"fake-media-bytes")
+            return self._ok(req_id, {"ok": True, "path": str(target)})
+        if method.startswith("ControlApi."):
+            return self._handle_control_cmd(req_id, method[len("ControlApi.") :], params)
+        return self._err(req_id, -32601, f"Method not found: {method}")
 
-    def _on_screenshot(self, req: RecordedRequest) -> tuple[int, dict[str, str], bytes]:
-        win = parse_qs(req.query).get("window", [None])[0]
-        if win == "missing":
-            return (404, {"Content-Type": "application/json"}, b'{"error":"window not found"}')
-        return (200, {"Content-Type": "image/png"}, TINY_PNG)
-
-    def _on_command(self, req: RecordedRequest) -> tuple[int, dict[str, str], bytes]:
-        payload = json.loads(req.body.decode("utf-8"))
-        query = parse_qs(req.query)
+    def _handle_control_cmd(self, req_id: Any, cmd_type: str, params: dict[str, Any]) -> dict[str, Any]:
+        sync = dict(params.get("sync") or {})
+        payload = {"type": cmd_type, **{k: v for k, v in params.items() if k != "sync"}}
         with self._lock:
-            self._commands.append((payload, query))
-            if payload.get("type") == "bad_command":
-                return (400, {"Content-Type": "application/json"}, b'{"error":"unknown variant"}')
-            if payload.get("type") == "server_boom":
-                return (500, {"Content-Type": "application/json"}, b'{"error":"internal error"}')
-            if payload.get("type") == "close_window" and payload.get("label") == "settings":
+            self._commands.append((payload, sync))
+            if cmd_type == "bad_command":
+                return self._err(req_id, -32601, "unknown command")
+            if cmd_type == "server_boom":
+                return self._err(req_id, -32603, "internal error")
+            if cmd_type == "close_window" and params.get("label") == "settings":
                 self._nodes_payload = [
                     n
                     for n in self._nodes_payload
                     if n.get("window_label") != "settings"
                     and not str(n.get("node_id", "")).startswith("page:Settings#")
                 ]
-            if payload.get("type") == "inject_input":
-                ev = payload.get("event", {})
-                if ev.get("action") == "key_up":
+            if cmd_type == "inject_input":
+                ev = params.get("event", {})
+                if isinstance(ev, dict) and ev.get("action") == "key_up":
                     self._apply_key_up_locked(str(ev.get("key", "")))
-        resp = {
-            "ok": True,
-            "recorder": {"frame_count": 12, "click_count": 2, "event_count": 5, "duration_ms": 800},
-        }
-        return (200, {"Content-Type": "application/json"}, json.dumps(resp).encode())
+        return self._ok(
+            req_id,
+            {"ok": True, "recorder": {"frame_count": 12, "click_count": 2, "event_count": 5, "duration_ms": 800}},
+        )
 
     def _apply_key_up_locked(self, key: str) -> None:
         has_drawer = any(n.get("test_id") == "spark-action-drawer" for n in self._nodes_payload)
@@ -208,30 +296,25 @@ class FakeDevToolsHarness:
         elif key == "escape" and has_drawer:
             if not has_drawer_mode:
                 self._nodes_payload.append(
-                    _node(
+                    make_node(
                         "page:Home#13", "spark-drawer-mode", "Container", "NORMAL · j/k · 1-9", 540, 250, 120, 18
                     )
                 )
             else:
-                self._nodes_payload = [n for n in self._nodes_payload if n.get("node_id") not in _DRAWER_NODE_IDS]
+                self._nodes_payload = [n for n in self._nodes_payload if n.get("node_id") not in DRAWER_NODE_IDS]
         elif key == "q" and has_drawer and has_drawer_mode:
-            self._nodes_payload = [n for n in self._nodes_payload if n.get("node_id") not in _DRAWER_NODE_IDS]
+            self._nodes_payload = [n for n in self._nodes_payload if n.get("node_id") not in DRAWER_NODE_IDS]
 
-    def _on_trace(self, _req: RecordedRequest) -> tuple[int, dict[str, str], bytes]:
-        b64 = base64.b64encode(TINY_PNG).decode("ascii")
-        body = json.dumps({"frames": [{"png_base64": b64}]}).encode()
-        return (200, {"Content-Type": "application/json"}, body)
+    @staticmethod
+    def _ok(req_id: Any, value: dict[str, Any]) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"return": value}}
 
-    def _on_export(self, req: RecordedRequest) -> tuple[int, dict[str, str], bytes]:
-        data = json.loads(req.body.decode("utf-8"))
-        target = Path(data["path"])
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(b"fake-media-bytes")
-        return (200, {"Content-Type": "application/json"}, json.dumps({"ok": True}).encode())
+    @staticmethod
+    def _err(req_id: Any, code: int, message: str) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
     def __enter__(self) -> FakeDevToolsHarness:
-        self.server.start()
-        return self
+        return self.start()
 
     def __exit__(self, *_exc: object) -> None:
-        self.server.stop()
+        self.stop()

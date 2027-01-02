@@ -4,6 +4,8 @@ use std::sync::{Mutex, OnceLock};
 struct SettingsNavState {
     active_tab: String,
     return_to_help_index: bool,
+    help_title_en: String,
+    help_title_zh: String,
 }
 
 impl Default for SettingsNavState {
@@ -11,6 +13,8 @@ impl Default for SettingsNavState {
         Self {
             active_tab: "general".to_string(),
             return_to_help_index: false,
+            help_title_en: "Help & Guides".to_string(),
+            help_title_zh: "帮助文档".to_string(),
         }
     }
 }
@@ -40,6 +44,25 @@ pub fn current_settings_tab() -> String {
     } else {
         guard.active_tab.clone()
     }
+}
+
+pub fn save_help_titles(title_en: &str, title_zh: &str) {
+    let mut guard = crate::runtime_bridge::lock_mutex(nav_state());
+    guard.help_title_en = if title_en.trim().is_empty() {
+        "Help & Guides".to_string()
+    } else {
+        title_en.trim().to_string()
+    };
+    guard.help_title_zh = if title_zh.trim().is_empty() {
+        "帮助文档".to_string()
+    } else {
+        title_zh.trim().to_string()
+    };
+}
+
+pub fn current_help_titles() -> (String, String) {
+    let guard = crate::runtime_bridge::lock_mutex(nav_state());
+    (guard.help_title_en.clone(), guard.help_title_zh.clone())
 }
 
 pub fn set_return_to_help_index(flag: bool) {

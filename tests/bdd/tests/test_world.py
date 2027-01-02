@@ -7,7 +7,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import requests
 
@@ -23,42 +23,58 @@ from spark_bdd.world import ScenarioWorld
 
 class ScenarioWorldTests(unittest.TestCase):
     def test_teardown_reroutes_video_and_captures_screenshot_when_recording_fails_validation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with FakeDevToolsHarness() as fake, tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             artifacts = ScenarioArtifacts(root, feature="features/01.feature", scenario="Zero frame pass")
             world = ScenarioWorld(artifacts)
-            fake_app = MagicMock()
-            fake_app.is_running = True
+            self.addCleanup(world.workspace.cleanup)
+            app = SparkAppDriver(
+                workspace=world.workspace, platform_backend=DevToolsBackend(platform_name="linux")
+            )
+            app.client = DevToolsClient(fake.endpoint)
+            world.app = app
 
             video = artifacts.video_path(passed=True)
-            video.write_bytes(b"mp4-bytes")
             trace = artifacts.trace_path(passed=True)
-            trace.write_text("{}", encoding="utf-8")
 
-            def _fake_export(_art: ScenarioArtifacts, *, passed: bool) -> tuple[RecordingMetrics, Path | None]:
-                self.assertTrue(passed)
-                return RecordingMetrics(frame_count=0, video_path=video, trace_path=trace), None
+            def _fake_export(*_a: object, video_path: Path, trace_path: Path, **_kw: object) -> RecordingMetrics:
+                video_path.parent.mkdir(parents=True, exist_ok=True)
+                video_path.write_bytes(b"mp4-bytes")
+                trace_path.parent.mkdir(parents=True, exist_ok=True)
+                trace_path.write_text("{}", encoding="utf-8")
+                return RecordingMetrics(frame_count=0, video_path=video_path, trace_path=trace_path)
 
-            def _fake_shot(path: Path) -> Path:
-                path.write_bytes(TINY_PNG)
-                return path
+            with (
+                patch.object(SparkAppDriver, "is_running", new=True),
+                patch.object(spark_app_mod, "export_devtools_recording", side_effect=_fake_export),
+                patch.object(app._x11_recorder, "finish", return_value=None),
+            ):
+                metrics, screenshot, final_passed, error = world.teardown(passed=True)
 
-            fake_app.export_scenario_artifacts.side_effect = _fake_export
-            fake_app.save_screenshot.side_effect = _fake_shot
-            world.app = fake_app
-
-            metrics, screenshot, final_passed, error = world.teardown(passed=True)
             self.assertFalse(final_passed)
-            self.assertIsNotNone(error)
+            self.assertIn("Screen recording invalid", error or "")
+            self.assertIn("frames=0", error or "")
             assert metrics.video_path is not None and metrics.trace_path is not None
             self.assertIn("videos/failed/", metrics.video_path.as_posix())
             self.assertTrue(metrics.video_path.is_file())
             self.assertFalse(video.exists())
             self.assertIn("traces/failed/", metrics.trace_path.as_posix())
             self.assertTrue(metrics.trace_path.is_file())
+            self.assertFalse(trace.exists())
             assert screenshot is not None
             self.assertEqual(screenshot.read_bytes(), TINY_PNG)
-            fake_app.stop.assert_called_once()
+            self.assertIsNone(world.app)
+            self.assertIsNone(app.client)
+
+    def test_teardown_fails_passing_scenario_that_never_launched_app(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            artifacts = ScenarioArtifacts(Path(tmp), feature="features/01.feature", scenario="No launch")
+            world = ScenarioWorld(artifacts)
+            self.addCleanup(world.workspace.cleanup)
+            _metrics, screenshot, final_passed, error = world.teardown(passed=True)
+            self.assertFalse(final_passed)
+            self.assertIsNone(screenshot)
+            self.assertIn("never launched SparkAppDriver", error or "")
 
     def test_x11_fallback_sets_nonzero_frame_count_and_passes_teardown(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -140,7 +156,7 @@ class ScenarioWorldTests(unittest.TestCase):
             app = SparkAppDriver(
                 workspace=world.workspace, platform_backend=DevToolsBackend(platform_name="linux")
             )
-            app.client = DevToolsClient(fake.server.base_url)
+            app.client = DevToolsClient(fake.endpoint)
             try:
                 fake.take_commands()
                 rows = app.settings.permission_rows()
@@ -159,12 +175,14 @@ class ScenarioWorldTests(unittest.TestCase):
                 clear=False,
             ):
                 env = process_mod.build_spark_env(
-                    port=40001,
+                    endpoint="ipc:///tmp/spark-bdd-test.sock",
                     config_dir=Path(tmp) / "cfg",
                     data_dir=Path(tmp) / "data",
                 )
                 self.assertEqual(env["SPARK_HEADLESS_TEST"], "1")
                 self.assertEqual(env["DRAKI_DEVTOOLS"], "1")
+                self.assertEqual(env["DRAKI_DEVTOOLS_CONTROL"], "1")
+                self.assertEqual(env["DRAKI_DEVTOOLS_ENDPOINT"], "ipc:///tmp/spark-bdd-test.sock")
                 self.assertEqual(Path(env["DRAKI_DEVTOOLS_EXPORT_DIR"]).resolve(), custom_art.resolve())
                 self.assertEqual(process_mod.x11_screen_size(), "1440x960")
             with patch.dict(os.environ, {"DRAKI_BDD_SCREEN": "invalid"}, clear=False):

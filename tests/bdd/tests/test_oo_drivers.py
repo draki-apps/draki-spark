@@ -3,27 +3,25 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import requests
 
 from _fake_devtools import TINY_PNG, FakeDevToolsHarness
-from spark_bdd.devtools_client import DevToolsClient
+from spark_bdd.devtools_client import DevToolsClient, DevToolsError, DevToolsWindowNotFoundError
 from spark_bdd.fixture_builder import FixtureWorkspace
 from spark_bdd.mock_http import MockHttpServer
-from spark_bdd.platform_backend import (
-    DevToolsBackend,
-    create_platform_backend,
-    normalize_modifiers,
-)
+from spark_bdd.platform_backend import DevToolsBackend, create_platform_backend, normalize_modifiers
 
 
 class DevToolsClientTests(unittest.TestCase):
-    def test_windows_nodes_screenshot_commands_and_http_errors(self) -> None:
+    def test_windows_nodes_screenshot_commands_and_jsonrpc_errors(self) -> None:
         with FakeDevToolsHarness() as fake, tempfile.TemporaryDirectory() as tmp:
-            with DevToolsClient(fake.server.base_url) as client:
+            with DevToolsClient(fake.endpoint) as client:
                 windows = client.windows()
                 self.assertEqual([w.label for w in windows], ["main", "settings"])
                 self.assertTrue(windows[0].focused)
@@ -39,19 +37,19 @@ class DevToolsClientTests(unittest.TestCase):
 
                 png_path = client.screenshot(Path(tmp) / "shot.png", window="settings")
                 self.assertEqual(png_path.read_bytes(), TINY_PNG)
-                shot_reqs = fake.server.requests(method="GET", path_prefix="/api/screenshot")
-                self.assertEqual(shot_reqs[-1].query, "window=settings")
+                shot_calls = [c for c in fake.rpc_calls if c["method"] == "StateApi.screenshot"]
+                self.assertEqual(shot_calls[-1]["params"], {"inline_base64": True, "window_label": "settings"})
 
-                # 4xx / 5xx raise HTTPError.
-                with self.assertRaises(requests.HTTPError) as ctx_404:
+                # JSON-RPC error codes raise typed DevToolsError subclasses.
+                with self.assertRaises(DevToolsWindowNotFoundError) as ctx_404:
                     client.screenshot(Path(tmp) / "missing.png", window="missing")
-                self.assertEqual(ctx_404.exception.response.status_code, 404)
-                with self.assertRaises(requests.HTTPError) as ctx_400:
+                self.assertEqual(ctx_404.exception.code, -32001)
+                with self.assertRaises(DevToolsError) as ctx_400:
                     client.command({"type": "bad_command"})
-                self.assertEqual(ctx_400.exception.response.status_code, 400)
-                with self.assertRaises(requests.HTTPError) as ctx_500:
+                self.assertEqual(ctx_400.exception.code, -32601)
+                with self.assertRaises(DevToolsError) as ctx_500:
                     client.command({"type": "server_boom"})
-                self.assertEqual(ctx_500.exception.response.status_code, 500)
+                self.assertEqual(ctx_500.exception.code, -32603)
 
                 fake.take_commands()
                 client.focus_window("settings", await_frame=True, timeout_ms=3200)
@@ -68,14 +66,14 @@ class DevToolsClientTests(unittest.TestCase):
                     cmds[0],
                     (
                         {"type": "focus_window", "label": "settings"},
-                        {"await_frame": ["true"], "timeout_ms": ["3200"]},
+                        {"await_frame": True, "timeout_ms": 3200},
                     ),
                 )
                 self.assertEqual(
                     cmds[1],
                     (
                         {"type": "focus_input", "id": "webdav-url", "window_label": "settings"},
-                        {"await_frame": ["true"], "timeout_ms": ["2000"]},
+                        {"await_frame": True, "timeout_ms": 2000},
                     ),
                 )
                 self.assertEqual(
@@ -87,7 +85,7 @@ class DevToolsClientTests(unittest.TestCase):
                             "button": "right",
                             "window_label": "settings",
                         },
-                        {"await_frame": ["true"], "timeout_ms": ["2000"]},
+                        {"await_frame": True, "timeout_ms": 2000},
                     ),
                 )
                 self.assertEqual(
@@ -100,7 +98,7 @@ class DevToolsClientTests(unittest.TestCase):
                             "clear": True,
                             "window_label": "main",
                         },
-                        {"await_frame": ["true"], "timeout_ms": ["2000"]},
+                        {"await_frame": True, "timeout_ms": 2000},
                     ),
                 )
                 self.assertEqual(
@@ -122,7 +120,7 @@ class DevToolsClientTests(unittest.TestCase):
                             "event": {"action": "key_up", "key": "k", "modifiers": ["platform"]},
                             "window_label": "main",
                         },
-                        {"await_frame": ["true"], "timeout_ms": ["2000"]},
+                        {"await_frame": True, "timeout_ms": 2000},
                     ),
                 )
                 self.assertEqual(
@@ -133,19 +131,20 @@ class DevToolsClientTests(unittest.TestCase):
                             "event": {"action": "insert_text", "text": "你好 Spark"},
                             "window_label": "main",
                         },
-                        {"await_frame": ["true"], "timeout_ms": ["2000"]},
+                        {"await_frame": True, "timeout_ms": 2000},
                     ),
                 )
                 self.assertEqual(
                     cmds[7],
                     (
                         {"type": "close_window", "label": "settings"},
-                        {"await_frame": ["true"], "timeout_ms": ["2000"]},
+                        {"await_frame": True, "timeout_ms": 2000},
                     ),
                 )
 
 
 class PlatformBackendTests(unittest.TestCase):
+    @patch.dict(os.environ, {"SPARK_BDD_LEGACY_BACKEND": "0"}, clear=False)
     def test_default_backend_is_devtools_and_normalizes_primary_modifier(self) -> None:
         self.assertIsInstance(create_platform_backend("linux"), DevToolsBackend)
         self.assertIsInstance(create_platform_backend("macos"), DevToolsBackend)
@@ -157,7 +156,7 @@ class PlatformBackendTests(unittest.TestCase):
     def test_devtools_backend_drives_windows_keys_and_screenshots(self) -> None:
         with FakeDevToolsHarness() as fake, tempfile.TemporaryDirectory() as tmp:
             backend = DevToolsBackend(platform_name="linux")
-            with DevToolsClient(fake.server.base_url) as client:
+            with DevToolsClient(fake.endpoint) as client:
                 geom = backend.find_window(title_hint="Spark Settings", client=client)
                 self.assertIsNotNone(geom)
                 assert geom is not None
@@ -184,7 +183,7 @@ class PlatformBackendTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
         ):
             backend = DevToolsBackend(platform_name="macos")
-            with DevToolsClient(fake.server.base_url) as client:
+            with DevToolsClient(fake.endpoint) as client:
                 geom = backend.find_window(title_hint="Spark Settings", client=client)
                 self.assertIsNotNone(geom)
                 assert geom is not None
@@ -386,7 +385,7 @@ class MockHttpServerTests(unittest.TestCase):
 
         self.assertEqual(server.port, 0)
         self.assertNotIn(server, MockHttpServer._active)
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "not been started"):
             _ = server.base_url
         with self.assertRaises(requests.ConnectionError):
             requests.get(saved_url, timeout=1.0)

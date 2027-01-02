@@ -1,4 +1,4 @@
-"""Shared Spark process lifecycle, DevTools health probing, and recording export."""
+"""Shared Spark process lifecycle, DevTools IPC endpoint setup, health probing, and recording export."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,6 +38,26 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def allocate_ipc_endpoint() -> str:
+    """Allocate an owner-only local `ipc://` endpoint within OS socket length limits."""
+    token = f"spark-bdd-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    if sys.platform == "win32":
+        return f"ipc://{token}"
+    dir_name = f"draki-bdd-ipc-{os.getuid()}"
+    base_dir = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
+    candidate = base_dir / dir_name
+    if len(str(candidate)) > 56:
+        candidate = Path("/tmp") / dir_name
+    sock_dir = config.ensure_private_artifacts_dir(candidate)
+    return f"ipc://{sock_dir / f'{token}.sock'}"
+
+
+def resolve_default_codemap_path() -> Path | None:
+    """Locate `.draki/gpui/spark.draki-codemap.json` when emitted by `--devtools` codegen."""
+    candidate = config.REPO_ROOT / ".draki" / "gpui" / "spark.draki-codemap.json"
+    return candidate.resolve() if candidate.is_file() else None
+
+
 def x11_screen_size() -> str:
     """Parse `WxH` from `DRAKI_BDD_SCREEN` (e.g. `1360x900x24` -> `1360x900`)."""
     raw = os.environ.get("DRAKI_BDD_SCREEN", "1360x900x24").strip()
@@ -47,21 +69,29 @@ def x11_screen_size() -> str:
 
 def build_spark_env(
     *,
-    port: int,
+    endpoint: str | None = None,
+    port: int | None = None,
     config_dir: Path,
     data_dir: Path,
     fixture_path: Path | None = None,
     record: bool = True,
     extra_env: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Assemble the isolated environment for launching `spark` under Draki DevTools."""
+    """Assemble the isolated environment for launching `spark` under Draki v0.3.0 DevTools."""
     export_dir = config.ensure_private_artifacts_dir(config.resolve_artifacts_dir())
+    if endpoint:
+        resolved_endpoint = endpoint
+    elif port is not None:
+        resolved_endpoint = f"tcp://127.0.0.1:{port}"
+    else:
+        resolved_endpoint = allocate_ipc_endpoint()
     env = dict(os.environ)
     env.update(
         {
             "SPARK_HEADLESS_TEST": "1",
             "DRAKI_DEVTOOLS": "1",
-            "DRAKI_DEVTOOLS_PORT": str(port),
+            "DRAKI_DEVTOOLS_CONTROL": "1",
+            "DRAKI_DEVTOOLS_ENDPOINT": resolved_endpoint,
             "DRAKI_DEVTOOLS_RECORD": "1" if record else "0",
             "DRAKI_DEVTOOLS_RECORD_FPS": str(config.RECORD_FPS),
             "DRAKI_DEVTOOLS_OVERLAY": "1",
@@ -70,6 +100,12 @@ def build_spark_env(
             "SPARK_DATA_DIR": str(data_dir),
         }
     )
+    if resolved_endpoint.startswith("tcp://"):
+        env["DRAKI_DEVTOOLS_ALLOW_LOOPBACK_TCP"] = "1"
+    if not env.get("DRAKI_CODEMAP", "").strip():
+        codemap = resolve_default_codemap_path()
+        if codemap is not None:
+            env["DRAKI_CODEMAP"] = str(codemap)
     if fixture_path is not None:
         env["SPARK_BDD_FIXTURE"] = str(fixture_path)
     else:
@@ -135,11 +171,13 @@ def terminate_process(proc: subprocess.Popen[bytes] | None) -> None:
 def wait_for_devtools_health(
     client: DevToolsClient,
     *,
-    port: int,
+    endpoint: str = "",
+    port: int = 0,
     timeout: float,
     ensure_alive: Any,
 ) -> None:
-    """Poll `GET /api/health` until the DevTools server answers `ok: true`."""
+    """Poll `StateApi.health` until the DevTools JSON-RPC server answers `ok: true`."""
+    target = endpoint or client.endpoint or f"port {port}"
     deadline = time.monotonic() + timeout
     last_error: Exception | None = None
     while time.monotonic() < deadline:
@@ -151,7 +189,7 @@ def wait_for_devtools_health(
         except Exception as exc:
             last_error = exc
         time.sleep(0.1)
-    raise AssertionError(f"DevTools health on port {port} was not ready: {last_error}")
+    raise AssertionError(f"DevTools health at {target} was not ready: {last_error}")
 
 
 def export_devtools_recording(
@@ -176,17 +214,19 @@ def export_devtools_recording(
         except Exception as exc:
             print(f"[spark-bdd] record_stop warning: {exc}")
         trace_path.parent.mkdir(parents=True, exist_ok=True)
+        resolved_trace = trace_path.parent.resolve() / trace_path.name
         try:
-            client.export_recording(fmt="trace", path=trace_path, draw_cursor=True)
-            if trace_path.is_file() and trace_path.stat().st_size > 0:
+            client.export_recording(fmt="trace", path=resolved_trace, draw_cursor=True)
+            if resolved_trace.is_file() and resolved_trace.stat().st_size > 0:
                 metrics.trace_path = trace_path
         except Exception as exc:
             print(f"[spark-bdd] trace export warning: {exc}")
         if metrics.frame_count > 0:
             video_path.parent.mkdir(parents=True, exist_ok=True)
+            resolved_video = video_path.parent.resolve() / video_path.name
             try:
-                client.export_recording(fmt="mp4", path=video_path, draw_cursor=True)
-                if video_path.is_file() and video_path.stat().st_size > 0:
+                client.export_recording(fmt="mp4", path=resolved_video, draw_cursor=True)
+                if resolved_video.is_file() and resolved_video.stat().st_size > 0:
                     metrics.video_path = video_path
             except Exception as exc:
                 print(f"[spark-bdd] mp4 export warning: {exc}")
@@ -206,12 +246,13 @@ class X11FallbackRecorder:
         self._proc: subprocess.Popen[bytes] | None = None
         self._path: Path | None = None
 
-    def start(self, port: int) -> None:
+    def start(self, session_tag: int | str = 0) -> None:
         if not sys.platform.startswith("linux") or not os.environ.get("DISPLAY"):
             return
         if shutil.which("ffmpeg") is None:
             return
-        path = config.resolve_artifacts_dir() / "videos" / f"x11grab-{port}.mp4"
+        tag = str(session_tag) if session_tag else uuid.uuid4().hex[:8]
+        path = config.resolve_artifacts_dir() / "videos" / f"x11grab-{tag}.mp4"
         path.parent.mkdir(parents=True, exist_ok=True)
         display = os.environ.get("DISPLAY", ":99")
         command = [

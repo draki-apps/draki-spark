@@ -5,10 +5,8 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-import requests
-
 from spark_bdd import config
-from spark_bdd.devtools_client import DevToolsClient, LiveNode
+from spark_bdd.devtools_client import DevToolsClient, DevToolsError, LiveNode
 from spark_bdd.platform_backend import PlatformBackend, normalize_modifiers
 
 if TYPE_CHECKING:
@@ -157,7 +155,7 @@ class BasePage:
                 window_label=self.window_label,
                 await_frame=True,
             )
-        except requests.HTTPError:
+        except DevToolsError:
             btn_idx = {"left": 1, "middle": 2, "right": 3}.get(button, 1)
             self.click_node_center(node, button=btn_idx)
         return node
@@ -198,12 +196,12 @@ class BasePage:
             for rest in chunks[1:]:
                 self.client.insert_text(rest, window_label=self.window_label, await_frame=True)
             return
-        except requests.HTTPError:
+        except DevToolsError:
             pass
         if input_id:
             try:
                 self.client.focus_input(input_id, window_label=self.window_label, await_frame=True)
-            except requests.HTTPError:
+            except DevToolsError:
                 self.click_test_id(test_id)
         else:
             self.click_test_id(test_id)
