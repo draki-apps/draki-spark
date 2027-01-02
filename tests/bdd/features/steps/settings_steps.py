@@ -1,4 +1,4 @@
-"""Thin step definitions for the multi-window Settings surface and WebDAV sync."""
+"""Thin step definitions for the multi-window Settings surface, i18n auditing, and WebDAV sync."""
 
 from __future__ import annotations
 
@@ -64,6 +64,11 @@ def step_pull_webdav(context) -> None:
 @then("the Settings window shows text {string}")
 def step_settings_shows_text(context, text: str) -> None:
     context.world.settings.wait_for_text(text)
+
+
+@then("no visible UI window contains broken i18n keys")
+def step_no_broken_i18n_keys(context) -> None:
+    context.world.assert_no_broken_i18n()
 
 
 @then("the Settings window is closed and the launcher is ready")

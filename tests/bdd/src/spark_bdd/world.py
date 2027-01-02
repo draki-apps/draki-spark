@@ -11,6 +11,7 @@ from spark_bdd import config
 from spark_bdd.artifacts import ScenarioArtifacts
 from spark_bdd.drivers import (
     ActionDrawerView,
+    ContextSwitcherView,
     LauncherPage,
     PreviewPaneView,
     RecordingMetrics,
@@ -19,6 +20,7 @@ from spark_bdd.drivers import (
 )
 from spark_bdd.fixture_builder import FixtureWorkspace
 from spark_bdd.fixture_presets import FixturePresets
+from spark_bdd.i18n_audit import assert_no_broken_i18n_texts, catalog_parity_issues
 from spark_bdd.mock_http import MockHttpServer
 
 
@@ -73,6 +75,10 @@ class ScenarioWorld:
     @property
     def launcher(self) -> LauncherPage:
         return self.ensure_app_running().launcher
+
+    @property
+    def switcher(self) -> ContextSwitcherView:
+        return self.ensure_app_running().switcher
 
     @property
     def drawer(self) -> ActionDrawerView:
@@ -214,13 +220,7 @@ class ScenarioWorld:
             time.sleep(config.POLL_INTERVAL)
         raise AssertionError(f"Expected exactly {expected} results, saw {len(last)}: {last!r}")
 
-    def wait_result_precedes(
-        self,
-        first: str,
-        second: str,
-        *,
-        timeout: float = config.UI_TIMEOUT,
-    ) -> list[str]:
+    def wait_result_precedes(self, first: str, second: str, *, timeout: float = config.UI_TIMEOUT) -> list[str]:
         deadline = time.monotonic() + timeout
         last: list[str] = []
         while time.monotonic() < deadline:
@@ -317,6 +317,12 @@ class ScenarioWorld:
         if leaked:
             raise AssertionError(f"Secret value leaked into visible UI text: {leaked!r}")
 
+    def assert_no_broken_i18n(self) -> None:
+        parity = catalog_parity_issues()
+        if parity:
+            raise AssertionError(f"Locale catalog parity mismatch: {parity!r}")
+        assert_no_broken_i18n_texts(self.ensure_app_running().all_visible_texts())
+
     def wait_for_webdav_put(self, *, timeout: float = 15.0) -> dict[str, object]:
         server = self.http_server
         if server is None:
@@ -352,10 +358,7 @@ class ScenarioWorld:
         try:
             if self.app is not None:
                 try:
-                    metrics, screenshot = self.app.export_scenario_artifacts(
-                        self.artifacts,
-                        passed=passed,
-                    )
+                    metrics, screenshot = self.app.export_scenario_artifacts(self.artifacts, passed=passed)
                 except Exception as exc:
                     error = f"Recording export failed: {exc}"
                     final_passed = False

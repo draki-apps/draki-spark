@@ -1,4 +1,4 @@
-"""Thin step definitions for launcher search, file browsing, preview, buffer, and Live Grep."""
+"""Thin step definitions for launcher search, file browsing, preview, buffer, and context switcher."""
 
 from __future__ import annotations
 
@@ -48,6 +48,57 @@ def step_cycle_tab_forward(context) -> None:
 @when("I cycle the Tab ring backward")
 def step_cycle_tab_backward(context) -> None:
     context.world.launcher.cycle_shift_tab()
+
+
+@when("I click context tool pill {string}")
+def step_click_context_tool_pill(context, label: str) -> None:
+    context.world.switcher.click_pill(label)
+
+
+@when("I click the context tool cycle button")
+def step_click_context_cycle_button(context) -> None:
+    context.world.switcher.click_cycle_button()
+
+
+@when("I toggle the split preview with the keyboard shortcut")
+def step_toggle_split_preview_shortcut(context) -> None:
+    context.world.launcher.toggle_preview_shortcut()
+
+
+@when("I open the split preview from the footer button")
+def step_open_split_preview_footer(context) -> None:
+    context.world.preview.open_via_footer()
+
+
+@when("I close the split preview via the preview header button")
+def step_close_split_preview_header(context) -> None:
+    context.world.preview.close_via_header()
+
+
+@when("I close the split preview via the footer close button")
+def step_close_split_preview_footer(context) -> None:
+    context.world.preview.close_via_footer()
+
+
+@then("the stacked context switcher lists tools {string}")
+def step_stacked_context_tools(context, tools: str) -> None:
+    expected = [part.strip() for part in tools.split(",") if part.strip()]
+    context.world.switcher.wait_tools(expected)
+
+
+@then("the active stacked context tool is {string}")
+def step_active_stacked_context_tool(context, expected: str) -> None:
+    context.world.switcher.wait_active_tool(expected)
+
+
+@then("the rich detail preview shows body text {string}")
+def step_rich_preview_body_text(context, expected: str) -> None:
+    context.world.preview.wait_rich_detail_text(expected)
+
+
+@then("the rich detail preview shows stat {string}")
+def step_rich_preview_stat(context, expected: str) -> None:
+    context.world.preview.wait_stats_contain(expected)
 
 
 @then("the first launcher result is {string}")

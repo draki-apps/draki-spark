@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 from spark_bdd import config
@@ -11,6 +12,14 @@ from .base_page import BasePage
 
 if TYPE_CHECKING:
     from .spark_app import SparkAppDriver
+
+_RICH_BODY_CONTAINER_IDS = frozenset(
+    {
+        "spark-preview-detail-code",
+        "spark-preview-detail-text",
+        "spark-preview-detail-markdown",
+    }
+)
 
 
 class PreviewPaneView(BasePage):
@@ -24,6 +33,20 @@ class PreviewPaneView(BasePage):
 
     def wait_hidden(self, *, timeout: float = config.UI_TIMEOUT) -> None:
         self.wait_until_gone("spark-preview-pane", timeout=timeout)
+
+    def open_via_footer(self, *, timeout: float = config.UI_TIMEOUT) -> None:
+        self.click_test_id("spark-preview-btn", timeout=timeout)
+        self.wait_visible(timeout=timeout)
+
+    def close_via_header(self, *, timeout: float = config.UI_TIMEOUT) -> None:
+        self.wait_visible(timeout=timeout)
+        self.click_test_id("spark-preview-close-btn", timeout=timeout)
+        self.wait_hidden(timeout=timeout)
+
+    def close_via_footer(self, *, timeout: float = config.UI_TIMEOUT) -> None:
+        self.wait_visible(timeout=timeout)
+        self.click_test_id("spark-close-preview-btn", timeout=timeout)
+        self.wait_hidden(timeout=timeout)
 
     def _pane_nodes(self) -> list[LiveNode]:
         pane = self.find_node("spark-preview-pane")
@@ -51,6 +74,71 @@ class PreviewPaneView(BasePage):
             ):
                 return True
         return False
+
+    def is_rich_detail(self) -> bool:
+        return any(node.test_id == "spark-rich-text-preview" for node in self._pane_nodes())
+
+    def detail_body_text(self) -> str:
+        pane_nodes = self._pane_nodes()
+        direct = [
+            node.text.strip()
+            for node in pane_nodes
+            if node.test_id in {"spark-preview-detail-body", "spark-detail-md-preview"}
+            and node.text
+            and node.text.strip()
+        ]
+        if direct:
+            return "\n".join(direct)
+        containers = [
+            node for node in pane_nodes if node.test_id in (_RICH_BODY_CONTAINER_IDS | {"spark-detail-md-preview"})
+        ]
+        chunks: list[str] = []
+        for box in containers:
+            chunks.extend(self.texts_inside(box, pane_nodes))
+        if chunks:
+            return "\n".join(chunks)
+        rich = next((node for node in pane_nodes if node.test_id == "spark-rich-text-preview"), None)
+        return "\n".join(self.texts_inside(rich, pane_nodes)) if rich is not None else ""
+
+    def stats_bar_texts(self) -> list[str]:
+        pane_nodes = self._pane_nodes()
+        bar = next((node for node in pane_nodes if node.test_id == "spark-preview-stats-bar"), None)
+        if bar is None:
+            return []
+        if bar.text and bar.text.strip():
+            return [bar.text.strip()]
+        return self.texts_inside(bar, pane_nodes)
+
+    def meta_list_texts(self) -> list[str]:
+        pane_nodes = self._pane_nodes()
+        meta = next((node for node in pane_nodes if node.test_id == "spark-preview-meta-list"), None)
+        if meta is None:
+            return []
+        if meta.text and meta.text.strip():
+            return [meta.text.strip()]
+        return self.texts_inside(meta, pane_nodes)
+
+    def wait_rich_detail_text(self, expected: str, *, timeout: float = config.UI_TIMEOUT) -> str:
+        self.wait_for_node("spark-rich-text-preview", timeout=timeout)
+        deadline = time.monotonic() + timeout
+        last = ""
+        while time.monotonic() < deadline:
+            last = self.detail_body_text()
+            if expected in last:
+                return last
+            time.sleep(config.POLL_INTERVAL)
+        raise AssertionError(f"Expected rich detail preview body containing {expected!r}, saw {last!r}")
+
+    def wait_stats_contain(self, expected: str, *, timeout: float = config.UI_TIMEOUT) -> list[str]:
+        self.wait_for_node("spark-preview-stats-bar", timeout=timeout)
+        deadline = time.monotonic() + timeout
+        last: list[str] = []
+        while time.monotonic() < deadline:
+            last = self.stats_bar_texts()
+            if any(expected in item for item in last):
+                return last
+            time.sleep(config.POLL_INTERVAL)
+        raise AssertionError(f"Expected rich preview stats containing {expected!r}, saw {last!r}")
 
     def highlighted_grep_lines(self) -> list[str]:
         pane_nodes = self._pane_nodes()

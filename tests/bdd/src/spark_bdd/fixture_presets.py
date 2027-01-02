@@ -340,3 +340,51 @@ class FixturePresets:
                 }
             ]
         )
+
+    def seed_directory_ring_workspace(self) -> Path:
+        self.mark_onboarding_done()
+        self.workspace.write_file(
+            "Cargo.toml",
+            '[package]\nname = "ring-demo"\nversion = "0.1.0"\nedition = "2024"\n',
+        )
+        self.workspace.write_file(
+            "src/lib.rs",
+            'pub const RING_NEEDLE: &str = "StackedRingToken";\n',
+        )
+        self.workspace.with_active_context(
+            frontmost_pid=3010,
+            frontmost_app="Terminal",
+            frontmost_bundle_id="com.apple.Terminal",
+            active_dir=self.workspace.work_dir,
+        )
+        return self.workspace.work_dir
+
+    def seed_non_vim_clipboard_and_workspace(self) -> Path:
+        self.workspace.isolate_host_discovery()
+        self.workspace.with_preferences(
+            {
+                "onboarding_completed": True,
+                "language": "en",
+                "vim_mode": False,
+            }
+        )
+        self.workspace.write_file(
+            "notes.md",
+            "# Split Preview Notes\nTiered escape verification.\n",
+        )
+        self.workspace.with_clipboard_seed(['fn deploy_gate() {\n    println!("tiered-escape-ok");\n}'])
+        return self.workspace.work_dir
+
+    def seed_rich_non_file_previews(self) -> None:
+        self.mark_onboarding_done()
+        self.workspace.with_clipboard_seed(['fn deploy_check() {\n    println!("v0.4 rich preview");\n}'])
+        self.workspace.with_snippets(
+            [
+                {
+                    "id": "release-gate",
+                    "name": "Release Checklist",
+                    "keywords": ["release", "v04"],
+                    "body": "Release ${1:version}\nVerify cross-OS BDD\nShip artifact",
+                }
+            ]
+        )

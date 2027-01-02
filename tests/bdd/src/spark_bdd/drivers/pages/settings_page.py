@@ -22,6 +22,7 @@ _TAB_TEST_IDS: dict[str, str] = {
     "quicklinks": "spark-tab-quicklinks",
     "marks": "spark-tab-marks",
     "sync": "spark-tab-sync",
+    "help": "spark-tab-help",
 }
 
 _THEME_TEST_IDS: dict[str, str] = {
@@ -76,6 +77,8 @@ class SettingsWindowPage(BasePage):
             self.wait_for_node("spark-plugin-name")
         elif test_id == "spark-tab-general":
             self.wait_for_node("spark-theme-dark")
+        elif test_id == "spark-tab-help":
+            self.wait_for_node("spark-help-viewer")
 
     def set_theme(self, mode: str) -> None:
         test_id = _THEME_TEST_IDS.get(mode.strip().lower())

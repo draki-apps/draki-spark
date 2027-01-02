@@ -1,4 +1,4 @@
-"""Thin step definitions for Vim Normal mode, single-letter marks, and Action Drawer."""
+"""Thin step definitions for Vim Normal mode, single-letter marks, Action Drawer, and tiered Escape."""
 
 from __future__ import annotations
 
@@ -27,7 +27,17 @@ def step_click_mark_chip(context, slot: str) -> None:
 
 @when("I open the action drawer with the keyboard shortcut")
 def step_open_drawer_shortcut(context) -> None:
-    context.world.launcher.press_shortcut("primary+k")
+    context.world.launcher.toggle_drawer_shortcut()
+
+
+@when("I toggle the action drawer with the keyboard shortcut")
+def step_toggle_drawer_shortcut(context) -> None:
+    context.world.launcher.toggle_drawer_shortcut()
+
+
+@when("I press Escape in the launcher")
+def step_press_launcher_escape(context) -> None:
+    context.world.launcher.press_key("escape")
 
 
 @when("I filter the action drawer by {string}")
@@ -75,4 +85,22 @@ def step_drawer_lists_action(context, expected: str) -> None:
 @then("the action drawer is closed while the launcher remains open")
 def step_drawer_closed_launcher_open(context) -> None:
     context.world.drawer.wait_closed()
+    context.world.launcher.wait_for_node("spark-query")
+
+
+@then("the action drawer is closed while the split preview remains open")
+def step_drawer_closed_preview_open(context) -> None:
+    context.world.drawer.wait_closed()
+    context.world.preview.wait_visible()
+
+
+@then("the split preview is closed while the active trigger remains open")
+def step_preview_closed_trigger_open(context) -> None:
+    context.world.preview.wait_hidden()
+    context.world.launcher.wait_for_node("spark-trigger-pill")
+
+
+@then("the active trigger is cleared while the launcher remains open")
+def step_trigger_cleared_launcher_open(context) -> None:
+    context.world.launcher.wait_until_gone("spark-trigger-pill")
     context.world.launcher.wait_for_node("spark-query")

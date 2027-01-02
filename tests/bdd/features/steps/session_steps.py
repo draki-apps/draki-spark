@@ -25,6 +25,21 @@ def step_fixture_live_grep_workspace(context) -> None:
     context.world.presets.seed_live_grep_workspace()
 
 
+@given("a directory ring workspace with Cargo manifest and Rust sources")
+def step_fixture_directory_ring_workspace(context) -> None:
+    context.world.presets.seed_directory_ring_workspace()
+
+
+@given("a non-Vim fixture with seeded clipboard and workspace notes")
+def step_fixture_non_vim_clipboard_workspace(context) -> None:
+    context.world.presets.seed_non_vim_clipboard_and_workspace()
+
+
+@given("a fixture with multiline clipboard and template snippet previews")
+def step_fixture_rich_non_file_previews(context) -> None:
+    context.world.presets.seed_rich_non_file_previews()
+
+
 @given("a fixture with seeded clipboard entries:")
 def step_fixture_clipboard(context) -> None:
     entries = [row["entry"] for row in context.table] if context.table else []

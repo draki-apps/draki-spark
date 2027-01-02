@@ -4,6 +4,7 @@ from ._process import RecordingMetrics
 from .pages import (
     ActionDrawerView,
     BasePage,
+    ContextSwitcherView,
     LauncherPage,
     PreviewPaneView,
     SettingsWindowPage,
@@ -14,6 +15,7 @@ from .pages import (
 __all__ = [
     "ActionDrawerView",
     "BasePage",
+    "ContextSwitcherView",
     "LauncherPage",
     "PreviewPaneView",
     "RecordingMetrics",

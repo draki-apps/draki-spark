@@ -24,6 +24,7 @@ from spark_bdd.drivers._process import (
 from spark_bdd.fixture_builder import FixtureWorkspace
 from spark_bdd.platform_backend import PlatformBackend, WindowGeometry, create_platform_backend
 
+from .context_switcher_view import ContextSwitcherView
 from .drawer_view import ActionDrawerView
 from .launcher_page import LauncherPage
 from .preview_view import PreviewPaneView
@@ -89,6 +90,7 @@ class SparkAppDriver:
         self._x11_recorder = X11FallbackRecorder()
 
         self.launcher = LauncherPage(self)
+        self.switcher = ContextSwitcherView(self)
         self.drawer = ActionDrawerView(self)
         self.preview = PreviewPaneView(self)
         self.settings = SettingsWindowPage(self)

@@ -227,11 +227,17 @@ class LauncherPage(BasePage):
                 return
         raise AssertionError(f"No visible mark chip for slot {letter!r}; saw {self.mark_chip_slots()}")
 
+    def toggle_drawer_shortcut(self) -> None:
+        self.press_shortcut("primary+k")
+
+    def toggle_preview_shortcut(self) -> None:
+        self.press_shortcut("primary+p")
+
     def open_drawer(self) -> ActionDrawerView:
         if self.find_node("spark-actions-pill") is not None:
             self.click_test_id("spark-actions-pill")
         else:
-            self.press_shortcut("primary+k")
+            self.toggle_drawer_shortcut()
         self.app.drawer.wait_open()
         return self.app.drawer
 

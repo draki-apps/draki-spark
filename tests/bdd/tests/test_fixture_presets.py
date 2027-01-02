@@ -217,9 +217,7 @@ class SettingsPermissionsAndPresetIsolationTests(unittest.TestCase):
         with FixtureWorkspace() as ws_preseeded:
             custom_home = ws_preseeded.root / "custom-home"
             custom_home.mkdir()
-            ws_preseeded.with_home_dir(custom_home).with_apps(
-                [{"name": "Zed", "path": "/Applications/Zed.app"}]
-            )
+            ws_preseeded.with_home_dir(custom_home).with_apps([{"name": "Zed", "path": "/Applications/Zed.app"}])
             FixturePresets(ws_preseeded).mark_onboarding_done()
             doc_preseeded = json.loads(ws_preseeded.materialize().read_text(encoding="utf-8"))
             self.assertEqual(doc_preseeded["home_dir"], str(custom_home))
