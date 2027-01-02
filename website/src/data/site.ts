@@ -5,6 +5,13 @@ export {
   SPARK_RELEASE,
   WASM_PLUGIN_BUNDLE,
 } from './downloads';
+export {
+  NATIVE_SCREENSHOTS,
+  NATIVE_SHOWCASE_COPY,
+  type NativeScreenshotItem,
+  type NativeShowcaseCopy,
+  type ScreenshotAssetPair,
+} from './screenshots';
 
 export interface FlagshipPillar {
   eyebrow: string;

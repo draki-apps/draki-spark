@@ -1,6 +1,10 @@
 ---
-import { FAQ_ITEMS, SPARK_RELEASE } from '../../data/site';
-import { FAQ_ITEMS_ZH } from '../../data/site-zh';
+import {
+  FAQ_ITEMS,
+  NATIVE_SHOWCASE_COPY,
+  SPARK_RELEASE,
+} from '../../data/site';
+import { FAQ_ITEMS_ZH, NATIVE_SHOWCASE_COPY_ZH } from '../../data/site-zh';
 import PortalLayout from '../../layouts/PortalLayout.astro';
 import { withBase } from '../../lib/urls';
 import SparkWasmWorkbench from '../preview/SparkWasmWorkbench';
@@ -8,6 +12,7 @@ import ContextHubShowcase from './ContextHubShowcase';
 import FannedWorkflowShowcase from './FannedWorkflowShowcase';
 import FlagshipPillars from './FlagshipPillars.astro';
 import KeyboardAndControlsShowcase from './KeyboardAndControlsShowcase';
+import NativeDesktopShowcase from './NativeDesktopShowcase';
 import NativeFootprintShowcase from './NativeFootprintShowcase';
 
 interface Props {
@@ -18,6 +23,7 @@ const { locale = 'en' } = Astro.props;
 const zh = locale === 'zh';
 const prefix = zh ? '/zh' : '';
 const faqs = zh ? FAQ_ITEMS_ZH : FAQ_ITEMS;
+const showcaseCopy = zh ? NATIVE_SHOWCASE_COPY_ZH : NATIVE_SHOWCASE_COPY;
 ---
 
 <PortalLayout
@@ -40,7 +46,7 @@ const faqs = zh ? FAQ_ITEMS_ZH : FAQ_ITEMS;
       aria-hidden="true"
     />
 
-    <!-- Section 1: Hero + Live GPUI WASM Stage -->
+    <!-- Section 1: Hero + Real Native GPUI Desktop Showcase + Live GPUI WASM Stage -->
     <section class="relative pt-9 pb-14 sm:pt-12 sm:pb-20">
       <div class="sp-container">
         <div class="mx-auto max-w-3xl text-center">
@@ -85,9 +91,50 @@ const faqs = zh ? FAQ_ITEMS_ZH : FAQ_ITEMS;
           </div>
         </div>
 
-        <div class="sp-animate-rise sp-delay-3 mt-8 sm:mt-10">
-          <SparkWasmWorkbench
+        <div
+          id="native-showcase"
+          class="sp-animate-rise sp-delay-3 mt-8 scroll-mt-24 sm:mt-10"
+        >
+          <NativeDesktopShowcase
             client:load
+            baseUrl={import.meta.env.BASE_URL}
+            locale={locale}
+            webPreviewHref="#interactive-web-preview"
+          />
+        </div>
+
+        <div
+          id="interactive-web-preview"
+          class="mt-12 scroll-mt-24 space-y-4 sm:mt-16"
+          data-reveal
+        >
+          <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+            <div class="max-w-3xl space-y-1.5">
+              <p class="sp-eyebrow-blue font-mono text-[0.74rem] font-semibold tracking-[0.08em]">
+                {showcaseCopy.comparisonEyebrow}
+              </p>
+              <h2 class="sp-display sp-heading text-[clamp(1.35rem,2.4vw,1.85rem)] leading-[1.16] font-semibold">
+                {showcaseCopy.comparisonTitle}
+              </h2>
+              <p class="sp-muted text-[0.88rem] leading-[1.68]">
+                {showcaseCopy.comparisonBody}
+              </p>
+            </div>
+            <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+              <a
+                href="#native-showcase"
+                class="sp-inset sp-secondary rounded-lg px-2.5 py-1 font-mono text-[11px] font-medium no-underline hover:border-[#10b981]/50"
+              >
+                {showcaseCopy.nativeVsWebNativePill}
+              </a>
+              <span class="rounded-lg border border-[#2b8cff]/35 bg-[#2b8cff]/10 px-2.5 py-1 font-mono text-[11px] font-medium text-[#005cd4] dark:text-[#93c5fd]">
+                {showcaseCopy.nativeVsWebSandboxPill}
+              </span>
+            </div>
+          </div>
+
+          <SparkWasmWorkbench
+            client:visible
             baseUrl={import.meta.env.BASE_URL}
             autoStart={false}
             compact

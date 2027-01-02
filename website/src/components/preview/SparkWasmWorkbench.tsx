@@ -89,7 +89,7 @@ export default function SparkWasmWorkbench({
             <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
             <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="relative flex h-2 w-2">
               {status === 'ready' && (
                 <span className="sp-beacon absolute inline-flex h-full w-full rounded-full bg-[#34d399]" />
@@ -104,7 +104,10 @@ export default function SparkWasmWorkbench({
                 }`}
               />
             </span>
-            <span className="font-mono text-xs font-medium text-[#dce2f0]">
+            <span className="rounded-full border border-[#2b8cff]/35 bg-[#2b8cff]/14 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#93c5fd]">
+              {zh ? '交互式网页预览' : 'Interactive Web Preview'}
+            </span>
+            <span className="hidden font-mono text-xs font-medium text-[#dce2f0] sm:inline">
               spark-web-preview · GPUI 0.3 WASM
             </span>
           </div>

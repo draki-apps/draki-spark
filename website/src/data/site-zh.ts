@@ -1,3 +1,8 @@
+export {
+  NATIVE_SCREENSHOTS_ZH,
+  NATIVE_SHOWCASE_COPY_ZH,
+} from './screenshots-zh';
+
 import type {
   ContextProviderCard,
   FlagshipPillar,
