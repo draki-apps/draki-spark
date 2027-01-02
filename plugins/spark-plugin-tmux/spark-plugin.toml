@@ -8,6 +8,7 @@ icon_key = "terminal"
 accent_hex = "#1BB91F"
 placeholder = "Filter tmux panes by session, window, command, or path"
 debounce_ms = 80
+enabled_on = ["macos", "linux"]
 
 [permissions]
 capabilities = ["exec"]

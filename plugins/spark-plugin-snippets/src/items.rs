@@ -36,11 +36,12 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
         Ok(bytes) => decode(&bytes)?,
         Err(_) => defaults(),
     };
-    let (date, time) = clock(host);
+    let now_ms = host.now_unix_ms();
     let mut scorer = Scorer::new(input.terms.trim());
     let mut items = Vec::new();
     for snippet in &snippets {
-        let expanded = super::template::render(&snippet.body, &Default::default(), &date, &time);
+        let expanded =
+            super::template::render_live(&snippet.body, &Default::default(), now_ms, None);
         let interactive = super::template::has_placeholders(&snippet.body);
         let keywords = snippet.keywords.join(" ");
         let Some(score) = scorer.score(&[
@@ -112,8 +113,8 @@ pub fn execute_with(
         .into_iter()
         .find(|snippet| snippet.id == payload)
         .ok_or_else(|| format!("snippet `{payload}` was not found"))?;
-    let (date, time) = clock(host);
-    let expanded = super::template::render(&snippet.body, &Default::default(), &date, &time);
+    let expanded =
+        super::template::render_live(&snippet.body, &Default::default(), host.now_unix_ms(), None);
     Ok(ActionOutcome {
         close_launcher: true,
         toast: Some(format!("Copied {}", snippet.name)),
@@ -134,8 +135,16 @@ fn decode(bytes: &[u8]) -> Result<Vec<Snippet>, String> {
 fn defaults() -> Vec<Snippet> {
     vec![
         snip("date", "Date", &["date"], "{date}"),
-        snip("now", "Now", &["now"], "{datetime}"),
+        snip("now", "Now", &["now", "datetime"], "{datetime}"),
+        snip("uuid", "UUID", &["uuid", "guid"], "{uuid}"),
         snip("shrug", "Shrug", &["shrug"], "¯\\_(ツ)_/¯"),
+        snip("lgtm", "LGTM", &["lgtm"], "LGTM! Ship it."),
+        snip(
+            "codeblock",
+            "Code Block",
+            &["code", "codeblock"],
+            "```\n\n```",
+        ),
     ]
 }
 
@@ -148,49 +157,10 @@ fn snip(id: &str, name: &str, keywords: &[&str], body: &str) -> Snippet {
     }
 }
 
-fn clock(host: &impl HostApi) -> (String, String) {
-    let ms = host.now_unix_ms();
-    if ms == 0 {
-        return ("1970-01-01".into(), "00:00:00".into());
-    }
-    let secs = ms / 1000;
-    let days = secs / 86_400;
-    let time = secs % 86_400;
-    let (year, month, day) = civil(days as i64);
-    (
-        format!("{year:04}-{month:02}-{day:02}"),
-        format!(
-            "{:02}:{:02}:{:02}",
-            time / 3600,
-            (time % 3600) / 60,
-            time % 60
-        ),
-    )
-}
-
-fn civil(mut z: i64) -> (i32, u32, u32) {
-    z += 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
-    let year = (if month <= 2 { y + 1 } else { y }) as i32;
-    (year, month, day)
-}
-
 fn truncate(value: &str, max: usize) -> String {
     if value.chars().count() <= max {
         value.to_owned()
     } else {
         value.chars().take(max).collect()
     }
-}
-
-#[allow(dead_code)]
-fn _paste(text: String) -> spark_plugin_guest::ItemAction {
-    action_paste("paste", text)
 }

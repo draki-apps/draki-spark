@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use image::{Rgb, RgbImage, imageops::FilterType};
-use spark_plugin_guest::{ActionKind, ItemAction, ResultItem, action_reveal};
+use spark_plugin_guest::{ActionKind, ItemAction, ResultItem, Scorer, action_exec, action_reveal};
 
 pub const MAX_BATCH_IMAGES: usize = 64;
 const RESIZE_MAX_EDGE: u32 = 1920;
@@ -89,6 +89,22 @@ impl ImageOperation {
         }
     }
 
+    fn keywords(self) -> &'static str {
+        match self {
+            Self::ScanColor => "scan document color enhanced dewarp 扫描 扫描件 彩色",
+            Self::ScanBw => "scan document black white bw crisp dewarp 扫描 扫描件 黑白",
+            Self::ScanNoRed => {
+                "scan document clean red seal seals stamp dewarp 扫描 扫描件 红章 去红章"
+            }
+            Self::ToJpeg => "convert jpg jpeg 图片转",
+            Self::ToWebp => "convert webp lossless 图片转",
+            Self::ToPng => "convert png 图片转",
+            Self::Resize1920 => "resize scale 1920 1920px shrink 缩放 尺寸",
+            Self::StripExif => "strip exif gps metadata privacy 隐私 元数据",
+            Self::ToPdf => "convert merge export pdf 转pdf 图片转 图片转pdf 合并pdf",
+        }
+    }
+
     fn title(self, count: usize) -> String {
         match self {
             Self::ScanColor => "Turn into Scanned Document (Color Enhanced)".into(),
@@ -155,42 +171,75 @@ impl ImageOperation {
     }
 }
 
-pub fn items_for(paths: &[PathBuf]) -> Vec<ResultItem> {
+pub fn items_for_query(paths: &[PathBuf], query: &str) -> Vec<ResultItem> {
+    let trimmed = query.trim();
+    let mut scorer = Scorer::new(trimmed);
     let payload = paths
         .iter()
         .map(|path| path.display().to_string())
         .collect::<Vec<_>>()
         .join("\n");
-    ImageOperation::all()
-        .into_iter()
-        .map(|operation| {
-            let path = paths.first().map(|path| path.display().to_string());
-            ResultItem {
-                id: format!("image-tools:{}", operation.action_id()),
-                title: operation.title(paths.len()),
-                subtitle: format!("{} image(s)", paths.len()),
-                icon_key: "image".into(),
-                badge: Some(operation.badge().into()),
-                path: path.clone(),
-                preview_text: None,
-                autocomplete: None,
-                score: operation.score(),
-                primary_action: ItemAction {
-                    id: operation.action_id().into(),
-                    label: "Apply".into(),
-                    shortcut_hint: "↩".into(),
-                    icon_key: Some("image".into()),
-                    kind: ActionKind::PluginExecute,
-                    target: payload.clone(),
-                    app_name: None,
-                },
-                secondary_actions: path
-                    .map(|path| vec![action_reveal("reveal", path)])
-                    .unwrap_or_default(),
-                control: None,
-            }
-        })
-        .collect()
+    let mut items = Vec::new();
+    for operation in ImageOperation::all() {
+        let title = operation.title(paths.len());
+        let Some(match_score) = scorer.score(&[
+            title.as_str(),
+            operation.badge(),
+            operation.action_id(),
+            operation.keywords(),
+        ]) else {
+            continue;
+        };
+        let score = if trimmed.is_empty() {
+            operation.score()
+        } else {
+            operation.score() + match_score * 10
+        };
+        let path = paths.first().map(|path| path.display().to_string());
+        items.push(ResultItem {
+            id: format!("image-tools:{}", operation.action_id()),
+            title,
+            subtitle: format!("{} image(s)", paths.len()),
+            icon_key: "image".into(),
+            badge: Some(operation.badge().into()),
+            path: path.clone(),
+            preview_text: None,
+            autocomplete: None,
+            score,
+            primary_action: ItemAction {
+                id: operation.action_id().into(),
+                label: "Apply".into(),
+                shortcut_hint: "↩".into(),
+                icon_key: Some("image".into()),
+                kind: ActionKind::PluginExecute,
+                target: payload.clone(),
+                app_name: None,
+            },
+            secondary_actions: path
+                .map(|path| vec![action_reveal("reveal", path)])
+                .unwrap_or_default(),
+            control: None,
+        });
+    }
+    items.sort_by_key(|item| std::cmp::Reverse(item.score));
+    items
+}
+
+pub fn empty_state_item(slug: &str, title: &str, subtitle: &str) -> ResultItem {
+    ResultItem {
+        id: format!("image-tools:{slug}"),
+        title: title.into(),
+        subtitle: subtitle.into(),
+        icon_key: "image".into(),
+        badge: Some("Image".into()),
+        path: None,
+        preview_text: Some(format!("### {title}\n\n{subtitle}")),
+        autocomplete: None,
+        score: 1,
+        primary_action: action_exec("hint", "Hint", String::new()),
+        secondary_actions: Vec::new(),
+        control: None,
+    }
 }
 
 pub fn is_image_path(path: &Path) -> bool {

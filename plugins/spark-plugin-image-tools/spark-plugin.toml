@@ -14,6 +14,7 @@ global = true
 capabilities = ["context:read", "fs:read", "fs:write"]
 allowed_paths = ["$ACTIVE_CONTEXT"]
 max_memory_mb = 256
+
 [global_match]
 keywords = [
   "scan",
@@ -28,11 +29,11 @@ keywords = [
   "图片转",
 ]
 require_context = ["selection"]
-extensions = ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "heic"]
+extensions = ["png", "jpg", "jpeg", "webp"]
 
 [context]
 scopes = ["selection"]
-extensions = ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "heic"]
+extensions = ["png", "jpg", "jpeg", "webp"]
 require_context = true
 tab_order = 90
 
@@ -44,19 +45,19 @@ modes = [{ id = "image", label = "Image" }]
 id = "scan-color"
 label = "Scan"
 targets = ["file"]
-extensions = ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "heic"]
+extensions = ["png", "jpg", "jpeg", "webp"]
 action_id = "scan_color"
 
 [[provides.context_actions]]
 id = "to-webp"
 label = "Convert to WebP"
 targets = ["file"]
-extensions = ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "heic"]
+extensions = ["png", "jpg", "jpeg", "webp"]
 action_id = "to_webp"
 
 [[provides.context_actions]]
 id = "strip-exif"
 label = "Strip EXIF"
 targets = ["file"]
-extensions = ["jpg", "jpeg", "webp", "tiff", "heic"]
+extensions = ["png", "jpg", "jpeg", "webp"]
 action_id = "strip_exif"

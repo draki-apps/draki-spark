@@ -11,10 +11,11 @@ debounce_ms = 60
 global = true
 
 [permissions]
-capabilities = ["context:read", "fs:write"]
+capabilities = ["context:read", "fs:read", "fs:write"]
 allowed_domains = []
 allowed_paths = ["$CACHE", "$DESKTOP"]
 max_memory_mb = 48
+
 [global_match]
 prefixes = ["http://", "https://", "www."]
 keywords = ["qr", "qrcode", "qr code", "二维码", "生成二维码", "扫码"]
@@ -29,8 +30,8 @@ default = "qr"
 modes = [{ id = "qr", label = "QR Code" }]
 
 [[provides.context_actions]]
-id = "preview"
-label = "Generate QR"
+id = "save-desktop"
+label = "Save QR to Desktop"
 icon_key = "qrcode"
-targets = ["browser"]
-action_id = "preview"
+targets = ["browser", "browser-tab", "url"]
+action_id = "save-desktop"

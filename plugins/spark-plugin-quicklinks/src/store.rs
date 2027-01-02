@@ -63,11 +63,11 @@ fn entry(id: &str, name: &str, keyword: &str, url_template: &str) -> QuicklinkEn
     }
 }
 
-pub fn resolve(template: &str, arg: Option<&str>) -> Resolved {
+pub fn resolve(template: &str, arg: Option<&str>, home_dir: Option<&str>) -> Resolved {
     let Some(arg) = arg else {
         return if is_local_path(template) {
             Resolved {
-                value: expand_home(&local_base(template)),
+                value: expand_home(&local_base(template), home_dir),
                 is_path: true,
             }
         } else {
@@ -80,7 +80,7 @@ pub fn resolve(template: &str, arg: Option<&str>) -> Resolved {
     let expanded = expand_placeholders(template, arg, &encode_query_component(arg));
     if is_local_path(template) || is_local_path(&expanded) {
         Resolved {
-            value: expand_home(&expanded),
+            value: expand_home(&expanded, home_dir),
             is_path: true,
         }
     } else {
@@ -151,7 +151,7 @@ fn local_base(template: &str) -> String {
         return template.to_owned();
     };
     let head = &template[..index];
-    if let Some(slash) = head.rfind('/') {
+    if let Some(slash) = head.rfind(['/', '\\']) {
         head[..=slash].to_owned()
     } else {
         head.to_owned()
@@ -159,9 +159,80 @@ fn local_base(template: &str) -> String {
 }
 
 fn is_local_path(value: &str) -> bool {
-    value.starts_with('/') || value.starts_with('~') || value.starts_with("./")
+    value.starts_with('/')
+        || value == "~"
+        || value.starts_with("~/")
+        || value.starts_with("~\\")
+        || value.starts_with("./")
+        || value.starts_with(".\\")
+        || value.starts_with("../")
+        || value.starts_with("..\\")
+        || has_windows_drive_prefix(value)
 }
 
-fn expand_home(path: &str) -> String {
+fn has_windows_drive_prefix(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+}
+
+pub fn expand_home(path: &str, home_dir: Option<&str>) -> String {
+    let trimmed = path.trim();
+    let env_fallback;
+    let home = match home_dir.map(str::trim).filter(|dir| !dir.is_empty()) {
+        Some(dir) => Some(dir),
+        None => {
+            env_fallback = env_home();
+            env_fallback.as_deref()
+        }
+    };
+    let Some(home) = home else {
+        return path.to_owned();
+    };
+    if trimmed == "~" {
+        return trim_home_root(home).to_owned();
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
+        let base = trim_home_root(home);
+        if rest.is_empty() {
+            return base.to_owned();
+        }
+        let sep = if base.contains('\\') && !base.contains('/') {
+            '\\'
+        } else {
+            '/'
+        };
+        if base == "/" || base.ends_with(['/', '\\']) {
+            return format!("{base}{rest}");
+        }
+        return format!("{base}{sep}{rest}");
+    }
     path.to_owned()
+}
+
+fn trim_home_root(home: &str) -> &str {
+    let stripped = home.trim_end_matches(['/', '\\']);
+    if stripped.is_empty() {
+        "/"
+    } else if stripped.len() == 2 && stripped.as_bytes()[1] == b':' {
+        home
+    } else {
+        stripped
+    }
+}
+
+fn env_home() -> Option<String> {
+    std::env::var("HOME")
+        .ok()
+        .filter(|val| !val.trim().is_empty())
+        .or_else(|| {
+            std::env::var("USERPROFILE")
+                .ok()
+                .filter(|val| !val.trim().is_empty())
+        })
 }

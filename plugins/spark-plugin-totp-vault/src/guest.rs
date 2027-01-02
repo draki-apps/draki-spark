@@ -1,7 +1,7 @@
 //! Encrypted vault commands. UI text never includes secrets or passwords.
 
 use spark_plugin_guest::{
-    ActionKind, ActionOutcome, HostApi, ItemAction, PluginInfo, QueryInput, ResultItem,
+    ActionKind, ActionOutcome, HostApi, ItemAction, PluginInfo, QueryInput, ResultItem, Scorer,
     SparkGuestPlugin, WasmHost, action_copy,
 };
 
@@ -26,35 +26,60 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
     }
     let terms = input.terms.trim();
     let lower = terms.to_ascii_lowercase();
-    let triggered = input
-        .trigger
-        .as_deref()
-        .is_some_and(|trigger| !trigger.trim().is_empty());
-    if lower.starts_with("pw") || input.trigger.as_deref() == Some("pw") {
-        return Ok(password_rows(24));
+    let trigger = input.trigger.as_deref().map(str::trim).unwrap_or("");
+    let triggered = !trigger.is_empty();
+
+    if trigger.eq_ignore_ascii_case("pw") || (!triggered && is_word_command(&lower, "pw")) {
+        let arg = if trigger.eq_ignore_ascii_case("pw") {
+            terms
+        } else {
+            command_rest(terms, "pw")
+        };
+        let length = arg
+            .parse::<usize>()
+            .ok()
+            .map(|len| len.clamp(8, 128))
+            .unwrap_or(24);
+        return Ok(password_rows(length));
     }
-    if lower.starts_with("ed25519") || input.trigger.as_deref() == Some("ed25519") {
+    if trigger.eq_ignore_ascii_case("ed25519") || (!triggered && is_word_command(&lower, "ed25519"))
+    {
+        let comment = if trigger.eq_ignore_ascii_case("ed25519") {
+            terms
+        } else {
+            command_rest(terms, "ed25519")
+        };
         return Ok(vec![row(
             "ssh",
             "Generate an Ed25519 SSH key",
-            "Comment stays public",
+            "Copies OpenSSH public key to clipboard (comment stays public)",
             "SSH",
             2_000,
             "ssh",
-            terms,
+            comment,
         )]);
     }
-    if !triggered
-        && !matches!(
-            lower.as_str(),
-            "otp" | "totp" | "2fa" | "mfa" | "验证码" | "动态口令" | "两步验证"
-        )
-        && !lower.starts_with("otpauth://")
-    {
+
+    let global_otp_keyword = matches!(
+        lower.as_str(),
+        "otp" | "totp" | "2fa" | "mfa" | "验证码" | "动态口令" | "两步验证"
+    );
+    if !triggered && !global_otp_keyword && !lower.starts_with("otpauth://") {
         return Ok(Vec::new());
     }
-    if lower.starts_with("add ") {
-        let uri = terms.split_once(' ').map(|(_, rest)| rest).unwrap_or("");
+    if is_word_command(&lower, "add") {
+        let uri = command_rest(terms, "add");
+        if uri.is_empty() {
+            return Ok(vec![row(
+                "add",
+                "Add TOTP account",
+                "otp add otpauth://totp/Issuer:account?secret=...",
+                "Add",
+                2_200,
+                "hint",
+                "",
+            )]);
+        }
         parse_otpauth(uri)?;
         return Ok(vec![row(
             "add",
@@ -66,7 +91,37 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
             uri,
         )]);
     }
-    if lower.starts_with("unlock ") || lower == "unlock" {
+    if lower.starts_with("otpauth://") {
+        parse_otpauth(terms)?;
+        return Ok(vec![row(
+            "add",
+            "Add TOTP account",
+            "The secret is encrypted and not shown",
+            "Add",
+            2_200,
+            "add",
+            terms,
+        )]);
+    }
+    if is_word_command(&lower, "setup") {
+        let password = command_rest(terms, "setup");
+        let subtitle = if password.is_empty() {
+            "otp setup <password> (at least 8 characters)"
+        } else {
+            "Press Enter to create vault. The master password is not shown."
+        };
+        return Ok(vec![row(
+            "setup",
+            "Create vault",
+            subtitle,
+            "Setup",
+            2_150,
+            "setup",
+            password,
+        )]);
+    }
+    if is_word_command(&lower, "unlock") {
+        let password = command_rest(terms, "unlock");
         return Ok(vec![row(
             "unlock",
             "Unlock vault",
@@ -74,13 +129,14 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
             "Unlock",
             2_100,
             "unlock",
-            terms.strip_prefix("unlock").unwrap_or("").trim(),
+            password,
         )]);
     }
+
     let context = host.get_context()?;
     let path = format!(
         "{}/{}",
-        context.config_dir.trim_end_matches('/'),
+        context.config_dir.trim_end_matches(['/', '\\']),
         VAULT_FILE_NAME
     );
     let Some(bytes) = host.fs_read_bytes(&path).ok() else {
@@ -105,8 +161,28 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
         serde_json::from_slice(&plain).map_err(|_| "Vault file is damaged".to_owned())?;
     let host_name = context.browser_url.as_deref().and_then(browser_host);
     let now = host.now_unix_ms() / 1000;
+    let filter_terms = if !triggered && global_otp_keyword {
+        ""
+    } else {
+        terms
+    };
+    let mut scorer = Scorer::new(filter_terms);
     let mut items = Vec::new();
     for account in &document.accounts {
+        let label = if account.account.is_empty() {
+            account.issuer.clone()
+        } else {
+            format!("{} · {}", account.issuer, account.account)
+        };
+        let domains = account.domains.join(" ");
+        let Some(text_score) = scorer.score(&[
+            account.issuer.as_str(),
+            account.account.as_str(),
+            label.as_str(),
+            domains.as_str(),
+        ]) else {
+            continue;
+        };
         let matched = host_name.as_deref().is_some_and(|host_name| {
             account
                 .domains
@@ -119,11 +195,6 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
         } else {
             format!("{remaining}s")
         };
-        let label = if account.account.is_empty() {
-            account.issuer.clone()
-        } else {
-            format!("{} · {}", account.issuer, account.account)
-        };
         items.push(ResultItem {
             id: format!("totp:{}", account.id),
             title: format!("{label}  {code}"),
@@ -133,11 +204,7 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
             path: None,
             preview_text: None,
             autocomplete: None,
-            score: if matched {
-                1_000 + SITE_MATCH_BOOST
-            } else {
-                1_000
-            },
+            score: 1_000 + text_score + if matched { SITE_MATCH_BOOST } else { 0 },
             primary_action: ItemAction {
                 id: "copy-code".into(),
                 label: "Copy code".into(),
@@ -151,8 +218,21 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
             control: None,
         });
     }
-    let _ = lower;
+    items.sort_by_key(|item| std::cmp::Reverse(item.score));
+    let cap = usize::try_from(input.limit).unwrap_or(usize::MAX);
+    if cap > 0 && items.len() > cap {
+        items.truncate(cap);
+    }
     Ok(items)
+}
+
+fn is_word_command(lower: &str, cmd: &str) -> bool {
+    lower == cmd
+        || (lower.starts_with(cmd) && lower[cmd.len()..].starts_with(|ch: char| ch.is_whitespace()))
+}
+
+fn command_rest<'a>(terms: &'a str, cmd: &str) -> &'a str {
+    terms.get(cmd.len()..).unwrap_or("").trim()
 }
 
 fn password_rows(length: usize) -> Vec<ResultItem> {
@@ -252,7 +332,7 @@ impl SparkGuestPlugin for TotpVault {
             default_trigger: "otp".into(),
             icon_key: "key".into(),
             accent_hex: "#A855F7".into(),
-            placeholder: "otp unlock, otp add, pw, or ed25519".into(),
+            placeholder: "otp setup, otp unlock, otp add, pw, or ed25519".into(),
         }
     }
 

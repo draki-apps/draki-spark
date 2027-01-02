@@ -87,6 +87,16 @@ pub fn execute_with(
     if host.is_canceled() {
         return Err("canceled".to_owned());
     }
+    if let Some(next_query) = sort_query_for_action(action_id) {
+        return Ok(ActionOutcome {
+            close_launcher: false,
+            toast: None,
+            copy_text: None,
+            open_url: None,
+            replace_query: Some(next_query.to_owned()),
+            refresh_results: false,
+        });
+    }
     let os = detect_os(host);
     let pid = parse_pid(payload)?;
     if pid_is_protected(pid) {
@@ -109,6 +119,15 @@ pub fn execute_with(
         replace_query: None,
         refresh_results: true,
     })
+}
+
+fn sort_query_for_action(action_id: &str) -> Option<&'static str> {
+    match action_id {
+        "sort-cpu" => Some("top cpu "),
+        "sort-mem" | "sort-memory" => Some("top mem "),
+        "sort-pid" => Some("top pid "),
+        _ => None,
+    }
 }
 
 fn detect_os(host: &impl HostApi) -> HostOs {

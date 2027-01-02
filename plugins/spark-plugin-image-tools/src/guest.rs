@@ -10,7 +10,10 @@ use spark_plugin_guest::{
 };
 
 use super::limits::validate_dimensions;
-use super::ops::{ImageOperation, MAX_BATCH_IMAGES, encode_image, is_image_path, items_for};
+use super::ops::{
+    ImageOperation, MAX_BATCH_IMAGES, empty_state_item, encode_image, is_image_path,
+    items_for_query,
+};
 use super::pdf::{PdfPage, build_pdf};
 use super::warp::rectify;
 
@@ -18,6 +21,12 @@ struct ImageTools;
 
 pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultItem>, String> {
     if host.is_canceled() {
+        return Ok(Vec::new());
+    }
+    let trigger = input.trigger.as_deref().map(str::trim).unwrap_or("");
+    let triggered =
+        trigger.eq_ignore_ascii_case("img") || trigger.eq_ignore_ascii_case("image-tools");
+    if !trigger.is_empty() && !triggered {
         return Ok(Vec::new());
     }
     let context = host.get_context()?;
@@ -29,10 +38,37 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
         .take(MAX_BATCH_IMAGES)
         .collect::<Vec<_>>();
     if paths.is_empty() {
-        return Ok(Vec::new());
+        if !triggered {
+            return Ok(Vec::new());
+        }
+        let item = if context.selected_files.is_empty() {
+            empty_state_item(
+                "empty-selection",
+                "No images selected",
+                "Select 1–64 PNG, JPEG, or WebP images in your file manager first",
+            )
+        } else {
+            empty_state_item(
+                "unsupported-selection",
+                "Unsupported selection — select PNG, JPEG, or WebP images",
+                "Supported formats: .png, .jpg, .jpeg, .webp",
+            )
+        };
+        return Ok(vec![item]);
     }
-    let _ = input;
-    Ok(items_for(&paths))
+    let mut items = items_for_query(&paths, input.terms.trim());
+    if items.is_empty() && triggered {
+        return Ok(vec![empty_state_item(
+            "no-match",
+            "No matching image action",
+            "Try scan, bw, red seal, webp, jpg, png, resize, exif, or pdf",
+        )]);
+    }
+    let cap = usize::try_from(input.limit).unwrap_or(usize::MAX);
+    if cap > 0 && items.len() > cap {
+        items.truncate(cap);
+    }
+    Ok(items)
 }
 
 pub fn execute_with(
@@ -40,6 +76,11 @@ pub fn execute_with(
     action_id: &str,
     payload: &str,
 ) -> Result<ActionOutcome, String> {
+    if action_id == "hint" {
+        return Ok(outcome_toast(
+            "Select 1–64 PNG, JPEG, or WebP images in your file manager first",
+        ));
+    }
     let Some(operation) = ImageOperation::from_action(action_id) else {
         return Err(format!("unsupported image action `{action_id}`"));
     };

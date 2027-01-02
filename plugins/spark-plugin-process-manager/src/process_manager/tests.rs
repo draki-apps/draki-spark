@@ -119,6 +119,30 @@ fn query_lists_ps_and_builds_signal_actions() {
     assert!(preview.contains("**Visual Studio Code**"));
     assert!(preview.contains("- **State:** Sleeping"));
     assert!(preview.contains("- **Memory:** 380 MB (1.2%)"));
+
+    let mut with_bundle = macos_host(PS_SAMPLE);
+    with_bundle
+        .existing
+        .push("/Applications/Visual Studio Code.app".to_owned());
+    let revealed_items =
+        query_with(&with_bundle, input(Some("top"), "", "top", 20)).expect("query with bundle");
+    let revealed_code = revealed_items
+        .iter()
+        .find(|item| item.id == "501")
+        .expect("code");
+    assert!(
+        revealed_code.secondary_actions.iter().any(|action| {
+            action.id == "reveal"
+                && action.kind == ActionKind::RevealInFinder
+                && action.target == "/Applications/Visual Studio Code.app"
+        }),
+        "expected Reveal in Finder when fs_stat succeeds"
+    );
+
+    let sorted = execute_with(&with_bundle, "sort-cpu", "").expect("sort-cpu");
+    assert_eq!(sorted.replace_query.as_deref(), Some("top cpu "));
+    let sorted_mem = execute_with(&with_bundle, "sort-mem", "").expect("sort-mem");
+    assert_eq!(sorted_mem.replace_query.as_deref(), Some("top mem "));
 }
 
 #[test]

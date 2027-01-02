@@ -7,10 +7,38 @@ fn sample_query(text: &str) -> TranslateQuery {
 }
 
 #[test]
-fn detects_direction_and_explicit_pairs() {
+fn detects_direction_japanese_korean_chinese_and_explicit_pairs() {
     let zh = sample_query("你好");
     assert_eq!(zh.source, "zh-CN");
     assert_eq!(zh.target, "en");
+
+    let ja_hiragana = sample_query("こんにちは");
+    assert_eq!(
+        (ja_hiragana.source.as_str(), ja_hiragana.target.as_str()),
+        ("ja", "en")
+    );
+    let ja_katakana = sample_query("カタカナ");
+    assert_eq!(
+        (ja_katakana.source.as_str(), ja_katakana.target.as_str()),
+        ("ja", "en")
+    );
+    let ja_mixed = sample_query("日本語を翻訳する");
+    assert_eq!(
+        (ja_mixed.source.as_str(), ja_mixed.target.as_str()),
+        ("ja", "en")
+    );
+
+    let ko_hangul = sample_query("안녕하세요");
+    assert_eq!(
+        (ko_hangul.source.as_str(), ko_hangul.target.as_str()),
+        ("ko", "en")
+    );
+    let ko_jamo = sample_query("ㅋㅋㅋ");
+    assert_eq!(
+        (ko_jamo.source.as_str(), ko_jamo.target.as_str()),
+        ("ko", "en")
+    );
+
     let en = sample_query("hello");
     assert_eq!(
         (en.source.as_str(), en.target.as_str(), en.text.as_str()),
@@ -30,8 +58,9 @@ fn detects_direction_and_explicit_pairs() {
     let plain = sample_query("notlang:xx hello");
     assert_eq!(plain.source, "en");
     assert!(plain.text.contains("notlang"));
-    assert!(contains_cjk("こんにちは"));
-    assert!(!contains_cjk("hello"));
+    assert_eq!(detect_cjk_source("こんにちは"), Some("ja"));
+    assert_eq!(detect_cjk_source("안녕하세요"), Some("ko"));
+    assert_eq!(detect_cjk_source("hello"), None);
 }
 
 #[test]
@@ -41,6 +70,16 @@ fn builds_remote_urls() {
         mymemory_url(&query),
         "https://api.mymemory.translated.net/get?q=hello&langpair=en%7Czh-CN"
     );
+    let ja_query = sample_query("こんにちは");
+    assert!(mymemory_url(&ja_query).contains("langpair=ja%7Cen"));
+    assert!(google_translate_url(&ja_query).contains("sl=ja&tl=en"));
+    assert!(deepl_url(&ja_query).contains("#ja/en/"));
+
+    let ko_query = sample_query("안녕하세요");
+    assert!(mymemory_url(&ko_query).contains("langpair=ko%7Cen"));
+    assert!(google_translate_url(&ko_query).contains("sl=ko&tl=en"));
+    assert!(deepl_url(&ko_query).contains("#ko/en/"));
+
     assert_eq!(
         dictionary_url("Hello"),
         "https://api.dictionaryapi.dev/api/v2/entries/en/hello"

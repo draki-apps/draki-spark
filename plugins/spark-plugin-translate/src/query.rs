@@ -48,9 +48,9 @@ pub(crate) fn parse_translate_query(terms: &str) -> Option<TranslateQuery> {
             text: text.to_string(),
         });
     }
-    if contains_cjk(terms) {
+    if let Some(source) = detect_cjk_source(terms) {
         Some(TranslateQuery {
-            source: "zh-CN".into(),
+            source: source.into(),
             target: "en".into(),
             text: terms.to_string(),
         })
@@ -63,21 +63,67 @@ pub(crate) fn parse_translate_query(terms: &str) -> Option<TranslateQuery> {
     }
 }
 
-pub(crate) fn contains_cjk(text: &str) -> bool {
-    text.chars().any(is_cjk)
+pub(crate) fn detect_cjk_source(text: &str) -> Option<&'static str> {
+    let mut kana = 0usize;
+    let mut hangul = 0usize;
+    let mut han = 0usize;
+    let mut first_specific: Option<&'static str> = None;
+    for ch in text.chars() {
+        if is_japanese_kana(ch) {
+            kana += 1;
+            if first_specific.is_none() {
+                first_specific = Some("ja");
+            }
+        } else if is_hangul(ch) {
+            hangul += 1;
+            if first_specific.is_none() {
+                first_specific = Some("ko");
+            }
+        } else if is_han(ch) {
+            han += 1;
+        }
+    }
+    if kana > 0 || hangul > 0 {
+        if hangul > kana {
+            Some("ko")
+        } else if kana > hangul {
+            Some("ja")
+        } else {
+            first_specific
+        }
+    } else if han > 0 {
+        Some("zh-CN")
+    } else {
+        None
+    }
 }
 
-pub(crate) fn is_cjk(ch: char) -> bool {
+pub(crate) fn is_han(ch: char) -> bool {
     matches!(
         ch,
-        '\u{3400}'..='\u{4DBF}'
-            | '\u{4E00}'..='\u{9FFF}'
-            | '\u{F900}'..='\u{FAFF}'
-            | '\u{3040}'..='\u{30FF}'
+        '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}'
+    ) || ('\u{20000}'..='\u{323AF}').contains(&ch)
+}
+
+pub(crate) fn is_japanese_kana(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{3040}'..='\u{309F}'
+            | '\u{30A0}'..='\u{30FF}'
             | '\u{31F0}'..='\u{31FF}'
+            | '\u{FF66}'..='\u{FF9F}'
+    )
+}
+
+pub(crate) fn is_hangul(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{1100}'..='\u{11FF}'
+            | '\u{3130}'..='\u{318F}'
+            | '\u{A960}'..='\u{A97F}'
             | '\u{AC00}'..='\u{D7AF}'
-            | '\u{1100}'..='\u{11FF}'
-    ) || ('\u{20000}'..='\u{2A6DF}').contains(&ch)
+            | '\u{D7B0}'..='\u{D7FF}'
+    )
 }
 
 pub(crate) fn is_incomplete_pair(terms: &str) -> bool {

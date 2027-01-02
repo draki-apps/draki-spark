@@ -1,12 +1,22 @@
-//! Snippet placeholder parsing and expansion.
+//! Snippet placeholder parsing and token expansion unified with `spark-core`.
 
+use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasher, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnippetPlaceholder {
     pub index: u32,
     pub label: String,
     pub default_value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClockParts {
+    pub date: String,
+    pub time: String,
+    pub datetime: String,
 }
 
 enum Piece<'a> {
@@ -59,8 +69,129 @@ pub fn has_placeholders(body: &str) -> bool {
     !parse_placeholders(body).is_empty()
 }
 
+pub fn render_live(
+    body: &str,
+    values: &HashMap<u32, String>,
+    now_unix_ms: u64,
+    clipboard: Option<&str>,
+) -> String {
+    let clock = clock_from_unix_ms(now_unix_ms);
+    let uuid = if body.contains("{uuid}") {
+        uuid_v4(now_unix_ms)
+    } else {
+        String::new()
+    };
+    render_tokens(
+        body,
+        values,
+        &clock.date,
+        &clock.time,
+        &clock.datetime,
+        &uuid,
+        clipboard,
+    )
+}
+
 pub fn render(body: &str, values: &HashMap<u32, String>, date: &str, time: &str) -> String {
-    let mut rendered = String::new();
+    let datetime = format!("{date} {time}");
+    let uuid = if body.contains("{uuid}") {
+        uuid_v4(0)
+    } else {
+        String::new()
+    };
+    render_tokens(body, values, date, time, &datetime, &uuid, None)
+}
+
+pub fn render_tokens(
+    body: &str,
+    values: &HashMap<u32, String>,
+    date: &str,
+    time: &str,
+    datetime: &str,
+    uuid: &str,
+    clipboard: Option<&str>,
+) -> String {
+    let substituted = substitute_placeholders(body, values);
+    substituted
+        .replace("{datetime}", datetime)
+        .replace("{date}", date)
+        .replace("{time}", time)
+        .replace("{uuid}", uuid)
+        .replace("{clipboard}", clipboard.unwrap_or(""))
+}
+
+pub fn clock_from_unix_ms(now_unix_ms: u64) -> ClockParts {
+    let unix = i64::try_from(now_unix_ms / 1_000).unwrap_or(i64::MAX);
+    let days = unix.div_euclid(86_400);
+    let secs = unix.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let hour = secs / 3_600;
+    let minute = (secs % 3_600) / 60;
+    let second = secs % 60;
+    let date = format!("{year:04}-{month:02}-{day:02}");
+    let time = format!("{hour:02}:{minute:02}:{second:02}");
+    let datetime = format!("{date} {time}");
+    ClockParts {
+        date,
+        time,
+        datetime,
+    }
+}
+
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    let year = (if month <= 2 { year + 1 } else { year }) as i32;
+    (year, month, day)
+}
+
+pub fn uuid_v4(seed_ms: u64) -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let hi = hash_entropy(seed_ms, seq, 0x9e37_79b9_7f4a_7c15);
+    let lo = hash_entropy(seed_ms.rotate_left(17), seq, 0xbf58_476d_1ce4_e5b9);
+    let mut bytes = [0_u8; 16];
+    bytes[..8].copy_from_slice(&hi.to_le_bytes());
+    bytes[8..].copy_from_slice(&lo.to_le_bytes());
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15],
+    )
+}
+
+fn hash_entropy(seed_ms: u64, seq: u64, salt: u64) -> u64 {
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u64(seed_ms ^ salt);
+    hasher.write_u64(seq.wrapping_mul(0x94d0_49bb_1331_11eb));
+    hasher.finish()
+}
+
+fn substitute_placeholders(body: &str, values: &HashMap<u32, String>) -> String {
+    let mut rendered = String::with_capacity(body.len());
     for piece in pieces(body) {
         match piece {
             Piece::Text(text) => rendered.push_str(text),
@@ -72,15 +203,15 @@ pub fn render(body: &str, values: &HashMap<u32, String>, date: &str, time: &str)
                 if index == 0 {
                     continue;
                 }
-                let fallback = unescape_dollars(default_text);
-                rendered.push_str(values.get(&index).unwrap_or(&fallback));
+                if let Some(value) = values.get(&index) {
+                    rendered.push_str(value);
+                } else {
+                    rendered.push_str(&unescape_dollars(default_text));
+                }
             }
         }
     }
     rendered
-        .replace("{datetime}", &format!("{date} {time}"))
-        .replace("{date}", date)
-        .replace("{time}", time)
 }
 
 fn pieces(body: &str) -> Vec<Piece<'_>> {
@@ -89,18 +220,16 @@ fn pieces(body: &str) -> Vec<Piece<'_>> {
     let mut index = 0;
     let mut text_at = 0;
     while index < bytes.len() {
-        if bytes[index] != b'$' {
-            index += 1;
-            continue;
-        }
-        if index + 1 < bytes.len() && bytes[index + 1] == b'$' {
+        if bytes[index] == b'\\' && index + 1 < bytes.len() && bytes[index + 1] == b'$' {
             push_text(body, text_at, index, &mut out);
             out.push(Piece::Dollar);
             index += 2;
             text_at = index;
             continue;
         }
-        if let Some((end, stop_index, default_range)) = parse_stop(body, index) {
+        if bytes[index] == b'$'
+            && let Some((end, stop_index, default_range)) = parse_stop(body, index)
+        {
             push_text(body, text_at, index, &mut out);
             out.push(Piece::Stop {
                 index: stop_index,
@@ -124,44 +253,75 @@ fn push_text<'a>(body: &'a str, start: usize, end: usize, out: &mut Vec<Piece<'a
 
 fn parse_stop(body: &str, dollar_at: usize) -> Option<(usize, u32, std::ops::Range<usize>)> {
     let bytes = body.as_bytes();
-    let next = *bytes.get(dollar_at + 1)?;
-    if next == b'{' {
-        return parse_braced(body, dollar_at + 2);
+    let next = dollar_at + 1;
+    if next >= bytes.len() {
+        return None;
     }
-    let (end, index) = parse_number(bytes, dollar_at + 1)?;
+    if bytes[next] == b'{' {
+        return parse_braced(body, dollar_at);
+    }
+    let (end, index) = parse_number(bytes, next)?;
     Some((end, index, end..end))
 }
 
-fn parse_braced(body: &str, start: usize) -> Option<(usize, u32, std::ops::Range<usize>)> {
+fn parse_braced(body: &str, dollar_at: usize) -> Option<(usize, u32, std::ops::Range<usize>)> {
     let bytes = body.as_bytes();
-    let (after, index) = parse_number(bytes, start)?;
-    if bytes.get(after) == Some(&b'}') {
-        return Some((after + 1, index, after..after));
-    }
-    if bytes.get(after) != Some(&b':') {
+    let (mut cursor, index) = parse_number(bytes, dollar_at + 2)?;
+    if cursor >= bytes.len() {
         return None;
     }
-    let mut cursor = after + 1;
-    while cursor < bytes.len() && bytes[cursor] != b'}' {
+    if bytes[cursor] == b'}' {
+        return Some((cursor + 1, index, cursor..cursor));
+    }
+    if bytes[cursor] != b':' {
+        return None;
+    }
+    cursor += 1;
+    let default_start = cursor;
+    let mut depth = 1usize;
+    while cursor < bytes.len() {
+        if bytes[cursor] == b'\\' && cursor + 1 < bytes.len() && bytes[cursor + 1] == b'$' {
+            cursor += 2;
+            continue;
+        }
+        if bytes[cursor] == b'{' {
+            depth += 1;
+        } else if bytes[cursor] == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some((cursor + 1, index, default_start..cursor));
+            }
+        }
         cursor += 1;
     }
-    (*bytes.get(cursor)? == b'}').then_some((cursor + 1, index, after + 1..cursor))
+    None
 }
 
 fn parse_number(bytes: &[u8], start: usize) -> Option<(usize, u32)> {
-    let mut index = start;
-    let mut value = 0_u32;
-    let mut seen = false;
-    while index < bytes.len() && bytes[index].is_ascii_digit() {
-        seen = true;
-        value = value
-            .saturating_mul(10)
-            .saturating_add(u32::from(bytes[index] - b'0'));
-        index += 1;
+    if start >= bytes.len() || !bytes[start].is_ascii_digit() {
+        return None;
     }
-    seen.then_some((index, value))
+    let mut cursor = start;
+    let mut index = 0u32;
+    while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+        let digit = u32::from(bytes[cursor] - b'0');
+        index = index.checked_mul(10)?.checked_add(digit)?;
+        cursor += 1;
+    }
+    Some((cursor, index))
 }
 
 fn unescape_dollars(text: &str) -> String {
-    text.replace("$$", "$")
+    if !text.contains("\\$") {
+        return text.to_owned();
+    }
+    let mut rendered = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(found) = rest.find("\\$") {
+        rendered.push_str(&rest[..found]);
+        rendered.push('$');
+        rest = &rest[found + 2..];
+    }
+    rendered.push_str(rest);
+    rendered
 }

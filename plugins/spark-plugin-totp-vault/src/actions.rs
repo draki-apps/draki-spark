@@ -16,7 +16,7 @@ pub fn execute_with(
     let context = host.get_context()?;
     let path = format!(
         "{}/{}",
-        context.config_dir.trim_end_matches('/'),
+        context.config_dir.trim_end_matches(['/', '\\']),
         VAULT_FILE_NAME
     );
     match action_id {
@@ -41,7 +41,11 @@ pub fn execute_with(
             let key =
                 super::crypto::derive(payload, &super::crypto::b64_decode(&envelope.salt_b64)?)?;
             host.secret_set(KEYCHAIN_ACCOUNT, &hex(key.as_slice()), true)?;
-            Ok(outcome_toast("Vault unlocked"))
+            Ok(outcome_toast(if action_id == "setup" {
+                "Vault created and unlocked"
+            } else {
+                "Vault unlocked"
+            }))
         }
         "add" => {
             let account = parse_otpauth(payload)?;
@@ -54,7 +58,15 @@ pub fn execute_with(
             let raw_key = hex_decode(&key)?;
             let plain = open_with_key(&raw_key, &envelope)?;
             let mut document: VaultDocument = serde_json::from_slice(&plain).unwrap_or_default();
-            document.accounts.push(account);
+            if let Some(existing) = document
+                .accounts
+                .iter_mut()
+                .find(|item| item.id == account.id)
+            {
+                *existing = account;
+            } else {
+                document.accounts.push(account);
+            }
             let sealed = reseal(&envelope, &key, &document)?;
             host.fs_write_bytes(&path, &sealed, true)?;
             Ok(outcome_toast("Account saved"))
@@ -83,12 +95,9 @@ pub fn execute_with(
             Ok(outcome)
         }
         "ssh" => {
-            let key = generate_ed25519("spark")?;
-            let public_path = format!(
-                "{}/id_ed25519.pub",
-                context.config_dir.trim_end_matches('/')
-            );
-            host.fs_write_bytes(&public_path, key.public_line.as_bytes(), false)?;
+            let comment = payload.trim();
+            let comment = if comment.is_empty() { "spark" } else { comment };
+            let key = generate_ed25519(comment)?;
             Ok(outcome_copy(key.public_line))
         }
         "hint" => Ok(outcome_toast("Try again")),

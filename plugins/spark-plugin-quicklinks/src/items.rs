@@ -16,6 +16,7 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
         return Ok(Vec::new());
     }
     let context = host.get_context()?;
+    let home = context.home_dir.as_deref();
     let path = format!(
         "{}/quicklinks.json",
         context.config_dir.trim_end_matches(['/', '\\'])
@@ -28,18 +29,22 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
     let mut items = if text.is_empty() {
         entries
             .iter()
-            .map(|entry| item(entry, resolve(&entry.url_template, None), 1))
+            .map(|entry| item(entry, resolve(&entry.url_template, None, home), 1))
             .collect()
     } else if let Some((keyword, arg)) = split_keyword(text) {
         match entries
             .iter()
             .find(|entry| entry.keyword.eq_ignore_ascii_case(keyword))
         {
-            Some(entry) => vec![item(entry, resolve(&entry.url_template, Some(arg)), 9_200)],
-            None => scored(&entries, text),
+            Some(entry) => vec![item(
+                entry,
+                resolve(&entry.url_template, Some(arg), home),
+                9_200,
+            )],
+            None => scored(&entries, text, home),
         }
     } else {
-        scored(&entries, text)
+        scored(&entries, text, home)
     };
     let limit = usize::try_from(input.limit).unwrap_or(usize::MAX);
     if limit > 0 && items.len() > limit {
@@ -48,7 +53,7 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
     Ok(items)
 }
 
-fn scored(entries: &[QuicklinkEntry], query: &str) -> Vec<ResultItem> {
+fn scored(entries: &[QuicklinkEntry], query: &str, home: Option<&str>) -> Vec<ResultItem> {
     let mut scorer = Scorer::new(query);
     let mut items = Vec::new();
     for entry in entries {
@@ -59,7 +64,7 @@ fn scored(entries: &[QuicklinkEntry], query: &str) -> Vec<ResultItem> {
         ]) else {
             continue;
         };
-        items.push(item(entry, resolve(&entry.url_template, None), score));
+        items.push(item(entry, resolve(&entry.url_template, None, home), score));
     }
     items
 }

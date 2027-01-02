@@ -1,13 +1,10 @@
 //! Pure-Rust gate that runs before a global plugin is allowed to start.
 //!
-//! Empty input never matches. When both text rules and context rules are present they are OR-ed:
-//! a prefix, keyword, exact phrase, hex length, or base64 shape wakes the plugin on its own, and
-//! so does a satisfied `require_context` together with a non-empty query. Context entries are
-//! AND-ed. Extensions constrain only the `selection` context.
-//!
-//! `jwt-cert` therefore wakes on an `eyJ` prefix, a `jwt` keyword, OR a selected certificate
-//! while the query is non-empty. `archive` wakes on a keyword OR any selected file with text.
-//! `bookmarks` (`min_chars = 2` and no other rules) stays asleep for a single character.
+//! Empty input never matches. `require_context` strictly gates the plugin: every listed context
+//! kind (`selection`, `directory`, `browser`, `window`) must hold before any text rules are
+//! evaluated. Extensions constrain only the `selection` context. When text rules are also present,
+//! both `require_context` and at least one text rule (`prefixes`, `exact_keywords`, `keywords`,
+//! `hex_lengths`, or `base64_min_len`) must match.
 
 use std::path::{Path, PathBuf};
 
@@ -44,20 +41,16 @@ pub struct MatchEnv<'a> {
 }
 
 impl GlobalMatchManifest {
-    /// False when `terms` is empty or shorter than `min_chars`.
+    /// False when `terms` is empty, shorter than `min_chars`, or `require_context` is unsatisfied.
     pub fn matches(&self, terms: &str, env: &MatchEnv<'_>) -> bool {
         let trimmed = terms.trim();
         if trimmed.is_empty() || trimmed.chars().count() < self.min_chars {
             return false;
         }
-        let text = self.text_hit(trimmed);
-        let context = self.context_hit(env);
-        match (self.has_text_rules(), !self.require_context.is_empty()) {
-            (false, false) => true,
-            (true, false) => text,
-            (false, true) => context,
-            (true, true) => text || context,
+        if !self.require_context.is_empty() && !self.context_hit(env) {
+            return false;
         }
+        !self.has_text_rules() || self.text_hit(trimmed)
     }
 
     fn has_text_rules(&self) -> bool {
@@ -206,6 +199,8 @@ fn file_ext(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use crate::manifest::discover_plugins;
+
     use super::*;
 
     fn env<'a>(files: &'a [PathBuf], browser: bool) -> MatchEnv<'a> {
@@ -250,53 +245,120 @@ mod tests {
     }
 
     #[test]
-    fn jwt_wakes_on_prefix_keyword_or_selected_certificate() {
+    fn require_context_strictly_gates_selection_and_extensions() {
         let matcher = jwt();
         let blank = env(&[], false);
         let header = ["ey", "JhbGci"].concat();
-        assert!(matcher.matches(&header, &blank));
-        assert!(matcher.matches("-----begin certificate", &blank));
-        assert!(matcher.matches("decode this jwt", &blank));
-        assert!(matcher.matches("校验证书", &blank));
-        assert!(!matcher.matches("safari", &blank));
         let pem = vec![PathBuf::from("/tmp/id.PEM")];
-        assert!(matcher.matches("x", &env(&pem, false)));
         let txt = vec![PathBuf::from("/tmp/notes.txt")];
-        assert!(!matcher.matches("hello", &env(&txt, false)));
+
+        // Missing selection context blocks even matching text rules.
+        assert!(!matcher.matches(&header, &blank));
+        assert!(!matcher.matches("decode this jwt", &blank));
+
+        // Satisfied selection with wrong extension still stays asleep.
+        assert!(!matcher.matches("decode this jwt", &env(&txt, false)));
+
+        // Satisfied selection with matching extension STILL requires text match, never waking on
+        // unrelated keystrokes.
+        assert!(!matcher.matches("safari", &env(&pem, false)));
+        assert!(!matcher.matches("x", &env(&pem, false)));
+        assert!(matcher.matches(&header, &env(&pem, false)));
+        assert!(matcher.matches("-----begin certificate", &env(&pem, false)));
+        assert!(matcher.matches("decode this jwt", &env(&pem, false)));
+        assert!(matcher.matches("校验证书", &env(&pem, false)));
     }
 
     #[test]
-    fn archive_wakes_on_keyword_or_any_selection_with_text() {
+    fn archive_and_browser_require_both_context_and_keyword() {
         let matcher = archive();
         let blank = env(&[], false);
-        assert!(matcher.matches("unzip", &blank));
-        assert!(matcher.matches("请压缩", &blank));
-        assert!(!matcher.matches("safari", &blank));
         let file = vec![PathBuf::from("/tmp/report.bin")];
-        assert!(matcher.matches("spark nomatch xyzzy!", &env(&file, false)));
+        assert!(!matcher.matches("unzip", &blank));
+        assert!(matcher.matches("unzip", &env(&file, false)));
+        assert!(matcher.matches("请压缩", &env(&file, false)));
+        assert!(!matcher.matches("safari", &env(&file, false)));
+        assert!(!matcher.matches("spark nomatch xyzzy!", &env(&file, false)));
         assert!(!matcher.matches("", &env(&file, false)));
-    }
 
-    #[test]
-    fn browser_context_is_an_alternate_branch() {
-        let matcher = GlobalMatchManifest {
-            prefixes: vec!["otpauth://".into(), "pw".into()],
-            exact_keywords: vec!["otp".into(), "totp".into()],
+        let vault = GlobalMatchManifest {
+            prefixes: vec!["otpauth://".into()],
+            exact_keywords: vec!["otp".into(), "totp".into(), "pw".into()],
             require_context: vec!["browser".into()],
             ..GlobalMatchManifest::default()
         };
-        assert!(matcher.matches("otp", &env(&[], false)));
-        assert!(matcher.matches("pw unlock", &env(&[], false)));
-        assert!(!matcher.matches("safari", &env(&[], false)));
-        assert!(matcher.matches("safari", &env(&[], true)));
-        assert!(!matcher.matches("OTP please", &env(&[], false)));
+        assert!(!vault.matches("otp", &env(&[], false)));
+        assert!(vault.matches("otp", &env(&[], true)));
+        assert!(vault.matches("pw", &env(&[], true)));
+        assert!(!vault.matches("pwd", &env(&[], true)));
+        assert!(!vault.matches("safari", &env(&[], true)));
+        assert!(!vault.matches("OTP please", &env(&[], true)));
+
+        let context_only = GlobalMatchManifest {
+            require_context: vec!["directory".into(), "window".into()],
+            ..GlobalMatchManifest::default()
+        };
+        let active_env = MatchEnv {
+            active_dir: Some(Path::new("/tmp")),
+            selected_files: &[],
+            browser: false,
+            window: true,
+        };
+        assert!(context_only.matches("any", &active_env));
+        assert!(!context_only.matches("any", &blank));
     }
 
     #[test]
-    fn exact_keywords_do_not_match_substrings_and_hex_is_whole_query() {
+    fn active_browser_and_selection_do_not_wake_heavy_plugins_on_unrelated_keystrokes() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+        let records = discover_plugins(&[root]);
+        let files = vec![
+            PathBuf::from("/tmp/doc.pdf"),
+            PathBuf::from("/tmp/photo.png"),
+            PathBuf::from("/tmp/cert.pem"),
+            PathBuf::from("/tmp/archive.zip"),
+        ];
+        let rich_env = MatchEnv {
+            active_dir: Some(Path::new("/tmp")),
+            selected_files: &files,
+            browser: true,
+            window: true,
+        };
+        let gated = [
+            "bitwarden",
+            "totp-vault",
+            "archive-compress",
+            "hash-tools",
+            "image-tools",
+            "pdf-tools",
+            "ocr-qr",
+            "jwt-cert",
+        ];
+        for query in ["s", "safari", "spark nomatch xyzzy!", "pwd", "pwsh", "pwc"] {
+            let awake: Vec<_> = records
+                .iter()
+                .filter(|record| record.manifest.global)
+                .filter(|record| {
+                    record
+                        .manifest
+                        .global_match
+                        .as_ref()
+                        .is_some_and(|matcher| matcher.matches(query, &rich_env))
+                })
+                .map(|record| record.manifest.id.as_str())
+                .collect();
+            assert!(
+                awake.iter().all(|id| !gated.contains(id)),
+                "query `{query}` unexpectedly woke {awake:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn exact_keywords_hex_and_word_boundaries_hold() {
         let matcher = GlobalMatchManifest {
             exact_keywords: vec!["top".into(), "cpu".into(), "进程".into()],
-            keywords: vec!["port".into()],
+            keywords: vec!["port".into(), "dark".into(), "wi-fi".into(), "左半".into()],
             hex_lengths: vec![32, 40, 64, 128],
             base64_min_len: Some(16),
             ..GlobalMatchManifest::default()
@@ -308,22 +370,12 @@ mod tests {
         assert!(!matcher.matches("top cpu", &blank));
         assert!(matcher.matches("port 3000", &blank));
         assert!(!matcher.matches("portrait", &blank));
-        assert!(matcher.matches(&"ab".repeat(16), &blank));
-        assert!(!matcher.matches("sha256", &blank));
-        assert!(matcher.matches(&"QQ==".repeat(4), &blank));
-    }
-
-    #[test]
-    fn ascii_keywords_are_words_and_phrases_are_substrings() {
-        let matcher = GlobalMatchManifest {
-            keywords: vec!["dark".into(), "wi-fi".into(), "左半".into()],
-            ..GlobalMatchManifest::default()
-        };
-        let blank = env(&[], false);
         assert!(matcher.matches("dark mode", &blank));
         assert!(!matcher.matches("darkmode", &blank));
         assert!(matcher.matches("toggle wi-fi now", &blank));
         assert!(matcher.matches("窗口左半", &blank));
-        assert!(!matcher.matches("safari", &blank));
+        assert!(matcher.matches(&"ab".repeat(16), &blank));
+        assert!(!matcher.matches("sha256", &blank));
+        assert!(matcher.matches(&"QQ==".repeat(4), &blank));
     }
 }

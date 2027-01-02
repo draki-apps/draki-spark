@@ -27,6 +27,7 @@ allowed_commands = [
   "cmd",
 ]
 max_memory_mb = 64
+
 [global_match]
 exact_keywords = ["k8s", "kube", "kubectl", "kubernetes", "pods", "pod"]
 
@@ -43,9 +44,3 @@ modes = [
   { id = "namespaces", label = "Namespaces" },
   { id = "port-forward", label = "Port Forward" },
 ]
-
-[[provides.context_actions]]
-id = "pods"
-label = "List Pods"
-targets = []
-action_id = "pods"

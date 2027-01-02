@@ -54,6 +54,8 @@ wasmtime::component::bindgen!({
 });
 
 const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+const EXECUTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const INTERACTIVE_EXECUTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 const EPOCH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const MAX_HTTP_BODY: usize = 1024 * 1024;
 

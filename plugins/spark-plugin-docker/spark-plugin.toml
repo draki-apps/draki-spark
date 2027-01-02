@@ -27,6 +27,7 @@ allowed_commands = [
   "cmd",
 ]
 max_memory_mb = 64
+
 [global_match]
 exact_keywords = ["docker", "podman", "containers", "container", "容器", "镜像"]
 
@@ -41,9 +42,3 @@ modes = [
   { id = "containers", label = "Containers" },
   { id = "images", label = "Images" },
 ]
-
-[[provides.context_actions]]
-id = "containers"
-label = "Show Containers"
-targets = []
-action_id = "containers"

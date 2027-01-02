@@ -74,7 +74,7 @@ fn input(trigger: Option<&str>, terms: &str) -> QueryInput {
 }
 
 #[test]
-fn writes_png_for_urls_and_keeps_preview_inline() {
+fn writes_png_for_urls_and_primary_action_saves_cleanly() {
     assert_eq!(
         looks_like_url("www.example.com/a").as_deref(),
         Some("https://www.example.com/a")
@@ -88,25 +88,41 @@ fn writes_png_for_urls_and_keeps_preview_inline() {
     let items = query_with(&host, &input(Some("qr"), "")).unwrap();
     assert_eq!(items[0].badge.as_deref(), Some("Active Tab"));
     assert_eq!(items[0].primary_action.kind, ActionKind::PluginExecute);
-    assert_eq!(items[0].primary_action.id, "preview");
+    assert_eq!(items[0].primary_action.id, "save-desktop");
     let path = items[0].path.clone().unwrap();
     assert!(path.starts_with("/cache/spark/qr/"));
     assert!(host.files.borrow()[&path].starts_with(PNG_SIG));
-    let outcome = execute_with(&host, "preview", &path).unwrap();
-    assert!(!outcome.close_launcher);
+
+    let outcome = execute_with(
+        &host,
+        &items[0].primary_action.id,
+        &items[0].primary_action.target,
+    )
+    .unwrap();
+    assert!(outcome.close_launcher);
     assert_eq!(
         outcome.toast.as_deref(),
-        Some("Scan QR code in preview pane")
+        Some("Saved Spark QR.png to Desktop")
     );
+    assert!(host.files.borrow()["/desk/Spark QR.png"].starts_with(PNG_SIG));
+
+    // Context action invoked directly with a URL encodes and saves without pre-cached PNG.
+    let direct = execute_with(&host, "save-desktop", "https://example.com/next").unwrap();
+    assert!(direct.close_launcher);
+    assert_eq!(
+        direct.toast.as_deref(),
+        Some("Saved Spark QR (2).png to Desktop")
+    );
+    assert!(host.files.borrow()["/desk/Spark QR (2).png"].starts_with(PNG_SIG));
 }
 
 #[test]
-fn chinese_command_and_desktop_save() {
+fn chinese_command_ascii_copy_and_missing_desktop_fallback() {
     let host = Host {
         files: RefCell::new(HashMap::new()),
         browser_url: None,
         browser_title: None,
-        desktop: Some("/desk".into()),
+        desktop: None,
     };
     let items = query_with(&host, &input(None, "二维码 hello")).unwrap();
     assert_eq!(items[0].badge.as_deref(), Some("Text"));
@@ -114,10 +130,22 @@ fn chinese_command_and_desktop_save() {
         items[0]
             .secondary_actions
             .iter()
-            .any(|action| action.id == "copy-text")
+            .any(|action| action.id == "copy-text" && action.target == "hello")
+    );
+    assert!(
+        items[0]
+            .secondary_actions
+            .iter()
+            .any(|action| action.id == "copy-qr" && !action.target.is_empty())
     );
     let path = items[0].path.clone().unwrap();
-    let saved = execute_with(&host, "save-desktop", &path).unwrap();
-    assert!(saved.close_launcher);
-    assert!(host.files.borrow().contains_key("/desk/Spark QR.png"));
+    let fallback = execute_with(&host, "save-desktop", &path).unwrap();
+    assert!(fallback.close_launcher);
+    assert_eq!(fallback.copy_text.as_deref(), Some(path.as_str()));
+
+    let preview_url = execute_with(&host, "preview", "https://example.com").unwrap();
+    assert_eq!(
+        preview_url.replace_query.as_deref(),
+        Some("qr https://example.com")
+    );
 }

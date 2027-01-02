@@ -70,8 +70,9 @@ pub fn parse_otpauth(uri: &str) -> Result<Account, String> {
     }
     decode_base32(&secret)?;
     let domains = infer_domains(&issuer);
+    let id = account_id(&issuer, &account);
     Ok(Account {
-        id: format!("acct-{}", secret.len()),
+        id,
         issuer,
         account,
         domains,
@@ -80,6 +81,20 @@ pub fn parse_otpauth(uri: &str) -> Result<Account, String> {
         period,
         algorithm,
     })
+}
+
+fn account_id(issuer: &str, account: &str) -> String {
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in issuer
+        .to_ascii_lowercase()
+        .bytes()
+        .chain(std::iter::once(b':'))
+        .chain(account.to_ascii_lowercase().bytes())
+    {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("acct-{hash:016x}")
 }
 
 pub fn current_code(account: &Account, now_secs: u64) -> Result<(String, u64), String> {

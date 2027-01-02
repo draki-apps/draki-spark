@@ -30,7 +30,7 @@ pub fn query_with(host: &impl HostApi, input: &QueryInput) -> Result<Vec<ResultI
         if rest.is_empty() {
             browser_url(host)
         } else {
-            Some(rest.to_owned())
+            Some(rest)
         }
     } else {
         looks_like_url(text)
@@ -70,15 +70,8 @@ pub fn execute_with(
         return Err("cancelled".to_owned());
     }
     match action_id {
-        "preview" => Ok(ActionOutcome {
-            close_launcher: false,
-            toast: Some("Scan QR code in preview pane".into()),
-            copy_text: None,
-            open_url: None,
-            replace_query: None,
-            refresh_results: false,
-        }),
         "save-desktop" => save_desktop(host, payload),
+        "preview" => preview_or_save(host, payload),
         other => Err(format!("unsupported qr action `{other}`")),
     }
 }
@@ -120,7 +113,10 @@ fn render_item(host: &impl HostApi, content: &str, active_tab: bool) -> Result<R
     Ok(ResultItem {
         id: format!("qr-code:{:016x}", cache_key(content)),
         title,
-        subtitle: format!("{} · Scan directly in preview pane", truncate(content, 140)),
+        subtitle: format!(
+            "{} · Press ↩ to save PNG to Desktop",
+            truncate(content, 140)
+        ),
         icon_key: "qrcode".into(),
         badge: Some(badge.into()),
         path: Some(path.clone()),
@@ -131,7 +127,7 @@ fn render_item(host: &impl HostApi, content: &str, active_tab: bool) -> Result<R
         )),
         autocomplete: None,
         score: if active_tab { 1_600 } else { 1_250 },
-        primary_action: action_exec("preview", "Preview", path.clone()),
+        primary_action: action_exec("save-desktop", "Save QR to Desktop", path.clone()),
         secondary_actions: vec![
             item_action(
                 "copy-text",
@@ -140,7 +136,13 @@ fn render_item(host: &impl HostApi, content: &str, active_tab: bool) -> Result<R
                 ActionKind::CopyText,
                 content,
             ),
-            action_exec("save-desktop", "Save QR to Desktop", path.clone()),
+            item_action(
+                "copy-qr",
+                "Copy ASCII QR",
+                "⇧⌘C",
+                ActionKind::CopyText,
+                ascii,
+            ),
             action_reveal("reveal", path.clone()),
             action_open_path("open-external", path),
         ],
@@ -148,15 +150,68 @@ fn render_item(host: &impl HostApi, content: &str, active_tab: bool) -> Result<R
     })
 }
 
-fn save_desktop(host: &impl HostApi, payload: &str) -> Result<ActionOutcome, String> {
-    let bytes = host.fs_read_bytes(payload.trim())?;
-    if !bytes.starts_with(PNG_SIG) {
-        return Err("qr image is not a PNG".into());
+fn preview_or_save(host: &impl HostApi, payload: &str) -> Result<ActionOutcome, String> {
+    let trimmed = payload.trim();
+    if !trimmed.is_empty() && host.fs_read_bytes(trimmed).is_ok() {
+        return save_desktop(host, trimmed);
     }
+    let target = if trimmed.is_empty() {
+        browser_url(host).unwrap_or_default()
+    } else {
+        trimmed.to_owned()
+    };
+    if target.is_empty() {
+        return Err("enter a URL or text to generate a QR code".into());
+    }
+    Ok(ActionOutcome {
+        close_launcher: false,
+        toast: None,
+        copy_text: None,
+        open_url: None,
+        replace_query: Some(format!("qr {target}")),
+        refresh_results: false,
+    })
+}
+
+fn save_desktop(host: &impl HostApi, payload: &str) -> Result<ActionOutcome, String> {
+    let trimmed = payload.trim();
+    let bytes = match host.fs_read_bytes(trimmed) {
+        Ok(existing) if existing.starts_with(PNG_SIG) => existing,
+        Ok(_) => return Err("qr image is not a PNG".into()),
+        Err(_) => {
+            let content = if trimmed.is_empty() {
+                browser_url(host)
+                    .ok_or_else(|| "enter a URL or text to generate a QR code".to_owned())?
+            } else {
+                trimmed.to_owned()
+            };
+            if content.len() > MAX_QR_BYTES {
+                return Err(format!(
+                    "{} bytes is over the {MAX_QR_BYTES}-byte scan limit",
+                    content.len()
+                ));
+            }
+            let code =
+                qrcode::QrCode::new(content.as_bytes()).map_err(|_| "encode qr".to_owned())?;
+            render_png(&code)
+        }
+    };
     let context = host.get_context()?;
-    let desktop = context
-        .desktop_dir
-        .ok_or_else(|| "desktop is unavailable".to_owned())?;
+    let Some(desktop) = context.desktop_dir.filter(|dir| !dir.trim().is_empty()) else {
+        let fallback_copy = if trimmed.is_empty() {
+            browser_url(host).unwrap_or_default()
+        } else {
+            trimmed.to_owned()
+        };
+        return Ok(ActionOutcome {
+            close_launcher: true,
+            toast: Some("Copied QR path (Desktop folder unavailable)".into()),
+            copy_text: Some(fallback_copy),
+            open_url: None,
+            replace_query: None,
+            refresh_results: false,
+        });
+    };
     let desktop = desktop.trim_end_matches(['/', '\\']);
     let mut dest = format!("{desktop}/Spark QR.png");
     if host.fs_stat(&dest).map(|stat| stat.exists).unwrap_or(false) {

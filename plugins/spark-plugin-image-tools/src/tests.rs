@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use image::{Rgb, RgbImage};
-use spark_plugin_guest::{ActiveContext, FsStat, HostApi};
+use spark_plugin_guest::{ActiveContext, FsStat, HostApi, QueryInput};
 
+use super::guest::{execute_with, query_with};
 use super::limits::validate_dimensions;
 use super::ops::{ScanMode, encode_image, scan_document};
 use super::pdf::{PdfPage, build_pdf};
@@ -10,6 +11,7 @@ use super::warp::rectify;
 
 struct MemHost {
     files: HashMap<String, Vec<u8>>,
+    selected: Vec<String>,
 }
 
 impl HostApi for MemHost {
@@ -47,7 +49,7 @@ impl HostApi for MemHost {
         Ok(ActiveContext {
             os: "macos".into(),
             active_dir: Some("/work".into()),
-            selected_files: vec!["/work/page.png".into()],
+            selected_files: self.selected.clone(),
             frontmost_app: None,
             frontmost_bundle_id: None,
             frontmost_pid: None,
@@ -59,6 +61,15 @@ impl HostApi for MemHost {
             home_dir: None,
             desktop_dir: None,
         })
+    }
+}
+
+fn input(trigger: Option<&str>, terms: &str) -> QueryInput {
+    QueryInput {
+        raw_query: terms.into(),
+        trigger: trigger.map(str::to_owned),
+        terms: terms.into(),
+        limit: 20,
     }
 }
 
@@ -91,9 +102,59 @@ fn red_seal_is_desaturated_and_pdf_is_version_14() {
 fn oversized_png_header_never_reaches_decode_output() {
     let host = MemHost {
         files: HashMap::from([("/work/huge.png".into(), vec![0; 32])]),
+        selected: vec!["/work/huge.png".into()],
     };
     let err = super::guest::load_limited(&host, std::path::Path::new("/work/huge.png"));
     assert!(err.is_err());
     let page = RgbImage::from_pixel(8, 8, Rgb([255, 255, 255]));
     let _ = rectify(&page);
+}
+
+#[test]
+fn filters_query_terms_and_renders_clear_empty_states() {
+    let empty_host = MemHost {
+        files: HashMap::new(),
+        selected: Vec::new(),
+    };
+    assert!(
+        query_with(&empty_host, &input(None, "webp"))
+            .unwrap()
+            .is_empty()
+    );
+    let empty_triggered = query_with(&empty_host, &input(Some("img"), "")).unwrap();
+    assert_eq!(empty_triggered.len(), 1);
+    assert_eq!(empty_triggered[0].id, "image-tools:empty-selection");
+    assert!(
+        execute_with(&empty_host, "hint", "")
+            .unwrap()
+            .toast
+            .is_some()
+    );
+
+    let unsupported_host = MemHost {
+        files: HashMap::new(),
+        selected: vec!["/work/photo.heic".into()],
+    };
+    let unsupported = query_with(&unsupported_host, &input(Some("img"), "")).unwrap();
+    assert_eq!(unsupported.len(), 1);
+    assert_eq!(unsupported[0].id, "image-tools:unsupported-selection");
+
+    let active_host = MemHost {
+        files: HashMap::new(),
+        selected: vec!["/work/page.png".into()],
+    };
+    let all = query_with(&active_host, &input(Some("img"), "")).unwrap();
+    assert_eq!(all.len(), 9);
+
+    let webp_only = query_with(&active_host, &input(Some("img"), "webp")).unwrap();
+    assert!(!webp_only.is_empty());
+    assert_eq!(webp_only[0].id, "image-tools:to_webp");
+
+    let chinese_pdf = query_with(&active_host, &input(None, "转pdf")).unwrap();
+    assert!(!chinese_pdf.is_empty());
+    assert_eq!(chinese_pdf[0].id, "image-tools:to_pdf");
+
+    let unmatched = query_with(&active_host, &input(Some("img"), "zzz-no-such-op")).unwrap();
+    assert_eq!(unmatched.len(), 1);
+    assert_eq!(unmatched[0].id, "image-tools:no-match");
 }

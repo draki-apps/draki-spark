@@ -11,7 +11,17 @@ debounce_ms = 80
 global = true
 
 [permissions]
-capabilities = ["context:read", "exec"]
+capabilities = ["context:read", "fs:read", "exec"]
+allowed_paths = [
+  "/Applications",
+  "/System/Applications",
+  "/usr",
+  "/bin",
+  "/sbin",
+  "/opt",
+  "~",
+  "$LOCALAPPDATA",
+]
 allowed_commands = [
   "ps",
   "kill",
@@ -24,6 +34,7 @@ allowed_commands = [
   "powershell",
 ]
 max_memory_mb = 64
+
 [global_match]
 exact_keywords = [
   "top",
@@ -47,9 +58,3 @@ tab_order = 10
 [views]
 default = "cpu"
 modes = [{ id = "cpu", label = "CPU" }, { id = "memory", label = "Memory" }]
-
-[[provides.context_actions]]
-id = "sort-cpu"
-label = "Sort by CPU"
-targets = []
-action_id = "sort-cpu"
