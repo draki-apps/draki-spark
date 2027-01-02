@@ -48,16 +48,39 @@ fn config_reload_preserves_pin_toast_across_full_lifecycle() {
     state.apply_search_snapshot(post_reload);
     assert_eq!(state.status_toast, "Post-reload hint");
 
-    // A new query superseding an unapplied reload clears `preserve_toast_on_reload` and replaces prior toast.
-    drop(state.do_reload_host_config());
+    // A new query superseding an unapplied reload clears `preserve_toast_on_reload`, drops the
+    // superseded reload snapshot out of order, and updates `status_toast` from the new search.
+    let mut unapplied_reload = poll_search(state.do_reload_host_config());
     assert!(state.internal.preserve_toast_on_reload);
+    assert!(!unapplied_reload.stale && unapplied_reload.generation > 0);
+    unapplied_reload.status_hint = "Stale reload hint".to_string();
+
     state.vim_normal = false;
     let mut superseded = poll_search(state.set_query("work".into()));
     assert!(!state.internal.preserve_toast_on_reload);
+    assert!(!state.status_toast.is_empty());
     assert_ne!(state.status_toast, "Post-reload hint");
+    assert!(superseded.generation > unapplied_reload.generation);
+    let tier1_work_toast = state.status_toast.clone();
+
+    state.apply_search_snapshot(unapplied_reload);
+    assert_eq!(state.status_toast, tier1_work_toast);
+
     superseded.status_hint = "Superseded query hint".to_string();
     state.apply_search_snapshot(superseded);
     assert_eq!(state.status_toast, "Superseded query hint");
+
+    // A Tier-2-only query (`instant == None`) superseding a reload clears `status_toast` immediately.
+    drop(state.do_reload_host_config());
+    assert!(state.internal.preserve_toast_on_reload);
+    let cb_future = state.set_query("cb ".into());
+    assert!(!state.internal.preserve_toast_on_reload);
+    assert!(state.status_toast.is_empty());
+    assert!(state.searching);
+    let mut cb_snap = poll_search(cb_future);
+    cb_snap.status_hint = "Clipboard query hint".to_string();
+    state.apply_search_snapshot(cb_snap);
+    assert_eq!(state.status_toast, "Clipboard query hint");
 
     // Reloading with an empty status_toast must NOT suppress the reload snapshot's status_hint.
     state.status_toast.clear();
@@ -121,8 +144,21 @@ fn superseded_resolved_snapshot_does_not_leak_live_grep_flags_into_input() {
     assert_eq!(needle_snap.query, expected_needle_engine);
     needle_snap.status_hint = "latest needle hint".to_string();
 
-    // Out-of-order application of bare_rg_snap must be dropped as superseded.
-    state.apply_search_snapshot(bare_rg_snap);
+    // Out-of-order delivery through `do_apply_search_results` must drop `bare_rg_snap` as
+    // superseded AND short-circuit before `maybe_load_selected_preview(false)`.
+    let sample_file = dir.path().join("sample.rs");
+    std::fs::write(&sample_file, b"fn AlphaNeedle() {}\n").unwrap();
+    state.selected_path = sample_file.display().to_string();
+    state.selected_can_preview = true;
+    state.preview_open = false;
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let superseded_preview = rt.block_on(state.do_apply_search_results(bare_rg_snap));
+    assert!(superseded_preview.stale);
+    assert!(!state.preview_open && !state.preview_loading);
     assert_eq!(state.query, "rg AlphaNeedle");
     assert_eq!(state.query_input, "AlphaNeedle");
     assert_eq!(state.context_path_pill, expected_dir);
@@ -184,16 +220,33 @@ fn generation_supersede_covers_flag_toggle_buffer_marks_and_synthetic() {
     assert!(!mk_snap.stale && mk_snap.generation > buf_snap.generation);
     mk_snap.status_hint = "stale mk hint".to_string();
 
-    // Clearing to empty query paints Tier-1 immediately and supersedes mk_snap;
-    // delivering superseded buf_snap / mk_snap clears any pending `searching` flag without leaking stale hints.
+    // Superseding `buf ` / `mk ` with an in-flight Tier-2 query keeps `searching == true` when
+    // superseded `buf_snap` arrives, then clears `searching` only when `cb_snap` resolves.
+    let cb_future = state.set_query("cb ".into());
+    assert!(state.searching);
+    assert!(state.status_toast.is_empty());
+    state.apply_search_snapshot(buf_snap);
+    assert!(state.searching);
+    assert_eq!(state.trigger_kind, "clipboard");
+    assert!(state.status_toast.is_empty());
+
+    let mut cb_snap = poll_search(cb_future);
+    cb_snap.status_hint = "latest cb hint".to_string();
+    state.apply_search_snapshot(cb_snap);
+    assert!(!state.searching);
+    assert_eq!(state.status_toast, "latest cb hint");
+
+    // Clearing to empty query paints Tier-1 synchronously (`!searching`) and supersedes `mk_snap`
+    // without leaking stale hints or trigger chrome.
     drop(state.set_query(String::new()));
     assert!(state.query.is_empty() && !state.searching);
+    assert_eq!(state.trigger_kind, "none");
     let tier1_empty_toast = state.status_toast.clone();
-    state.searching = true;
-    state.apply_search_snapshot(buf_snap);
-    assert!(!state.searching);
-    assert_eq!(state.status_toast, tier1_empty_toast);
+    assert!(!tier1_empty_toast.is_empty());
+
     state.apply_search_snapshot(mk_snap);
+    assert!(!state.searching);
+    assert_eq!(state.trigger_kind, "none");
     assert_eq!(state.status_toast, tier1_empty_toast);
 
     // Synthetic snapshot (`generation == 0`) still applies even after real generations ran.

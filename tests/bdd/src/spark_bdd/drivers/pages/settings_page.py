@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from spark_bdd import config
 from spark_bdd.devtools_client import DevToolsError, LiveNode
 
+from ._settings_webdav import SettingsWebDavMixin
 from .base_page import BasePage
 
 if TYPE_CHECKING:
@@ -51,7 +52,7 @@ _STATUS_LABELS: dict[str, str] = {
 }
 
 
-class SettingsWindowPage(BasePage):
+class SettingsWindowPage(SettingsWebDavMixin, BasePage):
     """High-level interactions and assertions for the secondary Spark Settings window."""
 
     def __init__(self, app: SparkAppDriver) -> None:
@@ -79,6 +80,8 @@ class SettingsWindowPage(BasePage):
             self.wait_for_node("spark-theme-dark")
         elif test_id == "spark-tab-help":
             self.wait_for_node("spark-help-viewer")
+        elif test_id == "spark-tab-sync":
+            self.wait_for_node("webdav-url")
 
     def set_theme(self, mode: str) -> None:
         test_id = _THEME_TEST_IDS.get(mode.strip().lower())
@@ -247,85 +250,12 @@ class SettingsWindowPage(BasePage):
                 )
         return rows
 
-    def configure_webdav(
-        self,
-        url: str,
-        user: str,
-        password: str,
-        *,
-        remote_path: str | None = None,
-        save: bool = True,
-    ) -> None:
-        self.select_tab("sync")
-        self._fill_input_by_id("webdav-url", url)
-        self._fill_input_by_id("webdav-user", user)
-        self._fill_input_by_id("webdav-password", password)
-        if remote_path is not None:
-            self._fill_input_by_id("webdav-path", remote_path)
-        if save:
-            self._click_button_text(("Save", "保存"))
-
-    def push_webdav(self) -> None:
-        self._click_button_text(("Push Now", "立即推送"))
-
-    def pull_webdav(self) -> None:
-        self._click_button_text(("Pull & Restore", "拉取并恢复"))
-
     def close(self) -> None:
         try:
             self.client.close_window("settings", await_frame=True)
         except DevToolsError:
             self.press_key("escape")
         self.wait_closed(timeout=config.UI_TIMEOUT)
-
-    def _fill_input_by_id(self, input_id: str, value: str) -> None:
-        try:
-            self.client.type_into(input_id, value, clear=True, window_label="settings", await_frame=True)
-            return
-        except DevToolsError:
-            pass
-        self.client.focus_input(input_id, window_label="settings", await_frame=True)
-        self.press_shortcut(self.platform.select_all_combo)
-        self.press_key("backspace")
-        if value:
-            self.client.insert_text(value, window_label="settings", await_frame=True)
-
-    def _click_button_text(self, labels: tuple[str, ...]) -> None:
-        match = self._button_by_text(labels)
-        if match is None:
-            raise AssertionError(f"No visible settings button matching {labels!r}")
-        scroll_area = next(
-            (node for node in self.visible_nodes() if (node.tag or "") == "ScrollArea"),
-            None,
-        )
-        if scroll_area is not None:
-            top = scroll_area.y + 10.0
-            bottom = scroll_area.y + scroll_area.height - 10.0
-            win = self.app.window_geometry(self.window_label)
-            for _ in range(80):
-                if top <= match.center[1] <= bottom:
-                    break
-                clicks = 1 if match.center[1] > bottom else -1
-                self.platform.scroll(
-                    scroll_area.center[0],
-                    scroll_area.center[1],
-                    clicks=clicks,
-                    win=win,
-                    client=self.client,
-                )
-                refreshed = self._button_by_text(labels)
-                if refreshed is None:
-                    raise AssertionError(f"No visible settings button matching {labels!r}")
-                match = refreshed
-            else:
-                raise AssertionError(f"Could not scroll settings button matching {labels!r} into view")
-        self.click_node_center(match)
-
-    def _button_by_text(self, labels: tuple[str, ...]) -> LiveNode | None:
-        return next(
-            (node for node in self.visible_nodes() if node.text and node.text.strip() in labels),
-            None,
-        )
 
     def _nearest_plugin_toggle(self, *, y_pos: float, min_x: float, max_dy: float = 28.0) -> LiveNode:
         matches = [

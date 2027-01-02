@@ -218,7 +218,25 @@ fn clipboard_png_preview_keeps_the_image_and_ocr_text() {
     assert_eq!(state.preview_image_path, path);
     assert_eq!(state.preview_kind, "image");
     assert_eq!(state.preview_markdown, "Hello Spark");
-    assert!(state.can_quick_look);
+    assert_eq!(state.can_quick_look, cfg!(target_os = "macos"));
+    assert!(preview_sync::quick_look_supported_on_os(
+        "macos", true, true
+    ));
+    assert!(!preview_sync::quick_look_supported_on_os(
+        "macos", false, true
+    ));
+    assert!(!preview_sync::quick_look_supported_on_os(
+        "macos", true, false
+    ));
+    assert!(!preview_sync::quick_look_supported_on_os(
+        "linux", true, true
+    ));
+    assert!(!preview_sync::quick_look_supported_on_os(
+        "windows", true, true
+    ));
+
+    state.clear_preview();
+    assert!(!state.can_quick_look);
 }
 
 #[test]
@@ -233,17 +251,40 @@ fn quick_look_selected_ignores_non_files_and_emits_real_files() {
     assert!(crate::runtime_bridge::take_quick_look_log().is_empty());
 
     let root = TestTemp::new("spark-ql-page");
+    let file = root.path().join("notes.txt");
+    let previewed = root.path().join("previewed.md");
+    std::fs::write(&file, b"hi").unwrap();
+    std::fs::write(&previewed, b"# doc").unwrap();
+    let canonical_file = file.canonicalize().unwrap().to_string_lossy().into_owned();
+    let canonical_previewed = previewed
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    // Closed preview must ignore a stale `preview_path` when a folder is selected.
     state.selected_kind = "folder".to_string();
     state.selected_path = root.path().to_string_lossy().into_owned();
+    state.preview_open = false;
+    state.preview_path = previewed.to_string_lossy().into_owned();
     state.quick_look_selected();
     assert!(crate::runtime_bridge::take_quick_look_log().is_empty());
 
-    let file = root.path().join("notes.txt");
-    std::fs::write(&file, b"hi").unwrap();
+    // Open preview overrides the selected folder with `preview_path`.
+    state.preview_open = true;
+    state.quick_look_selected();
+    assert_eq!(
+        crate::runtime_bridge::take_quick_look_log(),
+        vec![canonical_previewed]
+    );
+
+    // Closed preview falls back to `selected_path` when a real file is selected.
+    state.preview_open = false;
     state.selected_kind = "file".to_string();
     state.selected_path = file.to_string_lossy().into_owned();
     state.quick_look_selected();
-    let logged = crate::runtime_bridge::take_quick_look_log();
-    assert_eq!(logged.len(), 1);
-    assert!(logged[0].ends_with("notes.txt"));
+    assert_eq!(
+        crate::runtime_bridge::take_quick_look_log(),
+        vec![canonical_file]
+    );
 }
