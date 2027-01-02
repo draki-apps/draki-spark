@@ -353,6 +353,7 @@ impl SparkRuntime {
         query: &str,
         resp: QueryResponse,
     ) -> SearchSnapshot {
+        let resp = super::notes_host::augment_notes_response(query, resp);
         let buffer_count = lock_mutex(&self.file_buffer).len();
         let web_on = self.engine.is_core_plugin_enabled("web-search");
         let trigger = trigger_from_badge(query, resp.trigger_badge.as_ref(), web_on);

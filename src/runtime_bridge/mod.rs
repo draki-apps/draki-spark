@@ -27,6 +27,9 @@ mod search_debounce;
 #[path = "../settings_host/mod.rs"]
 mod settings_host;
 
+#[path = "../notes_host/mod.rs"]
+mod notes_host;
+
 pub(in crate::runtime_bridge) use search_debounce::{
     commit_after_debounce, debounce_delay_for_query, supersede_debounce,
 };
@@ -125,6 +128,22 @@ pub use settings_host::{
 };
 #[allow(unused_imports)]
 pub(crate) use settings_host::{load_autostart_view_with, set_autostart_enabled_with};
+
+#[cfg(test)]
+pub(crate) use notes_host::{
+    HermeticClipboardGuard, read_hermetic_clipboard, reset_notes_sync_runtime_for_test,
+};
+#[allow(unused_imports)]
+pub use notes_host::{
+    NOTES_AUTOSAVE_DEBOUNCE, NOTES_HOST_PLUGIN_ID, NOTES_WINDOW_LABEL, NOTES_WINDOW_ROUTE,
+    NotesOpenTarget, NotesSaveFuture, NotesSaveOutcome, NotesSyncFeedback, NotesSyncFuture,
+    NotesSyncSnapshot, active_notes_config_dir, active_notes_store, augment_notes_response,
+    close_notes, current_notes_sync_snapshot, execute_launcher_notes_action, format_date_ymd_utc,
+    notes_always_on_top, notes_open_options, notify_notes_mutated, open_external_url, open_notes,
+    open_notes_with_target, open_settings_sync_tab, save_note_now,
+    schedule_debounced_note_save_async, set_notes_always_on_top, stage_notes_open_target,
+    sync_notes_now_async, take_notes_open_target, today_date_ymd,
+};
 
 #[cfg(test)]
 mod tests_grep_preview;

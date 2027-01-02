@@ -249,6 +249,14 @@ impl SparkRuntime {
                 } else if plugin_id == spark_core::ClipboardStore::PLUGIN_ID {
                     self.execute_clipboard_action(query, item_id, action_id, payload)
                         .await
+                } else if plugin_id == super::notes_host::NOTES_HOST_PLUGIN_ID {
+                    super::notes_host::execute_launcher_notes_action(
+                        query,
+                        item_id,
+                        action_id,
+                        payload,
+                        &self.engine,
+                    )
                 } else if plugin_id == "snippets" && action_id == "fill" {
                     self.snippet_fill_feedback(payload)
                 } else {

@@ -62,6 +62,9 @@ impl TrayEventListener for LauncherTray {
             TrayEvent::MenuItemClicked { id } if id == "clipboard" => {
                 runtime_bridge::summon_with_trigger("cb ")
             }
+            TrayEvent::MenuItemClicked { id } if id == "notes" => {
+                runtime_bridge::open_notes();
+            }
             TrayEvent::MenuItemClicked { id } if id == "settings" || id == "updates" => {
                 runtime_bridge::open_settings();
             }
@@ -242,6 +245,11 @@ fn tray_menu_items(zh: bool) -> Vec<TrayMenuItem> {
             enabled: true,
         },
         TrayMenuItem::Action {
+            id: "notes".to_string(),
+            label: label("Quick Notes…", "速记便签…"),
+            enabled: true,
+        },
+        TrayMenuItem::Action {
             id: "settings".to_string(),
             label: label("Settings…", "设置…"),
             enabled: true,
@@ -291,6 +299,7 @@ mod tray_tests {
             &[
                 Some(("show", "Show Spark")),
                 Some(("clipboard", "Clipboard History")),
+                Some(("notes", "Quick Notes…")),
                 Some(("settings", "Settings…")),
                 Some(("updates", "Check for Updates…")),
                 None,
@@ -302,11 +311,43 @@ mod tray_tests {
             &[
                 Some(("show", "显示 Spark")),
                 Some(("clipboard", "剪贴板历史")),
+                Some(("notes", "速记便签…")),
                 Some(("settings", "设置…")),
                 Some(("updates", "检查更新…")),
                 None,
                 Some(("quit", "退出 Spark")),
             ],
         );
+    }
+
+    #[test]
+    fn tray_notes_click_dispatches_open_notes_and_ignores_unknown_menu_ids() {
+        let _guard = runtime_bridge::launcher_test_guard();
+        let _vis = runtime_bridge::LauncherVisibilityGuard::set(true);
+        runtime_bridge::stage_notes_open_target(runtime_bridge::NotesOpenTarget::NoteId(
+            "stale.md".to_string(),
+        ));
+
+        LauncherTray.on_tray_event(&TrayEvent::RightClick);
+        LauncherTray.on_tray_event(&TrayEvent::MenuItemClicked {
+            id: "unknown-item".to_string(),
+        });
+        assert!(runtime_bridge::launcher_is_visible());
+        assert_eq!(
+            runtime_bridge::take_notes_open_target(),
+            runtime_bridge::NotesOpenTarget::NoteId("stale.md".to_string())
+        );
+
+        runtime_bridge::stage_notes_open_target(runtime_bridge::NotesOpenTarget::DailyToday);
+        LauncherTray.on_tray_event(&TrayEvent::MenuItemClicked {
+            id: "notes".to_string(),
+        });
+        assert_eq!(
+            runtime_bridge::take_notes_open_target(),
+            runtime_bridge::NotesOpenTarget::Default
+        );
+        let expect_visible =
+            session_mode::SessionPolicy::from_env().keep_launcher_open_with_settings;
+        assert_eq!(runtime_bridge::launcher_is_visible(), expect_visible);
     }
 }
