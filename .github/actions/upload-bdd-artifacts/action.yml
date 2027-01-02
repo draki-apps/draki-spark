@@ -6,7 +6,7 @@ inputs:
     description: Platform/shard suffix for artifact names (e.g. linux-core_search, macos, windows).
     required: true
   job-status:
-    description: Current job status (pass ${{ job.status }}).
+    description: Current job status from the caller workflow (e.g. success or failure).
     required: true
 
 runs:
@@ -28,7 +28,7 @@ runs:
           tests/bdd/ci-artifacts/failure_*.png
 
     - name: Upload failure DevTools traces
-      if: ${{ inputs.job-status == 'failure' }}
+      if: ${{ always() && inputs.job-status == 'failure' }}
       uses: actions/upload-artifact@v7
       with:
         name: bdd-traces-${{ inputs.label }}

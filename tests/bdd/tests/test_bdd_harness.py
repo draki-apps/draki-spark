@@ -9,6 +9,12 @@ from unittest.mock import patch
 
 from spark_bdd import config
 from spark_bdd.artifacts import ScenarioArtifacts, ScenarioRecord, generate_review_html, scenario_slug
+from spark_bdd.ci_manifest_audit import (
+    audit_composite_actions_dir,
+    find_composite_action_issues,
+    normalize_step_if,
+    parse_yaml_mapping,
+)
 from spark_bdd.status_tracker import (
     assert_single_shard_tags,
     discover_scenarios,
@@ -82,7 +88,7 @@ class HarnessTests(unittest.TestCase):
                 features_dir=features,
             )
             body = status.read_text(encoding="utf-8")
-            self.assertIn("Last updated:", body)
+            self.assertRegex(body, r"(?m)^Last updated: \d{4}-\d{2}-\d{2}$")
             self.assertIn("## Platform scenarios", body)
             self.assertIn("## Platform-neutral scenarios", body)
             self.assertIn("| 1 | `features/05_settings.feature` | Open settings | [x] | [?] | - |", body)
@@ -199,6 +205,110 @@ class HarnessTests(unittest.TestCase):
         for plat, expected in cases:
             with self.subTest(platform=plat), patch.object(config.sys, "platform", plat):
                 self.assertEqual(config.clipboard_shortcut(), expected)
+
+    def test_composite_actions_reject_workflow_only_contexts_and_preserve_always_upload(self) -> None:
+        bad_sample = (
+            "name: Sample\n"
+            "description: Sample\n"
+            "env:\n"
+            "  FOO: bar\n"
+            "inputs:\n"
+            "  job-status:\n"
+            "    description: |\n"
+            "      Current job status (pass ${{ job.status }}).\n"
+            "    default: ${{ github.sha }}\n"
+            "runs:\n"
+            "  using: composite\n"
+            "  steps:\n"
+            "    - shell: bash\n"
+            "      if: always() && matrix.os == 'ubuntu-24.04'\n"
+            "      run: echo ${{ secrets['API_TOKEN'] }}\n"
+            "    - shell: bash\n"
+            "      if: 'skipped' != needs.build.result && 'linux' == 'linux'\n"
+            "      run: echo hi\n"
+        )
+        valid_sample = (
+            "name: Valid\n"
+            "description: Valid composite action\n"
+            "inputs:\n"
+            "  job-status:\n"
+            "    description: Current job status from caller.\n"
+            "    required: true\n"
+            "runs:\n"
+            "  using: composite\n"
+            "  steps:\n"
+            "    - id: run-job\n"
+            "      if: runner.os == 'Linux' && inputs.job-status != 'job.status'\n"
+            "      uses: actions/upload-artifact@v7\n"
+            "      with:\n"
+            "        name: artifact-${{ steps.run-job.outputs.ver }}\n"
+        )
+        for prefer_pyyaml in (True, False):
+            with self.subTest(prefer_pyyaml=prefer_pyyaml):
+                bad_issues = find_composite_action_issues(bad_sample, prefer_pyyaml=prefer_pyyaml)
+                self.assertTrue(any("env: top-level `env`" in i for i in bad_issues), bad_issues)
+                self.assertTrue(
+                    any("inputs.job-status.description: metadata field" in i for i in bad_issues),
+                    bad_issues,
+                )
+                self.assertTrue(
+                    any("inputs.job-status.default: metadata field" in i for i in bad_issues),
+                    bad_issues,
+                )
+                self.assertTrue(any("disallowed context `job.`" in i for i in bad_issues), bad_issues)
+                self.assertTrue(
+                    any("runs.steps[0].if: disallowed context `matrix.`" in i for i in bad_issues),
+                    bad_issues,
+                )
+                self.assertTrue(
+                    any("runs.steps[1].if: disallowed context `needs.`" in i for i in bad_issues),
+                    bad_issues,
+                )
+                self.assertTrue(any("disallowed context `secrets[`" in i for i in bad_issues), bad_issues)
+                self.assertEqual(find_composite_action_issues(valid_sample, prefer_pyyaml=prefer_pyyaml), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_actions = Path(tmp)
+            (tmp_actions / "ok").mkdir()
+            (tmp_actions / "ok" / "action.yml").write_text(valid_sample, encoding="utf-8")
+            (tmp_actions / "broken").mkdir()
+            (tmp_actions / "broken" / "action.yaml").write_text(
+                "name: Broken\ndescription: ${{ vars.X }}\nruns:\n  using: composite\n  steps: []\n",
+                encoding="utf-8",
+            )
+            dir_errors = audit_composite_actions_dir(tmp_actions)
+            self.assertTrue(all(err.startswith("broken/action.yaml: ") for err in dir_errors), dir_errors)
+            self.assertGreaterEqual(len(dir_errors), 2)
+
+        actions_dir = config.REPO_ROOT / ".github" / "actions"
+        self.assertGreaterEqual(len(list(actions_dir.glob("*/action.yml"))), 5)
+        self.assertEqual(audit_composite_actions_dir(actions_dir), [])
+
+        upload_doc = parse_yaml_mapping(
+            (actions_dir / "upload-bdd-artifacts" / "action.yml").read_text(encoding="utf-8")
+        )
+        self.assertIsInstance(upload_doc, dict)
+        assert isinstance(upload_doc, dict)
+        self.assertIs(upload_doc["inputs"]["label"]["required"], True)
+        self.assertIs(upload_doc["inputs"]["job-status"]["required"], True)
+
+        steps = upload_doc["runs"]["steps"]
+        self.assertEqual(len(steps), 2)
+        videos_step, traces_step = steps
+
+        self.assertEqual(normalize_step_if(videos_step["if"]), "always()")
+        self.assertEqual(videos_step["with"]["if-no-files-found"], "error")
+        self.assertIn("tests/bdd/ci-artifacts/videos", videos_step["with"]["path"])
+        self.assertIn("tests/bdd/ci-artifacts/review.html", videos_step["with"]["path"])
+
+        traces_cond = normalize_step_if(traces_step["if"])
+        self.assertRegex(
+            traces_cond,
+            r"""^(?:always\(\)\s*&&\s*inputs\.job-status\s*==\s*['"]failure['"]|"""
+            r"""inputs\.job-status\s*==\s*['"]failure['"]\s*&&\s*always\(\))$""",
+        )
+        self.assertEqual(traces_step["with"]["if-no-files-found"], "ignore")
+        self.assertIn("tests/bdd/ci-artifacts/traces", traces_step["with"]["path"])
 
 
 if __name__ == "__main__":

@@ -124,9 +124,11 @@ pub(super) fn activate_hwnd_foreground(hwnd: isize) {
         let _ = ShowWindow(hwnd, cmd);
         if SetForegroundWindow(hwnd) == 0 {
             let fg = GetForegroundWindow();
-            let fg_tid = (fg != 0 && IsHungAppWindow(fg) == 0)
-                .then(|| GetWindowThreadProcessId(fg, std::ptr::null_mut()))
-                .unwrap_or(0);
+            let fg_tid = if fg != 0 && IsHungAppWindow(fg) == 0 {
+                GetWindowThreadProcessId(fg, std::ptr::null_mut())
+            } else {
+                0
+            };
             let cur_tid = GetCurrentThreadId();
             let attached =
                 fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, 1) != 0;

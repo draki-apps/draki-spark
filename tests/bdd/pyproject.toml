@@ -11,7 +11,7 @@ license = "GPL-2.0-only"
 dependencies = ["behave>=1.2.6", "requests>=2.32"]
 
 [project.optional-dependencies]
-dev = ["ruff>=0.9"]
+dev = ["ruff>=0.9", "PyYAML>=6"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

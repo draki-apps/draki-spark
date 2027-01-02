@@ -301,6 +301,15 @@ def evaluate(root: Path) -> tuple[list[str], Counter]:
         if not counts[shard]:
             errors.append(f"{shard}: empty BDD shard")
         print(f"{shard}: {counts[shard]} scenarios")
+    actions_dir = root / ".github/actions"
+    if actions_dir.is_dir():
+        bdd_src = str(root / "tests/bdd/src")
+        if bdd_src not in sys.path:
+            sys.path.insert(0, bdd_src)
+        from spark_bdd.ci_manifest_audit import audit_composite_actions_dir
+
+        for issue in audit_composite_actions_dir(actions_dir):
+            errors.append(f".github/actions/{issue}")
     return errors, counts
 
 
