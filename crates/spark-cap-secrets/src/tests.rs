@@ -1,15 +1,16 @@
 use crate::{
-    SEC_ACCESS_USER_PRESENCE, SecretBytes, SecretStore, Unsupported, biometric_or_passcode_flags,
-    zeroize_slice,
+    SEC_ACCESS_BIOMETRY_CURRENT_SET, SEC_ACCESS_DEVICE_PASSCODE, SEC_ACCESS_OR,
+    SEC_ACCESS_USER_PRESENCE, SecretBytes, SecretError, SecretErrorKind, SecretStore, Unsupported,
+    biometric_or_passcode_flags, classify_error, zeroize_slice,
 };
 
 #[test]
 fn acl_is_biometry_or_passcode() {
     let flags = biometric_or_passcode_flags();
     assert_eq!(flags & SEC_ACCESS_USER_PRESENCE, 0);
-    assert_ne!(flags & (1 << 3), 0, "biometry current set");
-    assert_ne!(flags & (1 << 4), 0, "device passcode");
-    assert_ne!(flags & (1 << 14), 0, "or");
+    assert_ne!(flags & SEC_ACCESS_BIOMETRY_CURRENT_SET, 0, "biometry");
+    assert_ne!(flags & SEC_ACCESS_DEVICE_PASSCODE, 0, "device passcode");
+    assert_ne!(flags & SEC_ACCESS_OR, 0, "or");
 }
 
 #[test]
@@ -27,18 +28,29 @@ fn secret_bytes_zeroizes_memory_and_redacts_debug() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn keychain_upsert_updates_first_and_preserves_secret_on_cancel() {
+fn keychain_upsert_probe_and_duplicate_race_recovery() {
     use crate::keychain::{
-        ERR_SEC_ITEM_NOT_FOUND, ERR_SEC_SUCCESS, prepare_upsert, upsert_with_ops,
+        ERR_SEC_DUPLICATE_ITEM, ERR_SEC_INTERACTION_NOT_ALLOWED, ERR_SEC_ITEM_NOT_FOUND,
+        ERR_SEC_SUCCESS, prepare_upsert, probe_status_to_exists, upsert_with_ops,
     };
     use std::cell::Cell;
 
-    // CoreFoundation objects & ACL build cleanly in-memory before any Keychain mutation.
     unsafe {
         assert!(prepare_upsert("dev.draki.spark.test", "acc", b"s3cr3t", false).is_ok());
         assert!(prepare_upsert("dev.draki.spark.test", "acc", b"s3cr3t", true).is_ok());
         assert!(prepare_upsert("bad\0label", "acc", b"s3cr3t", false).is_err());
+        let oversized = vec![b'x'; crate::MAX_SECRET_BYTES + 1];
+        assert!(prepare_upsert("dev.draki.spark.test", "acc", &oversized, false).is_err());
     }
+
+    assert!(probe_status_to_exists(ERR_SEC_SUCCESS).unwrap());
+    assert!(probe_status_to_exists(ERR_SEC_INTERACTION_NOT_ALLOWED).unwrap());
+    assert!(!probe_status_to_exists(ERR_SEC_ITEM_NOT_FOUND).unwrap());
+    let probe_err = probe_status_to_exists(-34018).unwrap_err();
+    assert_eq!(
+        classify_error(&probe_err),
+        SecretErrorKind::BackendUnavailable
+    );
 
     // 1. Existing item: SecItemUpdate succeeds -> SecItemAdd is never called.
     let add_called = Cell::new(false);
@@ -64,7 +76,24 @@ fn keychain_upsert_updates_first_and_preserves_secret_on_cancel() {
     .unwrap();
     assert_eq!(add_count.get(), 1);
 
-    // 3. Biometry cancel (-128) or auth failure (-25293): aborts without deleting or adding.
+    // 3. Concurrent writer race: Update -> NotFound, Add -> DuplicateItem, retry Update -> Success.
+    let updates = Cell::new(0);
+    upsert_with_ops(
+        || {
+            let step = updates.get();
+            updates.set(step + 1);
+            if step == 0 {
+                ERR_SEC_ITEM_NOT_FOUND
+            } else {
+                ERR_SEC_SUCCESS
+            }
+        },
+        || ERR_SEC_DUPLICATE_ITEM,
+    )
+    .unwrap();
+    assert_eq!(updates.get(), 2);
+
+    // 4. Biometry cancel (-128) or auth failure (-25293): aborts with AccessDenied without adding.
     for status in [-128, -25293] {
         let added = Cell::new(false);
         let err = upsert_with_ops(
@@ -76,6 +105,7 @@ fn keychain_upsert_updates_first_and_preserves_secret_on_cancel() {
         )
         .unwrap_err();
         assert!(!added.get(), "add must not run after status {status}");
+        assert_eq!(classify_error(&err), SecretErrorKind::AccessDenied);
         assert!(err.to_string().contains(&status.to_string()), "{err}");
     }
 }
@@ -93,6 +123,7 @@ fn rejects_empty_nul_and_control_labels_without_keychain() {
         let err = store
             .set_secret(service, account, b"secret", true)
             .unwrap_err();
+        assert_eq!(classify_error(&err), SecretErrorKind::InvalidIdentifier);
         assert!(
             err.to_string().contains("empty") || err.to_string().contains("control"),
             "{err}"
@@ -101,27 +132,46 @@ fn rejects_empty_nul_and_control_labels_without_keychain() {
     }
     let too_long = "s".repeat(257);
     let err = store.get_secret(&too_long, "account").unwrap_err();
+    assert_eq!(classify_error(&err), SecretErrorKind::InvalidIdentifier);
     assert!(err.to_string().contains("too long"), "{err}");
 }
 
 #[test]
-fn unsupported_backend_does_not_prompt() {
+fn unsupported_backend_does_not_prompt_and_preserves_downcasts() {
     let store = SecretStore::unsupported();
     assert!(!store.is_biometric_supported());
-    let err = store.get_secret("spark.cap", "account").unwrap_err();
-    assert!(err.downcast_ref::<Unsupported>().is_some(), "{err}");
-    let err = store
-        .set_secret("spark.cap", "account", b"secret", false)
-        .unwrap_err();
-    assert!(err.downcast_ref::<Unsupported>().is_some(), "{err}");
-    let err = store.delete_secret("spark.cap", "account").unwrap_err();
-    assert!(err.downcast_ref::<Unsupported>().is_some(), "{err}");
+    for err in [
+        store.has_secret("spark.cap", "account").unwrap_err(),
+        store.get_secret("spark.cap", "account").unwrap_err(),
+        store
+            .set_secret("spark.cap", "account", b"secret", false)
+            .unwrap_err(),
+        store.delete_secret("spark.cap", "account").unwrap_err(),
+    ] {
+        assert!(err.downcast_ref::<Unsupported>().is_some(), "{err}");
+        assert_eq!(
+            err.downcast_ref::<SecretError>(),
+            Some(&SecretError::Unsupported(Unsupported))
+        );
+        assert_eq!(classify_error(&err), SecretErrorKind::Unsupported);
+    }
 }
 
 #[test]
-fn platform_biometric_flag_matches_the_os() {
+fn platform_biometric_flag_matches_the_os_and_refuses_live_keychain_in_unit_tests() {
     let store = SecretStore::new();
     assert_eq!(store.is_biometric_supported(), cfg!(target_os = "macos"));
+    if !(cfg!(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux"
+    ))) {
+        return;
+    }
+    let err = store
+        .get_secret("dev.draki.spark.unit.guard", "probe")
+        .unwrap_err();
+    assert_eq!(classify_error(&err), SecretErrorKind::BackendUnavailable);
 }
 
 #[test]
@@ -263,20 +313,6 @@ fn bdd_fixture_serves_secrets_in_memory_without_keychain() {
         assert!(
             unsupported
                 .get_secret("dev.draki.spark.plugin.ai", "token")
-                .unwrap_err()
-                .downcast_ref::<Unsupported>()
-                .is_some()
-        );
-        assert!(
-            unsupported
-                .set_secret("dev.draki.spark.plugin.ai", "token", b"x", false)
-                .unwrap_err()
-                .downcast_ref::<Unsupported>()
-                .is_some()
-        );
-        assert!(
-            unsupported
-                .delete_secret("dev.draki.spark.plugin.ai", "token")
                 .unwrap_err()
                 .downcast_ref::<Unsupported>()
                 .is_some()

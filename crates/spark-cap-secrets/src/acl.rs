@@ -8,6 +8,7 @@ pub const SEC_ACCESS_DEVICE_PASSCODE: usize = 1 << 4;
 pub const SEC_ACCESS_OR: usize = 1 << 14;
 
 /// Touch ID / Face ID current set, or the device passcode.
+#[must_use]
 pub const fn biometric_or_passcode_flags() -> usize {
     SEC_ACCESS_BIOMETRY_CURRENT_SET | SEC_ACCESS_OR | SEC_ACCESS_DEVICE_PASSCODE
 }

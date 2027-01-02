@@ -10,12 +10,12 @@ use crate::linux::{
     format_item_label, validate_secret_tool_attr,
 };
 #[cfg(unix)]
-use crate::linux::{parse_lookup_output, run_secret_command};
+use crate::linux_runner::{drain_secret_pipe, parse_lookup_output, run_secret_command};
 use crate::windows::{
     CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, TARGET_PREFIX,
     encode_wide_nul, extract_and_zeroize_raw_blob, format_target_name, validate_blob_len,
 };
-use crate::{SecretBytes, SecretStore, Unsupported};
+use crate::{SecretBytes, SecretErrorKind, SecretStore, Unsupported, classify_error};
 
 #[test]
 fn windows_target_key_formatting_and_wide_encoding() {
@@ -58,12 +58,18 @@ fn windows_rejects_malformed_targets_interior_nuls_and_oversized_blobs() {
     for (service, account) in [
         ("", "vault"),
         ("svc", ""),
+        (" svc", "vault"),
+        ("svc", "vault "),
+        ("-svc", "vault"),
         ("svc\0bad", "vault"),
         ("svc", "acc\nline"),
         ("svc\tctrl", "acc"),
     ] {
-        assert!(format_target_name(service, account).is_err());
+        let err = format_target_name(service, account).unwrap_err();
+        assert_eq!(classify_error(&err), SecretErrorKind::InvalidIdentifier);
     }
+    let long_svc = "w".repeat(257);
+    assert!(format_target_name(&long_svc, "vault").is_err());
     assert!(encode_wide_nul("embedded\0nul").is_err());
 
     assert_eq!(validate_blob_len(0).unwrap(), 0);
@@ -72,6 +78,7 @@ fn windows_rejects_malformed_targets_interior_nuls_and_oversized_blobs() {
         2560
     );
     let err = validate_blob_len(CRED_MAX_CREDENTIAL_BLOB_SIZE + 1).unwrap_err();
+    assert_eq!(classify_error(&err), SecretErrorKind::PayloadTooLarge);
     assert!(err.to_string().contains("2560"), "{err}");
 }
 
@@ -87,11 +94,9 @@ fn windows_extract_and_zeroize_wipes_raw_credential_buffer_before_free() {
         "raw credential blob must be zeroized in place before CredFree"
     );
 
-    // Empty blob (0 bytes) succeeds even with null pointer and produces empty SecretBytes.
     let empty = unsafe { extract_and_zeroize_raw_blob(std::ptr::null_mut(), 0).unwrap() };
     assert!(empty.is_empty());
 
-    // Non-zero length with null pointer returns an error instead of UB.
     let null_err = unsafe { extract_and_zeroize_raw_blob(std::ptr::null_mut(), 16).unwrap_err() };
     assert!(null_err.to_string().contains("null"), "{null_err}");
 }
@@ -151,9 +156,11 @@ fn linux_secret_tool_argv_encodes_attributes_and_never_embeds_secret() {
 }
 
 #[test]
-fn linux_rejects_flag_injection_control_chars_and_oversized_attributes() {
+fn linux_rejects_flag_injection_padding_control_chars_and_oversized_attributes() {
     for bad in [
         "",
+        " padded",
+        "padded ",
         "-flag",
         "--collection=login",
         "bad\0nul",
@@ -199,15 +206,19 @@ fn linux_spark_b64v1_round_trips_binary_nul_and_preserves_legacy_plain_secrets()
         decode_secret_payload(legacy).unwrap().as_slice(),
         b"legacy-plain-utf8-token\nline2"
     );
-    assert!(decode_secret_payload(SecretBytes::new(b"spark-b64v1:!!!".to_vec())).is_err());
-    assert!(decode_secret_payload(SecretBytes::new(b"spark-b64v1:abc".to_vec())).is_err());
+    for corrupt in [
+        b"spark-b64v1:!!!".as_slice(),
+        b"spark-b64v1:abc".as_slice(),
+        b"spark-b64v1:ab==cd==".as_slice(),
+    ] {
+        let err = decode_secret_payload(SecretBytes::from_slice(corrupt)).unwrap_err();
+        assert_eq!(classify_error(&err), SecretErrorKind::CorruptPayload);
+    }
 }
 
 #[cfg(unix)]
 #[test]
-fn linux_secret_runner_pipes_stdin_enforces_timeout_and_parses_lookup() {
-    // 1a. Binary/NUL/newline secret encoded with `spark-b64v1:` contains no NUL bytes on the wire
-    // and decodes transparently through `parse_lookup_output` (even if trailing newline is added).
+fn linux_secret_runner_pipes_stdin_detects_truncation_and_enforces_timeout() {
     let raw_secret = b"sk-live-secret\nwith-second-line\x00\xffbinary-key";
     let wire_secret = encode_secret_payload(raw_secret);
     assert!(!wire_secret.as_slice().contains(&0));
@@ -222,7 +233,6 @@ fn linux_secret_runner_pipes_stdin_enforces_timeout_and_parses_lookup() {
     let parsed = parse_lookup_output(echoed).unwrap();
     assert_eq!(parsed.as_deref(), Some(raw_secret.as_slice()));
 
-    // 1b. Legacy plain UTF-8 secret stored without `spark-b64v1:` prefix still resolves verbatim.
     let legacy_plain = b"legacy-keyring-password\nsecond-line";
     let legacy_echoed = run_secret_command(
         "/bin/cat",
@@ -234,7 +244,14 @@ fn linux_secret_runner_pipes_stdin_enforces_timeout_and_parses_lookup() {
     let legacy_parsed = parse_lookup_output(legacy_echoed).unwrap();
     assert_eq!(legacy_parsed.as_deref(), Some(legacy_plain.as_slice()));
 
-    // 2. Exit status 1 with empty stderr maps cleanly to Ok(None) (missing item in secret-tool).
+    // Truncated pipe reads are explicitly flagged instead of returning partial secrets.
+    let (exact, not_trunc) = drain_secret_pipe(Some(&b"0123456789"[..]), 10);
+    assert!(!not_trunc);
+    assert_eq!(exact.as_slice(), b"0123456789");
+    let (clipped, is_trunc) = drain_secret_pipe(Some(&b"0123456789A"[..]), 10);
+    assert!(is_trunc);
+    assert_eq!(clipped.len(), 10);
+
     let false_bin = if std::path::Path::new("/usr/bin/false").exists() {
         "/usr/bin/false"
     } else {
@@ -244,7 +261,6 @@ fn linux_secret_runner_pipes_stdin_enforces_timeout_and_parses_lookup() {
         run_secret_command(false_bin, &args, None, Duration::from_secs(2)).expect("false run");
     assert!(parse_lookup_output(not_found).unwrap().is_none());
 
-    // 3. Hung subprocess is killed promptly on timeout.
     let started = Instant::now();
     let sleep_args = vec!["5".to_owned()];
     let err = run_secret_command(
@@ -254,10 +270,10 @@ fn linux_secret_runner_pipes_stdin_enforces_timeout_and_parses_lookup() {
         Duration::from_millis(80),
     )
     .unwrap_err();
+    assert_eq!(classify_error(&err), SecretErrorKind::BackendUnavailable);
     assert!(err.to_string().contains("timed out"), "{err}");
     assert!(started.elapsed() < Duration::from_secs(2));
 
-    // 4. Missing binary gives an actionable libsecret-tools error.
     let missing = run_secret_command(
         "/nonexistent/spark-secret-tool-missing",
         &args,
@@ -265,6 +281,10 @@ fn linux_secret_runner_pipes_stdin_enforces_timeout_and_parses_lookup() {
         Duration::from_secs(1),
     )
     .unwrap_err();
+    assert_eq!(
+        classify_error(&missing),
+        SecretErrorKind::BackendUnavailable
+    );
     assert!(missing.to_string().contains("libsecret-tools"), "{missing}");
 }
 
@@ -285,7 +305,6 @@ fn secret_store_has_secret_tracks_memory_bdd_and_unsupported_backends() {
         .unwrap_err();
     assert!(err.downcast_ref::<Unsupported>().is_some());
 
-    // SecretBytes clone + drop zeroizes without panicking on spare capacity.
     let mut buf = Vec::with_capacity(64);
     buf.extend_from_slice(b"ephemeral-totp-seed");
     let secret = SecretBytes::from(buf);
