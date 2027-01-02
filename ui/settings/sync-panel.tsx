@@ -1,5 +1,6 @@
 import { Column, Container, Row, Switch, Text } from '@draki/core';
 import { KitButton, KitInput } from '@draki/gpui-kit';
+import { CheckCircleIcon } from '@phosphor-icons/react/ssr';
 import { geist } from '../../app/fonts.ts';
 import { useSparkI18n } from '../../app/i18n.ts';
 import { actions, model } from '../../app/settings/.draki/page.gen';
@@ -57,11 +58,32 @@ export function SyncPanel() {
               />
             </Column>
             <Column class="flex-1 min-w-0 gap-1.5">
-              <Text style={{ fontFamily: geist }} class={HINT}>
-                {t('settings.sync.password')}
-              </Text>
+              <Row class="w-full gap-2 items-center">
+                <Text
+                  style={{ fontFamily: geist }}
+                  class={`${HINT} flex-1 min-w-0 truncate`}
+                >
+                  {t('settings.sync.password')}
+                </Text>
+                {model.webdav_password_saved.branch(
+                  <Row class="shrink-0 gap-1 items-center">
+                    <CheckCircleIcon
+                      weight="fill"
+                      className="size-3.5 text-[#1e8241]"
+                    />
+                    <Text
+                      data-testid="spark-webdav-keychain-status"
+                      style={{ fontFamily: geist }}
+                      class="text-[11px] text-[#1e8241]"
+                    >
+                      {t('settings.plugins.savedInKeychain')}
+                    </Text>
+                  </Row>,
+                )}
+              </Row>
               <KitInput
                 id="webdav-password"
+                placeholder="••••••••"
                 value={model.webdav_password}
                 onChange={actions.setWebdavPassword}
                 secure
@@ -97,7 +119,23 @@ export function SyncPanel() {
               />
             </Container>
           </Row>
-          <Row class="w-full gap-2.5 pt-1 items-center">
+          <Row class="w-full gap-4 pt-1 items-center">
+            <Column class="flex-1 min-w-0 gap-1">
+              <Text style={{ fontFamily: geist }} class={`${TITLE} truncate`}>
+                {t('settings.sync.allowInsecureHttp')}
+              </Text>
+              <Text style={{ fontFamily: geist }} class={HINT}>
+                {t('settings.sync.allowInsecureHttpHint')}
+              </Text>
+            </Column>
+            <Container class="shrink-0">
+              <Switch
+                checked={model.webdav_allow_insecure_http}
+                onToggle={actions.toggleWebdavAllowInsecureHttp}
+              />
+            </Container>
+          </Row>
+          <Row class="w-full gap-2 pt-1 items-center">
             <KitButton
               variant="primary"
               size="sm"
@@ -151,6 +189,20 @@ export function SyncPanel() {
                 class="text-[12px] font-medium"
               >
                 {t('settings.sync.pullRestore')}
+              </Text>
+            </KitButton>
+            <KitButton
+              variant="glass"
+              size="sm"
+              className="shrink-0"
+              onClick={actions.clearWebdav}
+            >
+              <Text
+                data-testid="spark-webdav-clear"
+                style={{ fontFamily: geist }}
+                class="text-[12px] font-medium"
+              >
+                {t('settings.sync.clearDisconnect')}
               </Text>
             </KitButton>
           </Row>

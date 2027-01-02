@@ -20,6 +20,7 @@ fn push_creates_directories_and_puts_allowlisted_bundle() {
         _ => MockReply::status(500, "Internal Server Error"),
     });
     let dir = tempfile::tempdir().unwrap();
+    let secrets = MemoryWebDavSecretStore::new();
     std::fs::write(
         dir.path().join("preferences.json"),
         "{\"theme\":\"light\"}\n",
@@ -34,14 +35,14 @@ fn push_creates_directories_and_puts_allowlisted_bundle() {
     std::fs::write(dir.path().join("clipboard.sqlite"), b"sqlite").unwrap();
     let mut config = config_for(&server, "team/spark/spark-config.json");
     config.last_etag = Some("previous-etag".to_string());
-    config.save(dir.path()).unwrap();
+    config.save_with_secrets(dir.path(), &secrets).unwrap();
     std::fs::write(
         dir.path().join("secrets.json"),
         r#"{"token":"UNIQUE-SECRET-MARKER"}"#,
     )
     .unwrap();
 
-    let outcome = push_and_record(dir.path()).unwrap();
+    let outcome = push_and_record_with_secrets(dir.path(), &secrets).unwrap();
     assert_eq!(outcome.file_count, 3);
     assert_eq!(outcome.files.len(), 3);
     assert_eq!(
@@ -85,7 +86,10 @@ fn push_creates_directories_and_puts_allowlisted_bundle() {
     let preferences_at = body.find("\"preferences.json\"").unwrap();
     assert!(hotkey_at < preferences_at);
 
-    let saved = WebDavConfig::load_or_default(dir.path());
+    let on_disk = std::fs::read_to_string(dir.path().join(WEBDAV_CONFIG_FILE)).unwrap();
+    assert!(!on_disk.contains(PASSWORD), "{on_disk}");
+    assert!(!on_disk.contains("\"password\""), "{on_disk}");
+    let saved = WebDavConfig::load_with_secrets(dir.path(), &secrets);
     assert_eq!(saved.password, PASSWORD);
     assert_eq!(saved.last_etag.as_deref(), Some("\"push-etag\""));
     assert!(saved.last_sync_status.unwrap().contains("Pushed"));
@@ -111,13 +115,16 @@ fn push_of_a_root_file_does_not_mkcol() {
 fn failed_push_records_status_without_replacing_etag() {
     let server = MockServer::spawn(|_| MockReply::status(401, "Unauthorized"));
     let dir = tempfile::tempdir().unwrap();
+    let secrets = MemoryWebDavSecretStore::new();
     std::fs::write(dir.path().join("hotkey.json"), "{}\n").unwrap();
     let mut config = config_for(&server, "team/spark/spark-config.json");
     config.last_etag = Some("previous-etag".to_string());
-    config.save(dir.path()).unwrap();
-    let err = push_and_record(dir.path()).unwrap_err().to_string();
+    config.save_with_secrets(dir.path(), &secrets).unwrap();
+    let err = push_and_record_with_secrets(dir.path(), &secrets)
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("Authentication failed"), "{err}");
-    let saved = WebDavConfig::load_or_default(dir.path());
+    let saved = WebDavConfig::load_with_secrets(dir.path(), &secrets);
     assert_eq!(saved.password, PASSWORD);
     assert_eq!(saved.last_etag.as_deref(), Some("previous-etag"));
     let status = saved.last_sync_status.unwrap();
@@ -146,6 +153,7 @@ fn pull_restores_files_and_keeps_a_backup() {
             .with_body(body.clone())
     });
     let dir = tempfile::tempdir().unwrap();
+    let secrets = MemoryWebDavSecretStore::new();
     std::fs::write(
         dir.path().join("hotkey.json"),
         "{\"active_hotkey\":\"Cmd+Space\"}\n",
@@ -158,10 +166,10 @@ fn pull_restores_files_and_keeps_a_backup() {
     .unwrap();
     std::fs::write(dir.path().join("snippets.json"), "{\"kept\":true}\n").unwrap();
     config_for(&server, "spark/spark-config.json")
-        .save(dir.path())
+        .save_with_secrets(dir.path(), &secrets)
         .unwrap();
 
-    let outcome = pull_and_record(dir.path()).unwrap();
+    let outcome = pull_and_record_with_secrets(dir.path(), &secrets).unwrap();
     assert_eq!(
         outcome.files,
         vec!["hotkey.json".to_string(), "preferences.json".to_string()]
@@ -204,7 +212,7 @@ fn pull_restores_files_and_keeps_a_backup() {
     );
     assert!(!backup.join(WEBDAV_CONFIG_FILE).exists());
 
-    let saved = WebDavConfig::load_or_default(dir.path());
+    let saved = WebDavConfig::load_with_secrets(dir.path(), &secrets);
     assert_eq!(saved.password, PASSWORD);
     assert_eq!(saved.last_etag.as_deref(), Some("\"pull-etag\""));
     assert!(saved.last_sync_status.unwrap().contains("Pulled"));
@@ -223,11 +231,14 @@ fn pull_restores_files_and_keeps_a_backup() {
 fn pull_404_has_a_clear_message_and_records_it() {
     let server = MockServer::spawn(|_| MockReply::status(404, "Not Found"));
     let dir = tempfile::tempdir().unwrap();
+    let secrets = MemoryWebDavSecretStore::new();
     std::fs::write(dir.path().join("hotkey.json"), "{\"old\":true}\n").unwrap();
     config_for(&server, "spark/spark-config.json")
-        .save(dir.path())
+        .save_with_secrets(dir.path(), &secrets)
         .unwrap();
-    let err = pull_and_record(dir.path()).unwrap_err().to_string();
+    let err = pull_and_record_with_secrets(dir.path(), &secrets)
+        .unwrap_err()
+        .to_string();
     assert!(
         err.contains("No remote config found yet; push first"),
         "{err}"
@@ -237,7 +248,7 @@ fn pull_404_has_a_clear_message_and_records_it() {
         "{\"old\":true}\n"
     );
     assert!(!dir.path().join(".webdav-backup").exists());
-    let saved = WebDavConfig::load_or_default(dir.path());
+    let saved = WebDavConfig::load_with_secrets(dir.path(), &secrets);
     assert!(
         saved
             .last_sync_status
@@ -293,6 +304,7 @@ fn connection_and_tls_failures_are_actionable() {
         server_url: "http://127.0.0.1:1/dav/".to_string(),
         username: USERNAME.to_string(),
         password: PASSWORD.to_string(),
+        allow_insecure_http: true,
         ..WebDavConfig::default()
     };
     let err = WebDavClient::new(config)

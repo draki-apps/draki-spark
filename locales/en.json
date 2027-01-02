@@ -140,6 +140,9 @@
       "browserHint": "Choose which browsers appear in Bookmarks and History",
       "githubToken": "GitHub Token",
       "saved": "Saved",
+      "savedInKeychain": "Saved in Keychain",
+      "githubTokenHint": "Stored securely in your OS Keychain and never echoed back to the UI.",
+      "clearToken": "Clear Token",
       "save": "Save"
     },
     "permissions": {
@@ -202,10 +205,13 @@
       "remotePath": "Remote Path",
       "auto": "Auto-Sync",
       "autoHint": "Push local changes and pull remote changes in the background",
+      "allowInsecureHttp": "Allow Insecure HTTP (Localhost / Private LAN)",
+      "allowInsecureHttpHint": "HTTPS is enforced by default; only enable for trusted loopback or RFC1918 LAN hosts",
       "save": "Save",
       "test": "Test Connection",
       "pushNow": "Push Now",
-      "pullRestore": "Pull & Restore"
+      "pullRestore": "Pull & Restore",
+      "clearDisconnect": "Clear / Disconnect"
     }
   },
   "permissions": {

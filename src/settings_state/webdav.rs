@@ -15,10 +15,22 @@ impl State {
     pub(crate) fn do_toggle_webdav_auto_sync(&mut self) {
         self.webdav_auto_sync = !self.webdav_auto_sync;
     }
+    pub(crate) fn do_toggle_webdav_allow_insecure_http(&mut self) {
+        self.webdav_allow_insecure_http = !self.webdav_allow_insecure_http;
+    }
     pub(crate) fn do_save_webdav(&mut self) {
         match self.persist_webdav() {
             Ok(()) => self.status_toast = "WebDAV settings saved".to_string(),
             Err(err) => self.status_toast = format!("Could not save WebDAV settings: {err}"),
+        }
+    }
+    pub(crate) fn do_clear_webdav(&mut self) {
+        match crate::runtime_bridge::clear_webdav_config() {
+            Ok(view) => {
+                self.apply_webdav_view(view);
+                self.status_toast = "WebDAV credentials cleared".to_string();
+            }
+            Err(err) => self.status_toast = format!("Could not clear WebDAV settings: {err}"),
         }
     }
     pub(crate) fn do_test_webdav(&mut self) -> crate::runtime_bridge::WebDavFuture {
@@ -80,6 +92,7 @@ impl State {
                 password: self.webdav_password.clone(),
                 remote_path: self.webdav_remote_path.clone(),
                 auto_sync: self.webdav_auto_sync,
+                allow_insecure_http: self.webdav_allow_insecure_http,
             })?;
         self.apply_webdav_view(view);
         Ok(())
@@ -88,8 +101,10 @@ impl State {
         self.webdav_server_url = view.server_url;
         self.webdav_username = view.username;
         self.webdav_password = view.password;
+        self.webdav_password_saved = view.password_saved;
         self.webdav_remote_path = view.remote_path;
         self.webdav_auto_sync = view.auto_sync;
+        self.webdav_allow_insecure_http = view.allow_insecure_http;
         self.webdav_last_status = view.last_sync_status;
         self.webdav_last_sync = view.last_sync_label;
     }

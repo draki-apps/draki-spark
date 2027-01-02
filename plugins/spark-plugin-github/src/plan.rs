@@ -1,11 +1,14 @@
 use spark_plugin_guest::{HostApi, HttpHeader, HttpRequest};
 
-use crate::items::parse_results;
+use crate::items::{auth_notice_item, parse_results};
 use crate::{MAX_RESULTS, ResultItem, USER_AGENT};
+
+pub(crate) const GITHUB_TOKEN_SECRET_ACCOUNT: &str = "github_token";
 
 pub(crate) enum Remote {
     Cancelled,
     Unavailable,
+    AuthNotice(Box<ResultItem>),
     Items(Vec<ResultItem>),
 }
 
@@ -18,7 +21,7 @@ pub(crate) fn fetch_remote(host: &impl HostApi, terms: &str) -> Remote {
     if host.is_canceled() {
         return Remote::Cancelled;
     }
-    let Some(request) = build_request(host, terms) else {
+    let Some((request, token_present)) = build_request_with_auth_state(host, terms) else {
         return Remote::Unavailable;
     };
     let response = match host.http_fetch(&request) {
@@ -31,7 +34,27 @@ pub(crate) fn fetch_remote(host: &impl HostApi, terms: &str) -> Remote {
     if host.is_canceled() {
         return Remote::Cancelled;
     }
-    if !(200..300).contains(&response.status) {
+    if matches!(response.status, 401 | 403) {
+        if token_present {
+            host.log(
+                "warn",
+                &format!(
+                    "github search returned HTTP {}; update or clear your GitHub token in Settings -> Plugins",
+                    response.status
+                ),
+            );
+        } else {
+            host.log(
+                "warn",
+                &format!(
+                    "github search returned HTTP {} without a GitHub token; save a token in Settings -> Plugins",
+                    response.status
+                ),
+            );
+        }
+        return Remote::AuthNotice(Box::new(auth_notice_item(token_present, response.status)));
+    }
+    if response.status < 200 || response.status >= 300 {
         host.log(
             "warn",
             &format!("github search returned HTTP {}", response.status),
@@ -47,7 +70,12 @@ pub(crate) fn fetch_remote(host: &impl HostApi, terms: &str) -> Remote {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn build_request(host: &impl HostApi, terms: &str) -> Option<HttpRequest> {
+    build_request_with_auth_state(host, terms).map(|(req, _)| req)
+}
+
+fn build_request_with_auth_state(host: &impl HostApi, terms: &str) -> Option<(HttpRequest, bool)> {
     let plan = search_plan(terms);
     let query = match &plan {
         SearchPlan::Repos { query } | SearchPlan::Issues { query } => query,
@@ -73,26 +101,46 @@ pub(crate) fn build_request(host: &impl HostApi, terms: &str) -> Option<HttpRequ
             value: "application/vnd.github+json".to_string(),
         },
     ];
-    if let Some(header) = authorization_header(host) {
+    let auth = authorization_header(host);
+    let token_present = auth.is_some();
+    if let Some(header) = auth {
         headers.push(header);
     }
-    Some(HttpRequest {
-        method: "GET".to_string(),
-        url,
-        headers,
-        body: None,
-        timeout_ms: Some(3_500),
-    })
+    Some((
+        HttpRequest {
+            method: "GET".to_string(),
+            url,
+            headers,
+            body: None,
+            timeout_ms: Some(3_500),
+        },
+        token_present,
+    ))
+}
+
+pub(crate) fn read_github_token(host: &impl HostApi) -> Option<String> {
+    match host.secret_get(GITHUB_TOKEN_SECRET_ACCOUNT) {
+        Ok(Some(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        Ok(None) => None,
+        Err(err) => {
+            host.log(
+                "warn",
+                &format!("github token unavailable from secret store: {err}"),
+            );
+            None
+        }
+    }
 }
 
 pub(crate) fn authorization_header(host: &impl HostApi) -> Option<HttpHeader> {
-    let token = host
-        .kv_get("github_token")
-        .or_else(|| host.kv_get("token"))?;
-    let token = token.trim();
-    if token.is_empty() {
-        return None;
-    }
+    let token = read_github_token(host)?;
     Some(HttpHeader {
         name: "Authorization".to_string(),
         value: format!("Bearer {token}"),

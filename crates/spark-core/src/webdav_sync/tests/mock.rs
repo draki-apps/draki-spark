@@ -17,6 +17,7 @@ pub(super) fn config_for(server: &MockServer, remote_path: &str) -> WebDavConfig
         username: USERNAME.to_string(),
         password: PASSWORD.to_string(),
         remote_path: remote_path.to_string(),
+        allow_insecure_http: true,
         ..WebDavConfig::default()
     }
 }

@@ -100,16 +100,24 @@ fn theme_save_preserves_vim_mode_and_webdav_password_stays_out_of_status() {
         password: "pw-sample".into(),
         remote_path: "spark/spark-config.json".into(),
         auto_sync: true,
+        allow_insecure_http: false,
     })
     .unwrap();
-    assert_eq!(view.password, "pw-sample");
+    assert_eq!(view.password, "");
+    assert!(view.password_saved);
     assert!(view.auto_sync);
+    assert!(!view.allow_insecure_http);
     assert_eq!(view.last_sync_label, "Never");
+    let on_disk = std::fs::read_to_string(cfg.join("webdav.json")).unwrap();
+    assert!(!on_disk.contains("pw-sample"));
+    assert!(!on_disk.contains("\"password\""));
     let reloaded = load_webdav_config();
     assert_eq!(reloaded.server_url, view.server_url);
     assert_eq!(reloaded.username, "ada");
-    assert_eq!(reloaded.password, "pw-sample");
+    assert_eq!(reloaded.password, "");
+    assert!(reloaded.password_saved);
     assert!(reloaded.auto_sync);
+    clear_webdav_config().unwrap();
     super::super::save_vim_mode(true).unwrap();
     assert!(super::super::load_vim_mode());
 }
@@ -185,7 +193,7 @@ impl draki_plugin_autostart::AutostartBackend for FailingToggleBackend {
         if self.fail_enable {
             return Err(draki_plugin_autostart::AutostartError::BackendFailed {
                 operation: "enable",
-                message: "app path doesn't exist: /Users/dev_user/target/debug/spark".to_string(),
+                message: "app path doesn't exist: /opt/dev_user/target/debug/spark".to_string(),
             });
         }
         self.enabled
@@ -201,7 +209,7 @@ impl draki_plugin_autostart::AutostartBackend for FailingToggleBackend {
             return Err(draki_plugin_autostart::AutostartError::BackendFailed {
                 operation: "disable",
                 message:
-                    "permission denied: /Users/dev_user/Library/LaunchAgents/dev.draki.spark.plist"
+                    "permission denied: /opt/dev_user/Library/LaunchAgents/dev.draki.spark.plist"
                         .to_string(),
             });
         }
@@ -217,7 +225,7 @@ impl draki_plugin_autostart::AutostartBackend for FailingToggleBackend {
         if self.fail_query {
             return Err(draki_plugin_autostart::AutostartError::BackendFailed {
                 operation: "is_enabled",
-                message: "stat denied: /Users/dev_user/Library/LaunchAgents".to_string(),
+                message: "stat denied: /opt/dev_user/Library/LaunchAgents".to_string(),
             });
         }
         Ok(self.enabled.load(std::sync::atomic::Ordering::Relaxed))

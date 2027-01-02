@@ -1,44 +1,33 @@
-#![allow(unused_imports)]
-use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::path::PathBuf;
 
 use anyhow::Context;
-use draki_plugin_clipboard::{ClipboardPlugin, DummyClipboardListener, SystemClipboard};
-use draki_plugin_opener::OpenerPlugin;
-use draki_runtime::{AppHandle, WindowCommand};
-use spark_core::file_buffer::{self, BufferToggle, FileBuffer};
-use spark_core::system::execute_system_command;
-use spark_core::{
-    ActiveContext, AsyncPluginProvider, ClipboardStore, ContextProviderRegistry, FilePreview,
-    FrontmostAppRef, HotkeySetupManager, ItemAction, ItemControl, ItemKind, PluginActionOutcome,
-    PluginHotkeyBinding, PluginHotkeyStore, QueryResponse, SearchItem, SparkEngine,
-    SpotlightConflictStatus, SummonContext, TaskScope, TriggerBadge, detect_summon_context,
-    preview_path_page_async,
-};
-use spark_plugin_host::WasmPluginHost;
-use tokio_util::sync::CancellationToken;
+use spark_core::HotkeySetupManager;
+
+#[path = "github_secrets.rs"]
+mod github_secrets;
 
 use super::PluginCard;
-use crate::plugin_hub::PluginHub;
-
-use super::activate::*;
+#[cfg(test)]
 use super::browse::*;
-use super::buffer::*;
-use super::clipboard::*;
 use super::launcher::*;
 use super::mapping::*;
-use super::pasteboard::*;
-use super::plugin_actions::*;
-use super::preview::*;
 use super::runtime::*;
-use super::search::*;
-use super::summon::*;
+use super::settings_host::{active_secret_backend, resolve_service};
 use super::triggers::*;
 use super::types::*;
-use super::{commit_after_debounce, debounce_delay_for_query, supersede_debounce};
+
+pub use super::settings_host::{
+    HostSecretBackend, InMemoryHostSecretBackend, OsPermissionView, list_os_permissions,
+    request_os_permission,
+};
+pub(crate) use github_secrets::{
+    clear_github_token_with, has_github_token_with, save_github_token_with,
+};
+
+/// OS secret-store service namespace for the GitHub plugin PAT.
+pub const GITHUB_SECRET_SERVICE: &str = "dev.draki.spark.plugin.github";
+/// OS secret-store account key for the GitHub plugin PAT.
+pub const GITHUB_SECRET_ACCOUNT: &str = "github_token";
 
 pub fn toggle_plugin(id: &str, enabled: bool) -> anyhow::Result<Vec<PluginCard>> {
     let runtime = install();
@@ -143,24 +132,79 @@ pub fn dismiss_onboarding() -> anyhow::Result<HotkeyView> {
         Ok(view_from_status(manager.inspect_status()))
     })
 }
-pub fn save_github_token(token: &str) -> anyhow::Result<()> {
-    let runtime = install();
-    let host = runtime
+
+fn current_github_plugin_id() -> String {
+    install()
         .hub
         .wasm_host()
-        .context("plugin host is not available")?;
-    let plugin_id = github_plugin_id(host);
-    let saved_token = host.set_plugin_kv(&plugin_id, "token", token);
-    let saved_github = host.set_plugin_kv(&plugin_id, "github_token", token);
-    saved_token.or(saved_github)?;
-    if let Some(parent) = runtime.token_marker.parent() {
-        std::fs::create_dir_all(parent)?;
+        .map(|host| github_plugin_id(host))
+        .unwrap_or_else(|| "github".to_string())
+}
+
+fn current_token_marker() -> PathBuf {
+    let runtime_marker = install().token_marker.clone();
+    #[cfg(test)]
+    {
+        let _ = runtime_marker;
+        spark_data_dir().join("github-token.present")
     }
-    std::fs::write(&runtime.token_marker, b"1\n")?;
+    #[cfg(not(test))]
+    {
+        runtime_marker
+    }
+}
+
+pub fn save_github_token(token: &str) -> anyhow::Result<()> {
+    #[cfg(test)]
+    isolate_test_runtime_dirs();
+    let data_dir = spark_data_dir();
+    let marker = current_token_marker();
+    let service = resolve_service(GITHUB_SECRET_SERVICE);
+    save_github_token_with(
+        token,
+        &data_dir,
+        &marker,
+        &current_github_plugin_id(),
+        &service,
+        active_secret_backend(),
+    )?;
+    emit_host_config_changed();
     Ok(())
 }
+
+pub fn clear_github_token() -> anyhow::Result<()> {
+    #[cfg(test)]
+    isolate_test_runtime_dirs();
+    let data_dir = spark_data_dir();
+    let marker = current_token_marker();
+    let service = resolve_service(GITHUB_SECRET_SERVICE);
+    clear_github_token_with(
+        &data_dir,
+        &marker,
+        &current_github_plugin_id(),
+        &service,
+        active_secret_backend(),
+    )?;
+    emit_host_config_changed();
+    Ok(())
+}
+
+pub fn has_github_token() -> bool {
+    #[cfg(test)]
+    isolate_test_runtime_dirs();
+    let data_dir = spark_data_dir();
+    let marker = current_token_marker();
+    let service = resolve_service(GITHUB_SECRET_SERVICE);
+    has_github_token_with(
+        &data_dir,
+        &marker,
+        &current_github_plugin_id(),
+        &service,
+        active_secret_backend(),
+    )
+}
+
 pub(in crate::runtime_bridge) const PREFERENCES_FILE: &str = "preferences.json";
-/// `vim_mode` in `<config_dir>/preferences.json`. Missing file or key defaults to on.
 pub fn load_vim_mode() -> bool {
     #[cfg(test)]
     isolate_test_runtime_dirs();
@@ -278,5 +322,3 @@ pub fn plugin_directories() -> Vec<PathBuf> {
     });
     directories
 }
-
-pub use super::settings_host::{OsPermissionView, list_os_permissions, request_os_permission};

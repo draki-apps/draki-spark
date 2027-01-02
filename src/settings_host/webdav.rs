@@ -1,22 +1,201 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+
+use spark_cap_secrets::{SecretBytes, SecretStore};
+
 use super::super::MessageFuture;
 use super::{
     WebDavDraft, WebDavFeedback, WebDavFuture, WebDavView, effective_locale, install,
     load_theme_pref, set_theme_global,
 };
 
+/// Injectable host secret backend so unit tests never invoke the real OS keychain.
+pub trait HostSecretBackend: Send + Sync {
+    fn has_secret(&self, service: &str, account: &str) -> anyhow::Result<bool>;
+    fn get_secret(&self, service: &str, account: &str) -> anyhow::Result<Option<String>>;
+    fn set_secret(&self, service: &str, account: &str, value: &str) -> anyhow::Result<()>;
+    fn delete_secret(&self, service: &str, account: &str) -> anyhow::Result<()>;
+}
+
+/// Hermetic in-memory secret backend used in unit tests and headless test runs.
+#[derive(Debug, Default)]
+pub struct InMemoryHostSecretBackend {
+    entries: Mutex<HashMap<(String, String), String>>,
+}
+
+impl InMemoryHostSecretBackend {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl HostSecretBackend for InMemoryHostSecretBackend {
+    fn has_secret(&self, service: &str, account: &str) -> anyhow::Result<bool> {
+        Ok(self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(&(service.to_string(), account.to_string())))
+    }
+    fn get_secret(&self, service: &str, account: &str) -> anyhow::Result<Option<String>> {
+        Ok(self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&(service.to_string(), account.to_string()))
+            .cloned())
+    }
+    fn set_secret(&self, service: &str, account: &str, value: &str) -> anyhow::Result<()> {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                (service.to_string(), account.to_string()),
+                value.to_string(),
+            );
+        Ok(())
+    }
+    fn delete_secret(&self, service: &str, account: &str) -> anyhow::Result<()> {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&(service.to_string(), account.to_string()));
+        Ok(())
+    }
+}
+
+#[cfg(not(test))]
+struct OsHostSecretBackend;
+
+#[cfg(not(test))]
+impl HostSecretBackend for OsHostSecretBackend {
+    fn has_secret(&self, service: &str, account: &str) -> anyhow::Result<bool> {
+        SecretStore::new().has_secret(service, account)
+    }
+    fn get_secret(&self, service: &str, account: &str) -> anyhow::Result<Option<String>> {
+        let Some(bytes) = SecretStore::new().get_secret(service, account)? else {
+            return Ok(None);
+        };
+        std::str::from_utf8(&bytes)
+            .map(|val| Some(val.to_owned()))
+            .map_err(|_| anyhow::anyhow!("stored secret is not valid UTF-8"))
+    }
+    fn set_secret(&self, service: &str, account: &str, value: &str) -> anyhow::Result<()> {
+        let mut scratch = SecretBytes::new(value.as_bytes().to_vec());
+        SecretStore::new().set_secret(service, account, scratch.as_mut_slice(), false)
+    }
+    fn delete_secret(&self, service: &str, account: &str) -> anyhow::Result<()> {
+        SecretStore::new().delete_secret(service, account)
+    }
+}
+
+fn hermetic_secret_backend() -> &'static InMemoryHostSecretBackend {
+    static STORE: OnceLock<InMemoryHostSecretBackend> = OnceLock::new();
+    STORE.get_or_init(InMemoryHostSecretBackend::new)
+}
+
+pub(in crate::runtime_bridge) fn active_secret_backend() -> &'static dyn HostSecretBackend {
+    #[cfg(test)]
+    {
+        let _ = (SecretBytes::new(Vec::new()), SecretStore::unsupported());
+        hermetic_secret_backend()
+    }
+    #[cfg(not(test))]
+    {
+        static OS_STORE: OsHostSecretBackend = OsHostSecretBackend;
+        let fixture_has_secrets =
+            spark_core::bdd_fixture::active().is_some_and(|fixture| fixture.has_secrets());
+        if crate::session_mode::SessionPolicy::from_env().headless_test && !fixture_has_secrets {
+            hermetic_secret_backend()
+        } else {
+            &OS_STORE
+        }
+    }
+}
+
+pub(in crate::runtime_bridge) fn resolve_service(service: &str) -> String {
+    #[cfg(test)]
+    {
+        format!("{}::{service}", super::super::spark_config_dir().display())
+    }
+    #[cfg(not(test))]
+    {
+        service.to_string()
+    }
+}
+
+struct HostWebDavSecrets<'a> {
+    backend: &'a dyn HostSecretBackend,
+    service: String,
+}
+
+impl HostWebDavSecrets<'_> {
+    fn active() -> Self {
+        Self {
+            backend: active_secret_backend(),
+            service: resolve_service(spark_core::webdav_sync::WEBDAV_SECRET_SERVICE),
+        }
+    }
+}
+
+impl spark_core::webdav_sync::WebDavSecretStore for HostWebDavSecrets<'_> {
+    fn get_password(&self) -> anyhow::Result<Option<String>> {
+        self.backend.get_secret(
+            &self.service,
+            spark_core::webdav_sync::WEBDAV_SECRET_ACCOUNT,
+        )
+    }
+    fn set_password(&self, password: &str) -> anyhow::Result<()> {
+        self.backend.set_secret(
+            &self.service,
+            spark_core::webdav_sync::WEBDAV_SECRET_ACCOUNT,
+            password,
+        )
+    }
+    fn delete_password(&self) -> anyhow::Result<()> {
+        self.backend.delete_secret(
+            &self.service,
+            spark_core::webdav_sync::WEBDAV_SECRET_ACCOUNT,
+        )
+    }
+}
+
+pub(crate) fn load_webdav_config_with(
+    dir: &Path,
+    secrets: &dyn spark_core::webdav_sync::WebDavSecretStore,
+) -> WebDavView {
+    let exists_on_disk = dir
+        .join(spark_core::webdav_sync::WEBDAV_CONFIG_FILE)
+        .exists();
+    let mut config = spark_core::WebDavConfig::load_with_secrets(dir, secrets);
+    if !exists_on_disk && crate::session_mode::SessionPolicy::from_env().headless_test {
+        config.allow_insecure_http = true;
+    }
+    view_from_config(&config)
+}
+
 pub fn load_webdav_config() -> WebDavView {
     #[cfg(test)]
     super::super::isolate_test_runtime_dirs();
-    view_from_config(&spark_core::WebDavConfig::load_or_default(
-        &super::super::spark_config_dir(),
-    ))
+    let secrets = HostWebDavSecrets::active();
+    load_webdav_config_with(&super::super::spark_config_dir(), &secrets)
 }
-pub fn save_webdav_config(draft: &WebDavDraft) -> anyhow::Result<WebDavView> {
-    #[cfg(test)]
-    super::super::isolate_test_runtime_dirs();
-    let dir = super::super::spark_config_dir();
-    let mut config = spark_core::WebDavConfig::load_or_default(&dir);
-    config.server_url = draft.server_url.trim().to_string();
+
+pub(crate) fn save_webdav_config_with(
+    dir: &Path,
+    draft: &WebDavDraft,
+    secrets: &dyn spark_core::webdav_sync::WebDavSecretStore,
+) -> anyhow::Result<WebDavView> {
+    let mut config = spark_core::WebDavConfig::load_with_secrets(dir, secrets);
+    let trimmed_url = draft.server_url.trim();
+    if !trimmed_url.is_empty() {
+        spark_core::webdav_sync::normalize_server_url_with_policy(
+            trimmed_url,
+            draft.allow_insecure_http,
+        )?;
+    }
+    config.server_url = trimmed_url.to_string();
     config.username = draft.username.trim().to_string();
     config.password = draft.password.clone();
     let remote = draft.remote_path.trim();
@@ -26,33 +205,62 @@ pub fn save_webdav_config(draft: &WebDavDraft) -> anyhow::Result<WebDavView> {
         remote.to_string()
     };
     config.auto_sync = draft.auto_sync;
+    config.allow_insecure_http = draft.allow_insecure_http;
     config.enabled = !config.server_url.is_empty();
-    config.save(&dir)?;
+    config.save_with_secrets(dir, secrets)?;
     Ok(view_from_config(&config))
 }
+
+pub fn save_webdav_config(draft: &WebDavDraft) -> anyhow::Result<WebDavView> {
+    #[cfg(test)]
+    super::super::isolate_test_runtime_dirs();
+    let secrets = HostWebDavSecrets::active();
+    save_webdav_config_with(&super::super::spark_config_dir(), draft, &secrets)
+}
+
+pub(crate) fn clear_webdav_config_with(
+    dir: &Path,
+    secrets: &dyn spark_core::webdav_sync::WebDavSecretStore,
+) -> anyhow::Result<WebDavView> {
+    let cleared = spark_core::WebDavConfig::clear_with_secrets(dir, secrets)?;
+    Ok(view_from_config(&cleared))
+}
+
+pub fn clear_webdav_config() -> anyhow::Result<WebDavView> {
+    #[cfg(test)]
+    super::super::isolate_test_runtime_dirs();
+    let secrets = HostWebDavSecrets::active();
+    clear_webdav_config_with(&super::super::spark_config_dir(), &secrets)
+}
+
 pub fn webdav_test_async() -> WebDavFuture {
     run_webdav(|dir| {
-        let config = spark_core::WebDavConfig::load_or_default(&dir);
+        let secrets = HostWebDavSecrets::active();
+        let config = spark_core::WebDavConfig::load_with_secrets(&dir, &secrets);
         let secret = config.password.clone();
         let client = spark_core::WebDavClient::new(config)?;
         let report = client.test_connection()?;
         Ok(redact_secret(&report.message, &secret))
     })
 }
+
 pub fn webdav_push_async() -> WebDavFuture {
     run_webdav(|dir| {
-        let secret = spark_core::WebDavConfig::load_or_default(&dir).password;
-        let outcome = spark_core::push_and_record(&dir)?;
+        let secrets = HostWebDavSecrets::active();
+        let secret = spark_core::WebDavConfig::load_with_secrets(&dir, &secrets).password;
+        let outcome = spark_core::webdav_sync::push_and_record_with_secrets(&dir, &secrets)?;
         Ok(redact_secret(&outcome.message, &secret))
     })
 }
+
 pub fn webdav_pull_async() -> WebDavFuture {
     let runtime = install();
     Box::pin(async move {
         let joined = runtime.tokio.spawn_blocking(|| {
             let dir = super::super::spark_config_dir();
-            let secret = spark_core::WebDavConfig::load_or_default(&dir).password;
-            match spark_core::pull_and_record(&dir) {
+            let secrets = HostWebDavSecrets::active();
+            let secret = spark_core::WebDavConfig::load_with_secrets(&dir, &secrets).password;
+            match spark_core::webdav_sync::pull_and_record_with_secrets(&dir, &secrets) {
                 Ok(outcome) => (true, redact_secret(&outcome.message, &secret)),
                 Err(err) => (false, redact_secret(&format!("{err:#}"), &secret)),
             }
@@ -70,6 +278,7 @@ pub fn webdav_pull_async() -> WebDavFuture {
         }
     })
 }
+
 fn reload_after_webdav_pull(runtime: &super::super::SparkRuntime) {
     runtime.hub.reload_from_disk(&runtime.engine);
     let dir = super::super::spark_config_dir();
@@ -84,6 +293,7 @@ fn reload_after_webdav_pull(runtime: &super::super::SparkRuntime) {
     super::super::emit_host_event("locale-changed", &locale);
     super::super::emit_host_config_changed();
 }
+
 pub fn reload_index_async() -> MessageFuture {
     let runtime = install();
     Box::pin(async move {
@@ -98,6 +308,7 @@ pub fn reload_index_async() -> MessageFuture {
         "Application index reloaded".to_string()
     })
 }
+
 fn run_webdav(
     operation: impl FnOnce(std::path::PathBuf) -> anyhow::Result<String> + Send + 'static,
 ) -> WebDavFuture {
@@ -105,7 +316,8 @@ fn run_webdav(
     Box::pin(async move {
         let joined = runtime.tokio.spawn_blocking(move || {
             let dir = super::super::spark_config_dir();
-            let secret = spark_core::WebDavConfig::load_or_default(&dir).password;
+            let secrets = HostWebDavSecrets::active();
+            let secret = spark_core::WebDavConfig::load_with_secrets(&dir, &secrets).password;
             match operation(dir) {
                 Ok(message) => (true, redact_secret(&message, &secret)),
                 Err(err) => (false, redact_secret(&format!("{err:#}"), &secret)),
@@ -121,13 +333,16 @@ fn run_webdav(
         }
     })
 }
+
 fn view_from_config(config: &spark_core::WebDavConfig) -> WebDavView {
     WebDavView {
         server_url: config.server_url.clone(),
         username: config.username.clone(),
-        password: config.password.clone(),
+        password: String::new(),
+        password_saved: !config.password.is_empty(),
         remote_path: config.remote_path.clone(),
         auto_sync: config.auto_sync,
+        allow_insecure_http: config.allow_insecure_http,
         last_sync_status: config.last_sync_status.clone().unwrap_or_default(),
         last_sync_label: config
             .last_sync_ms
@@ -135,12 +350,14 @@ fn view_from_config(config: &spark_core::WebDavConfig) -> WebDavView {
             .unwrap_or_else(|| "Never".to_string()),
     }
 }
+
 pub(super) fn redact_secret(message: &str, secret: &str) -> String {
     if secret.chars().count() < 3 {
         return message.to_string();
     }
     message.replace(secret, "[REDACTED]")
 }
+
 pub(super) fn format_unix_ms(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let days = secs.div_euclid(86_400);

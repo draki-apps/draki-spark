@@ -18,14 +18,12 @@ import { CARD, FIELD, HINT, SEG, SEG_TRACK, TITLE } from './styles';
 export function PluginsPanel({
   pluginFilter,
   setPluginFilter,
-  tokenDraft,
-  setTokenDraft,
   pluginMatches,
 }: {
   pluginFilter: { eq: (value: string) => BoolExpr };
   setPluginFilter: (value: string) => unknown;
-  tokenDraft: unknown;
-  setTokenDraft: (value: string) => unknown;
+  tokenDraft?: unknown;
+  setTokenDraft?: (value: string) => unknown;
   pluginMatches: (category: {
     toLower: () => { eq: (value: string) => BoolExpr };
   }) => BoolExpr;
@@ -223,21 +221,25 @@ export function PluginsPanel({
                   className="size-3.5 text-[#1e8241]"
                 />
                 <Text
+                  data-testid="spark-github-token-saved"
                   style={{ fontFamily: geist }}
                   class="text-[11px] text-[#1e8241]"
                 >
-                  {t('settings.plugins.saved')}
+                  {t('settings.plugins.savedInKeychain')}
                 </Text>
               </Row>,
             )}
           </Row>
+          <Text style={{ fontFamily: geist }} class={HINT}>
+            {t('settings.plugins.githubTokenHint')}
+          </Text>
           <Row class="w-full gap-2.5 items-center">
             <Container class="flex-1 min-w-0">
               <KitInput
                 id="github-token"
                 placeholder="ghp_…"
-                value={tokenDraft}
-                onChange={setTokenDraft}
+                value={model.github_token_draft}
+                onChange={actions.setGithubTokenDraft}
                 secure
                 className={FIELD}
               />
@@ -246,13 +248,27 @@ export function PluginsPanel({
               variant="primary"
               size="sm"
               className="shrink-0"
-              onClick={actions.saveGithubToken(tokenDraft)}
+              onClick={actions.saveGithubToken(model.github_token_draft)}
             >
               <Text
                 style={{ fontFamily: geist }}
                 class="text-[12px] font-medium text-white"
               >
                 {t('settings.plugins.save')}
+              </Text>
+            </KitButton>
+            <KitButton
+              variant="glass"
+              size="sm"
+              className="shrink-0"
+              onClick={actions.clearGithubToken}
+            >
+              <Text
+                data-testid="spark-github-clear-token"
+                style={{ fontFamily: geist }}
+                class="text-[12px] font-medium"
+              >
+                {t('settings.plugins.clearToken')}
               </Text>
             </KitButton>
           </Row>

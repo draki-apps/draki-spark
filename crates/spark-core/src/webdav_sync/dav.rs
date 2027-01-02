@@ -1,6 +1,6 @@
 use anyhow::{Context, anyhow, bail};
 
-use super::config::{Endpoint, remote_directory_urls, remote_file_url};
+use super::config::{Endpoint, remote_directory_urls, remote_file_url_with_policy};
 use super::fsutil::encode_pretty;
 use super::http::{DavCall, dav_method, send_dav};
 use super::snapshot::ConfigSnapshot;
@@ -113,7 +113,11 @@ pub(super) async fn ensure_remote_dirs_async(
     http: &reqwest::Client,
     endpoint: &Endpoint,
 ) -> anyhow::Result<()> {
-    for url in remote_directory_urls(&endpoint.server_url, &endpoint.remote_path)? {
+    for url in remote_directory_urls(
+        &endpoint.server_url,
+        &endpoint.remote_path,
+        endpoint.allow_insecure_http,
+    )? {
         let action = format!("creating remote directory {}", url.path());
         let response = send_dav(
             http,
@@ -141,7 +145,11 @@ pub(super) async fn push_snapshot(
     snapshot: ConfigSnapshot,
 ) -> anyhow::Result<SyncOutcome> {
     ensure_remote_dirs_async(&http, &endpoint).await?;
-    let file_url = remote_file_url(&endpoint.server_url, &endpoint.remote_path)?;
+    let file_url = remote_file_url_with_policy(
+        &endpoint.server_url,
+        &endpoint.remote_path,
+        endpoint.allow_insecure_http,
+    )?;
     let body = encode_pretty(&snapshot).context("encode config snapshot")?;
     let response = send_dav(
         &http,
@@ -177,7 +185,11 @@ pub(super) async fn download_snapshot(
     http: &reqwest::Client,
     endpoint: &Endpoint,
 ) -> anyhow::Result<(ConfigSnapshot, Option<String>)> {
-    let file_url = remote_file_url(&endpoint.server_url, &endpoint.remote_path)?;
+    let file_url = remote_file_url_with_policy(
+        &endpoint.server_url,
+        &endpoint.remote_path,
+        endpoint.allow_insecure_http,
+    )?;
     let response = send_dav(
         http,
         endpoint,

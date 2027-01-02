@@ -10,6 +10,6 @@ placeholder = "Search GitHub repos or type issue:<query>..."
 debounce_ms = 180
 
 [permissions]
-capabilities = ["http"]
+capabilities = ["http", "secrets"]
 allowed_domains = ["api.github.com"]
 max_memory_mb = 64

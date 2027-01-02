@@ -4,6 +4,8 @@
 
 mod items;
 mod plan;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use spark_plugin_guest::ResultItem;
 use spark_plugin_guest::{
@@ -41,7 +43,10 @@ impl SparkGuestPlugin for GithubPlugin {
     }
 }
 
-fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultItem>, String> {
+pub(crate) fn query_with(
+    host: &impl HostApi,
+    input: QueryInput,
+) -> Result<Vec<ResultItem>, String> {
     if host.is_canceled() {
         return Ok(Vec::new());
     }
@@ -52,6 +57,14 @@ fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultItem>,
     match fetch_remote(host, &input.terms) {
         Remote::Cancelled => Ok(Vec::new()),
         Remote::Unavailable => Ok(limit_items(quick, input.limit)),
+        Remote::AuthNotice(notice) => {
+            if host.is_canceled() {
+                return Ok(Vec::new());
+            }
+            let mut combined = vec![*notice];
+            combined.extend(quick);
+            Ok(limit_items(combined, input.limit))
+        }
         Remote::Items(mut remote) => {
             if host.is_canceled() {
                 return Ok(Vec::new());
@@ -62,7 +75,7 @@ fn query_with(host: &impl HostApi, input: QueryInput) -> Result<Vec<ResultItem>,
     }
 }
 
-fn execute_with(
+pub(crate) fn execute_with(
     host: &impl HostApi,
     action_id: String,
     payload: String,

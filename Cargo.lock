@@ -7974,6 +7974,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spark-cap-browser",
+ "spark-cap-secrets",
  "spark-core",
  "spark-plugin-host",
  "spark-preview",

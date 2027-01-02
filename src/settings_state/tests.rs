@@ -288,3 +288,57 @@ fn settings_lists_reloads_and_deletes_marks() {
     );
     assert!(std::path::Path::new(&opened[0].1).is_file());
 }
+
+#[test]
+fn github_token_and_webdav_state_scrub_inputs_and_support_clear_actions() {
+    let _guard = crate::runtime_bridge::launcher_test_guard();
+    let _ = crate::runtime_bridge::clear_github_token();
+    let _ = crate::runtime_bridge::clear_webdav_config();
+
+    let mut state = State::default();
+    state.set_github_token_draft("  ".to_string());
+    state.save_github_token(String::new());
+    assert_eq!(state.status_toast, "GitHub token is empty");
+    assert!(!state.github_token_saved);
+
+    state.set_github_token_draft("  ghp_unit_test_secret  ".to_string());
+    state.save_github_token(String::new());
+    assert!(state.github_token_saved);
+    assert!(state.github_token_draft.is_empty());
+    assert!(state.status_toast.contains("Keychain"));
+
+    let mut reloaded = State::default();
+    reloaded.load_settings();
+    assert!(reloaded.github_token_saved);
+    assert!(reloaded.github_token_draft.is_empty());
+
+    reloaded.clear_github_token();
+    assert!(!reloaded.github_token_saved);
+    assert!(reloaded.github_token_draft.is_empty());
+    assert_eq!(reloaded.status_toast, "GitHub token cleared");
+
+    // WebDAV save scrubs raw password from UI model, rejects insecure HTTP by default, and clears.
+    reloaded.set_webdav_server_url(format!("http://{}/dav/", "192.168.1.9:5244"));
+    reloaded.set_webdav_username("alice".to_string());
+    reloaded.set_webdav_password("dav-secret-pw".to_string());
+    reloaded.save_webdav();
+    assert!(
+        reloaded
+            .status_toast
+            .contains("Could not save WebDAV settings")
+    );
+
+    reloaded.toggle_webdav_allow_insecure_http();
+    assert!(reloaded.webdav_allow_insecure_http);
+    reloaded.save_webdav();
+    assert_eq!(reloaded.status_toast, "WebDAV settings saved");
+    assert_eq!(reloaded.webdav_password, "");
+    assert!(reloaded.webdav_password_saved);
+
+    reloaded.clear_webdav();
+    assert_eq!(reloaded.status_toast, "WebDAV credentials cleared");
+    assert!(!reloaded.webdav_password_saved);
+    assert!(reloaded.webdav_password.is_empty());
+    assert!(reloaded.webdav_server_url.is_empty());
+    assert!(!reloaded.webdav_allow_insecure_http);
+}

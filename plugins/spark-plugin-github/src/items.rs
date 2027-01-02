@@ -99,6 +99,36 @@ pub(crate) fn issue_item(item: &serde_json::Value, index: usize) -> Option<Resul
     }))
 }
 
+pub(crate) fn auth_notice_item(token_present: bool, status: u16) -> ResultItem {
+    let (title, subtitle) = if token_present {
+        (
+            format!("GitHub token rejected or rate-limited (HTTP {status})"),
+            "Update or clear your GitHub token in Settings → Plugins".to_string(),
+        )
+    } else {
+        (
+            format!("GitHub token not set (HTTP {status} rate limit or auth required)"),
+            "Save a GitHub Personal Access Token in Settings → Plugins (stored in OS Keychain)"
+                .to_string(),
+        )
+    };
+    result_item(DraftItem {
+        id: "github-auth-notice".to_string(),
+        title,
+        subtitle,
+        badge: Some("Keychain".to_string()),
+        preview_text: None,
+        autocomplete: None,
+        score: 1_800,
+        primary_action: open_action(
+            "open-github-tokens",
+            "Open GitHub Tokens",
+            "https://github.com/settings/tokens",
+        ),
+        secondary_actions: Vec::new(),
+    })
+}
+
 pub(crate) fn quick_items(terms: &str) -> Vec<ResultItem> {
     let mut items = vec![result_item(DraftItem {
         id: "open-github".to_string(),

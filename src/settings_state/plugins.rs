@@ -102,18 +102,36 @@ impl State {
             Err(err) => self.status_toast = format!("Could not update browser source: {err}"),
         }
     }
+    pub(crate) fn do_set_github_token_draft(&mut self, value: String) {
+        self.github_token_draft = value;
+    }
     pub(crate) fn do_save_github_token(&mut self, token: String) {
-        let trimmed = token.trim();
-        if trimmed.is_empty() {
+        let candidate = if token.trim().is_empty() {
+            self.github_token_draft.trim().to_string()
+        } else {
+            token.trim().to_string()
+        };
+        if candidate.is_empty() {
             self.status_toast = "GitHub token is empty".to_string();
             return;
         }
-        match crate::runtime_bridge::save_github_token(trimmed) {
+        match crate::runtime_bridge::save_github_token(&candidate) {
             Ok(()) => {
                 self.github_token_saved = true;
-                self.status_toast = "GitHub token saved".to_string();
+                self.github_token_draft.clear();
+                self.status_toast = "GitHub token saved in Keychain".to_string();
             }
             Err(err) => self.status_toast = format!("Could not save token: {err}"),
+        }
+    }
+    pub(crate) fn do_clear_github_token(&mut self) {
+        match crate::runtime_bridge::clear_github_token() {
+            Ok(()) => {
+                self.github_token_saved = false;
+                self.github_token_draft.clear();
+                self.status_toast = "GitHub token cleared".to_string();
+            }
+            Err(err) => self.status_toast = format!("Could not clear token: {err}"),
         }
     }
 }

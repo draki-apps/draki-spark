@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
+use url::{Host, Url};
 
 use super::config::Endpoint;
 
@@ -9,6 +10,65 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Returns true when `url` targets loopback (`localhost`, `127.0.0.0/8`, `::1`) or RFC1918 LAN.
+pub fn is_loopback_or_private_lan_host(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private(),
+        Some(Host::Ipv6(ip)) => {
+            ip.is_loopback()
+                || ip
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_loopback() || v4.is_private())
+        }
+        None => false,
+    }
+}
+
+pub(super) fn url_has_dot_segment(raw: &str) -> bool {
+    let Some((_, after_scheme)) = raw.split_once("://") else {
+        return false;
+    };
+    let path = after_scheme
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(after_scheme);
+    let Some((_, path)) = path.split_once('/') else {
+        return false;
+    };
+    path.split('/')
+        .any(|segment| segment == "." || segment == "..")
+}
+
+pub(super) fn check_http_scheme_policy(url: &Url, allow_insecure_http: bool) -> anyhow::Result<()> {
+    if url.scheme() != "http" {
+        return Ok(());
+    }
+    if !is_loopback_or_private_lan_host(url) {
+        bail!(
+            "WebDAV over plain http:// is only permitted for localhost or RFC1918 private LAN hosts; use https://"
+        );
+    }
+    if !allow_insecure_http {
+        bail!(
+            "WebDAV server URL uses insecure http://; use https:// or enable allow_insecure_http for localhost / private LAN"
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn enforce_transport_security(
+    raw_url: &str,
+    allow_insecure_http: bool,
+) -> anyhow::Result<()> {
+    let parsed = Url::parse(raw_url).context("WebDAV request URL is invalid")?;
+    match parsed.scheme() {
+        "https" => Ok(()),
+        "http" => check_http_scheme_policy(&parsed, allow_insecure_http),
+        _ => bail!("WebDAV request URL must use https:// (or opt-in private LAN http://)"),
+    }
+}
 
 pub(super) fn build_http_client() -> anyhow::Result<reqwest::Client> {
     reqwest::Client::builder()
@@ -48,6 +108,7 @@ pub(super) async fn send_dav(
     endpoint: &Endpoint,
     call: DavCall<'_>,
 ) -> anyhow::Result<DavResponse> {
+    enforce_transport_security(call.url, endpoint.allow_insecure_http)?;
     let mut builder = http.request(call.method, call.url);
     if !endpoint.username.is_empty() || !endpoint.password.is_empty() {
         builder = builder.basic_auth(&endpoint.username, Some(endpoint.password.as_str()));

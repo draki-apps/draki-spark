@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
 
-use super::config::{WEBDAV_CONFIG_FILE, WebDavConfig};
+use super::config::{WEBDAV_CONFIG_FILE, WebDavConfig, WebDavSecretStore};
 use super::dav::{
     ConnectionReport, SyncOutcome, download_snapshot, ensure_remote_dirs_async, files_phrase,
     probe_connection, push_snapshot,
@@ -152,19 +152,39 @@ impl WebDavClient {
 /// is kept and `last_sync_status` starts with `error:`. A corrupt `webdav.json`
 /// is never overwritten.
 pub fn push_and_record(config_dir: &Path) -> anyhow::Result<SyncOutcome> {
-    run_and_record(config_dir, |client, dir| client.push_config(dir))
+    let config = WebDavConfig::load_or_default(config_dir);
+    run_with_config_and_record(config_dir, config, |client, dir| client.push_config(dir))
+}
+
+/// Pushes the local snapshot using credentials resolved through `secrets` and records status.
+pub fn push_and_record_with_secrets(
+    config_dir: &Path,
+    secrets: &dyn WebDavSecretStore,
+) -> anyhow::Result<SyncOutcome> {
+    let config = WebDavConfig::load_with_secrets(config_dir, secrets);
+    run_with_config_and_record(config_dir, config, |client, dir| client.push_config(dir))
 }
 
 /// Pulls the remote snapshot and records the outcome in `webdav.json`.
 pub fn pull_and_record(config_dir: &Path) -> anyhow::Result<SyncOutcome> {
-    run_and_record(config_dir, |client, dir| client.pull_config(dir))
+    let config = WebDavConfig::load_or_default(config_dir);
+    run_with_config_and_record(config_dir, config, |client, dir| client.pull_config(dir))
 }
 
-fn run_and_record(
+/// Pulls the remote snapshot using credentials resolved through `secrets` and records status.
+pub fn pull_and_record_with_secrets(
     config_dir: &Path,
+    secrets: &dyn WebDavSecretStore,
+) -> anyhow::Result<SyncOutcome> {
+    let config = WebDavConfig::load_with_secrets(config_dir, secrets);
+    run_with_config_and_record(config_dir, config, |client, dir| client.pull_config(dir))
+}
+
+fn run_with_config_and_record(
+    config_dir: &Path,
+    config: WebDavConfig,
     operation: impl FnOnce(&WebDavClient, &Path) -> anyhow::Result<SyncOutcome>,
 ) -> anyhow::Result<SyncOutcome> {
-    let config = WebDavConfig::load_or_default(config_dir);
     let client = WebDavClient::new(config.clone())?;
     let result = operation(&client, config_dir);
     match record_sync(config_dir, &config, &result) {

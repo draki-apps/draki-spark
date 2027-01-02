@@ -144,6 +144,7 @@ draki-plugin-updater.workspace = true
 spark-core.workspace = true
 spark-preview.workspace = true
 spark-cap-browser.workspace = true
+spark-cap-secrets.workspace = true
 spark-plugin-host.workspace = true
 raw-window-handle = "0.6.2"
 

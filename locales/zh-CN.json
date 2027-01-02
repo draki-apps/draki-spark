@@ -140,6 +140,9 @@
       "browserHint": "选择哪些浏览器出现在书签和历史记录中",
       "githubToken": "GitHub 令牌",
       "saved": "已保存",
+      "savedInKeychain": "已保存在钥匙串",
+      "githubTokenHint": "安全保存在系统钥匙串中，绝不会回显到界面。",
+      "clearToken": "清除令牌",
       "save": "保存"
     },
     "permissions": {
@@ -202,10 +205,13 @@
       "remotePath": "远程路径",
       "auto": "自动同步",
       "autoHint": "在后台推送本地更改并拉取远程更改",
+      "allowInsecureHttp": "允许非加密 HTTP（本地 / 局域网）",
+      "allowInsecureHttpHint": "默认强制使用 HTTPS；仅对受信任的本地回环或 RFC1918 局域网主机开启",
       "save": "保存",
       "test": "测试连接",
       "pushNow": "立即推送",
-      "pullRestore": "拉取并恢复"
+      "pullRestore": "拉取并恢复",
+      "clearDisconnect": "清除并断开"
     }
   },
   "permissions": {

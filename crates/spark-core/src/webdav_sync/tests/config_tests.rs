@@ -73,11 +73,14 @@ fn load_falls_back_without_rewriting_corrupt_or_missing_files() {
 fn save_round_trips_and_debug_redacts_password() {
     let dir = tempfile::tempdir().unwrap();
     let config = sample_config("https://dav.jianguoyun.com/dav/", "spark/spark-config.json");
-    config.save(dir.path()).unwrap();
-    let loaded = WebDavConfig::load_or_default(dir.path());
+    let secrets = MemoryWebDavSecretStore::new();
+    let mut config = config;
+    config.save_with_secrets(dir.path(), &secrets).unwrap();
+    let loaded = WebDavConfig::load_with_secrets(dir.path(), &secrets);
     assert_eq!(loaded, config);
     let on_disk = std::fs::read_to_string(dir.path().join(WEBDAV_CONFIG_FILE)).unwrap();
-    assert!(on_disk.contains(PASSWORD));
+    assert!(!on_disk.contains(PASSWORD), "{on_disk}");
+    assert!(!on_disk.contains("\"password\""), "{on_disk}");
     assert!(on_disk.ends_with('\n'));
     assert!(!dir.path().join("webdav.json.tmp").exists());
     assert_redacted(&format!("{loaded:?}"));
@@ -94,7 +97,7 @@ fn save_round_trips_and_debug_redacts_password() {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600, "mode was {mode:o}");
-        let loaded_again = WebDavConfig::load_or_default(dir.path());
+        let loaded_again = WebDavConfig::load_with_secrets(dir.path(), &secrets);
         assert_eq!(loaded_again.password, PASSWORD);
         let mode_after_load = std::fs::metadata(dir.path().join(WEBDAV_CONFIG_FILE))
             .unwrap()
@@ -122,8 +125,9 @@ fn urls_are_normalized_and_dot_segments_are_rejected() {
         normalize_server_url("https://dav.jianguoyun.com/dav/").unwrap(),
         "https://dav.jianguoyun.com/dav/"
     );
+    assert!(normalize_server_url("http://192.168.1.2:5244/dav").is_err());
     assert_eq!(
-        normalize_server_url("http://192.168.1.2:5244/dav").unwrap(),
+        normalize_server_url_with_policy("http://192.168.1.2:5244/dav", true).unwrap(),
         "http://192.168.1.2:5244/dav/"
     );
     assert_eq!(
@@ -172,6 +176,7 @@ fn sample_config(server_url: &str, remote_path: &str) -> WebDavConfig {
         password: PASSWORD.to_string(),
         remote_path: remote_path.to_string(),
         auto_sync: true,
+        allow_insecure_http: false,
         last_sync_ms: Some(42),
         last_sync_status: Some("ok".to_string()),
         last_etag: Some("\"abc\"".to_string()),

@@ -24,8 +24,10 @@ pub struct WebDavView {
     pub server_url: String,
     pub username: String,
     pub password: String,
+    pub password_saved: bool,
     pub remote_path: String,
     pub auto_sync: bool,
+    pub allow_insecure_http: bool,
     pub last_sync_status: String,
     pub last_sync_label: String,
 }
@@ -36,6 +38,7 @@ pub struct WebDavDraft {
     pub password: String,
     pub remote_path: String,
     pub auto_sync: bool,
+    pub allow_insecure_http: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebDavFeedback {
@@ -184,7 +187,7 @@ pub fn current_hotkey_view() -> super::HotkeyView {
     install().hotkey_view()
 }
 pub fn github_token_saved() -> bool {
-    install().token_marker.is_file()
+    super::has_github_token()
 }
 pub fn list_plugins() -> Vec<PluginCard> {
     install().hub.list_cards()
@@ -339,9 +342,13 @@ pub use nav::{
 };
 pub use permissions::{OsPermissionView, list_os_permissions, request_os_permission};
 pub use webdav::{
-    load_webdav_config, reload_index_async, save_webdav_config, webdav_pull_async,
-    webdav_push_async, webdav_test_async,
+    HostSecretBackend, InMemoryHostSecretBackend, clear_webdav_config, load_webdav_config,
+    reload_index_async, save_webdav_config, webdav_pull_async, webdav_push_async,
+    webdav_test_async,
 };
+pub(in crate::runtime_bridge) use webdav::{active_secret_backend, resolve_service};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_secrets;
