@@ -59,6 +59,43 @@ fn stat_list_chunk_and_atomic_write() {
         .collect();
     assert!(names.contains(&"settings.json".to_owned()));
     assert!(!names.iter().any(|name| name == "webdav.json"));
+
+    struct MediaProbeCleanup {
+        file: std::path::PathBuf,
+        dir: std::path::PathBuf,
+    }
+    impl Drop for MediaProbeCleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.file);
+            let _ = std::fs::remove_dir(&self.dir);
+        }
+    }
+
+    // $MEDIA_CAPTURE authorizes only the process-scoped capture dir, never arbitrary temp files.
+    scope.allowed_paths = vec!["$MEDIA_CAPTURE".into()];
+    let media_dir = crate::scope::media_capture_dir();
+    let probe = media_dir.join("unit-probe-io.png");
+    let _cleanup = MediaProbeCleanup {
+        file: probe.clone(),
+        dir: media_dir,
+    };
+    fs_write_bytes(&scope, &probe, b"\x89PNG\r\n\x1a\npayload", true).unwrap();
+    assert_eq!(
+        fs_read_bytes(&scope, &probe, 64).unwrap(),
+        b"\x89PNG\r\n\x1a\npayload"
+    );
+    let cap_err = fs_read_bytes(&scope, &probe, 4).unwrap_err();
+    assert!(
+        cap_err.to_string().contains("exceeds 4 byte read cap"),
+        "{cap_err}"
+    );
+    let outside_err = fs_stat(&scope, std::env::temp_dir().join("outside-temp.png")).unwrap_err();
+    assert!(
+        outside_err
+            .to_string()
+            .contains("outside the allowed scope"),
+        "{outside_err}"
+    );
 }
 
 #[test]

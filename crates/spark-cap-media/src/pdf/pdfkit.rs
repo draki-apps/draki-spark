@@ -53,9 +53,9 @@ const TEXT_SCRIPT: &str = r#"function run(argv) {
   var count = Number(doc.pageCount);
   var raw = doc.string;
   var text = "";
-  if (!(raw === null || raw === undefined)) {
+  if (raw !== null && raw !== undefined) {
     var unwrapped = ObjC.unwrap(raw);
-    if (!(unwrapped === null || unwrapped === undefined)) {
+    if (unwrapped !== null && unwrapped !== undefined) {
       text = String(unwrapped);
     }
   }

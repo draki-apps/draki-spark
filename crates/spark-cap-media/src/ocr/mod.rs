@@ -4,6 +4,7 @@
 //! provider on or off; a missing override falls back to `default_platforms`.
 
 mod builtin;
+mod capture;
 mod registry;
 mod tesseract;
 mod winrt;
@@ -14,10 +15,9 @@ use serde::Serialize;
 use serde::ser::SerializeStruct;
 use spark_plugin_sdk::util::HostOs;
 
+pub use capture::capture_screen_region_png;
 pub use registry::OcrRegistry;
-pub use spark_core::ocr::{
-    capture_screen_region_png, ocr_backend_available, png_dimensions, read_clipboard_png,
-};
+pub use spark_core::ocr::{ocr_backend_available, png_dimensions, read_clipboard_png};
 
 /// Describes where a provider is allowed to run and how it ranks.
 #[derive(Debug, Clone, PartialEq, Eq)]

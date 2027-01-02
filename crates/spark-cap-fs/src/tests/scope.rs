@@ -70,7 +70,9 @@ fn active_context_config_cache_desktop_and_home() {
     std::fs::create_dir_all(&active).unwrap();
     std::fs::create_dir_all(&elsewhere).unwrap();
     let open = elsewhere.join("open.txt");
+    let sibling = elsewhere.join("sibling.txt");
     std::fs::write(&open, b"open").unwrap();
+    std::fs::write(&sibling, b"ungranted").unwrap();
     std::fs::write(active.join("note.txt"), b"note").unwrap();
     std::fs::write(scope.config_dir.join("settings.json"), b"cfg").unwrap();
     std::fs::write(scope.config_dir.join("webdav.json"), b"secret").unwrap();
@@ -93,7 +95,13 @@ fn active_context_config_cache_desktop_and_home() {
         b"note"
     );
     assert_eq!(fs_read_bytes(&scope, &open, 16).unwrap(), b"open");
-    assert!(fs_read_bytes(&scope, elsewhere.join("missing"), 16).is_err());
+    let sibling_err = fs_read_bytes(&scope, &sibling, 16).unwrap_err();
+    assert!(
+        sibling_err
+            .to_string()
+            .contains("outside the allowed scope"),
+        "expected scope rejection for existing sibling, got: {sibling_err}"
+    );
 
     scope.allowed_paths = vec!["$CONFIG".into()];
     assert_eq!(
@@ -117,7 +125,13 @@ fn active_context_config_cache_desktop_and_home() {
         fs_read_bytes(&scope, scope.config_dir.join("webdav.json"), 16).unwrap(),
         b"secret"
     );
-    assert!(fs_read_bytes(&scope, scope.config_dir.join("kv.json"), 16).is_err());
+    for denied in ["kv.json", "settings.json"] {
+        let err = fs_read_bytes(&scope, scope.config_dir.join(denied), 16).unwrap_err();
+        assert!(
+            err.to_string().contains("outside the allowed scope"),
+            "{denied}: expected exact-grant scope rejection, got `{err}`"
+        );
+    }
 
     scope.allowed_paths = vec!["$CACHE".into()];
     assert_eq!(

@@ -5,6 +5,7 @@
 //! unless that shell itself is on the allowlist.
 
 mod policy;
+mod resolve;
 mod run;
 
 pub use policy::{ExecPolicy, ExecRequest};

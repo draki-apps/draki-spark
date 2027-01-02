@@ -14,7 +14,12 @@ mod macos;
 #[cfg(any(target_os = "windows", test))]
 mod windows;
 
+use std::future::Future;
+use std::time::Duration;
+
 use tokio_util::sync::CancellationToken;
+
+pub(crate) const EYEDROPPER_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Samples one screen color. A cancelled token returns `Ok(None)` without waiting.
 pub async fn pick_screen_color(cancel: &CancellationToken) -> anyhow::Result<Option<String>> {
@@ -26,10 +31,25 @@ pub async fn pick_screen_color(cancel: &CancellationToken) -> anyhow::Result<Opt
     {
         return Ok(Some(color));
     }
+    pick_with_timeout(cancel, EYEDROPPER_TIMEOUT, sample_screen_color()).await
+}
+
+async fn pick_with_timeout<Fut>(
+    cancel: &CancellationToken,
+    timeout: Duration,
+    sampler: Fut,
+) -> anyhow::Result<Option<String>>
+where
+    Fut: Future<Output = anyhow::Result<Option<String>>>,
+{
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Ok(None),
-        picked = sample_screen_color() => picked,
+        _ = tokio::time::sleep(timeout) => anyhow::bail!(
+            "screen color picker timed out after {}s",
+            timeout.as_secs()
+        ),
+        picked = sampler => picked,
     }
 }
 
@@ -182,10 +202,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancelled_pick_does_not_wait() {
-        let cancel = CancellationToken::new();
-        cancel.cancel();
-        assert!(pick_screen_color(&cancel).await.unwrap().is_none());
+    async fn cancelled_pick_does_not_wait_and_timeout_aborts_hung_sampler() {
+        let pre_cancelled = CancellationToken::new();
+        pre_cancelled.cancel();
+        assert!(pick_screen_color(&pre_cancelled).await.unwrap().is_none());
+
+        let sampled = pick_with_timeout(&CancellationToken::new(), Duration::from_secs(5), async {
+            Ok(Some("#38BDF8".to_owned()))
+        })
+        .await
+        .unwrap();
+        assert_eq!(sampled.as_deref(), Some("#38BDF8"));
+
+        let inflight_cancel = CancellationToken::new();
+        let trigger = inflight_cancel.clone();
+        let cancelled_mid_flight =
+            pick_with_timeout(&inflight_cancel, Duration::from_secs(5), async move {
+                trigger.cancel();
+                std::future::pending::<anyhow::Result<Option<String>>>().await
+            })
+            .await
+            .unwrap();
+        assert!(cancelled_mid_flight.is_none());
+
+        let err = pick_with_timeout(
+            &CancellationToken::new(),
+            Duration::from_millis(40),
+            std::future::pending(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("timed out"), "{err}");
     }
 
     #[tokio::test]

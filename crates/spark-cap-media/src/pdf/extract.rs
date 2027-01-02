@@ -204,9 +204,12 @@ async fn ocr_pdf(
         }
         let png = scratch.path.join(format!("page-{page:03}.png"));
         if rasterize_page(path, page, &png, cancel).await.is_err() {
+            let _ = fs::remove_file(&png);
             continue;
         }
-        let recognized = match spark_core::ocr::recognize_text_async(png, cancel.clone()).await {
+        let recognized = spark_core::ocr::recognize_text_async(png.clone(), cancel.clone()).await;
+        let _ = fs::remove_file(&png);
+        let recognized = match recognized {
             Ok(value) => value,
             Err(err) if is_cancelled(&err) => return Err(err),
             Err(_) => continue,
@@ -232,8 +235,21 @@ impl ScratchDir {
             .duration_since(UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or(0);
-        let path = std::env::temp_dir().join(format!("spark-pdf-{seq}-{nanos}"));
-        fs::create_dir(&path).with_context(|| format!("create {}", path.display()))?;
+        let path =
+            std::env::temp_dir().join(format!("spark-pdf-{}-{seq}-{nanos}", std::process::id()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut builder = fs::DirBuilder::new();
+            builder.mode(0o700);
+            builder
+                .create(&path)
+                .with_context(|| format!("create {}", path.display()))?;
+        }
+        #[cfg(not(unix))]
+        {
+            fs::create_dir(&path).with_context(|| format!("create {}", path.display()))?;
+        }
         Ok(Self { path })
     }
 }

@@ -9,6 +9,7 @@ struct Host {
     menu: Result<String, String>,
     canceled: bool,
     invoked: RefCell<Option<(u32, String)>>,
+    fail_invoke: Option<String>,
 }
 
 impl HostApi for Host {
@@ -36,6 +37,9 @@ impl HostApi for Host {
         self.menu.clone()
     }
     fn ax_invoke_menu_json(&self, pid: u32, path_json: &str) -> Result<(), String> {
+        if let Some(err) = &self.fail_invoke {
+            return Err(err.clone());
+        }
         *self.invoked.borrow_mut() = Some((pid, path_json.to_owned()));
         Ok(())
     }
@@ -79,6 +83,7 @@ fn host() -> Host {
         menu: Ok(menu()),
         canceled: false,
         invoked: RefCell::new(None),
+        fail_invoke: None,
     }
 }
 
@@ -141,6 +146,54 @@ fn flattens_paths_shortcuts_and_fuzzy_ranks() {
 }
 
 #[test]
+fn multi_term_breadcrumb_scoring_matches_non_adjacent_segments_and_truncates_utf8_safely() {
+    let mut host = host();
+    let long_cjk = format!(
+        "最近打开的文档：{}",
+        "跨平台极速桌面启动器架构设计说明".repeat(8)
+    );
+    host.menu = Ok(format!(
+        r#"{{"timed_out":false,"root":{{"role":"AXMenuBar","title":"","enabled":true,"children":[
+            {{"role":"AXMenuBarItem","title":"View","enabled":true,"children":[
+                {{"role":"AXMenu","title":"View","children":[
+                    {{"role":"AXMenuItem","title":"Developer","enabled":true,"children":[
+                        {{"role":"AXMenu","title":"Developer","children":[
+                            {{"role":"AXMenuItem","title":"JavaScript Console","enabled":true,"children":[]}},
+                            {{"role":"AXMenuItem","title":"View Source","enabled":true,"children":[]}}
+                        ]}}
+                    ]}}
+                ]}}
+            ]}},
+            {{"role":"AXMenuBarItem","title":"文件","enabled":true,"children":[
+                {{"role":"AXMenu","title":"文件","children":[
+                    {{"role":"AXMenuItem","title":"{long_cjk}","enabled":true,"children":[]}}
+                ]}}
+            ]}}
+        ]}}}}"#
+    ));
+
+    // Non-adjacent breadcrumb segments ("view console", "view > jsc") resolve cleanly.
+    let console = query_with(&host, q(Some("menu"), "view console")).unwrap();
+    assert_eq!(
+        console[0].title,
+        "View \u{203A} Developer \u{203A} JavaScript Console"
+    );
+
+    let acronym = query_with(&host, q(Some("menu"), "view > jsc")).unwrap();
+    assert_eq!(
+        acronym[0].title,
+        "View \u{203A} Developer \u{203A} JavaScript Console"
+    );
+
+    // CJK multi-segment query + UTF-8 safe truncation on oversized menu item title.
+    let cjk = query_with(&host, q(Some("menu"), "文件 启动器")).unwrap();
+    assert_eq!(cjk.len(), 1);
+    assert!(cjk[0].title.starts_with("文件 \u{203A} 最近打开的文档："));
+    assert!(cjk[0].title.ends_with('…'));
+    assert!(cjk[0].title.chars().count() <= 120);
+}
+
+#[test]
 fn missing_pid_timeout_and_invoke_errors() {
     let mut host = host();
     host.pid = None;
@@ -169,7 +222,22 @@ fn missing_pid_timeout_and_invoke_errors() {
             .map(|(pid, path)| (*pid, path.as_str())),
         Some((77, "[1,0,1]"))
     );
-    assert!(execute_with(&host, "press", "{}").is_err());
+    for bad_payload in [
+        "{}",
+        r#"{"pid":0,"path":"[1,0,1]"}"#,
+        r#"{"pid":77,"path":"[]"}"#,
+        r#"{"pid":77,"path":"[1,0,1,0,1,0]"}"#,
+    ] {
+        let err = execute_with(&host, "press", bad_payload).unwrap_err();
+        assert!(
+            err.contains("invalid menu path"),
+            "expected invalid menu path for {bad_payload}, got `{err}`"
+        );
+    }
+    host.fail_invoke = Some("ax press denied".into());
+    let invoke_err = execute_with(&host, "press", &item[0].primary_action.target).unwrap_err();
+    assert!(invoke_err.contains("ax press denied"), "{invoke_err}");
+    host.fail_invoke = None;
     assert!(
         execute_with(&host, "copy", &item[0].primary_action.target)
             .unwrap_err()

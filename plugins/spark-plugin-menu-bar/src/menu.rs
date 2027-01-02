@@ -1,12 +1,17 @@
 use serde_json::Value;
-use spark_plugin_guest::{ResultItem, action_exec, fuzzy_score};
+use spark_plugin_guest::{ResultItem, action_exec};
+
+use crate::score::{score_menu_command, split_query_terms, truncate_utf8_chars};
 
 const CRUMB: &str = " \u{203A} ";
 const MAX_DEPTH: usize = 5;
 const MAX_NODES: usize = 800;
+const MAX_SEGMENT_CHARS: usize = 56;
+const MAX_BREADCRUMB_CHARS: usize = 120;
+const MAX_APP_CHARS: usize = 48;
 
 struct Command {
-    title: String,
+    segments: Vec<String>,
     breadcrumb: String,
     badge: Option<String>,
     path: Vec<usize>,
@@ -30,6 +35,7 @@ pub(crate) fn results(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let commands = flatten(&root);
+    let clean_app = one_line(app);
     if commands.is_empty() {
         if timed_out {
             return Ok(vec![hint(
@@ -38,10 +44,10 @@ pub(crate) fn results(
                 "The app did not answer within 250ms",
             )]);
         }
-        let name = if app.trim().is_empty() {
-            "Frontmost app"
+        let name = if clean_app.is_empty() {
+            "Frontmost app".to_owned()
         } else {
-            app.trim()
+            truncate_utf8_chars(&clean_app, MAX_APP_CHARS)
         };
         return Ok(vec![hint(
             "menu-bar:hint:empty",
@@ -49,16 +55,32 @@ pub(crate) fn results(
             &format!("Nothing runnable was found in {name}"),
         )]);
     }
-    let mut items = Vec::new();
-    let subtitle = if app.trim().is_empty() {
+
+    let subtitle = if clean_app.is_empty() {
         "Frontmost app".to_owned()
     } else {
-        app.trim().to_owned()
+        truncate_utf8_chars(&clean_app, MAX_APP_CHARS)
     };
-    for command in commands {
-        let Some(score) = fuzzy_score(query, &[&command.breadcrumb, &command.title, app]) else {
-            continue;
+    let terms = split_query_terms(query);
+    let browsing = terms.is_empty();
+
+    let mut items = Vec::new();
+    for (ordinal, command) in commands.into_iter().enumerate() {
+        let score = if browsing {
+            10_000 - i64::try_from(ordinal).unwrap_or(9_999)
+        } else {
+            let Some(matched) = score_menu_command(
+                &terms,
+                query,
+                &command.segments,
+                &command.breadcrumb,
+                &clean_app,
+            ) else {
+                continue;
+            };
+            matched
         };
+
         let path_json = serde_json::to_string(&command.path).unwrap_or_else(|_| "[]".into());
         let payload = serde_json::json!({ "pid": pid, "path": path_json }).to_string();
         items.push(ResultItem {
@@ -71,7 +93,7 @@ pub(crate) fn results(
                     .collect::<Vec<_>>()
                     .join(".")
             ),
-            title: command.breadcrumb,
+            title: truncate_utf8_chars(&command.breadcrumb, MAX_BREADCRUMB_CHARS),
             subtitle: subtitle.clone(),
             icon_key: "command".into(),
             badge: command.badge,
@@ -144,23 +166,25 @@ fn walk(
     }
     budget.nodes += 1;
     let role = text(node, "role");
-    let title = text(node, "title");
+    let raw_title = text(node, "title");
     let index = path.last().copied();
-    if apple(role, title, index) || separator(node, role, title) {
+    if apple(role, raw_title, index) || separator(node, role, raw_title) {
         return;
     }
     let enabled = node.get("enabled").and_then(Value::as_bool).unwrap_or(true);
     if !enabled && menu_control(role) {
         return;
     }
+    let clean_title = truncate_utf8_chars(&one_line(raw_title), MAX_SEGMENT_CHARS);
     let mut next = names.to_vec();
-    if !title.is_empty() && menu_control(role) {
-        next.push(title.to_owned());
+    if !clean_title.is_empty() && menu_control(role) {
+        next.push(clean_title.clone());
     }
-    if command(node, role, title) {
+    if command(node, role, &clean_title) {
+        let breadcrumb = next.join(CRUMB);
         out.push(Command {
-            title: title.to_owned(),
-            breadcrumb: next.join(CRUMB),
+            segments: next.clone(),
+            breadcrumb,
             badge: shortcut(node),
             path: path.to_vec(),
         });
@@ -179,6 +203,10 @@ fn walk(
         child_path.push(child_index);
         walk(child, depth + 1, &child_path, &next, budget, out);
     }
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn text<'a>(node: &'a Value, key: &str) -> &'a str {
@@ -226,12 +254,10 @@ fn has_submenu(node: &Value) -> bool {
 
 fn shortcut(node: &Value) -> Option<String> {
     let key = text(node, "cmd_char");
-    let key = if key.is_empty() {
-        None
-    } else {
-        Some(key.to_ascii_uppercase())
-    };
-    let key = key?;
+    if key.is_empty() {
+        return None;
+    }
+    let key = truncate_utf8_chars(&key.to_uppercase(), 8);
     let mods = node
         .get("cmd_modifiers")
         .and_then(Value::as_i64)

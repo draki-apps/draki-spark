@@ -1,5 +1,13 @@
 use serde_json::Value;
-use spark_plugin_guest::{ResultItem, WindowInfo, action_exec, fuzzy_score};
+use spark_plugin_guest::{ResultItem, WindowInfo, action_exec};
+
+use crate::score::{score_window, truncate_utf8_chars};
+
+const MAX_DISPLAY_TITLE_CHARS: usize = 110;
+const MAX_DISPLAY_APP_CHARS: usize = 48;
+const BROWSE_MINIMIZED_PENALTY: i64 = 500_000;
+const SEARCH_MINIMIZED_PENALTY: i64 = 650;
+const SEARCH_HIDDEN_PENALTY: i64 = 450;
 
 const SYSTEM_CHROME: &[&str] = &[
     "Window Server",
@@ -29,32 +37,60 @@ pub(crate) fn rank(windows: &[WindowInfo], query: &str, limit: u32) -> Vec<Resul
     let browsing = query.trim().is_empty();
     let mut items = Vec::new();
     for (ordinal, window) in windows.iter().filter(|window| listed(window)).enumerate() {
-        let combined = format!("{} {}", window.app_name, window.title);
-        let Some(matched) = fuzzy_score(query, &[&window.title, &window.app_name, &combined])
-        else {
+        let Some(matched) = score_window(query, &window.app_name, &window.title) else {
             continue;
         };
-        let score = if browsing {
-            1_000_000 - i64::try_from(ordinal).unwrap_or(i64::MAX)
+        let hidden = is_hidden_like(window);
+        let mut score = if browsing {
+            let ord = i64::try_from(ordinal).unwrap_or(999_999);
+            let mut base = 1_000_000 - ord;
+            if window.minimized {
+                base -= BROWSE_MINIMIZED_PENALTY;
+            } else if hidden {
+                base -= BROWSE_MINIMIZED_PENALTY / 2;
+            }
+            base
         } else {
-            matched
+            let mut s = matched;
+            if window.minimized {
+                s -= SEARCH_MINIMIZED_PENALTY;
+            }
+            if hidden {
+                s -= SEARCH_HIDDEN_PENALTY;
+            }
+            s
         };
+        if !browsing {
+            // Preserve Z-order as gentle tie-breaker among equal matches.
+            score = score.saturating_mul(10) - i64::try_from(ordinal.min(9)).unwrap_or(0);
+        }
+
+        let clean_title = one_line(&window.title);
+        let clean_app = one_line(&window.app_name);
+        let display_title = truncate_utf8_chars(&clean_title, MAX_DISPLAY_TITLE_CHARS);
+        let display_app = truncate_utf8_chars(&clean_app, MAX_DISPLAY_APP_CHARS);
+
         let payload = serde_json::json!({
             "pid": window.pid,
             "title": window.title,
             "window_id": window.window_id,
         })
         .to_string();
+
+        let (subtitle, badge) = if window.minimized {
+            (format!("{display_app} · Minimized"), Some("Min".to_owned()))
+        } else if hidden {
+            (format!("{display_app} · Hidden"), Some("Hidden".to_owned()))
+        } else {
+            (display_app, None)
+        };
+
         items.push(ResultItem {
             id: format!("window-switcher:{}:{}", window.pid, window.window_id),
-            title: window.title.clone(),
-            subtitle: if window.minimized {
-                format!("{} · Minimized", window.app_name)
-            } else {
-                window.app_name.clone()
-            },
+            title: display_title,
+            subtitle,
             icon_key: "display".into(),
-            badge: window.minimized.then(|| "Min".to_owned()),
+            badge,
             path: None,
             preview_text: None,
             autocomplete: None,
@@ -96,10 +132,18 @@ pub(crate) fn decode(payload: &str) -> Option<Target> {
 
 fn listed(window: &WindowInfo) -> bool {
     let title = window.title.trim();
-    !title.is_empty()
+    window.pid > 0
+        && !title.is_empty()
         && title != "Item-0"
         && !title.eq_ignore_ascii_case("menubar")
         && !is_chrome(&window.app_name)
+}
+
+fn is_hidden_like(window: &WindowInfo) -> bool {
+    let lower_title = window.title.to_ascii_lowercase();
+    lower_title.ends_with("(hidden)")
+        || lower_title.starts_with("[hidden]")
+        || lower_title.contains(" · hidden")
 }
 
 fn is_chrome(name: &str) -> bool {
@@ -107,6 +151,10 @@ fn is_chrome(name: &str) -> bool {
     SYSTEM_CHROME
         .iter()
         .any(|chrome| name.eq_ignore_ascii_case(chrome))
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn hint() -> ResultItem {

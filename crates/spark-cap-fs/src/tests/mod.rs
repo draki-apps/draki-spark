@@ -2,6 +2,7 @@ use std::path::Path;
 
 use crate::FsScope;
 
+mod hardening;
 mod io;
 mod scope;
 mod sqlite;

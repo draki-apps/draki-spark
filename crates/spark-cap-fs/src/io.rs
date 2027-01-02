@@ -7,7 +7,6 @@ use std::time::UNIX_EPOCH;
 
 use anyhow::Context;
 
-use crate::pathutil::is_credential_file;
 use crate::scope::{Access, Intent};
 use crate::types::{FsDirEntry, FsScope, FsStat};
 use crate::{MAX_CHUNK_BYTES, MAX_READ_BYTES};
@@ -50,17 +49,25 @@ pub fn fs_list_dir(
         let item = item?;
         let name = item.file_name();
         let child = access.path.join(&name);
-        if is_credential_file(&child) && scope.authorize(&child, Intent::Stat).is_err() {
+        let Ok(child_access) = scope.authorize(&child, Intent::Stat) else {
             continue;
-        }
-        let meta = item
-            .metadata()
-            .with_context(|| format!("stat {}", child.display()))?;
+        };
+        let (is_dir, is_file, size) = if child_access.exists {
+            match std::fs::metadata(&child_access.path) {
+                Ok(meta) => (meta.is_dir(), meta.is_file(), meta.len()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => (false, false, 0),
+                Err(err) => {
+                    return Err(err).with_context(|| format!("stat {}", child.display()));
+                }
+            }
+        } else {
+            (false, false, 0)
+        };
         entries.push(FsDirEntry {
             name: name.to_string_lossy().into_owned(),
-            is_dir: meta.is_dir(),
-            is_file: meta.is_file(),
-            size: meta.len(),
+            is_dir,
+            is_file,
+            size,
         });
     }
     entries.sort_by(|left, right| left.name.cmp(&right.name));
@@ -79,8 +86,15 @@ pub fn fs_read_bytes(
     if len > cap as u64 {
         anyhow::bail!("file exceeds {cap} byte read cap");
     }
-    let mut buf = Vec::new();
-    file.take(cap as u64).read_to_end(&mut buf)?;
+    let initial = usize::try_from(len.min(cap as u64))
+        .unwrap_or(0)
+        .min(64 * 1024);
+    let mut buf = Vec::with_capacity(initial);
+    let limit = (cap as u64).saturating_add(1);
+    file.take(limit).read_to_end(&mut buf)?;
+    if buf.len() > cap {
+        anyhow::bail!("file exceeds {cap} byte read cap");
+    }
     Ok(buf)
 }
 
@@ -96,7 +110,7 @@ pub fn fs_read_chunk(
     let access = scope.authorize(path.as_ref(), Intent::Read)?;
     let mut file = open_file(&access)?;
     file.seek(SeekFrom::Start(offset))?;
-    let mut buf = Vec::new();
+    let mut buf = Vec::with_capacity(len.min(64 * 1024));
     file.take(len as u64).read_to_end(&mut buf)?;
     Ok(buf)
 }

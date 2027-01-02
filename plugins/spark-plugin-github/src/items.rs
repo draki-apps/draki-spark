@@ -1,242 +1,174 @@
 use serde::Deserialize;
-
-use crate::plan::{
-    SearchPlan, encode_query_component, search_plan, strip_prefix_ignore_ascii_case,
-};
-use crate::{MAX_RESULTS, ResultItem};
 use spark_plugin_guest::{ActionKind, ItemAction};
 
-pub(crate) fn parse_results(terms: &str, body: &[u8]) -> Option<Vec<ResultItem>> {
+use crate::ResultItem;
+use crate::cache::{CachedHit, HitKind, MAX_CACHED_HITS};
+use crate::plan::SearchPlan;
+
+pub(crate) const MAX_TITLE_CHARS: usize = 110;
+pub(crate) const MAX_DESC_CHARS: usize = 140;
+
+pub(crate) fn truncate_utf8_chars(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let mut iter = text.char_indices();
+    let Some((cut_byte, _)) = iter.nth(max_chars) else {
+        return text.to_string();
+    };
+    let keep = max_chars.saturating_sub(1);
+    let end_byte = if keep == 0 {
+        0
+    } else {
+        text.char_indices()
+            .nth(keep)
+            .map(|(idx, _)| idx)
+            .unwrap_or(cut_byte)
+    };
+    let prefix = text.get(..end_byte).unwrap_or("").trim_end();
+    format!("{prefix}…")
+}
+
+pub(crate) fn parse_cached_hits(plan: &SearchPlan, body: &[u8]) -> Option<Vec<CachedHit>> {
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
     let items = value.get("items")?.as_array()?;
-    let issues = matches!(search_plan(terms), SearchPlan::Issues { .. });
+    let issues = matches!(plan, SearchPlan::Issues { .. });
     let mut parsed = Vec::new();
-    for (index, item) in items.iter().take(MAX_RESULTS).enumerate() {
-        let result = if issues {
-            issue_item(item, index)
+    for item in items.iter().take(MAX_CACHED_HITS) {
+        let hit = if issues {
+            parse_issue_hit(item)
         } else {
-            repo_item(item, index)
+            parse_repo_hit(item)
         };
-        if let Some(result) = result {
-            parsed.push(result);
+        if let Some(hit) = hit {
+            parsed.push(hit);
         }
     }
     Some(parsed)
 }
 
-pub(crate) fn repo_item(item: &serde_json::Value, index: usize) -> Option<ResultItem> {
+fn parse_repo_hit(item: &serde_json::Value) -> Option<CachedHit> {
     let hit: RepoHit = serde_json::from_value(item.clone()).ok()?;
-    let full_name = hit.full_name;
+    let full_name = hit.full_name.trim().to_string();
     if full_name.is_empty() {
         return None;
     }
     let html_url = hit
         .html_url
-        .filter(|url| !url.is_empty())
+        .filter(|url| is_safe_http_url(url))
         .unwrap_or_else(|| format!("https://github.com/{full_name}"));
     let stars = hit.stargazers_count.unwrap_or(0);
     let description = hit
         .description
         .map(|text| one_line(&text))
-        .filter(|text| !text.is_empty());
+        .filter(|text| !text.is_empty())
+        .map(|text| truncate_utf8_chars(&text, MAX_DESC_CHARS));
     let subtitle = match description.as_deref() {
         Some(text) => format!("★ {stars} · {text}"),
         None => format!("★ {stars}"),
     };
-    let language = hit.language.filter(|text| !text.is_empty());
+    let language = hit
+        .language
+        .map(|lang| truncate_utf8_chars(lang.trim(), 32))
+        .filter(|text| !text.is_empty());
     let clone_url = hit
         .clone_url
-        .filter(|url| !url.is_empty())
+        .filter(|url| is_safe_http_url(url))
         .unwrap_or_else(|| format!("https://github.com/{full_name}.git"));
-    let score = 2_000 - i64::try_from(index).unwrap_or(0);
-    Some(result_item(DraftItem {
+    Some(CachedHit {
+        kind: HitKind::Repo,
         id: format!("repo:{full_name}"),
-        title: full_name.clone(),
+        title: truncate_utf8_chars(&full_name, MAX_TITLE_CHARS),
         subtitle,
         badge: language,
-        preview_text: description,
-        autocomplete: Some(format!("gh {full_name}")),
-        score,
-        primary_action: open_action("open-repo", "Open", &html_url),
-        secondary_actions: vec![
-            copy_action("copy-url", "Copy URL", &html_url),
-            copy_action(
-                "copy-clone",
-                "Copy clone command",
-                &format!("git clone {clone_url}"),
-            ),
-        ],
-    }))
+        preview: description,
+        url: html_url,
+        clone_url: Some(clone_url),
+    })
 }
 
-pub(crate) fn issue_item(item: &serde_json::Value, index: usize) -> Option<ResultItem> {
+fn parse_issue_hit(item: &serde_json::Value) -> Option<CachedHit> {
     let hit: IssueHit = serde_json::from_value(item.clone()).ok()?;
-    let title = hit.title;
-    let html_url = hit.html_url;
-    if title.is_empty() || html_url.is_empty() {
+    let clean_title = one_line(&hit.title);
+    if clean_title.is_empty() || !is_safe_http_url(&hit.html_url) {
         return None;
     }
     let state = hit
         .state
-        .filter(|text| !text.is_empty())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "open".to_string());
-    let badge = if hit.pull_request.is_some() {
-        "PR"
+    let kind = if hit.pull_request.is_some() {
+        HitKind::Pr
     } else {
-        "Issue"
+        HitKind::Issue
     };
-    let score = 1_900 - i64::try_from(index).unwrap_or(0);
-    Some(result_item(DraftItem {
-        id: format!("issue:{}:{html_url}", hit.number),
-        title,
+    let badge = match kind {
+        HitKind::Pr => "PR",
+        _ => "Issue",
+    };
+    Some(CachedHit {
+        kind,
+        id: format!("issue:{}:{}", hit.number, hit.html_url),
+        title: truncate_utf8_chars(&clean_title, MAX_TITLE_CHARS),
         subtitle: format!("#{} · {state}", hit.number),
         badge: Some(badge.to_string()),
-        preview_text: None,
-        autocomplete: None,
-        score,
-        primary_action: open_action("open-issue", "Open", &html_url),
-        secondary_actions: vec![copy_action("copy-url", "Copy URL", &html_url)],
-    }))
-}
-
-pub(crate) fn auth_notice_item(token_present: bool, status: u16) -> ResultItem {
-    let (title, subtitle) = if token_present {
-        (
-            format!("GitHub token rejected or rate-limited (HTTP {status})"),
-            "Update or clear your GitHub token in Settings → Plugins".to_string(),
-        )
-    } else {
-        (
-            format!("GitHub token not set (HTTP {status} rate limit or auth required)"),
-            "Save a GitHub Personal Access Token in Settings → Plugins (stored in OS Keychain)"
-                .to_string(),
-        )
-    };
-    result_item(DraftItem {
-        id: "github-auth-notice".to_string(),
-        title,
-        subtitle,
-        badge: Some("Keychain".to_string()),
-        preview_text: None,
-        autocomplete: None,
-        score: 1_800,
-        primary_action: open_action(
-            "open-github-tokens",
-            "Open GitHub Tokens",
-            "https://github.com/settings/tokens",
-        ),
-        secondary_actions: Vec::new(),
+        preview: None,
+        url: hit.html_url,
+        clone_url: None,
     })
 }
 
-pub(crate) fn quick_items(terms: &str) -> Vec<ResultItem> {
-    let mut items = vec![result_item(DraftItem {
-        id: "open-github".to_string(),
-        title: "Open GitHub".to_string(),
-        subtitle: "github.com".to_string(),
-        badge: None,
-        preview_text: None,
-        autocomplete: Some("gh ".to_string()),
-        score: 100,
-        primary_action: open_action("open-github", "Open", "https://github.com"),
-        secondary_actions: Vec::new(),
-    })];
-    let trimmed = terms.trim();
-    if trimmed.is_empty() {
-        return items;
-    }
-    let encoded = encode_query_component(trimmed);
-    items.push(result_item(DraftItem {
-        id: format!("search:{trimmed}"),
-        title: format!("Search GitHub for '{trimmed}'"),
-        subtitle: "github.com/search".to_string(),
-        badge: None,
-        preview_text: None,
-        autocomplete: Some(format!("gh {trimmed}")),
-        score: 700,
-        primary_action: open_action(
-            "search-repos",
-            "Search",
-            &format!("https://github.com/search?q={encoded}&type=repositories"),
-        ),
-        secondary_actions: Vec::new(),
-    }));
-    items.push(result_item(DraftItem {
-        id: format!("issues:{trimmed}"),
-        title: format!("Search GitHub Issues for '{trimmed}'"),
-        subtitle: "github.com/search".to_string(),
-        badge: None,
-        preview_text: None,
-        autocomplete: Some(format!("gh issue:{trimmed}")),
-        score: 680,
-        primary_action: open_action(
-            "search-issues",
-            "Search issues",
-            &format!("https://github.com/search?q={encoded}&type=issues"),
-        ),
-        secondary_actions: Vec::new(),
-    }));
-    if let Some(repo) = repo_jump_terms(trimmed) {
-        let url = format!("https://github.com/{repo}");
-        items.push(result_item(DraftItem {
-            id: format!("jump:{repo}"),
-            title: repo.clone(),
-            subtitle: "Open on GitHub".to_string(),
-            badge: None,
-            preview_text: None,
-            autocomplete: Some(format!("gh {repo}")),
-            score: 900,
-            primary_action: open_action("open-repo", "Open", &url),
-            secondary_actions: vec![
-                copy_action("copy-url", "Copy URL", &url),
-                copy_action(
+pub(crate) fn hit_to_result_item(hit: &CachedHit, score: i64) -> ResultItem {
+    let (action_id, autocomplete, secondary) = match hit.kind {
+        HitKind::Repo => {
+            let mut actions = vec![copy_action("copy-url", "Copy URL", &hit.url)];
+            if let Some(clone_url) = &hit.clone_url {
+                actions.push(copy_action(
                     "copy-clone",
                     "Copy clone command",
-                    &format!("git clone {url}.git"),
-                ),
-            ],
-        }));
-    }
-    items
+                    &format!("git clone {clone_url}"),
+                ));
+            }
+            ("open-repo", Some(format!("gh {}", hit.title)), actions)
+        }
+        HitKind::Issue | HitKind::Pr => (
+            "open-issue",
+            None,
+            vec![copy_action("copy-url", "Copy URL", &hit.url)],
+        ),
+    };
+    result_item(DraftItem {
+        id: hit.id.clone(),
+        title: hit.title.clone(),
+        subtitle: hit.subtitle.clone(),
+        badge: hit.badge.clone(),
+        preview_text: hit.preview.clone(),
+        autocomplete,
+        score,
+        primary_action: open_action(action_id, "Open", &hit.url),
+        secondary_actions: secondary,
+    })
 }
 
-pub(crate) fn repo_jump_terms(terms: &str) -> Option<String> {
-    if let Some(repo) = clean_repo(terms) {
-        return Some(repo);
-    }
-    let stripped = strip_prefix_ignore_ascii_case(terms, "issue:")
-        .or_else(|| strip_prefix_ignore_ascii_case(terms, "pr:"))?;
-    clean_repo(stripped.trim())
-}
-
-pub(crate) fn clean_repo(terms: &str) -> Option<String> {
-    let (owner, repo) = terms.split_once('/')?;
-    if owner.is_empty() || repo.is_empty() || repo.contains('/') {
-        return None;
-    }
-    if owner.chars().any(char::is_whitespace) || repo.chars().any(char::is_whitespace) {
-        return None;
-    }
-    if !owner.chars().all(is_repo_char) || !repo.chars().all(is_repo_char) {
-        return None;
-    }
-    Some(format!("{owner}/{repo}"))
-}
-
-pub(crate) fn is_repo_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.')
+pub(crate) fn is_safe_http_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+        && !trimmed
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
 }
 
 pub(crate) struct DraftItem {
-    id: String,
-    title: String,
-    subtitle: String,
-    badge: Option<String>,
-    preview_text: Option<String>,
-    autocomplete: Option<String>,
-    score: i64,
-    primary_action: ItemAction,
-    secondary_actions: Vec<ItemAction>,
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub badge: Option<String>,
+    pub preview_text: Option<String>,
+    pub autocomplete: Option<String>,
+    pub score: i64,
+    pub primary_action: ItemAction,
+    pub secondary_actions: Vec<ItemAction>,
 }
 
 pub(crate) fn result_item(draft: DraftItem) -> ResultItem {
@@ -285,15 +217,14 @@ pub(crate) fn one_line(text: &str) -> String {
 }
 
 pub(crate) fn limit_items(mut items: Vec<ResultItem>, limit: u32) -> Vec<ResultItem> {
-    if limit > 0 && items.len() > usize::try_from(limit).unwrap_or(usize::MAX) {
-        let keep = usize::try_from(limit).unwrap_or(items.len());
-        items.truncate(keep);
+    if limit > 0 {
+        items.truncate(usize::try_from(limit).unwrap_or(items.len()));
     }
     items
 }
 
 #[derive(Deserialize)]
-pub(crate) struct RepoHit {
+struct RepoHit {
     full_name: String,
     #[serde(default)]
     html_url: Option<String>,
@@ -308,7 +239,7 @@ pub(crate) struct RepoHit {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct IssueHit {
+struct IssueHit {
     title: String,
     html_url: String,
     #[serde(default)]

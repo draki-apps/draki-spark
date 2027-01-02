@@ -1,8 +1,9 @@
-//! Fuzzy-find an open window and focus it.
+//! Fuzzy-find an open window across app name + window title and focus it.
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 mod rank;
+mod score;
 
 #[cfg(test)]
 mod tests;
@@ -63,9 +64,10 @@ pub(crate) fn execute_with(
     }
     let target = rank::decode(payload).ok_or_else(|| "invalid window target".to_owned())?;
     host.ax_focus_window(target.pid, &target.title, target.window_id)?;
+    let display = score::truncate_utf8_chars(&target.title, 64);
     Ok(ActionOutcome {
         close_launcher: true,
-        toast: Some(format!("Switched to {}", target.title)),
+        toast: Some(format!("Switched to {display}")),
         copy_text: None,
         open_url: None,
         replace_query: None,

@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::pathutil::{
-    is_credential_file, is_explicit_config_credential, join_relative, resolve_path,
+    is_credential_file, is_explicit_config_credential, join_relative, path_eq_for_host,
+    path_starts_with_for_host, resolve_path,
 };
 use crate::types::FsScope;
 
@@ -20,13 +21,17 @@ pub(crate) struct Access {
 
 #[derive(Debug)]
 enum Grant {
-    /// `candidate.starts_with(root)` after both sides are resolved.
+    /// `path_starts_with_for_host(candidate, root)` after both sides are resolved.
     Tree {
         root: PathBuf,
         block_credentials: bool,
     },
     /// Exactly one file, such as an active file or `$CONFIG/webdav.json`.
     Exact(PathBuf),
+}
+
+pub(crate) fn media_capture_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("spark-media-capture-{}", std::process::id()))
 }
 
 impl FsScope {
@@ -64,7 +69,7 @@ impl FsScope {
             match grant {
                 Grant::Exact(root) => {
                     let (root, _) = resolve_path(root)?;
-                    if resolved == root {
+                    if path_eq_for_host(&resolved, &root) {
                         opened = true;
                     }
                 }
@@ -73,7 +78,7 @@ impl FsScope {
                     block_credentials,
                 } => {
                     let (root, _) = resolve_path(root)?;
-                    if resolved.starts_with(&root) {
+                    if path_starts_with_for_host(&resolved, &root) {
                         if *block_credentials && is_credential_file(&resolved) {
                             blocked = true;
                         } else {
@@ -136,62 +141,39 @@ impl FsScope {
             }
             return Ok(());
         }
-        if token == "$CONFIG" {
-            grants.push(Grant::Tree {
-                root: self.config_dir.clone(),
-                block_credentials: true,
-            });
-            return Ok(());
-        }
-        if let Some(rel) = token.strip_prefix("$CONFIG/") {
-            let path = join_relative(&self.config_dir, rel)?;
-            if is_explicit_config_credential(rel) {
-                grants.push(Grant::Exact(path));
-            } else {
-                grants.push(Grant::Tree {
-                    root: path,
+        if let Some(rel) = strip_named_token(token, "$CONFIG") {
+            match rel {
+                None => grants.push(Grant::Tree {
+                    root: self.config_dir.clone(),
                     block_credentials: true,
-                });
+                }),
+                Some(rel) => {
+                    let path = join_relative(&self.config_dir, rel)?;
+                    if is_explicit_config_credential(rel) {
+                        grants.push(Grant::Exact(path));
+                    } else {
+                        grants.push(Grant::Tree {
+                            root: path,
+                            block_credentials: true,
+                        });
+                    }
+                }
             }
             return Ok(());
         }
-        if token == "$CACHE" {
+        if token == "$MEDIA_CAPTURE" {
             grants.push(Grant::Tree {
-                root: self.cache_dir.clone(),
+                root: media_capture_dir(),
                 block_credentials: false,
             });
             return Ok(());
         }
-        if token == "$DESKTOP" {
-            if let Some(desktop) = self.desktop_dir.as_ref() {
-                grants.push(Grant::Tree {
-                    root: desktop.clone(),
-                    block_credentials: false,
-                });
-            }
-            return Ok(());
-        }
-        if push_named_dir_token(grants, token, "$LOCALAPPDATA", local_data_dir)?
+        if push_named_dir_token(grants, token, "$CACHE", Some(&self.cache_dir))?
+            || push_named_dir_token(grants, token, "$DESKTOP", self.desktop_dir.as_deref())?
+            || push_named_dir_token(grants, token, "$LOCALAPPDATA", local_data_dir)?
             || push_named_dir_token(grants, token, "$APPDATA", data_dir)?
+            || push_named_dir_token(grants, token, "~", self.home_dir.as_deref())?
         {
-            return Ok(());
-        }
-        if token == "~" || token == "~/" {
-            if let Some(home) = self.home_dir.as_ref() {
-                grants.push(Grant::Tree {
-                    root: home.clone(),
-                    block_credentials: false,
-                });
-            }
-            return Ok(());
-        }
-        if let Some(rel) = token.strip_prefix("~/") {
-            if let Some(home) = self.home_dir.as_ref() {
-                grants.push(Grant::Tree {
-                    root: join_relative(home, rel)?,
-                    block_credentials: false,
-                });
-            }
             return Ok(());
         }
         let path = PathBuf::from(token);
@@ -206,43 +188,46 @@ impl FsScope {
     }
 }
 
+fn strip_named_token<'a>(token: &'a str, name: &str) -> Option<Option<&'a str>> {
+    if token == name {
+        return Some(None);
+    }
+    let rest = token.strip_prefix(name)?;
+    let rel = rest.strip_prefix('/').or_else(|| rest.strip_prefix('\\'))?;
+    if rel.is_empty() {
+        Some(None)
+    } else {
+        Some(Some(rel))
+    }
+}
+
 fn push_named_dir_token(
     grants: &mut Vec<Grant>,
     token: &str,
     name: &str,
     base_dir: Option<&Path>,
 ) -> anyhow::Result<bool> {
-    if token == name {
-        if let Some(root) = base_dir {
-            grants.push(Grant::Tree {
-                root: root.to_path_buf(),
-                block_credentials: false,
-            });
-        }
-        return Ok(true);
-    }
-    let Some(rest) = token.strip_prefix(name) else {
+    let Some(rel) = strip_named_token(token, name) else {
         return Ok(false);
     };
-    let Some(rel) = rest.strip_prefix('/').or_else(|| rest.strip_prefix('\\')) else {
-        return Ok(false);
-    };
-    if rel.is_empty() {
-        if let Some(root) = base_dir {
-            grants.push(Grant::Tree {
-                root: root.to_path_buf(),
-                block_credentials: false,
-            });
+    match rel {
+        None => {
+            if let Some(root) = base_dir {
+                grants.push(Grant::Tree {
+                    root: root.to_path_buf(),
+                    block_credentials: false,
+                });
+            }
         }
-        return Ok(true);
-    }
-    let normalized = rel.replace('\\', "/");
-    let _ = join_relative(Path::new("/"), &normalized)?;
-    if let Some(root) = base_dir {
-        grants.push(Grant::Tree {
-            root: join_relative(root, &normalized)?,
-            block_credentials: false,
-        });
+        Some(rel) => {
+            let _ = join_relative(Path::new("/"), rel)?;
+            if let Some(root) = base_dir {
+                grants.push(Grant::Tree {
+                    root: join_relative(root, rel)?,
+                    block_credentials: false,
+                });
+            }
+        }
     }
     Ok(true)
 }
@@ -304,7 +289,12 @@ mod unit_tests {
                 .is_ok()
         );
 
-        for bad in ["$LOCALAPPDATA/../outside", r"$APPDATA\..\outside"] {
+        for bad in [
+            "$LOCALAPPDATA/../outside",
+            r"$APPDATA\..\outside",
+            r"$CONFIG\..\outside",
+            r"~\..\outside",
+        ] {
             scope.allowed_paths = vec![bad.into()];
             let err = check(&scope, &chrome_file, Intent::Stat).unwrap_err();
             assert!(err.to_string().contains("path traversal"), "{bad}: {err}");
@@ -312,25 +302,46 @@ mod unit_tests {
     }
 
     #[test]
-    fn live_dirs_localappdata_and_appdata_stat_probes_succeed() {
+    fn authorize_wires_cache_and_live_data_dirs_without_leaking_ungranted_siblings() {
         let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg");
+        let cache = tmp.path().join("cache");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::create_dir_all(&cache).unwrap();
+
         let scope = FsScope::new(
             vec![
+                "$CACHE/granted".into(),
                 "$LOCALAPPDATA/spark-nonexistent-probe".into(),
                 "$APPDATA/spark-nonexistent-probe".into(),
             ],
-            tmp.path().join("cfg"),
-            tmp.path().join("cache"),
+            cfg,
+            cache.clone(),
         );
+
+        assert!(
+            !fs_stat(&scope, cache.join("granted/item.json"))
+                .unwrap()
+                .exists
+        );
+        let cache_err = fs_stat(&scope, cache.join("ungranted/item.json")).unwrap_err();
+        assert!(
+            cache_err.to_string().contains("outside the allowed scope"),
+            "{cache_err}"
+        );
+
         for dir in [dirs::data_local_dir(), dirs::data_dir()]
             .into_iter()
             .flatten()
+            .filter(|d| d.exists())
         {
-            if dir.exists() {
-                let probe = dir.join("spark-nonexistent-probe").join("item.json");
-                assert!(!fs_stat(&scope, probe).unwrap().exists);
-                assert!(fs_stat(&scope, dir.join("other-ungranted-probe")).is_err());
-            }
+            let probe = dir.join("spark-nonexistent-probe").join("item.json");
+            assert!(!fs_stat(&scope, probe).unwrap().exists);
+            let err = fs_stat(&scope, dir.join("other-ungranted-probe")).unwrap_err();
+            assert!(
+                err.to_string().contains("outside the allowed scope"),
+                "{err}"
+            );
         }
     }
 }

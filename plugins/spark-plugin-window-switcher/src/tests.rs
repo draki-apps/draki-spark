@@ -1,7 +1,7 @@
 use spark_plugin_guest::{HostApi, QueryInput, SparkGuestPlugin, WindowInfo};
 use std::cell::RefCell;
 
-use super::{execute_with, query_with};
+use super::{execute_with, query_with, score};
 
 struct Host {
     windows: Result<Vec<WindowInfo>, String>,
@@ -62,7 +62,7 @@ fn host() -> Host {
 }
 
 #[test]
-fn manifest_is_macos_accessibility() {
+fn manifest_is_cross_platform_accessibility() {
     let manifest = include_str!("../spark-plugin.toml");
     let info = super::WindowSwitcherPlugin::info();
     assert!(manifest.contains(&format!("id = \"{}\"", info.id)));
@@ -89,6 +89,64 @@ fn browse_order_filters_chrome_and_search_ranks_titles() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].title, "main.rs");
     assert!(query_with(&host, q("missing")).unwrap().is_empty());
+}
+
+#[test]
+fn boundary_aware_scoring_beats_mid_word_and_deprioritizes_minimized_and_hidden() {
+    let mut host = host();
+    host.windows = Ok(vec![
+        // Minimized window appears FIRST in raw OS order, but visible windows must outrank it.
+        win(10, 100, "Terminal", "Terminal — build (minimized)", true),
+        win(11, 101, "Code", "determine_terminal_state.rs", false),
+        win(12, 102, "Ghostty", "Terminal — zsh", false),
+        win(13, 103, "Notes", "Sprint Roadmap (Hidden)", false),
+        win(14, 104, "Safari", "Sprint Roadmap", false),
+    ]);
+
+    // 1. Browsing mode puts visible active windows ahead of minimized & hidden windows.
+    let browse = query_with(&host, q("")).unwrap();
+    assert_eq!(browse[0].title, "determine_terminal_state.rs");
+    assert_eq!(browse.last().unwrap().badge.as_deref(), Some("Min"));
+
+    // 2. Boundary prefix ("term") ranks "Terminal — zsh" above mid-word "determine_terminal_state.rs"
+    // and above minimized "Terminal — build (minimized)".
+    let term_hits = query_with(&host, q("term")).unwrap();
+    assert_eq!(term_hits[0].title, "Terminal — zsh");
+
+    // 3. Multi-term cross-field query ("ghostty zsh") pinpoints app + window title.
+    let cross = query_with(&host, q("ghostty zsh")).unwrap();
+    assert_eq!(cross[0].title, "Terminal — zsh");
+
+    // 4. Active visible window outranks hidden twin with identical prefix.
+    let sprint = query_with(&host, q("sprint roadmap")).unwrap();
+    assert_eq!(sprint[0].subtitle, "Safari");
+}
+
+#[test]
+fn cjk_and_emoji_window_titles_truncate_safely_and_preserve_focus_payload() {
+    let long_cjk = format!(
+        "🚀 终端调试窗口 — {}",
+        "高性能桌面启动器设计与实现".repeat(15)
+    );
+    let mut host = host();
+    host.windows = Ok(vec![win(88, 880, "Ghostty 终端", &long_cjk, false)]);
+
+    let items = query_with(&host, q("终端 启动器")).unwrap();
+    assert_eq!(items.len(), 1);
+    assert!(items[0].title.chars().count() <= 110);
+    assert!(items[0].title.ends_with('…'));
+
+    // Focusing still passes the exact untruncated OS window title to ax_focus_window,
+    // while toast truncates safely on UTF-8 boundaries.
+    let outcome = execute_with(&host, "focus", &items[0].primary_action.target).unwrap();
+    assert!(outcome.close_launcher);
+    assert!(outcome.toast.as_ref().unwrap().contains('…'));
+    assert_eq!(host.focused.borrow().clone(), Some((88, long_cjk, 880)));
+
+    for max in 0..=12 {
+        let s = score::truncate_utf8_chars("你好🚀世界👨‍👩‍👧‍👦测试", max);
+        assert!(s.chars().count() <= max);
+    }
 }
 
 #[test]

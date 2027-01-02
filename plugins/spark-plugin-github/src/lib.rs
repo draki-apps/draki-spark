@@ -1,7 +1,9 @@
 //! Data-only GitHub search plugin. It returns plain result records; the native host draws them.
 
-#![allow(clippy::too_many_arguments)]
+#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
+mod cache;
+mod hints;
 mod items;
 mod plan;
 #[cfg(test)]
@@ -9,13 +11,14 @@ mod tests;
 
 pub(crate) use spark_plugin_guest::ResultItem;
 use spark_plugin_guest::{
-    ActionOutcome, HostApi, PluginInfo, QueryInput, SparkGuestPlugin, WasmHost,
+    ActionOutcome, HostApi, PluginInfo, QueryInput, SparkGuestPlugin, WasmHost, outcome_refresh,
 };
 
-use items::{limit_items, quick_items};
-use plan::{Remote, fetch_remote};
+use hints::{quick_items, refresh_item};
+use items::{is_safe_http_url, limit_items};
+use plan::{Remote, resolve_search};
 
-const USER_AGENT: &str = "draki-spark-github-plugin/0.1";
+const USER_AGENT: &str = "draki-spark-github-plugin/0.3";
 const MAX_RESULTS: usize = 6;
 
 struct GithubPlugin;
@@ -50,27 +53,42 @@ pub(crate) fn query_with(
     if host.is_canceled() {
         return Ok(Vec::new());
     }
+    let trimmed = input.terms.trim();
+    if trimmed.eq_ignore_ascii_case("refresh") {
+        let mut items = vec![refresh_item("")];
+        items.extend(quick_items(""));
+        return Ok(limit_items(items, input.limit));
+    }
     let quick = quick_items(&input.terms);
-    if input.terms.len() < 2 {
+    if trimmed.chars().count() < 2 {
         return Ok(limit_items(quick, input.limit));
     }
-    match fetch_remote(host, &input.terms) {
+    match resolve_search(host, &input.terms) {
         Remote::Cancelled => Ok(Vec::new()),
         Remote::Unavailable => Ok(limit_items(quick, input.limit)),
-        Remote::AuthNotice(notice) => {
+        Remote::Diagnostic(hint) => {
             if host.is_canceled() {
                 return Ok(Vec::new());
             }
-            let mut combined = vec![*notice];
-            combined.extend(quick);
-            Ok(limit_items(combined, input.limit))
+            let mut out = vec![*hint];
+            out.extend(quick);
+            Ok(limit_items(out, input.limit))
         }
-        Remote::Items(mut remote) => {
+        Remote::Items {
+            mut items,
+            from_cache,
+        } => {
             if host.is_canceled() {
                 return Ok(Vec::new());
             }
-            remote.extend(quick);
-            Ok(limit_items(remote, input.limit))
+            if from_cache {
+                items.push(refresh_item(trimmed));
+            }
+            items.extend(quick);
+            if !from_cache {
+                items.push(refresh_item(trimmed));
+            }
+            Ok(limit_items(items, input.limit))
         }
     }
 }
@@ -83,6 +101,12 @@ pub(crate) fn execute_with(
     if host.is_canceled() {
         return Err("canceled".to_string());
     }
+    if action_id == "refresh" {
+        let _ = cache::clear_cache(host);
+        let mut out = outcome_refresh();
+        out.toast = Some("Refreshed GitHub search cache".to_string());
+        return Ok(out);
+    }
     if action_id.starts_with("copy") {
         return Ok(ActionOutcome {
             close_launcher: false,
@@ -93,10 +117,19 @@ pub(crate) fn execute_with(
             refresh_results: false,
         });
     }
-    if action_id.starts_with("open")
-        || payload.starts_with("https://")
-        || payload.starts_with("http://")
+    if (action_id.starts_with("open") || action_id.starts_with("search"))
+        && is_safe_http_url(&payload)
     {
+        return Ok(ActionOutcome {
+            close_launcher: true,
+            toast: None,
+            copy_text: None,
+            open_url: Some(payload),
+            replace_query: None,
+            refresh_results: false,
+        });
+    }
+    if is_safe_http_url(&payload) {
         return Ok(ActionOutcome {
             close_launcher: true,
             toast: None,

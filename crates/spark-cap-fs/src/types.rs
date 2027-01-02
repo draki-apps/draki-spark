@@ -5,8 +5,9 @@ use std::path::PathBuf;
 /// Supported `allowed_paths` scope tokens:
 /// - `$ACTIVE_CONTEXT`: `active_dir` tree plus exact `active_files`
 /// - `$CONFIG` and `$CONFIG/<rel>`: plugin configuration directory (credential files blocked unless named explicitly)
-/// - `$CACHE`: per-plugin cache directory
-/// - `$DESKTOP`: user desktop directory
+/// - `$CACHE` and `$CACHE/<rel>`: per-plugin cache directory
+/// - `$MEDIA_CAPTURE`: process-scoped temporary screen capture directory
+/// - `$DESKTOP` and `$DESKTOP/<rel>`: user desktop directory
 /// - `$LOCALAPPDATA` and `$LOCALAPPDATA/<rel>`: host local data directory (`dirs::data_local_dir()`)
 /// - `$APPDATA` and `$APPDATA/<rel>`: host roaming/application data directory (`dirs::data_dir()`)
 /// - `~`, `~/`, and `~/<rel>`: user home directory

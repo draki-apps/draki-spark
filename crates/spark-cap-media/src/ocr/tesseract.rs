@@ -1,8 +1,11 @@
 //! Tesseract CLI. The image path is one argv element, never a shell string.
 
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
+
+const MAX_TESSERACT_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) fn recognize_tesseract(path: &Path) -> anyhow::Result<String> {
     if !path.is_file() {
@@ -108,10 +111,17 @@ fn output_with_timeout(command: &mut Command) -> std::io::Result<std::process::O
     })
 }
 
-fn drain(pipe: Option<impl std::io::Read>) -> Vec<u8> {
+fn drain(pipe: Option<impl Read>) -> Vec<u8> {
     let mut buf = Vec::new();
-    if let Some(mut pipe) = pipe {
-        let _ = pipe.read_to_end(&mut buf);
+    let Some(mut pipe) = pipe else {
+        return buf;
+    };
+    let _ = (&mut pipe)
+        .take(MAX_TESSERACT_OUTPUT_BYTES as u64)
+        .read_to_end(&mut buf);
+    if buf.len() >= MAX_TESSERACT_OUTPUT_BYTES {
+        let mut discard = [0u8; 4096];
+        while matches!(pipe.read(&mut discard), Ok(n) if n > 0) {}
     }
     buf
 }

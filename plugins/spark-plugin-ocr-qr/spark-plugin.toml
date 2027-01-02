@@ -12,7 +12,7 @@ global = true
 
 [permissions]
 capabilities = ["context:read", "fs:read", "media:ocr", "media:capture"]
-allowed_paths = ["$ACTIVE_CONTEXT", "$CACHE"]
+allowed_paths = ["$ACTIVE_CONTEXT", "$CACHE", "$MEDIA_CAPTURE"]
 max_memory_mb = 128
 [global_match]
 exact_keywords = [
