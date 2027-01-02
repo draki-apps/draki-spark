@@ -7,7 +7,6 @@ import type {
 interface NativeShowcaseInspectorProps {
   items: NativeScreenshotItem[];
   activeIndex: number;
-  shotTheme: 'light' | 'dark';
   copy: NativeShowcaseCopy;
   onSelectIndex: (idx: number) => void;
 }
@@ -15,15 +14,13 @@ interface NativeShowcaseInspectorProps {
 export function NativeShowcaseInspector({
   items,
   activeIndex,
-  shotTheme,
   copy,
   onSelectIndex,
 }: NativeShowcaseInspectorProps) {
   const current = items[activeIndex] ?? items[0];
-  const hasDualTheme = Boolean(current.light);
 
   return (
-    <div className="sp-divider flex flex-col justify-between gap-5 border-t p-4 sm:p-6 lg:border-t-0 lg:border-l">
+    <div className="sp-divider flex min-w-0 flex-col justify-between gap-5 border-t p-4 sm:p-6 lg:border-t-0 lg:border-l">
       <div className="space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="sp-eyebrow-blue font-mono text-[11px] font-semibold tracking-[0.06em]">
@@ -31,7 +28,7 @@ export function NativeShowcaseInspector({
             {String(items.length).padStart(2, '0')} · {current.badge}
           </span>
           <span className="sp-inset sp-secondary rounded-md px-2 py-0.5 font-mono text-[10.5px]">
-            {hasDualTheme ? copy.dualThemeTag : copy.darkOnlyTag}
+            {copy.dualThemeTag}
           </span>
         </div>
 
@@ -42,24 +39,6 @@ export function NativeShowcaseInspector({
         <p className="sp-muted text-[0.88rem] leading-[1.7]">
           {current.caption}
         </p>
-
-        {shotTheme === 'light' && !hasDualTheme && (
-          <div className="sp-inset rounded-xl px-3 py-2.5 text-xs leading-relaxed">
-            <p className="sp-secondary m-0">{copy.darkOnlyNotice}</p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {[0, 1].map(i => (
-                <button
-                  key={items[i].id}
-                  type="button"
-                  onClick={() => onSelectIndex(i)}
-                  className="sp-eyebrow-blue cursor-pointer rounded-md border border-[#1a73e8]/35 bg-[#1a73e8]/12 px-2 py-0.5 font-mono text-[11px] font-medium"
-                >
-                  {items[i].shortLabel} →
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
 
         <div className="flex flex-wrap items-center gap-1.5 pt-1">
           {current.chips.map(chip => (
@@ -100,8 +79,8 @@ export function NativeShowcaseInspector({
             ))}
           </div>
           <span className="sp-dim inline-flex items-center gap-1 font-mono text-[10.5px]">
-            <Keyboard className="h-3 w-3" />
-            {copy.keyboardHint}
+            <Keyboard className="h-3 w-3 shrink-0" />
+            <span>{copy.keyboardHint}</span>
           </span>
         </div>
       </div>

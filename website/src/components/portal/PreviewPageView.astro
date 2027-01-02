@@ -32,8 +32,8 @@ const showcaseCopy = zh ? NATIVE_SHOWCASE_COPY_ZH : NATIVE_SHOWCASE_COPY;
   }
   description={
     zh
-      ? '直接在浏览器中交互体验由 Draki TSX 与纯 Rust 引擎（层叠上下文切换器、快速笔记、Quick AI、Numbat 计算器、WCAG 对比度、Crown 哈希、内置拼音）编译而成的 GPUI 0.3 WebAssembly 沙箱。'
-      : 'Interact with Draki Spark compiled ahead-of-time to GPUI 0.3 WebAssembly (WebGPU / WebGL2) featuring Stacked Context Switcher, Quick Notes, Quick AI, Numbat calculator, WCAG contrast, and Pinyin search.'
+      ? '直接在浏览器中交互体验由 Draki TSX 与纯 Rust 引擎（扁平单行上下文切换栏、快速笔记、Quick AI、Numbat 计算器、WCAG 对比度、Crown 哈希、内置拼音）编译而成的 GPUI 0.3 WebAssembly 沙箱。'
+      : 'Interact with Draki Spark compiled ahead-of-time to GPUI 0.3 WebAssembly (WebGPU / WebGL2) featuring the flat single-row Tab Context Switcher, Quick Notes, Quick AI, Numbat calculator, WCAG contrast, and Pinyin search.'
   }
   currentPath={zh ? '/zh/preview' : '/preview'}
   locale={locale}
@@ -61,8 +61,8 @@ const showcaseCopy = zh ? NATIVE_SHOWCASE_COPY_ZH : NATIVE_SHOWCASE_COPY;
               {
                 zh ? (
                   <>
-                    直接由 Draki TSX 与纯 Rust 引擎（层叠式{' '}
-                    <code class="sp-code-chip">Tab ⇄</code> 上下文切换器、快速笔记{' '}
+                    直接由 Draki TSX 与纯 Rust 引擎（扁平单行{' '}
+                    <code class="sp-code-chip">Tab ⇄</code> 工具切换栏、快速笔记{' '}
                     <code class="sp-code-chip">note</code>、Quick AI{' '}
                     <code class="sp-code-chip">gpt</code>、
                     <code class="sp-code-chip">numbat</code>、WCAG 对比度、
@@ -71,7 +71,7 @@ const showcaseCopy = zh ? NATIVE_SHOWCASE_COPY_ZH : NATIVE_SHOWCASE_COPY;
                   </>
                 ) : (
                   <>
-                    Compiled directly from Draki TSX and pure-Rust engines (Stacked{' '}
+                    Compiled directly from Draki TSX and pure-Rust engines (Flat{' '}
                     <code class="sp-code-chip">Tab ⇄</code> Context Switcher, Quick Notes{' '}
                     <code class="sp-code-chip">note</code>, Quick AI{' '}
                     <code class="sp-code-chip">gpt</code>,{' '}

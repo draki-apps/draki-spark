@@ -55,7 +55,7 @@ export const FLAGSHIP_PILLARS: FlagshipPillar[] = [
     eyebrow: '3-OS PARITY & 38 WASM PLUGINS',
     title: 'Native GPUI 0.3 + default-deny Wasmtime sandbox',
     body: 'Compiled ahead of time for macOS, Windows 10/11, and Linux GNOME (Wayland/X11) at ~34 MB idle RSS with zero Electron. Pair with 38 toggleable wasm32-wasip2 plugins and 45 offline MDX guides.',
-    chips: ['~34 MB RSS', '38 WASM Plugins', 'Tab ⇄ Deck'],
+    chips: ['~34 MB RSS', '38 WASM Plugins', 'Flat Tab ⇄ Strip'],
   },
 ];
 
@@ -73,7 +73,7 @@ export const CONTEXT_PROVIDERS: ContextProviderCard[] = [
     id: 'finder',
     label: 'Finder, Explorer & Files',
     source: 'Selected: ~/projects/spark/Cargo.toml',
-    detected: 'Finder · Shell.Application · FileManager1 · Tab ⇄ Deck',
+    detected: 'Finder · Shell.Application · FileManager1 · Flat Tab ⇄ Strip',
     headline: 'Act on selected files & cycle sibling tools',
     boosted: [
       {
@@ -145,7 +145,7 @@ export const CONTEXT_PROVIDERS: ContextProviderCard[] = [
     id: 'editor',
     label: 'Code Editors',
     source: 'Workspace: draki-spark (VS Code)',
-    detected: 'Cargo.toml & package.json + Stacked Tab ⇄ Ring',
+    detected: 'Cargo.toml & package.json + Flat Tab ⇄ Pill Strip',
     headline: 'Update dependencies, capture #work notes & snippets',
     boosted: [
       {
@@ -235,7 +235,7 @@ export const WORKFLOW_DECK: WorkflowDeckCard[] = [
   {
     id: 'ops',
     eyebrow: 'FILES, BROWSER & CLOUD OPS',
-    title: 'Stacked Tab ⇄ deck, live tabs & containers',
+    title: 'Flat Tab ⇄ pill strip, live tabs & containers',
     accent: '#f59e0b',
     rows: [
       {
@@ -313,7 +313,7 @@ export const PREVIEW_CHEAT_SHEET = [
   },
   {
     cmd: '~/projects/spark/',
-    desc: 'Stacked Context Switcher (Tab ⇄ Files · Live Grep · Crates)',
+    desc: 'Flat single-row Tab ⇄ Context Switcher (Files · Live Grep · Crates)',
   },
   {
     cmd: 'wx / bj',

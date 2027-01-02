@@ -44,7 +44,7 @@ export const FLAGSHIP_PILLARS_ZH: FlagshipPillar[] = [
     eyebrow: '三端原生一致性与 38 个 WASM 插件',
     title: '原生 GPUI 0.3 + 默认拒绝 Wasmtime 沙箱',
     body: '编译为 macOS、Windows 10/11 与 Linux GNOME（Wayland/X11）原生二进制，静默内存约 34 MB、零 Electron；内置 38 个可独立开关的 wasm32-wasip2 插件与 45 篇离线 MDX 指南。',
-    chips: ['~34 MB 内存', '38 个 WASM 插件', 'Tab ⇄ 层叠切换'],
+    chips: ['~34 MB 内存', '38 个 WASM 插件', '单行 Tab ⇄ 切换栏'],
   },
 ];
 
@@ -53,7 +53,7 @@ export const CONTEXT_PROVIDERS_ZH: ContextProviderCard[] = [
     id: 'finder',
     label: 'Finder / 资源管理器 / Files',
     source: '已选中: ~/projects/spark/Cargo.toml',
-    detected: 'Finder · Shell.Application · FileManager1 · Tab ⇄ 卡组',
+    detected: 'Finder · Shell.Application · FileManager1 · 单行 Tab ⇄ 栏',
     headline: '直接处理当前选中文件并一键切换兄弟工具',
     boosted: [
       {
@@ -207,7 +207,7 @@ export const WORKFLOW_DECK_ZH: WorkflowDeckCard[] = [
   {
     id: 'ops',
     eyebrow: '文件 · 浏览器 · 云原生运维',
-    title: '层叠 Tab ⇄ 工具切换、实时标签页与容器',
+    title: '扁平单行 Tab ⇄ 工具栏、实时标签页与容器',
     accent: '#f59e0b',
     rows: [
       {
@@ -272,7 +272,7 @@ export const PREVIEW_CHEAT_SHEET_ZH = [
   },
   {
     cmd: '~/projects/spark/',
-    desc: '体验层叠式 Tab ⇄ 上下文切换器（Files/rg/crate）',
+    desc: '体验扁平单行 Tab ⇄ 工具切换栏（Files/rg/crate）',
   },
   { cmd: 'wx / bj', desc: '0ms 中文拼音首字母/全拼检索与 2 次启动锁定' },
   { cmd: 'sys ', desc: '行内系统开关（切换深浅色主题实时刷新 GPUI 画布）' },

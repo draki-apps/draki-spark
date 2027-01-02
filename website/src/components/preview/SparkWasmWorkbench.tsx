@@ -1,7 +1,6 @@
 import {
   ArrowLeftRight,
   ExternalLink,
-  Layers,
   Play,
   RotateCw,
   Sparkles,
@@ -189,7 +188,6 @@ export default function SparkWasmWorkbench({
             )}
           </>
         ) : (
-          /* Authentic Liquid Glass Poster State with Stacked Context Switcher */
           <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden px-4 py-6">
             <div
               className="pointer-events-none absolute inset-0"
@@ -215,19 +213,13 @@ export default function SparkWasmWorkbench({
                 </span>
               </div>
 
-              {/* Explicit Stacked Layered Context Switcher */}
               <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] px-4 pb-2.5">
-                <Layers className="h-3.5 w-3.5 text-[#60a5fa]" />
                 <span className="rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-0.5 text-[11px] text-[#b4b9c4]">
                   All Notes
                 </span>
-                <span className="relative inline-flex">
-                  <span className="absolute inset-0 translate-x-1 translate-y-1 rounded-full border border-white/10 bg-white/[0.06]" />
-                  <span className="absolute inset-0 translate-x-0.5 translate-y-0.5 rounded-full border border-white/14 bg-white/[0.1]" />
-                  <span className="relative inline-flex items-center gap-1.5 rounded-full border border-[#5ca9ff]/55 bg-[#1e293b] px-2.5 py-0.5 text-[11px] font-semibold text-[#f8fafc]">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#5ca9ff]" />
-                    #work
-                  </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#5ca9ff]/55 bg-[#1e293b] px-2.5 py-0.5 text-[11px] font-semibold text-[#f8fafc]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#5ca9ff]" />
+                  #work
                 </span>
                 <span className="rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-0.5 text-[11px] text-[#b4b9c4]">
                   #release
@@ -302,7 +294,7 @@ export default function SparkWasmWorkbench({
                     <span className="text-[#6ee7b7]">Keychain · HTTPS</span>
                   </div>
                   <pre className="m-0 overflow-hidden rounded-xl border border-white/[0.07] bg-[#0a0c12] p-3 font-mono text-[11px] leading-relaxed text-[#c9d2e5]">
-                    {`---\ntags: [work, release]\nsync: WebDAV HTTPS (conflict-safe)\n---\n- [x] Stacked Tab ⇄ Context Switcher\n- [x] Quick Notes + Quick AI (@ollama)\n- [x] = 128 * 4 & WCAG #1e293b vs #fff`}
+                    {`---\ntags: [work, release]\nsync: WebDAV HTTPS (conflict-safe)\n---\n- [x] Flat Single-Row Tab ⇄ Context Switcher\n- [x] Quick Notes + Quick AI (@ollama)\n- [x] = 128 * 4 & WCAG #1e293b vs #fff`}
                   </pre>
                 </div>
               </div>

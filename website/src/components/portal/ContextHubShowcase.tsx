@@ -51,7 +51,7 @@ export default function ContextHubShowcase({
         <div className="flex items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-[#10b981]" />
           <span className="sp-secondary font-mono text-xs font-medium">
-            ContextProviderRegistry · Stacked Tab ⇄ Ring
+            ContextProviderRegistry · Flat Tab ⇄ Pill Strip
           </span>
         </div>
 

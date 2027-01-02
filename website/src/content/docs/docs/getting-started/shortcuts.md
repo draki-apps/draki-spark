@@ -1,21 +1,20 @@
 ---
 title: Keyboard Flow & Vim Leap
-description: Cycle the Stacked Context Switcher via Tab ⇄, navigate results, pin single-letter Marks, trigger Alt+1..5 actions, and leap rows in Vim Normal mode.
+description: Cycle the flat single-row Tab ⇄ Context Switcher, navigate results, pin single-letter Marks, trigger Alt+1..5 actions, and leap rows in Vim Normal mode.
 ---
 
 Spark is built for zero-mouse execution. Both standard Spotlight/Emacs shortcuts
 and **Vim / Leap Mode** (enabled by default in **Settings → General**) work
 seamlessly across macOS, Windows, and Linux (GNOME).
 
-## Stacked Layered Context Switcher (`Tab ⇄`)
+## Flat Single-Row Context Switcher (`Tab ⇄`)
 
 Whenever two or more sibling tools participate in the active context ring (for
 example `Files` ⇄ `Live Grep` ⇄ `Crates` ⇄ `Archive`, or Quick Notes `#tag`
-filters), Spark renders an explicit **layered deck pill switcher** directly
-under the query bar with peek-out card layers behind the active tool and a
-clickable **`Tab ⇄`** keycap chip. Press `Tab` / `Shift+Tab` (or click any
-sibling pill) to cycle tools in place without losing your active directory or
-foreground context.
+filters), Spark renders a crisp **flat single-row Tab pill strip** directly
+under the query bar alongside a clickable **`Tab ⇄`** keycap chip. Press `Tab` /
+`Shift+Tab` (or click any sibling pill) to cycle tools in place without losing
+your active directory or foreground context.
 
 ## Global & Insert Mode Shortcuts
 
@@ -23,7 +22,7 @@ foreground context.
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `↑` / `↓` or `Ctrl+N` / `Ctrl+P` | Move selection and update the split preview live                                                                                    |
 | `Enter` / `Cmd+Enter`            | Execute primary action or paste directly into the pre-summon frontmost window (`⌘V` / Win32 `SendInput` / `wtype` / `xdotool`)      |
-| `Tab` / `Shift+Tab`              | Cycle the Stacked Layered Context Switcher (`Files` ⇄ `rg` ⇄ `crate` ⇄ `note`), autocomplete path, or switch plugin view modes      |
+| `Tab` / `Shift+Tab`              | Cycle the flat single-row Context Switcher (`Files` ⇄ `rg` ⇄ `crate` ⇄ `note`), autocomplete path, or switch plugin view modes      |
 | `→` / `←`                        | Open split preview / drill into folder, or step up to parent directory / exit active trigger                                        |
 | `Alt+1` … `Alt+5`                | Execute footer action slots 1–5 (Reveal, VS Code, Copy Path, Copy Name, Terminal)                                                   |
 | `Cmd+K`                          | Toggle the Action Drawer (including **Pin to Mark**)                                                                                |

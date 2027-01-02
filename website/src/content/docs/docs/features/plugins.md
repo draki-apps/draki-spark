@@ -18,7 +18,7 @@ a compiled offline MDX guide under **Settings → Help** localized via external
 | `mk` / `'`                        | Global Single-Letter Marks    | Pin up to 26 folders, files, apps, or URLs to `'a–'z` slots with query-bar chips and two-keystroke Vim jumps                   |
 | `gg` / `ddg` / `wiki` / `yt`      | Web Search                    | Spring-animated branded logo pills plus custom search templates (`web_search.json`)                                            |
 | `cb` (`Alt+Cmd+V`/`Ctrl+Shift+V`) | Clipboard & Image OCR History | Local WAL SQLite, password-manager exclusion, Vision / WinRT / Tesseract image OCR, and paste-to-frontmost (`⌘V` / `Ctrl+V`)   |
-| `/` / `~` / `C:\` / `f` / `buf`   | Files, Stacked Ring & Buffer  | Split previews, explicit Stacked Context Switcher (`Tab ⇄` `Files` / `rg` / `crate`), and 64-item batch copy/move/zip/trash    |
+| `/` / `~` / `C:\` / `f` / `buf`   | Files, Context Strip & Buffer | Split previews, flat single-row Context Switcher (`Tab ⇄` `Files` / `rg` / `crate`), and 64-item batch copy/move/zip/trash     |
 
 ## Bundled Sandboxed WASM Plugins (38 `wasm32-wasip2` Modules)
 

@@ -5,24 +5,33 @@ export interface ScreenshotAssetPair {
   height: number;
 }
 
+export type NativeScreenshotId =
+  | 'launcher-home'
+  | 'marks'
+  | 'leap-active'
+  | 'file-preview-pdf'
+  | 'split-preview-drawer'
+  | 'context-switcher';
+
 export interface NativeScreenshotItem {
-  id:
-    | 'launcher-home'
-    | 'context-switcher'
-    | 'split-preview-drawer'
-    | 'settings-sync-zh'
-    | 'help-unified';
+  id: NativeScreenshotId;
   tabLabel: string;
   shortLabel: string;
   badge: string;
   headline: string;
   caption: string;
-  altLight?: string;
+  altLight: string;
   altDark: string;
   chips: string[];
   shortcutHint: string;
+  width: number;
+  height: number;
+  lightWebp: string;
+  lightPng: string;
+  darkWebp: string;
+  darkPng: string;
+  light: ScreenshotAssetPair;
   dark: ScreenshotAssetPair;
-  light?: ScreenshotAssetPair;
 }
 
 export interface NativeShowcaseCopy {
@@ -31,10 +40,11 @@ export interface NativeShowcaseCopy {
   toolbarMeta: string;
   themeGroupLabel: string;
   lightLabel: string;
+  splitLabel: string;
   darkLabel: string;
   dualThemeTag: string;
-  darkOnlyTag: string;
-  darkOnlyNotice: string;
+  sliderAriaLabel: string;
+  dragHintLabel: string;
   zoomLabel: string;
   closeLabel: string;
   prevLabel: string;
@@ -49,142 +59,188 @@ export interface NativeShowcaseCopy {
   nativeVsWebSandboxPill: string;
 }
 
+interface RawScreenshotInit {
+  id: NativeScreenshotId;
+  tabLabel: string;
+  shortLabel: string;
+  badge: string;
+  headline: string;
+  caption: string;
+  altLight: string;
+  altDark: string;
+  chips: string[];
+  shortcutHint: string;
+  lightWebp: string;
+  lightPng: string;
+  darkWebp: string;
+  darkPng: string;
+}
+
+export function createScreenshotItem(
+  init: RawScreenshotInit,
+): NativeScreenshotItem {
+  const width = 780;
+  const height = 540;
+  return {
+    ...init,
+    width,
+    height,
+    light: {
+      webp: init.lightWebp,
+      png: init.lightPng,
+      width,
+      height,
+    },
+    dark: {
+      webp: init.darkWebp,
+      png: init.darkPng,
+      width,
+      height,
+    },
+  };
+}
+
 export const NATIVE_SHOWCASE_COPY: NativeShowcaseCopy = {
   nativeBadge: 'Real Native macOS GPUI Capture',
   webBadge: 'Interactive Web Preview',
-  toolbarMeta: 'GPUI 0.3 · Metal · 100% Native Desktop',
-  themeGroupLabel: 'Screenshot appearance',
+  toolbarMeta: 'GPUI 0.3 · Metal',
+  themeGroupLabel: 'Light and Dark split comparison presets',
   lightLabel: 'Light',
+  splitLabel: 'Split',
   darkLabel: 'Dark',
-  dualThemeTag: 'Light & Dark',
-  darkOnlyTag: 'Dark Capture',
-  darkOnlyNotice:
-    'Captured in Dark Mode — switch to Launcher or Stacked Switcher to compare Light & Dark pairs.',
+  dualThemeTag: 'Light ↔ Dark · 780×540',
+  sliderAriaLabel: 'Drag diagonal divider to compare Light and Dark mode',
+  dragHintLabel: 'Drag diagonal split',
   zoomLabel: 'Zoom',
   closeLabel: 'Close (Esc)',
   prevLabel: 'Previous native screenshot',
   nextLabel: 'Next native screenshot',
   jumpToWebLabel: 'Interactive Web Preview ↓',
-  keyboardHint: '← / → switch views · Click image to zoom',
-  captureCountLabel: '7 real native captures · Light & Dark',
+  keyboardHint: 'Drag slash or ← / → to compare',
+  captureCountLabel: '12 native English captures · 6 Light & Dark pairs',
   comparisonEyebrow: 'INTERACTIVE WEB PREVIEW · WASM32 BROWSER SANDBOX',
   comparisonTitle: 'Try the live Rust core right in your browser',
   comparisonBody:
-    'The native captures above show the real macOS GPUI desktop binary (OS vibrancy, 64×64 native app icons, Keychain sync, and system integrations). Below is our pure-Rust WebAssembly sandbox running Pinyin frecency, Quick Notes, Quick AI, Numbat math, and WCAG contrast live on WebGPU / WebGL2.',
+    "The native captures above show the real macOS GPUI desktop binary (OS vibrancy, 64×64 native app icons, 'a–'z single-key Marks, Leap keyboard navigation, off-main-thread PDF preview, and flat Tab ⇄ tool switching). Below is our pure-Rust WebAssembly sandbox running Pinyin frecency, Quick Notes, Quick AI, Numbat math, and WCAG contrast live on WebGPU / WebGL2.",
   nativeVsWebNativePill: 'Above: Real Native macOS GPUI Capture',
   nativeVsWebSandboxPill: 'Below: Interactive Web Preview (WASM)',
 };
 
 export const NATIVE_SCREENSHOTS: NativeScreenshotItem[] = [
-  {
+  createScreenshotItem({
     id: 'launcher-home',
-    tabLabel: 'Native Glass Launcher',
+    tabLabel: 'Launcher Home',
     shortLabel: 'Launcher',
-    badge: 'Light & Dark · Metal GPUI',
+    badge: 'Light ↔ Dark · Metal GPUI',
     headline: '0ms local search, OS app icons & keyboard action bar',
     caption:
       'Authentic macOS GPUI 0.3 window rendering crisp native typography, 64×64 OS icon cache, live INSERT mode status, filesystem breadcrumb bar, and 16 instant quick actions (⌘K, ⌥1, ⌥2).',
     altLight:
-      'Real native macOS GPUI Spark launcher in Light Mode showing instant app search, core tools, path breadcrumbs, and quick action shortcuts',
+      'Real native macOS GPUI Spark launcher home in Light Mode showing instant app search, core tools, path breadcrumbs, and quick action shortcuts',
     altDark:
-      'Real native macOS GPUI Spark launcher in Dark Mode showing instant app search, core tools, path breadcrumbs, and quick action shortcuts',
+      'Real native macOS GPUI Spark launcher home in Dark Mode showing instant app search, core tools, path breadcrumbs, and quick action shortcuts',
     chips: ['0ms Frecency', '64×64 OS Icons', '⌘K · ⌥1..2'],
     shortcutHint: '⌘Space · ⌘K Actions',
-    light: {
-      webp: '/screenshots/launcher-home-light.webp',
-      png: '/screenshots/launcher-home-light.png',
-      width: 780,
-      height: 540,
-    },
-    dark: {
-      webp: '/screenshots/launcher-home-dark.webp',
-      png: '/screenshots/launcher-home-dark.png',
-      width: 780,
-      height: 540,
-    },
-  },
-  {
-    id: 'context-switcher',
-    tabLabel: '3-Layer Stacked Switcher',
-    shortLabel: 'Context Ring',
-    badge: 'Light & Dark · Tab ⇄ Ring',
-    headline: 'Cycle Files ⇄ Live Grep ⇄ Package Registry in place',
+    lightWebp: '/screenshots/launcher-home-light.webp',
+    lightPng: '/screenshots/launcher-home-light.png',
+    darkWebp: '/screenshots/launcher-home-dark.webp',
+    darkPng: '/screenshots/launcher-home-dark.png',
+  }),
+  createScreenshotItem({
+    id: 'marks',
+    tabLabel: "Marks ('a–z)",
+    shortLabel: 'Marks',
+    badge: "Light ↔ Dark · Global Marks 'a–z",
+    headline:
+      "Single-keystroke 'a–'z instant jump to pinned files, folders & apps",
     caption:
-      'Scoped to ~/projects/spark with regex and case flags (Aa, \\b, .*, .git), the 3-layer stacked context pill switches sibling tools via Tab while highlighting Rust code matches alongside Quick Look (⌘Y).',
+      "Pin high-traffic files, project folders, and desktop apps with m + a–z, then press 'a–'z from anywhere in Spark to teleport straight to architecture.md, engine.rs, ~/projects/spark, or favorite apps in one keystroke.",
     altLight:
-      'Real native macOS GPUI Spark 3-layer stacked context switcher in Light Mode running Live Grep with inline Rust syntax preview',
+      "Real native macOS GPUI Spark Marks view in Light Mode showing 'a-'z single-keystroke global bookmarks for files, folders, and apps",
     altDark:
-      'Real native macOS GPUI Spark 3-layer stacked context switcher in Dark Mode running Live Grep with inline Rust syntax preview',
-    chips: ['Tab ⇄ 4 Tools', 'Live Grep (rg)', 'Quick Look · ⌘Y'],
-    shortcutHint: 'Tab ⇄ · ⌘Y Quick Look',
-    light: {
-      webp: '/screenshots/context-switcher-light.webp',
-      png: '/screenshots/context-switcher-light.png',
-      width: 780,
-      height: 540,
-    },
-    dark: {
-      webp: '/screenshots/context-switcher-dark.webp',
-      png: '/screenshots/context-switcher-dark.png',
-      width: 780,
-      height: 540,
-    },
-  },
-  {
+      "Real native macOS GPUI Spark Marks view in Dark Mode showing 'a-'z single-keystroke global bookmarks for files, folders, and apps",
+    chips: ["'a–'z Instant Jump", 'Files · Folders · Apps', 'm + a–z Pin'],
+    shortcutHint: "' + a–z Jump · m + a–z Pin · ⌫ Remove",
+    lightWebp: '/screenshots/marks-light.webp',
+    lightPng: '/screenshots/marks-light.png',
+    darkWebp: '/screenshots/marks-dark.webp',
+    darkPng: '/screenshots/marks-dark.png',
+  }),
+  createScreenshotItem({
+    id: 'leap-active',
+    tabLabel: 'Leap Active',
+    shortLabel: 'Leap Mode',
+    badge: 'Light ↔ Dark · Vim NORMAL Leap',
+    headline: 'Single-keystroke row, preview & footer action jumps',
+    caption:
+      'Tap Esc to enter NORMAL Leap Mode: numbered badges (1–6) jump directly to workspace rows, letter badges (T, U, O, P, Z) target right-pane directory files, and A–G fire footer actions instantly.',
+    altLight:
+      'Real native macOS GPUI Spark in Light Mode with NORMAL Leap Mode active showing 1-6 row jump badges, T-Z directory preview badges, and A-G action keys',
+    altDark:
+      'Real native macOS GPUI Spark in Dark Mode with NORMAL Leap Mode active showing 1-6 row jump badges, T-Z directory preview badges, and A-G action keys',
+    chips: ['Esc NORMAL Mode', '1–6 + T–Z Badges', 'A · S · D · F · G'],
+    shortcutHint: 'Esc Leap · 1–6 Rows · A–G Actions',
+    lightWebp: '/screenshots/leap-active-light.webp',
+    lightPng: '/screenshots/leap-active-light.png',
+    darkWebp: '/screenshots/leap-active-dark.webp',
+    darkPng: '/screenshots/leap-active-dark.png',
+  }),
+  createScreenshotItem({
+    id: 'file-preview-pdf',
+    tabLabel: 'File Preview (PDF)',
+    shortLabel: 'PDF Preview',
+    badge: 'Light ↔ Dark · Native PDFKit',
+    headline: 'Off-main-thread native PDF split preview & page stepping',
+    caption:
+      'Inspect multi-page PDF documents inline at full GPU clarity with instant page navigation (Page 1 / 3), native resolution readout (1024 × 640), and one-key Quick Look handoff (⌘Y) without leaving the keyboard.',
+    altLight:
+      'Real native macOS GPUI Spark in Light Mode rendering an inline native PDF split preview with page controls and Quick Look shortcut',
+    altDark:
+      'Real native macOS GPUI Spark in Dark Mode rendering an inline native PDF split preview with page controls and Quick Look shortcut',
+    chips: ['Native PDF Preview', 'Page 1 / 3 Nav', 'Quick Look · ⌘Y'],
+    shortcutHint: '⌘Y Quick Look · ‹ / › Pages',
+    lightWebp: '/screenshots/file-preview-pdf-light.webp',
+    lightPng: '/screenshots/file-preview-pdf-light.png',
+    darkWebp: '/screenshots/file-preview-pdf-dark.webp',
+    darkPng: '/screenshots/file-preview-pdf-dark.png',
+  }),
+  createScreenshotItem({
     id: 'split-preview-drawer',
-    tabLabel: 'Split Preview & ⌘K Drawer',
+    tabLabel: 'Split & ⌘K Drawer',
     shortLabel: '⌘K Actions',
-    badge: 'Dark Capture · ⌘K Popover',
+    badge: 'Light ↔ Dark · Split Preview & ⌘K Drawer',
     headline: 'Rendered Markdown split view with filterable ⌘K actions',
     caption:
-      'Navigate workspace files with live Markdown and code rendering on the right, then summon the ⌘K Action Drawer to filter Reveal in Finder (⌘R), Open in VS Code (⌥2), Copy Path (⇧⌘C), Compress, SHA-256, or Pin to Mark.',
+      'Browse workspace files with live Markdown and syntax rendering on the right, then summon the ⌘K Action Drawer to filter Reveal in Finder (⌘R), Open in VS Code (⌥2), Copy Path (⇧⌘C), Compress, SHA-256, or Pin to Mark.',
+    altLight:
+      'Real native macOS GPUI Spark in Light Mode showing file browser with Markdown split preview and open Cmd+K filterable Actions drawer',
     altDark:
-      'Real native macOS GPUI Spark file browser with Markdown split preview and open Cmd+K filterable Actions drawer',
+      'Real native macOS GPUI Spark in Dark Mode showing file browser with Markdown split preview and open Cmd+K filterable Actions drawer',
     chips: ['Split Markdown', '⌘K Filterable Drawer', '⌥1..8 Shortcuts'],
     shortcutHint: '⌘K · ⌘R · ⇧⌘C · ⌥1..8',
-    dark: {
-      webp: '/screenshots/split-preview-drawer-dark.webp',
-      png: '/screenshots/split-preview-drawer-dark.png',
-      width: 780,
-      height: 540,
-    },
-  },
-  {
-    id: 'settings-sync-zh',
-    tabLabel: 'Settings & WebDAV Sync',
-    shortLabel: 'WebDAV & i18n',
-    badge: '简体中文 UI · Keychain HTTPS',
-    headline: 'External locales/*.json i18n & ciphertext WebDAV sync',
+    lightWebp: '/screenshots/split-preview-drawer-light.webp',
+    lightPng: '/screenshots/split-preview-drawer-light.png',
+    darkWebp: '/screenshots/split-preview-drawer-dark.webp',
+    darkPng: '/screenshots/split-preview-drawer-dark.png',
+  }),
+  createScreenshotItem({
+    id: 'context-switcher',
+    tabLabel: 'Context Switcher',
+    shortLabel: 'Tab Switcher',
+    badge: 'Light ↔ Dark · Flat Tab ⇄ Strip',
+    headline:
+      'Flat single-row Tab pill strip cycling Files, Live Grep, Crates & npm',
     caption:
-      'Native GPUI Settings window localized via external locales/zh-CN.json catalog: manage 38 plugins, snippets, quicklinks, marks, and HTTPS WebDAV sync where totp_vault.enc.json syncs exclusively as encrypted ciphertext.',
+      'Scoped to ~/projects/spark with regex and case flags (Aa, \\b, .*, .git), the flat single-row Tab / Shift+Tab pill strip switches sibling tools in place while highlighting Rust code matches beside Quick Look (⌘Y).',
+    altLight:
+      'Real native macOS GPUI Spark flat single-row Tab context switcher in Light Mode running Live Grep with inline Rust syntax preview',
     altDark:
-      'Real native macOS GPUI Spark Settings window in Simplified Chinese showing HTTPS WebDAV configuration and encrypted TOTP vault sync',
-    chips: ['locales/zh-CN.json', 'totp_vault.enc.json', 'HTTPS Keychain'],
-    shortcutHint: '⌘, Settings · Esc Auto-Save',
-    dark: {
-      webp: '/screenshots/settings-sync-zh-dark.webp',
-      png: '/screenshots/settings-sync-zh-dark.png',
-      width: 760,
-      height: 520,
-    },
-  },
-  {
-    id: 'help-unified',
-    tabLabel: 'Unified Offline MDX Help',
-    shortLabel: 'Offline Help',
-    badge: 'Dark Capture · Offline MDX',
-    headline: 'Built-in zero-network MDX guides inside Settings',
-    caption:
-      'Every built-in command and WASM plugin ships with rich offline MDX documentation—complete with trigger badges, 3-OS context capture details, and one-click copyable syntax examples.',
-    altDark:
-      'Real native macOS GPUI Spark unified Help Center rendering offline MDX documentation for Live Grep with copyable syntax block',
-    chips: ['Offline MDX Docs', '1-Click Copy Syntax', '3-OS Context Notes'],
-    shortcutHint: '45+ Bundled MDX Guides',
-    dark: {
-      webp: '/screenshots/help-unified-dark.webp',
-      png: '/screenshots/help-unified-dark.png',
-      width: 760,
-      height: 520,
-    },
-  },
+      'Real native macOS GPUI Spark flat single-row Tab context switcher in Dark Mode running Live Grep with inline Rust syntax preview',
+    chips: ['Flat Tab ⇄ Strip', 'Live Grep (rg)', 'Quick Look · ⌘Y'],
+    shortcutHint: 'Tab / ⇧Tab · ⌘Y Quick Look',
+    lightWebp: '/screenshots/context-switcher-light.webp',
+    lightPng: '/screenshots/context-switcher-light.png',
+    darkWebp: '/screenshots/context-switcher-dark.webp',
+    darkPng: '/screenshots/context-switcher-dark.png',
+  }),
 ];
