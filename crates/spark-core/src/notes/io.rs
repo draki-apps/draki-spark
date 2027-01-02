@@ -6,8 +6,25 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
 
-const MAX_NOTE_FILE_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) const MAX_NOTE_FILE_BYTES: u64 = 8 * 1024 * 1024;
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Rejects a symlinked or non-directory `notes_dir` leaf without rejecting OS temp-dir
+/// ancestor links (such as macOS `/var` -> `/private/var`).
+pub(super) fn ensure_notes_dir_not_symlink(notes_dir: &Path) -> anyhow::Result<()> {
+    let meta = match fs::symlink_metadata(notes_dir) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err).context("inspect notes directory"),
+    };
+    if meta.file_type().is_symlink() {
+        bail!("notes directory is a symlink and will not be accessed");
+    }
+    if !meta.is_dir() {
+        bail!("notes directory path is not a directory");
+    }
+    Ok(())
+}
 
 /// Reads a UTF-8 file after verifying via `symlink_metadata` that it is a regular file
 /// (rejecting symlinks, directories, and oversized files).
@@ -49,16 +66,17 @@ pub fn read_regular_utf8(path: &Path, label: &str) -> anyhow::Result<Option<(Str
 /// Atomically writes `bytes` to `path` using a hidden sibling temp file, `0600` permissions
 /// on Unix, `sync_all()`, `rename`, and parent directory sync so crashes never corrupt notes.
 pub fn atomic_write_note_bytes(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    if let Ok(meta) = fs::symlink_metadata(path)
-        && meta.file_type().is_symlink()
-    {
-        bail!("refusing to overwrite symlink {}", path.display());
-    }
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("create directory {}", parent.display()))?;
+        ensure_notes_dir_not_symlink(parent)?;
+        fs::create_dir_all(parent).context("create notes directory")?;
+        ensure_notes_dir_not_symlink(parent)?;
+    }
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        bail!("refusing to overwrite symlink note target");
     }
     let file_name = path
         .file_name()
@@ -72,9 +90,15 @@ pub fn atomic_write_note_bytes(path: &Path, bytes: &[u8]) -> anyhow::Result<()> 
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
     }
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        let _ = fs::remove_file(&tmp_path);
+        bail!("refusing to overwrite symlink note target");
+    }
     if let Err(err) = fs::rename(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
-        return Err(err).with_context(|| format!("replace {}", path.display()));
+        return Err(err).context("replace note atomically");
     }
     restrict_owner_only(path)?;
     if let Some(parent) = path.parent()
@@ -87,19 +111,16 @@ pub fn atomic_write_note_bytes(path: &Path, bytes: &[u8]) -> anyhow::Result<()> 
 
 fn write_and_sync_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options
-        .open(path)
-        .with_context(|| format!("create temp file {}", path.display()))?;
+    let mut file = options.open(path).context("create atomic note temp file")?;
     file.write_all(bytes)
-        .with_context(|| format!("write temp file {}", path.display()))?;
-    file.sync_all()
-        .with_context(|| format!("fsync temp file {}", path.display()))?;
+        .context("write atomic note temp file")?;
+    file.sync_all().context("fsync atomic note temp file")?;
     restrict_owner_only(path)
 }
 
@@ -108,7 +129,7 @@ fn restrict_owner_only(path: &Path) -> anyhow::Result<()> {
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-            .with_context(|| format!("set 0600 permissions on {}", path.display()))?;
+            .context("set 0600 permissions on note file")?;
     }
     #[cfg(not(unix))]
     {
@@ -120,12 +141,11 @@ fn restrict_owner_only(path: &Path) -> anyhow::Result<()> {
 fn fsync_directory(dir: &Path) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
-        let file =
-            fs::File::open(dir).with_context(|| format!("open directory {}", dir.display()))?;
+        let file = fs::File::open(dir).context("open notes directory")?;
         if let Err(err) = file.sync_all() {
             match err.kind() {
                 ErrorKind::InvalidInput | ErrorKind::Unsupported => Ok(()),
-                _ => Err(err).with_context(|| format!("fsync directory {}", dir.display())),
+                _ => Err(err).context("fsync notes directory"),
             }
         } else {
             Ok(())

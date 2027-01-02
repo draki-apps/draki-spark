@@ -44,6 +44,7 @@ export function NotesSidebar() {
     .isEmpty()
     .not()
     .or(model.active_tag.isEmpty().not());
+  const allTagsActive = model.active_tag.isEmpty();
 
   return (
     <Show when={model.sidebar_collapsed.not()}>
@@ -142,7 +143,7 @@ export function NotesSidebar() {
                     placeholder={t('notes.filterPlaceholder')}
                     appearance={false}
                     bordered={false}
-                    className="flex-1 min-w-0 text-[12px]"
+                    className={`flex-1 min-w-0 text-[12px] ${INK}`}
                   />
                   {hasFilters.branch(
                     <Button
@@ -169,16 +170,24 @@ export function NotesSidebar() {
                   >
                     <Button
                       data-testid="spark-notes-tag-all"
-                      data-active={model.active_tag.isEmpty()}
+                      data-active={allTagsActive}
                       class={TAG_PILL}
                       onClick={actions.clearFilters}
                     >
-                      <Text
-                        style={{ fontFamily: geist }}
-                        class={`text-[10.5px] font-medium ${INK_SOFT}`}
-                      >
-                        {t('notes.allTags')}
-                      </Text>
+                      {allTagsActive.branch(
+                        <Text
+                          style={{ fontFamily: geist }}
+                          class={`text-[10.5px] font-semibold ${ACCENT}`}
+                        >
+                          {t('notes.allTags')}
+                        </Text>,
+                        <Text
+                          style={{ fontFamily: geist }}
+                          class={`text-[10.5px] font-medium ${INK_SOFT}`}
+                        >
+                          {t('notes.allTags')}
+                        </Text>,
+                      )}
                     </Button>
                     {model.tag_pills.each(
                       pill => (
@@ -219,7 +228,10 @@ export function NotesSidebar() {
             </Column>
           </Container>
 
-          <ScrollArea class="w-full flex-1 min-h-0">
+          <ScrollArea
+            id="spark-notes-sidebar-scroll"
+            class="w-full flex-1 min-h-0"
+          >
             <Column class="w-full px-2.5 pb-3 gap-2.5">
               {model.filtered_notes_count.eq(0).branch(
                 <Column

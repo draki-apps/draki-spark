@@ -40,12 +40,15 @@ import {
 export function NotesToolbar() {
   const { t } = useSparkI18n();
   const hasActiveNote = model.active_note_id.isEmpty().not();
+  const isEditMode = model.view_mode.eq('edit');
+  const isSplitMode = model.view_mode.eq('split');
+  const isPreviewMode = model.view_mode.eq('preview');
 
   return (
     <Container
       windowDrag
       data-testid="spark-notes-toolbar"
-      class="w-full h-[50px] shrink-0 px-3.5 border-b border-[#151618]/8 dark:border-white/9"
+      class="w-full h-[50px] shrink-0 px-3.5 bg-white/45 dark:bg-[#101319]/75 border-b border-[#151618]/10 dark:border-white/10"
     >
       <Row class="w-full h-full gap-2 items-center">
         <Tooltip
@@ -71,7 +74,7 @@ export function NotesToolbar() {
         <Show when={hasActiveNote}>
           <Row class="flex-1 min-w-0 gap-2 items-center">
             {model.active_note_daily.branch(
-              <Container class="shrink-0 px-2 py-0.5 rounded-md bg-[#006cec]/10 dark:bg-[#1e89fd]/18 border border-[#006cec]/22 dark:border-[#5ca9ff]/30">
+              <Container class="shrink-0 px-2 py-0.5 rounded-md bg-[#006cec]/12 dark:bg-[#1e89fd]/20 border border-[#006cec]/25 dark:border-[#5ca9ff]/32">
                 <Row class="gap-1 items-center">
                   <CalendarBlankIcon className={`size-3 ${ACCENT}`} />
                   <Text
@@ -86,7 +89,7 @@ export function NotesToolbar() {
             {model.active_note_conflict.branch(
               <Container
                 data-testid="spark-notes-header-conflict"
-                class="shrink-0 px-2 py-0.5 rounded-md bg-[#fff7ed] dark:bg-[#f59e0b]/18 border border-[#f59e0b]/35"
+                class="shrink-0 px-2 py-0.5 rounded-md bg-[#fff7ed] dark:bg-[#f59e0b]/18 border border-[#f59e0b]/38"
               >
                 <Row class="gap-1 items-center">
                   <WarningCircleIcon className="size-3 text-[#c46a00] dark:text-[#fbbf24]" />
@@ -136,53 +139,86 @@ export function NotesToolbar() {
               <Row class="gap-0.5 items-center">
                 <Button
                   data-testid="spark-notes-mode-edit"
-                  data-active={model.view_mode.eq('edit')}
+                  data-active={isEditMode}
                   class={MODE_SEG}
                   onClick={actions.setViewMode('edit')}
                 >
-                  <Row class="gap-1 items-center">
-                    <PencilSimpleIcon className={`size-3.5 ${INK_SOFT}`} />
-                    <Text
-                      style={{ fontFamily: geist }}
-                      class={`text-[11px] font-medium ${INK}`}
-                    >
-                      {t('notes.modeEdit')}
-                    </Text>
-                  </Row>
+                  {isEditMode.branch(
+                    <Row class="gap-1 items-center">
+                      <PencilSimpleIcon className={`size-3.5 ${ACCENT}`} />
+                      <Text
+                        style={{ fontFamily: geist }}
+                        class={`text-[11px] font-semibold ${INK}`}
+                      >
+                        {t('notes.modeEdit')}
+                      </Text>
+                    </Row>,
+                    <Row class="gap-1 items-center">
+                      <PencilSimpleIcon className={`size-3.5 ${MUTED}`} />
+                      <Text
+                        style={{ fontFamily: geist }}
+                        class={`text-[11px] font-medium ${MUTED}`}
+                      >
+                        {t('notes.modeEdit')}
+                      </Text>
+                    </Row>,
+                  )}
                 </Button>
 
                 <Button
                   data-testid="spark-notes-mode-split"
-                  data-active={model.view_mode.eq('split')}
+                  data-active={isSplitMode}
                   class={MODE_SEG}
                   onClick={actions.setViewMode('split')}
                 >
-                  <Row class="gap-1 items-center">
-                    <ColumnsIcon className={`size-3.5 ${INK_SOFT}`} />
-                    <Text
-                      style={{ fontFamily: geist }}
-                      class={`text-[11px] font-medium ${INK}`}
-                    >
-                      {t('notes.modeSplit')}
-                    </Text>
-                  </Row>
+                  {isSplitMode.branch(
+                    <Row class="gap-1 items-center">
+                      <ColumnsIcon className={`size-3.5 ${ACCENT}`} />
+                      <Text
+                        style={{ fontFamily: geist }}
+                        class={`text-[11px] font-semibold ${INK}`}
+                      >
+                        {t('notes.modeSplit')}
+                      </Text>
+                    </Row>,
+                    <Row class="gap-1 items-center">
+                      <ColumnsIcon className={`size-3.5 ${MUTED}`} />
+                      <Text
+                        style={{ fontFamily: geist }}
+                        class={`text-[11px] font-medium ${MUTED}`}
+                      >
+                        {t('notes.modeSplit')}
+                      </Text>
+                    </Row>,
+                  )}
                 </Button>
 
                 <Button
                   data-testid="spark-notes-mode-preview"
-                  data-active={model.view_mode.eq('preview')}
+                  data-active={isPreviewMode}
                   class={MODE_SEG}
                   onClick={actions.setViewMode('preview')}
                 >
-                  <Row class="gap-1 items-center">
-                    <EyeIcon className={`size-3.5 ${INK_SOFT}`} />
-                    <Text
-                      style={{ fontFamily: geist }}
-                      class={`text-[11px] font-medium ${INK}`}
-                    >
-                      {t('notes.modePreview')}
-                    </Text>
-                  </Row>
+                  {isPreviewMode.branch(
+                    <Row class="gap-1 items-center">
+                      <EyeIcon className={`size-3.5 ${ACCENT}`} />
+                      <Text
+                        style={{ fontFamily: geist }}
+                        class={`text-[11px] font-semibold ${INK}`}
+                      >
+                        {t('notes.modePreview')}
+                      </Text>
+                    </Row>,
+                    <Row class="gap-1 items-center">
+                      <EyeIcon className={`size-3.5 ${MUTED}`} />
+                      <Text
+                        style={{ fontFamily: geist }}
+                        class={`text-[11px] font-medium ${MUTED}`}
+                      >
+                        {t('notes.modePreview')}
+                      </Text>
+                    </Row>,
+                  )}
                 </Button>
               </Row>
             </Container>
@@ -269,7 +305,7 @@ export function NotesToolbar() {
           <Button
             data-testid="spark-notes-close-btn"
             aria-label={t('notes.closeTooltip')}
-            class="w-7 h-7 shrink-0 rounded-full bg-[#e5ebf0] hover:bg-[#dae2e9] dark:bg-white/8 dark:hover:bg-white/14"
+            class="w-7 h-7 shrink-0 rounded-full bg-[#e5ebf0] hover:bg-[#dae2e9] dark:bg-white/9 dark:hover:bg-white/15"
             onClick={actions.closeNotes}
           >
             <Container class="w-full h-full items-center content-center">

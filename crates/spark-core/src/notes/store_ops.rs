@@ -1,9 +1,12 @@
 use std::fs;
 use std::io::ErrorKind;
+use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, bail};
 
-use super::io::{atomic_write_note_bytes, read_regular_utf8};
+use super::io::{
+    MAX_NOTE_FILE_BYTES, atomic_write_note_bytes, ensure_notes_dir_not_symlink, read_regular_utf8,
+};
 use super::markdown::{compute_stats, extract_tags, extract_title_and_preview};
 use super::model::{NOTES_META_FILE, NoteDocument, NoteRevisionMeta, NoteSummary, NotesMeta};
 use super::sha256::sha256_hex;
@@ -12,18 +15,22 @@ use super::validate::{is_conflict_note_filename, is_daily_note_filename, validat
 
 impl NotesStore {
     pub(super) fn collect_all_summaries_unlocked(&self) -> anyhow::Result<Vec<NoteSummary>> {
+        ensure_notes_dir_not_symlink(&self.notes_dir)?;
         let entries = match fs::read_dir(&self.notes_dir) {
             Ok(entries) => entries,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(err) => {
-                return Err(err)
-                    .with_context(|| format!("read notes directory {}", self.notes_dir.display()));
-            }
+            Err(err) => return Err(err).context("read notes directory"),
         };
         let meta = self.load_meta_unlocked()?;
         let mut summaries = Vec::new();
         for entry in entries {
             let entry = entry.context("read notes directory entry")?;
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() || !ft.is_file() {
+                continue;
+            }
             let Some(name) = entry.file_name().to_str().map(ToOwned::to_owned) else {
                 continue;
             };
@@ -33,17 +40,43 @@ impl NotesStore {
             if validate_note_filename(&name).is_err() {
                 continue;
             }
-            let Some(doc) = self.read_document_unlocked(&name, &meta)? else {
+            let Ok(Some(summary)) = self.read_summary_unlocked(&name, &meta) else {
                 continue;
             };
-            let (_, preview) = extract_title_and_preview(&name, &doc.content);
-            summaries.push(doc.summary(
-                preview,
-                is_daily_note_filename(&name),
-                is_conflict_note_filename(&name),
-            ));
+            summaries.push(summary);
         }
         Ok(summaries)
+    }
+
+    fn read_summary_unlocked(
+        &self,
+        id: &str,
+        meta: &NotesMeta,
+    ) -> anyhow::Result<Option<NoteSummary>> {
+        let path = self.notes_dir.join(id);
+        let Some((content, fs_modified_ms, fs_created_ms)) = read_regular_utf8(&path, id)? else {
+            return Ok(None);
+        };
+        let sha256 = sha256_hex(content.as_bytes());
+        let (modified_ms, created_ms) =
+            resolve_timestamps(meta, id, &sha256, fs_modified_ms, fs_created_ms);
+        let (title, preview) = extract_title_and_preview(id, &content);
+        let tags = extract_tags(&content);
+        let stats = compute_stats(&content);
+        let pinned_at_ms = meta.is_pinned(id);
+        Ok(Some(NoteSummary {
+            id: id.to_string(),
+            title,
+            preview,
+            tags,
+            pinned: pinned_at_ms.is_some(),
+            pinned_at_ms,
+            modified_ms,
+            created_ms,
+            stats,
+            is_daily: is_daily_note_filename(id),
+            is_conflict: is_conflict_note_filename(id),
+        }))
     }
 
     pub(super) fn read_document_unlocked(
@@ -55,19 +88,31 @@ impl NotesStore {
         let Some((content, fs_modified_ms, fs_created_ms)) = read_regular_utf8(&path, id)? else {
             return Ok(None);
         };
+        Ok(Some(self.build_document_from_raw(
+            id,
+            content,
+            fs_modified_ms,
+            fs_created_ms,
+            meta,
+        )))
+    }
+
+    pub(super) fn build_document_from_raw(
+        &self,
+        id: &str,
+        content: String,
+        fs_modified_ms: i64,
+        fs_created_ms: i64,
+        meta: &NotesMeta,
+    ) -> NoteDocument {
         let sha256 = sha256_hex(content.as_bytes());
-        let (modified_ms, created_ms) = match meta.revisions.get(id) {
-            Some(rev) if rev.sha256 == sha256 => {
-                (rev.modified_ms.max(fs_modified_ms), rev.created_ms)
-            }
-            Some(rev) => (fs_modified_ms, rev.created_ms.min(fs_created_ms)),
-            None => (fs_modified_ms, fs_created_ms),
-        };
+        let (modified_ms, created_ms) =
+            resolve_timestamps(meta, id, &sha256, fs_modified_ms, fs_created_ms);
         let (title, _) = extract_title_and_preview(id, &content);
         let tags = extract_tags(&content);
         let stats = compute_stats(&content);
         let pinned_at_ms = meta.is_pinned(id);
-        Ok(Some(NoteDocument {
+        NoteDocument {
             id: id.to_string(),
             title,
             content,
@@ -78,18 +123,18 @@ impl NotesStore {
             modified_ms,
             created_ms,
             stats,
-            path,
-        }))
+            path: self.notes_dir.join(id),
+        }
     }
 
     pub(super) fn write_note_with_meta_unlocked(
         &self,
+        meta: &mut NotesMeta,
         id: &str,
         content: &str,
         now_ms: i64,
         explicit_created_ms: Option<i64>,
     ) -> anyhow::Result<NoteDocument> {
-        let mut meta = self.load_meta_unlocked()?;
         let path = self.notes_dir.join(id);
         let prior_created = explicit_created_ms.or_else(|| {
             meta.revisions
@@ -103,21 +148,44 @@ impl NotesStore {
                 })
         });
         atomic_write_note_bytes(&path, content.as_bytes())?;
+        let post_write_fs_ms = fs::symlink_metadata(&path)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_millis()).ok())
+            .unwrap_or(now_ms);
+        let modified_ms = now_ms.max(post_write_fs_ms);
         let sha256 = sha256_hex(content.as_bytes());
-        let created_ms = prior_created.unwrap_or(now_ms);
+        let created_ms = prior_created.unwrap_or(modified_ms);
         meta.revisions.insert(
             id.to_string(),
             NoteRevisionMeta {
-                sha256,
-                modified_ms: now_ms,
+                sha256: sha256.clone(),
+                modified_ms,
                 created_ms,
             },
         );
         meta.tombstones.remove(id);
-        meta.prune_expired_tombstones(now_ms);
-        self.save_meta_unlocked(&meta)?;
-        self.read_document_unlocked(id, &meta)?
-            .with_context(|| format!("note `{id}` missing after atomic save"))
+        meta.prune_expired_tombstones(modified_ms);
+        self.save_meta_unlocked(meta)?;
+
+        let (title, _) = extract_title_and_preview(id, content);
+        let tags = extract_tags(content);
+        let stats = compute_stats(content);
+        let pinned_at_ms = meta.is_pinned(id);
+        Ok(NoteDocument {
+            id: id.to_string(),
+            title,
+            content: content.to_string(),
+            sha256,
+            tags,
+            pinned: pinned_at_ms.is_some(),
+            pinned_at_ms,
+            modified_ms,
+            created_ms,
+            stats,
+            path,
+        })
     }
 
     pub(super) fn unique_note_id_unlocked(&self, base_stem: &str) -> anyhow::Result<String> {
@@ -136,19 +204,62 @@ impl NotesStore {
         bail!("could not allocate a unique filename for `{base_stem}`")
     }
 
+    /// Loads `.notes-meta.json`, rejecting symlinks/directories while gracefully recovering
+    /// to `NotesMeta::default()` if the metadata file was truncated or corrupted on disk.
     pub(super) fn load_meta_unlocked(&self) -> anyhow::Result<NotesMeta> {
+        ensure_notes_dir_not_symlink(&self.notes_dir)?;
         let path = self.meta_path();
-        let Some((text, _, _)) = read_regular_utf8(&path, NOTES_META_FILE)? else {
-            return Ok(NotesMeta::default());
+        let fs_meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(NotesMeta::default()),
+            Err(err) => return Err(err).context("inspect .notes-meta.json"),
         };
-        serde_json::from_str::<NotesMeta>(&text).context(".notes-meta.json is not valid JSON")
+        if fs_meta.file_type().is_symlink() {
+            bail!("{NOTES_META_FILE} is a symlink and will not be loaded");
+        }
+        if !fs_meta.is_file() {
+            bail!("{NOTES_META_FILE} is not a regular file");
+        }
+        if fs_meta.len() > MAX_NOTE_FILE_BYTES {
+            return Ok(NotesMeta::default());
+        }
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == ErrorKind::InvalidData => return Ok(NotesMeta::default()),
+            Err(err) => return Err(err).context("read .notes-meta.json"),
+        };
+        if text.trim().is_empty() {
+            return Ok(NotesMeta::default());
+        }
+        match serde_json::from_str::<NotesMeta>(&text) {
+            Ok(mut parsed) => {
+                parsed.sanitize();
+                Ok(parsed)
+            }
+            Err(_) => Ok(NotesMeta::default()),
+        }
     }
 
     pub(crate) fn save_meta_unlocked(&self, meta: &NotesMeta) -> anyhow::Result<()> {
+        ensure_notes_dir_not_symlink(&self.notes_dir)?;
         let mut text = serde_json::to_string_pretty(meta).context("encode .notes-meta.json")?;
         if !text.ends_with('\n') {
             text.push('\n');
         }
         atomic_write_note_bytes(&self.meta_path(), text.as_bytes())
+    }
+}
+
+fn resolve_timestamps(
+    meta: &NotesMeta,
+    id: &str,
+    sha256: &str,
+    fs_modified_ms: i64,
+    fs_created_ms: i64,
+) -> (i64, i64) {
+    match meta.revisions.get(id) {
+        Some(rev) if rev.sha256 == sha256 => (rev.modified_ms.max(fs_modified_ms), rev.created_ms),
+        Some(rev) => (fs_modified_ms, rev.created_ms.min(fs_created_ms)),
+        None => (fs_modified_ms, fs_created_ms),
     }
 }

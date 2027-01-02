@@ -1,4 +1,4 @@
-import { Button, Container, Row, Spacer, Text } from '@draki/core';
+import { Button, Container, Row, Spacer, Text, Tooltip } from '@draki/core';
 import {
   ArrowsClockwiseIcon,
   CheckCircleIcon,
@@ -41,7 +41,7 @@ function renderSyncDot() {
                 />,
                 <Container
                   data-testid="spark-notes-sync-dot"
-                  class="w-2 h-2 rounded-full bg-[#8a9099] dark:bg-[#6b7280]"
+                  class="w-2 h-2 rounded-full bg-[#737982] dark:bg-[#8e94a0]"
                 />,
               ),
           ),
@@ -67,7 +67,22 @@ function renderSyncIndicator(t: SparkI18nHandle['t']) {
     ),
   );
 
-  return (
+  const badge = model.conflict_notes_count.gt(0).branch(
+    <Button
+      data-testid="spark-notes-sync-status"
+      class="shrink-0 px-1.5 py-0.5 rounded-md bg-[#fff7ed] hover:bg-[#ffedd5] dark:bg-[#f59e0b]/16 dark:hover:bg-[#f59e0b]/24 border border-[#f59e0b]/35"
+      onClick={actions.focusFirstConflict}
+    >
+      <Row class="gap-1.5 items-center">
+        {renderSyncDot()}
+        <Text
+          style={{ fontFamily: geist }}
+          class="text-[11px] font-semibold text-[#9a4e00] dark:text-[#fbbf24]"
+        >
+          {label}
+        </Text>
+      </Row>
+    </Button>,
     <Row
       data-testid="spark-notes-sync-status"
       class="shrink-0 gap-1.5 items-center"
@@ -79,8 +94,13 @@ function renderSyncIndicator(t: SparkI18nHandle['t']) {
       >
         {label}
       </Text>
-    </Row>
+    </Row>,
   );
+
+  return model.sync_detail
+    .isEmpty()
+    .not()
+    .branch(<Tooltip content={model.sync_detail}>{badge}</Tooltip>, badge);
 }
 
 export function NotesStatusBar() {
@@ -91,7 +111,7 @@ export function NotesStatusBar() {
   return (
     <Container
       data-testid="spark-notes-status-bar"
-      class="w-full h-[34px] shrink-0 px-3.5 bg-[#f2f4f7]/90 dark:bg-[#0c0e12]/90 border-t border-[#151618]/8 dark:border-white/9"
+      class="w-full h-[34px] shrink-0 px-3.5 bg-[#eef1f5]/95 dark:bg-[#0c0e13]/95 border-t border-[#151618]/10 dark:border-white/10"
     >
       <Row class="w-full h-full gap-3 items-center">
         <Row class="shrink-0 gap-2.5 items-center">
@@ -112,7 +132,7 @@ export function NotesStatusBar() {
           {model.total_tasks.gt(0).branch(
             <Container
               data-testid="spark-notes-tasks-progress"
-              class="shrink-0 px-1.5 py-0.5 rounded-md bg-[#006cec]/8 dark:bg-[#1e89fd]/15 border border-[#006cec]/18 dark:border-[#5ca9ff]/24"
+              class="shrink-0 px-1.5 py-0.5 rounded-md bg-[#006cec]/10 dark:bg-[#1e89fd]/18 border border-[#006cec]/22 dark:border-[#5ca9ff]/28"
             >
               <Row class="gap-1 items-center">
                 <CheckSquareIcon className="size-3 text-[#005cd4] dark:text-[#66b1ff]" />
@@ -165,7 +185,7 @@ export function NotesStatusBar() {
             </Text>
           </Row>
 
-          <Container class="w-px h-3.5 bg-[#151618]/10 dark:bg-white/12" />
+          <Container class="w-px h-3.5 bg-[#151618]/12 dark:bg-white/14" />
 
           {renderSyncIndicator(t)}
 

@@ -154,4 +154,21 @@ impl NotesMeta {
             .filter(|meta| meta.pinned)
             .map(|meta| meta.updated_at_ms)
     }
+
+    /// Strips malformed note keys from deserialized metadata so corrupt or tampered
+    /// entries cannot poison store invariants.
+    pub(super) fn sanitize(&mut self) {
+        self.schema_version = NOTES_META_SCHEMA_VERSION;
+        self.pins
+            .retain(|id, _| super::validate::validate_note_filename(id).is_ok());
+        self.revisions
+            .retain(|id, _| super::validate::validate_note_filename(id).is_ok());
+        self.tombstones.retain(|id, stone| {
+            let valid = super::validate::validate_note_filename(id).is_ok();
+            if valid && stone.id != *id {
+                stone.id.clone_from(id);
+            }
+            valid
+        });
+    }
 }

@@ -5,8 +5,8 @@ use spark_core::notes::{NoteDocument, NotesStore};
 
 use super::active_notes_config_dir;
 use super::sync::{
-    NotesSyncSnapshot, current_notes_sync_snapshot, notify_notes_mutated, notify_notes_mutated_in,
-    supersede_save_token,
+    NotesSyncSnapshot, cancel_save_token, current_notes_sync_snapshot, notify_notes_mutated,
+    notify_notes_mutated_in, supersede_save_token,
 };
 
 /// 300ms quiet-typing debounce before persisting Markdown edits to `$CONFIG/notes/<id>`.
@@ -39,8 +39,10 @@ impl NotesSaveOutcome {
     }
 }
 
-/// Synchronously writes `content` to `$CONFIG/notes/<id>` and triggers the 15s WebDAV auto-sync.
+/// Synchronously writes `content` to `$CONFIG/notes/<id>`, canceling any older in-flight
+/// 300ms debounced timer first so stale background drafts can never overwrite newer writes.
 pub fn save_note_now(id: &str, content: &str) -> anyhow::Result<(NoteDocument, NotesSyncSnapshot)> {
+    cancel_save_token();
     let dir = active_notes_config_dir();
     let doc = NotesStore::new(&dir).save_note(id, content)?;
     let snapshot = notify_notes_mutated();

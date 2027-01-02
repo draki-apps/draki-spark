@@ -1,10 +1,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, bail};
 
-use super::io::{atomic_write_note_bytes, read_regular_utf8, unix_now_ms};
+use super::io::{
+    atomic_write_note_bytes, ensure_notes_dir_not_symlink, read_regular_utf8, unix_now_ms,
+};
+use super::markdown::extract_title_and_preview;
 use super::model::{
     NOTES_DIR_NAME, NOTES_META_FILE, NoteDocument, NotePinMeta, NoteRevisionMeta, NoteSummary,
     NoteTombstone, NotesMeta, SCRATCHPAD_NOTE_ID,
@@ -40,15 +43,26 @@ impl NotesStore {
         self.notes_dir.join(NOTES_META_FILE)
     }
 
+    pub(super) fn lock_clock(&self) -> MutexGuard<'_, i64> {
+        self.guard.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Returns `(regular_note_count, conflict_note_count)` without parsing full note bodies.
+    /// Rejects symlinked notes directories and symlinked note entries.
     pub fn note_counts(&self) -> (usize, usize) {
+        if ensure_notes_dir_not_symlink(&self.notes_dir).is_err() {
+            return (0, 0);
+        }
         let Ok(entries) = fs::read_dir(&self.notes_dir) else {
             return (0, 0);
         };
         let mut regular = 0_usize;
         let mut conflicts = 0_usize;
         for entry in entries.flatten() {
-            if !entry.file_type().is_ok_and(|ft| ft.is_file()) {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() || !ft.is_file() {
                 continue;
             }
             let Some(name) = entry.file_name().to_str().map(ToOwned::to_owned) else {
@@ -67,7 +81,7 @@ impl NotesStore {
     }
 
     pub fn load_meta(&self) -> anyhow::Result<NotesMeta> {
-        let _clock = self.guard.lock().expect("notes store mutex poisoned");
+        let _clock = self.lock_clock();
         self.load_meta_unlocked()
     }
 
@@ -79,7 +93,7 @@ impl NotesStore {
         tag_filter: Option<&str>,
     ) -> anyhow::Result<Vec<NoteSummary>> {
         let summaries = {
-            let _clock = self.guard.lock().expect("notes store mutex poisoned");
+            let _clock = self.lock_clock();
             self.collect_all_summaries_unlocked()?
         };
         Ok(filter_and_sort_summaries(
@@ -91,7 +105,8 @@ impl NotesStore {
 
     pub fn get_note(&self, id: &str) -> anyhow::Result<NoteDocument> {
         validate_note_filename(id)?;
-        let _clock = self.guard.lock().expect("notes store mutex poisoned");
+        let _clock = self.lock_clock();
+        ensure_notes_dir_not_symlink(&self.notes_dir)?;
         let meta = self.load_meta_unlocked()?;
         self.read_document_unlocked(id, &meta)?
             .with_context(|| format!("note `{id}` was not found"))
@@ -99,12 +114,17 @@ impl NotesStore {
 
     /// Creates a new `.md` note with a safe disambiguated filename (`<slug>.md`, `<slug>-2.md`, …).
     pub fn create_note(&self, title_opt: Option<&str>, body: &str) -> anyhow::Result<NoteDocument> {
-        let mut clock = self.guard.lock().expect("notes store mutex poisoned");
+        let mut clock = self.lock_clock();
+        ensure_notes_dir_not_symlink(&self.notes_dir)?;
+        let mut meta = self.load_meta_unlocked()?;
         let now_ms = next_monotonic_ms(&mut clock);
         let trimmed_title = title_opt.map(str::trim).filter(|t| !t.is_empty());
-        let stem_seed = trimmed_title
-            .or_else(|| first_non_empty_line(body))
-            .unwrap_or("");
+        let derived_body_seed = if trimmed_title.is_none() {
+            extract_title_and_preview("", body).0
+        } else {
+            String::new()
+        };
+        let stem_seed = trimmed_title.unwrap_or(derived_body_seed.as_str());
         let base_stem = slugify_note_stem(stem_seed, now_ms);
         let id = self.unique_note_id_unlocked(&base_stem)?;
 
@@ -115,7 +135,10 @@ impl NotesStore {
             }
             _ => body.to_string(),
         };
-        self.write_note_with_meta_unlocked(&id, &content, now_ms, Some(now_ms))
+        let doc =
+            self.write_note_with_meta_unlocked(&mut meta, &id, &content, now_ms, Some(now_ms))?;
+        *clock = (*clock).max(doc.modified_ms);
+        Ok(doc)
     }
 
     /// Opens `<notes_dir>/YYYY-MM-DD.md` if it exists, or initializes it with a clean heading.
@@ -124,14 +147,18 @@ impl NotesStore {
         validate_daily_date_ymd(trimmed)?;
         let id = format!("{trimmed}.md");
         validate_note_filename(&id)?;
-        let mut clock = self.guard.lock().expect("notes store mutex poisoned");
-        let meta = self.load_meta_unlocked()?;
+        let mut clock = self.lock_clock();
+        ensure_notes_dir_not_symlink(&self.notes_dir)?;
+        let mut meta = self.load_meta_unlocked()?;
         if let Some(existing) = self.read_document_unlocked(&id, &meta)? {
             return Ok(existing);
         }
         let now_ms = next_monotonic_ms(&mut clock);
         let template = format!("# {trimmed}\n\n");
-        self.write_note_with_meta_unlocked(&id, &template, now_ms, Some(now_ms))
+        let doc =
+            self.write_note_with_meta_unlocked(&mut meta, &id, &template, now_ms, Some(now_ms))?;
+        *clock = (*clock).max(doc.modified_ms);
+        Ok(doc)
     }
 
     /// Appends a timestamped entry to `scratchpad.md`, creating it if absent.
@@ -140,7 +167,9 @@ impl NotesStore {
         text: &str,
         timestamp: &str,
     ) -> anyhow::Result<NoteDocument> {
-        let mut clock = self.guard.lock().expect("notes store mutex poisoned");
+        let mut clock = self.lock_clock();
+        ensure_notes_dir_not_symlink(&self.notes_dir)?;
+        let mut meta = self.load_meta_unlocked()?;
         let now_ms = next_monotonic_ms(&mut clock);
         let existing =
             read_regular_utf8(&self.notes_dir.join(SCRATCHPAD_NOTE_ID), SCRATCHPAD_NOTE_ID)?;
@@ -162,28 +191,54 @@ impl NotesStore {
         }
         buf.push_str(text.trim_end_matches(['\r', '\n']));
         buf.push('\n');
-        self.write_note_with_meta_unlocked(SCRATCHPAD_NOTE_ID, &buf, now_ms, created_opt)
+        let doc = self.write_note_with_meta_unlocked(
+            &mut meta,
+            SCRATCHPAD_NOTE_ID,
+            &buf,
+            now_ms,
+            created_opt,
+        )?;
+        *clock = (*clock).max(doc.modified_ms);
+        Ok(doc)
     }
 
     /// Auto-save friendly atomic note persistence (`0600` on Unix).
     pub fn save_note(&self, id: &str, content: &str) -> anyhow::Result<NoteDocument> {
         validate_note_filename(id)?;
-        let mut clock = self.guard.lock().expect("notes store mutex poisoned");
-        let meta = self.load_meta_unlocked()?;
-        if let Some(existing) = self.read_document_unlocked(id, &meta)?
-            && existing.content == content
+        let mut clock = self.lock_clock();
+        ensure_notes_dir_not_symlink(&self.notes_dir)?;
+        let mut meta = self.load_meta_unlocked()?;
+        let path = self.notes_dir.join(id);
+        let existing_raw = read_regular_utf8(&path, id)?;
+        if let Some((ref existing_text, fs_modified_ms, fs_created_ms)) = existing_raw
+            && existing_text == content
         {
-            return Ok(existing);
+            return Ok(self.build_document_from_raw(
+                id,
+                existing_text.clone(),
+                fs_modified_ms,
+                fs_created_ms,
+                &meta,
+            ));
         }
+        let prior_created = meta
+            .revisions
+            .get(id)
+            .map(|rev| rev.created_ms)
+            .or_else(|| existing_raw.map(|(_, _, fs_created)| fs_created));
         let now_ms = next_monotonic_ms(&mut clock);
-        self.write_note_with_meta_unlocked(id, content, now_ms, None)
+        let doc =
+            self.write_note_with_meta_unlocked(&mut meta, id, content, now_ms, prior_created)?;
+        *clock = (*clock).max(doc.modified_ms);
+        Ok(doc)
     }
 
     /// Renames `old_id` to `new_id`, preserving pin state and recording a tombstone for `old_id`.
     pub fn rename_note(&self, old_id: &str, new_id: &str) -> anyhow::Result<NoteDocument> {
         validate_note_filename(old_id)?;
         validate_note_filename(new_id)?;
-        let mut clock = self.guard.lock().expect("notes store mutex poisoned");
+        let mut clock = self.lock_clock();
+        ensure_notes_dir_not_symlink(&self.notes_dir)?;
         let mut meta = self.load_meta_unlocked()?;
         let old_doc = self
             .read_document_unlocked(old_id, &meta)?
@@ -213,7 +268,7 @@ impl NotesStore {
         meta.revisions.insert(
             new_id.to_string(),
             NoteRevisionMeta {
-                sha256: old_doc.sha256,
+                sha256: old_doc.sha256.clone(),
                 modified_ms: now_ms,
                 created_ms: old_doc.created_ms,
             },
@@ -229,16 +284,29 @@ impl NotesStore {
         );
         meta.prune_expired_tombstones(now_ms);
         self.save_meta_unlocked(&meta)?;
-        self.read_document_unlocked(new_id, &meta)?
-            .with_context(|| format!("renamed note `{new_id}` missing after write"))
+        let pinned_at_ms = meta.is_pinned(new_id);
+        Ok(NoteDocument {
+            id: new_id.to_string(),
+            title: extract_title_and_preview(new_id, &old_doc.content).0,
+            content: old_doc.content,
+            sha256: old_doc.sha256,
+            tags: old_doc.tags,
+            pinned: pinned_at_ms.is_some(),
+            pinned_at_ms,
+            modified_ms: now_ms,
+            created_ms: old_doc.created_ms,
+            stats: old_doc.stats,
+            path: new_path,
+        })
     }
 
     /// Toggles pinned status for `id` and returns the new `pinned` state (`true` if now pinned).
     pub fn toggle_pin(&self, id: &str) -> anyhow::Result<bool> {
         validate_note_filename(id)?;
-        let mut clock = self.guard.lock().expect("notes store mutex poisoned");
+        let mut clock = self.lock_clock();
+        ensure_notes_dir_not_symlink(&self.notes_dir)?;
         let mut meta = self.load_meta_unlocked()?;
-        if self.read_document_unlocked(id, &meta)?.is_none() {
+        if read_regular_utf8(&self.notes_dir.join(id), id)?.is_none() {
             bail!("note `{id}` was not found");
         }
         let now_ms = next_monotonic_ms(&mut clock);
@@ -257,7 +325,8 @@ impl NotesStore {
     /// Deletes `<notes_dir>/<id>` and records a soft-delete tombstone in `.notes-meta.json`.
     pub fn delete_note(&self, id: &str) -> anyhow::Result<()> {
         validate_note_filename(id)?;
-        let mut clock = self.guard.lock().expect("notes store mutex poisoned");
+        let mut clock = self.lock_clock();
+        ensure_notes_dir_not_symlink(&self.notes_dir)?;
         let mut meta = self.load_meta_unlocked()?;
         let existing = self
             .read_document_unlocked(id, &meta)?
@@ -290,11 +359,4 @@ fn next_monotonic_ms(last: &mut i64) -> i64 {
     let next = if now > *last { now } else { *last + 1 };
     *last = next;
     next
-}
-
-fn first_non_empty_line(text: &str) -> Option<&str> {
-    text.lines()
-        .map(str::trim)
-        .map(|line| line.trim_start_matches('#').trim())
-        .find(|line| !line.is_empty())
 }

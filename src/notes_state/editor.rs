@@ -3,7 +3,8 @@ use spark_core::notes::{
 };
 
 use super::super::State;
-use super::preview::parse_preview_blocks;
+use super::cache::patch_cached_summary;
+use super::preview::{collect_tag_pills, parse_preview_blocks};
 use crate::runtime_bridge as rb;
 
 impl State {
@@ -27,6 +28,7 @@ impl State {
 
         let (derived_title, preview) = extract_title_and_preview(&self.active_note_id, &content);
         self.editor_title = derived_title.clone();
+        self.editor_dirty = true;
         self.apply_live_markdown_metrics(content.clone(), &derived_title, &preview);
         self.schedule_debounced_save(content)
     }
@@ -62,10 +64,13 @@ impl State {
         } else {
             title.trim().to_string()
         };
+        self.editor_dirty = true;
         self.apply_live_markdown_metrics(next_content.clone(), &row_title, &preview);
         self.schedule_debounced_save(next_content)
     }
 
+    /// Toggles a Markdown task checkbox on `line_index` with 1:1 byte-length preservation
+    /// (`[ ]` <-> `[x]`) and stable block keys so editor cursor and preview scroll never jump.
     pub(crate) fn do_toggle_checklist_line(&mut self, line_index: usize) {
         if self.active_note_id.is_empty()
             || !self
@@ -83,7 +88,20 @@ impl State {
         let _ = self.next_save_generation();
         match rb::save_note_now(&id, &toggled) {
             Ok((doc, sync_snap)) => {
-                self.apply_loaded_document(&doc);
+                self.editor_title = doc.title;
+                self.editor_content = doc.content;
+                self.editor_dirty = false;
+                self.word_count = doc.stats.word_count;
+                self.char_count = doc.stats.char_count;
+                self.completed_tasks = doc.stats.completed_tasks;
+                self.total_tasks = doc.stats.total_tasks();
+                self.save_status = "saved".to_string();
+                for block in &mut self.preview_blocks {
+                    if block.is_task && block.line_index == line_index {
+                        block.checked = !block.checked;
+                        break;
+                    }
+                }
                 self.refresh_sidebar_lists_only();
                 self.apply_sync_snapshot(sync_snap);
             }
@@ -100,6 +118,7 @@ impl State {
         }
         self.apply_sync_snapshot(outcome.sync);
         if outcome.ok {
+            self.editor_dirty = false;
             self.save_status = "saved".to_string();
             self.refresh_sidebar_lists_only();
         } else {
@@ -108,9 +127,10 @@ impl State {
         }
     }
 
-    /// Synchronously persists any in-flight 300ms debounced draft before switching notes or closing.
+    /// Synchronously persists any dirty or in-flight 300ms debounced draft before switching notes,
+    /// triggering manual save/sync, or closing the floating window.
     pub(crate) fn flush_dirty_draft(&mut self) {
-        if self.save_status != "saving" || self.active_note_id.is_empty() {
+        if (!self.editor_dirty && self.save_status != "saving") || self.active_note_id.is_empty() {
             return;
         }
         let _ = self.next_save_generation();
@@ -145,7 +165,7 @@ impl State {
         } else {
             String::new()
         };
-        let target_id = self.active_note_id.as_str();
+        let target_id = self.active_note_id.clone();
         for row in self
             .pinned_notes
             .iter_mut()
@@ -158,6 +178,19 @@ impl State {
                 row.tasks_badge = tasks_badge;
                 break;
             }
+        }
+
+        let dir = rb::active_notes_config_dir();
+        if let Some(updated) = patch_cached_summary(
+            &dir,
+            self.summary_cache_epoch,
+            &target_id,
+            row_title,
+            row_preview,
+            tags,
+            stats,
+        ) {
+            self.tag_pills = collect_tag_pills(&updated, &self.active_tag);
         }
     }
 

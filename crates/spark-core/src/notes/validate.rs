@@ -111,14 +111,26 @@ pub fn is_conflict_note_filename(name: &str) -> bool {
         .is_some_and(|stem| stem.contains(".conflict-"))
 }
 
-/// Converts a user-facing title into a safe, cross-OS filename stem (supporting Unicode/CJK).
+/// Converts a user-facing title into a safe, cross-OS filename stem (supporting Unicode, CJK,
+/// NFD decomposed combining marks, and emoji-only fallback timestamps).
 pub fn slugify_note_stem(raw: &str, fallback_ms: i64) -> String {
     let mut slug = String::new();
     let mut pending_dash = false;
     for ch in raw.trim().chars() {
+        if is_combining_mark(ch) {
+            continue;
+        }
         if ch.is_alphanumeric() {
-            let normalized = ch.to_ascii_lowercase();
-            let needed = normalized.len_utf8() + usize::from(pending_dash && !slug.is_empty());
+            let mut normalized = String::new();
+            for lower in ch.to_lowercase() {
+                if lower.is_alphanumeric() {
+                    normalized.push(lower);
+                }
+            }
+            if normalized.is_empty() {
+                continue;
+            }
+            let needed = normalized.len() + usize::from(pending_dash && !slug.is_empty());
             if slug.len() + needed > MAX_SLUG_STEM_BYTES {
                 break;
             }
@@ -126,7 +138,7 @@ pub fn slugify_note_stem(raw: &str, fallback_ms: i64) -> String {
                 slug.push('-');
             }
             pending_dash = false;
-            slug.push(normalized);
+            slug.push_str(&normalized);
         } else if !slug.is_empty() {
             pending_dash = true;
         }
@@ -148,7 +160,10 @@ pub fn format_conflict_filename(id: &str, timestamp_ms: i64, suffix: Option<u32>
         .split_once(".conflict-")
         .map_or(raw_stem, |(head, _)| head);
     let bounded = truncate_utf8_stem(base_stem, MAX_CONFLICT_STEM_BYTES);
-    let safe_stem = if bounded.is_empty() || is_windows_reserved_stem(bounded) {
+    let first_dot = bounded.split('.').next().unwrap_or(bounded);
+    let safe_stem = if bounded.is_empty() {
+        "note".to_string()
+    } else if is_windows_reserved_stem(bounded) || is_windows_reserved_stem(first_dot) {
         format!("note-{bounded}")
     } else {
         bounded.to_string()
@@ -166,4 +181,16 @@ fn truncate_utf8_stem(text: &str, max_bytes: usize) -> &str {
         end -= 1;
     }
     text[..end].trim_matches(['-', '.', ' '])
+}
+
+fn is_combining_mark(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0300}'..='\u{036F}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20FF}'
+            | '\u{3099}'..='\u{309A}'
+            | '\u{FE20}'..='\u{FE2F}'
+    )
 }

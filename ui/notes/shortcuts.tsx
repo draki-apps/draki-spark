@@ -6,6 +6,10 @@ export function useNotesShortcuts() {
 
   useShortcut('Escape', actions.handleEscape, { allowInInput: true });
   useShortcut('CmdOrCtrl+W', actions.closeNotes, { allowInInput: true });
+  useShortcut('CmdOrCtrl+S', actions.saveNow, {
+    allowInInput: true,
+    when: notConfirming,
+  });
 
   useShortcut(
     'CmdOrCtrl+N',
@@ -26,6 +30,25 @@ export function useNotesShortcuts() {
   });
   useShortcut('CmdOrCtrl+Shift+P', actions.togglePinActive, {
     allowInInput: true,
+    when: notConfirming,
+  });
+
+  // Zero-friction note switching: CmdOrCtrl+J/K works everywhere (including inside inputs),
+  // while ArrowUp/ArrowDown navigates notes whenever focus is outside text inputs/editor.
+  useShortcut('CmdOrCtrl+J', actions.selectNextNote, {
+    allowInInput: true,
+    when: notConfirming,
+  });
+  useShortcut('CmdOrCtrl+K', actions.selectPrevNote, {
+    allowInInput: true,
+    when: notConfirming,
+  });
+  useShortcut('ArrowDown', actions.selectNextNote, {
+    allowInInput: false,
+    when: notConfirming,
+  });
+  useShortcut('ArrowUp', actions.selectPrevNote, {
+    allowInInput: false,
     when: notConfirming,
   });
 

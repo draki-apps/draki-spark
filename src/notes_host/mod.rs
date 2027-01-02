@@ -7,6 +7,8 @@ mod sync;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_save;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};

@@ -56,6 +56,7 @@ pub struct State {
     pub active_note_conflict: bool,
     pub editor_title: String,
     pub editor_content: String,
+    pub editor_dirty: bool,
     pub preview_blocks: Vec<PreviewBlockDisplay>,
     pub word_count: usize,
     pub char_count: usize,
@@ -63,6 +64,7 @@ pub struct State {
     pub total_tasks: usize,
     pub save_status: String,
     pub save_generation: u64,
+    pub summary_cache_epoch: u64,
     pub confirming_delete: bool,
     pub sync_status: String,
     pub sync_configured: bool,
@@ -144,6 +146,18 @@ impl State {
         self.do_select_note(id)
     }
 
+    pub fn select_next_note(&mut self) {
+        self.do_select_next_note()
+    }
+
+    pub fn select_prev_note(&mut self) {
+        self.do_select_prev_note()
+    }
+
+    pub fn focus_first_conflict(&mut self) {
+        self.do_focus_first_conflict()
+    }
+
     pub fn create_note(&mut self) {
         self.do_create_note()
     }
@@ -162,6 +176,10 @@ impl State {
 
     pub fn toggle_pin_note(&mut self, id: String) {
         self.do_toggle_pin_note(id)
+    }
+
+    pub fn save_now(&mut self) {
+        self.do_save_now()
     }
 
     #[draki(then = "apply_save_outcome")]

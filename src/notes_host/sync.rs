@@ -90,6 +90,13 @@ pub(super) fn supersede_save_token(parent: &CancellationToken) -> CancellationTo
     child
 }
 
+pub(super) fn cancel_save_token() {
+    let mut tracker = super::super::lock_mutex(sync_runtime());
+    if let Some(prev) = tracker.save_cancel.take() {
+        prev.cancel();
+    }
+}
+
 struct NotesHostSecrets {
     service: String,
 }
@@ -283,6 +290,9 @@ pub fn sync_notes_now_async() -> NotesSyncFuture {
     let dir = active_notes_config_dir();
     {
         let mut tracker = super::super::lock_mutex(sync_runtime());
+        if let Some(prev) = tracker.save_cancel.take() {
+            prev.cancel();
+        }
         if let Some(prev) = tracker.auto_sync_cancel.take() {
             prev.cancel();
         }

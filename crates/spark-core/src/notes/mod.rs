@@ -27,6 +27,7 @@ pub use model::{
     NOTES_DIR_NAME, NOTES_META_FILE, NOTES_META_SCHEMA_VERSION, NoteDocument, NotePinMeta,
     NoteStats, NoteSummary, NoteTombstone, NotesMeta, SCRATCHPAD_NOTE_ID, TOMBSTONE_RETENTION_MS,
 };
+pub use search::filter_note_summaries;
 pub use sha256::sha256_hex;
 pub use store::NotesStore;
 pub use validate::{

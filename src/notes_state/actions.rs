@@ -6,13 +6,16 @@ use crate::runtime_bridge as rb;
 impl State {
     pub(crate) fn do_set_search_query(&mut self, query: String) {
         self.search_query = query;
-        self.refresh_sidebar_lists_only();
+        self.filter_sidebar_in_memory();
     }
 
     pub(crate) fn do_clear_filters(&mut self) {
         self.search_query.clear();
         self.active_tag.clear();
-        self.refresh_sidebar_preserving_selection();
+        self.filter_sidebar_in_memory();
+        if self.active_note_id.is_empty() {
+            self.select_first_available_or_clear();
+        }
     }
 
     pub(crate) fn do_toggle_tag_filter(&mut self, tag: String) {
@@ -22,7 +25,7 @@ impl State {
         } else {
             self.active_tag = normalized;
         }
-        self.refresh_sidebar_lists_only();
+        self.filter_sidebar_in_memory();
     }
 
     pub(crate) fn do_select_note(&mut self, id: String) {
@@ -33,6 +36,81 @@ impl State {
         self.flush_dirty_draft();
         self.load_document_into_editor(&id);
         self.status_toast.clear();
+    }
+
+    pub(crate) fn do_select_next_note(&mut self) {
+        self.step_visible_note(true);
+    }
+
+    pub(crate) fn do_select_prev_note(&mut self) {
+        self.step_visible_note(false);
+    }
+
+    fn step_visible_note(&mut self, forward: bool) {
+        let visible_ids: Vec<String> = self
+            .pinned_notes
+            .iter()
+            .chain(self.recent_notes.iter())
+            .map(|row| row.id.clone())
+            .collect();
+        if visible_ids.is_empty() {
+            return;
+        }
+        let target_idx = match visible_ids.iter().position(|id| id == &self.active_note_id) {
+            Some(idx) if visible_ids.len() == 1 => {
+                self.confirming_delete = false;
+                let _ = idx;
+                return;
+            }
+            Some(idx) if forward => (idx + 1) % visible_ids.len(),
+            Some(0) => visible_ids.len() - 1,
+            Some(idx) => idx - 1,
+            None if forward => 0,
+            None => visible_ids.len() - 1,
+        };
+        if let Some(target_id) = visible_ids.into_iter().nth(target_idx) {
+            self.do_select_note(target_id);
+        }
+    }
+
+    /// Jumps to the first (or next) `.conflict-*.md` note so users can resolve WebDAV conflicts
+    /// directly from the status bar indicator.
+    pub(crate) fn do_focus_first_conflict(&mut self) {
+        self.flush_dirty_draft();
+        if let Some(next_id) = self.find_next_visible_conflict() {
+            self.do_select_note(next_id);
+            return;
+        }
+        if !self.search_query.is_empty() || !self.active_tag.is_empty() {
+            self.search_query.clear();
+            self.active_tag.clear();
+            self.filter_sidebar_in_memory();
+            if let Some(next_id) = self.find_next_visible_conflict() {
+                self.do_select_note(next_id);
+            }
+        }
+    }
+
+    fn find_next_visible_conflict(&self) -> Option<String> {
+        let conflicts: Vec<&str> = self
+            .pinned_notes
+            .iter()
+            .chain(self.recent_notes.iter())
+            .filter(|row| row.is_conflict)
+            .map(|row| row.id.as_str())
+            .collect();
+        if conflicts.is_empty() {
+            return None;
+        }
+        let next_idx = conflicts
+            .iter()
+            .position(|id| *id == self.active_note_id)
+            .map_or(0, |idx| (idx + 1) % conflicts.len());
+        Some(conflicts[next_idx].to_string())
+    }
+
+    pub(crate) fn do_save_now(&mut self) {
+        self.flush_dirty_draft();
     }
 
     pub(crate) fn do_create_note(&mut self) {
@@ -46,11 +124,9 @@ impl State {
             Ok(doc) => {
                 self.active_tag.clear();
                 self.search_query.clear();
-                self.view_mode = if self.view_mode == "preview" {
-                    "edit".to_string()
-                } else {
-                    self.view_mode.clone()
-                };
+                if self.view_mode == "preview" {
+                    self.view_mode = "edit".to_string();
+                }
                 self.apply_loaded_document(&doc);
                 self.refresh_sidebar_lists_only();
                 self.apply_sync_snapshot(rb::notify_notes_mutated());
@@ -173,8 +249,13 @@ impl State {
         if id.is_empty() {
             return;
         }
-        // Cancel any pending debounced write for the note being deleted.
+        // Cancel any pending debounced write for the note being deleted so a 300ms timer
+        // cannot resurrect the deleted file after removal.
+        if self.editor_dirty || self.save_status == "saving" {
+            let _ = rb::save_note_now("", "");
+        }
         self.save_generation = self.save_generation.saturating_add(1);
+        self.editor_dirty = false;
         self.save_status = "saved".to_string();
         match rb::active_notes_store().delete_note(&id) {
             Ok(()) => {
