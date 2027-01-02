@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.3](https://github.com/draki-apps/spark/compare/v0.3.2...v0.3.3) (2027-01-02)
+
+
+### Features
+
+* **website:** simplify showcase and downloads, unify wasm floating context capsule ([40753ce](https://github.com/draki-apps/spark/commit/40753ce1ddab8a95924e3c94dfafdd2132ce22e3))
+
+
+### Bug Fixes
+
+* **bdd:** bound Linux CI apt mirror stalls and harden Xvfb process-group teardown ([bea555a](https://github.com/draki-apps/spark/commit/bea555aad54728c2ff54a7836b7ed5c04a039d15))
+* **ci:** use current macos/windows runners, deduplicate release publish, and sync 0.3.2 manifests ([139228b](https://github.com/draki-apps/spark/commit/139228b77782be17bb9d60d157d920ed0542dfcb))
+
 ## [0.3.2](https://github.com/draki-apps/spark/compare/v0.3.1...v0.3.2) (2027-01-02)
 
 

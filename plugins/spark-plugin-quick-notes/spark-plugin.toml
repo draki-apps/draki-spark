@@ -1,6 +1,6 @@
 id = "quick-notes"
 name = "Quick Notes"
-version = "0.3.2"
+version = "0.3.3"
 description = "Capture Markdown notes, scratchpad entries, and #tags"
 entry = "spark_plugin_quick_notes.wasm"
 trigger = "note"
